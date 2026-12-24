@@ -7,7 +7,7 @@ import { Download, Loader2, Plus, Trash2 } from "lucide-react";
 import { toast } from "@/lib/toast";
 import { Button } from "@/components/ui/button";
 import { HoverTip } from "@/components/ui/hover-tip";
-import { Checkbox } from "@/components/ui/checkbox";
+import { HelpTip } from "@/components/ui/help-tip";
 import {
   Form,
   FormControl,
@@ -30,6 +30,7 @@ import { CopilotAuthSection } from "./CopilotAuthSection";
 import { XaiOAuthSection } from "./XaiOAuthSection";
 import { ApiKeySection } from "./shared/ApiKeySection";
 import { EndpointField } from "./shared/EndpointField";
+import { ContextWindowInput } from "./ContextWindowInput";
 import { ModelDropdown } from "./shared/ModelDropdown";
 import { ProviderPresetSelector } from "./ProviderPresetSelector";
 import { useApiKeyLink } from "./hooks/useApiKeyLink";
@@ -105,6 +106,7 @@ type RouteRow = {
   model: string;
   labelOverride: string;
   supports1m: boolean;
+  contextWindow?: number;
 };
 
 type RouteRowValues = Omit<RouteRow, "rowId">;
@@ -188,6 +190,7 @@ function initialRouteRows(
         value.labelOverride ??
         (!isClaudeSafeRoute(route) ? value.model || route : ""),
       supports1m: value.supports1m ?? false,
+      contextWindow: value.contextWindow,
     });
   });
 }
@@ -206,6 +209,7 @@ function normalizeProxyRows(rows: RouteRow[]): RouteRow[] {
       model: match?.model ?? "",
       labelOverride: match?.labelOverride ?? "",
       supports1m: match?.supports1m ?? false,
+      contextWindow: match?.contextWindow,
     });
   });
 }
@@ -253,6 +257,17 @@ export function ClaudeDesktopProviderForm({
   onManageAuthAccounts,
 }: ClaudeDesktopProviderFormProps) {
   const { t } = useTranslation();
+  const contextWindowLabel = t("providerForm.contextWindowLabel", {
+    defaultValue: "上下文窗口",
+  });
+  const contextWindowHelp = (
+    <HelpTip title={contextWindowLabel}>
+      {t("claudeDesktop.contextWindowHelp", {
+        defaultValue:
+          "填模型的真实窗口：200K、1M、4M，或准确的 token 数。Claude Desktop 只区分「到没到 1M」，更大的窗口在它的界面里也按 1M 算。",
+      })}
+    </HelpTip>
+  );
   const initialMode = isOAuthProviderType(initialData?.meta?.providerType)
     ? "proxy"
     : (initialData?.meta?.claudeDesktopMode ?? "direct");
@@ -727,10 +742,11 @@ export function ClaudeDesktopProviderForm({
           if (!route.labelOverride) {
             route.labelOverride = primary.labelOverride || primary.model;
           }
-          // 回填的是同一个上游模型，1M 能力声明应与 primary 一致，
-          // 避免同模型在不同档声明不同 1M（除非该档用户已显式勾选）。
-          if (!route.supports1m) {
+          // 回填的是同一个上游模型，窗口应与 primary 一致，
+          // 避免同模型在不同档声明不同窗口（除非该档用户已显式填写）。
+          if (!route.supports1m && !route.contextWindow) {
             route.supports1m = primary.supports1m;
+            route.contextWindow = primary.contextWindow;
           }
         }
       }
@@ -774,6 +790,7 @@ export function ClaudeDesktopProviderForm({
           route.labelOverride ||
           (effectiveMode === "proxy" ? route.model : undefined),
         supports1m: route.supports1m || undefined,
+        ...(route.contextWindow ? { contextWindow: route.contextWindow } : {}),
       };
       return acc;
     }, {});
@@ -1111,10 +1128,9 @@ export function ClaudeDesktopProviderForm({
                           defaultValue: "实际请求模型",
                         })}
                       </span>
-                      <span>
-                        {t("claudeDesktop.supports1mLabel", {
-                          defaultValue: "声明支持 1M",
-                        })}
+                      <span className="flex items-center gap-0.5">
+                        {contextWindowLabel}
+                        {contextWindowHelp}
                       </span>
                     </div>
                     {routes.map((route, index) => {
@@ -1184,19 +1200,23 @@ export function ClaudeDesktopProviderForm({
                               />
                             )}
                           </div>
-                          <label className="flex h-9 items-center gap-2 text-sm text-fg-2">
-                            <Checkbox
-                              checked={route.supports1m}
-                              onCheckedChange={(checked) =>
-                                updateRoute(index, {
-                                  supports1m: checked === true,
-                                })
-                              }
-                            />
-                            {t("claudeDesktop.supports1mShort", {
-                              defaultValue: "1M",
-                            })}
-                          </label>
+                          <ContextWindowInput
+                            contextWindow={route.contextWindow}
+                            oneM={route.supports1m}
+                            onChange={({ contextWindow, oneM }) =>
+                              updateRoute(index, {
+                                contextWindow,
+                                supports1m: oneM,
+                              })
+                            }
+                            placeholder={t(
+                              "providerForm.contextWindowPlaceholder",
+                              {
+                                defaultValue: "自动",
+                              },
+                            )}
+                            aria-label={contextWindowLabel}
+                          />
                         </div>
                       );
                     })}
@@ -1263,19 +1283,23 @@ export function ClaudeDesktopProviderForm({
                               />
                             )}
                           </div>
-                          <label className="flex h-9 items-center gap-2 text-sm text-fg-2">
-                            <Checkbox
-                              checked={route.supports1m}
-                              onCheckedChange={(checked) =>
-                                updateRoute(index, {
-                                  supports1m: checked === true,
-                                })
-                              }
-                            />
-                            {t("claudeDesktop.supports1mShort", {
-                              defaultValue: "1M",
-                            })}
-                          </label>
+                          <ContextWindowInput
+                            contextWindow={route.contextWindow}
+                            oneM={route.supports1m}
+                            onChange={({ contextWindow, oneM }) =>
+                              updateRoute(index, {
+                                contextWindow,
+                                supports1m: oneM,
+                              })
+                            }
+                            placeholder={t(
+                              "providerForm.contextWindowPlaceholder",
+                              {
+                                defaultValue: "自动",
+                              },
+                            )}
+                            aria-label={contextWindowLabel}
+                          />
                           <HoverTip content={t("common.delete")}>
                             <Button
                               aria-label={t("common.delete")}

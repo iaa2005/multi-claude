@@ -1,20 +1,26 @@
-//! Stack 模式（界面和代码都叫 Stack）。
+//! Stack mode (called Stack in both the UI and the code).
 //!
-//! Stack 模式和路由模式在界面上二选一，内部都是代理模式：Stack 模式多一个开关位
-//! （[`StackState::enabled`]）。Stack 模式下供应商列表是累加式的：添加的每一家（第三方）的
-//! 模型以带保留前缀的 id 发布给客户端，选中后请求直达那一家；不带前缀的请求发往「默认」
-//! 那家（代理路由），不做故障转移。Claude Code 的四档别名（启动默认、后台任务、子代理别名）
-//! 都指向默认那家列表里的第一个模型（[`claude_route_default`]），平时用哪个由用户在
-//! `/model` 里选。
+//! The UI offers either Stack mode or routing mode; internally both are proxy mode, and Stack mode
+//! adds a switch ([`StackState::enabled`]). In Stack mode the provider list is additive: the
+//! models of every (third-party) provider added are published to the client under ids with a
+//! reserved prefix, and picking one sends requests straight to that provider. Requests without the
+//! prefix go to the default provider (the proxy route), with no failover. Claude Code's four tier
+//! aliases (startup default, background tasks, subagent aliases) all point to the first model in
+//! the default provider's list ([`claude_route_default`]); which model is used day to day is the
+//! user's choice in `/model`.
 //!
-//! - 名单和 key 登记簿存在 `live-state.json`（[`StackState`]），增删和客户端文件在同一个
-//!   操作里提交（`controller::set_stack_member`）；默认那家也在名单里，不能移除；
-//! - key 一经分配永久归这家（[`allocate_key`]）：客户端会一直带着选中过的 id，key 改了
-//!   指向，旧 id 就会被悄悄发到另一家；
-//! - 带保留前缀的 id 解不出来（不在 Stack 模式、成员已移除、供应商已删除、key 没登记）一律
-//!   报错，不回落到默认路由（[`resolve`]）：回落会用别家的钱、别家的模型回答，用户看不出来；
-//! - Stack 请求不读也不写任何路由状态（熔断器、故障转移、「正在使用」、代理统计），见
-//!   `proxy::forwarder` 的 `routing_state_enabled`。
+//! - The member list and key registry live in `live-state.json` ([`StackState`]). Adding or
+//!   removing a member is committed in the same operation as the client files
+//!   (`controller::set_stack_member`); the default provider is also a member and can't be removed.
+//! - Once assigned, a key belongs to that provider forever ([`allocate_key`]): clients keep
+//!   sending ids they once picked, and if a key changed hands, old ids would silently go to
+//!   another provider.
+//! - An id with the reserved prefix that can't be decoded (not in Stack mode, member removed,
+//!   provider deleted, key not registered) is always an error and never falls back to the default
+//!   route ([`resolve`]): a fallback would answer with another provider's money and model, unseen
+//!   by the user.
+//! - Stack requests neither read nor write any routing state (circuit breaker, failover, "in use",
+//!   proxy statistics); see `routing_state_enabled` in `proxy::forwarder`.
 
 use serde::Serialize;
 use serde_json::{Map, Value};
@@ -24,67 +30,75 @@ use crate::database::Database;
 use crate::error::AppError;
 use crate::live::engine::DeviceStore;
 use crate::live::project::claude::{env_string, has_one_m_marker, ONE_M_MARKER_FOR_CLIENT};
-use crate::provider::{ClaudeStackModel, Provider};
+use crate::provider::{ClaudeStackModel, Provider, ONE_M_WINDOW};
 use crate::proxy::model_mapper::strip_one_m_suffix_for_upstream;
 use crate::services::provider::codex_client_catalog::StaleClients;
 
 use super::state::{self, StackState};
 
-/// Claude Code 的 Stack 模型 id：`ccs-claude-<key>--<model>`。id 里要有 `claude` 才进
-/// `/model` 选择器，不以 `claude-` 开头 MAX 窗口才生效。
+/// Claude Code's Stack model id: `ccs-claude-<key>--<model>`. The id must contain `claude` to
+/// appear in the `/model` picker, and must not start with `claude-` for the MAX window to apply.
 const CLAUDE_PREFIX: &str = "ccs-claude-";
 const CLAUDE_SEPARATOR: &str = "--";
-/// Codex 的 Stack 模型 id：`ccs-<key>/<model>`。
+/// Codex's Stack model id: `ccs-<key>/<model>`.
 const CODEX_PREFIX: &str = "ccs-";
 const CODEX_SEPARATOR: char = '/';
-/// Claude Desktop 的 Stack 模型 id：`claude-<role>-<key>--<model>`。
+/// Claude Desktop's Stack model id: `claude-<role>-<key>--<model>`.
 ///
-/// 和 Claude Code 的 `ccs-claude-*` 刻意不同：Desktop 的 id 必须过
-/// `claude_desktop_config::is_claude_safe_model_id`。Claude Desktop 1.12603.1+ 的 fail-all
-/// validator 按角色白名单校验，一个不过的 id 会让**整组**模型被拒收。所以角色排在最前，
-/// provider key 和模型名跟在角色后面。
+/// Deliberately different from Claude Code's `ccs-claude-*`: Desktop ids must pass
+/// `claude_desktop_config::is_claude_safe_model_id`. The fail-all validator in Claude Desktop
+/// 1.12603.1+ checks a role allowlist, and a single id that fails gets the **whole set** of models
+/// rejected. So the role comes first, followed by the provider key and the model name.
 const DESKTOP_PREFIX: &str = "claude-";
-/// Desktop id 允许的角色段（含结尾 `-`），顺序即回填顺序。必须和 fail-all validator 的
-/// 白名单 `["sonnet","opus","haiku","fable","mythos"]` 一致；mythos 官方未公开发布，不暴露。
+/// Role segments allowed in Desktop ids (including the trailing `-`), in fallback order. Must
+/// match the fail-all validator's allowlist `["sonnet","opus","haiku","fable","mythos"]`; mythos
+/// is not publicly released, so it is not exposed.
 const DESKTOP_ROLES: [&str; 4] = ["sonnet-", "opus-", "haiku-", "fable-"];
-/// 没有配置角色时的默认角色。
+/// The default role when none is configured.
 pub const DESKTOP_DEFAULT_ROLE: &str = "sonnet";
-/// 聚合发布的模型统一用的角色。
+/// The role used for every model published by aggregation.
 ///
-/// Desktop 只给认得的模型显示 effort 选择：一张按完整 id 查的官方模型表，外加
-/// `^(claude-)?(fable|mythos)(-|$)` 这条前缀规则（app.asar 里的 `L0t` / `R0t`）。聚合 id 带
-/// 哈希，进不了那张表，只有 `claude-fable-…` 能命中前缀规则拿到 low…max 的 effort；
-/// 用 sonnet/opus/haiku 的模型在选择器里就没有 effort。档位本身只影响 Desktop 的分组和
-/// 默认说明，请求按哈希路由，跟角色无关。
+/// Desktop offers an effort choice only for models it recognises: a table of official models
+/// looked up by full id, plus the prefix rule `^(claude-)?(fable|mythos)(-|$)` (`L0t` / `R0t` in
+/// app.asar). Aggregated ids carry hashes and can't be in that table, so only `claude-fable-…`
+/// matches the prefix rule and gets low…max effort; with sonnet/opus/haiku the picker shows no
+/// effort at all. The tier itself only affects Desktop's grouping and default description:
+/// requests are routed by hash, not role.
 pub const DESKTOP_AGGREGATED_ROLE: &str = "fable";
 
-/// key 的最大长度：只是为了模型 id 不至于太长。
+/// Maximum key length, only to keep model ids reasonably short.
 const KEY_MAX_LEN: usize = 24;
 
-/// Claude Code 在没有 `CLAUDE_CODE_MAX_CONTEXT_TOKENS` 时按这个窗口算。
+/// The window assumed for Claude Code when `CLAUDE_CODE_MAX_CONTEXT_TOKENS` is not set.
 pub const CLAUDE_DEFAULT_WINDOW: u64 = 200_000;
 
-/// 支持 Stack 模型的应用。
+/// Apps that support Stack models.
 pub fn supports_stack(app: &AppType) -> bool {
-    matches!(app, AppType::Claude | AppType::Codex | AppType::ClaudeDesktop | AppType::ClaudeScience)
+    matches!(
+        app,
+        AppType::Claude | AppType::Codex | AppType::ClaudeDesktop | AppType::ClaudeScience
+    )
 }
 
-/// Claude Desktop 和 Claude Science 共用 Desktop 的模型 id 格式和发布方式：两边都从同一张
-/// 路由表读模型，经 `/claude-desktop`、`/claude-science` 网关拿 `/v1/models`。
+/// Claude Desktop and Claude Science share Desktop's model id format and publishing: both read
+/// models from the same route table and fetch `/v1/models` through the `/claude-desktop` and
+/// `/claude-science` gateways.
 pub fn uses_desktop_ids(app: &AppType) -> bool {
     matches!(app, AppType::ClaudeDesktop | AppType::ClaudeScience)
 }
 
-/// 给 `provider` 一个 key：登记过就用原来的（移除后重新加入，旧会话里的 id 继续有效），
-/// 没有就按图标、名称生成一个新的写进登记簿。
+/// Gives `provider` a key: a registered one is reused (after removing and re-adding a provider,
+/// ids in old sessions stay valid); otherwise a new one is generated from the icon or name and
+/// registered.
 ///
-/// 新 key 和登记簿里所有的 key 去重，不只是当前成员：已移除、已删除的供应商的 key 也
-/// 占着位置，旧 id 才不会被发给新来的这家。
+/// A new key is checked against every key in the registry, not just current members: keys of
+/// removed and deleted providers stay reserved, so old ids are never sent to a newcomer.
 pub fn allocate_key(stack: &mut StackState, provider: &Provider) -> String {
     if let Some(key) = stack.key_of(&provider.id) {
         return key.to_string();
     }
-    // 自定义图标是一长串 base64，拿来生成 key 没有意义，只用内置图标名
+    // Custom icons are long base64 strings and make no sense as keys, so only built-in icon names
+    // are used
     let icon = provider
         .icon
         .as_deref()
@@ -112,8 +126,9 @@ pub fn allocate_key(stack: &mut StackState, provider: &Provider) -> String {
     key
 }
 
-/// 小写 ASCII，只保留 `[a-z0-9-]`，其余字符换成 `-`，连续的 `-` 合并，首尾的 `-` 去掉。
-/// 结果里不会有 `--`（Claude id 的分隔符）和 `/`（Codex id 的分隔符）。
+/// Lowercase ASCII. Keeps only `[a-z0-9-]`, replaces everything else with `-`, collapses repeated
+/// `-` and trims them from both ends. The result never contains `--` (the separator in Claude ids)
+/// or `/` (the separator in Codex ids).
 fn slug(text: &str) -> String {
     let mut out = String::new();
     for c in text.chars() {
@@ -130,11 +145,14 @@ fn slug(text: &str) -> String {
     out.trim_end_matches('-').to_string()
 }
 
-/// Stack 模型 id。Claude 的上游是 1M 窗口时末尾带 `[1M]`，Claude Code 才按 1M 计算。
+/// A Stack model id. For Claude it ends in `[1M]` when the upstream has a 1M window, which is what
+/// makes Claude Code count it as 1M.
 pub fn encode(app: &AppType, key: &str, model: &str, one_m: bool) -> String {
     match app {
         AppType::Codex => format!("{CODEX_PREFIX}{key}{CODEX_SEPARATOR}{model}"),
-        AppType::ClaudeDesktop | AppType::ClaudeScience => encode_desktop(key, DESKTOP_DEFAULT_ROLE, model),
+        AppType::ClaudeDesktop | AppType::ClaudeScience => {
+            encode_desktop(key, DESKTOP_DEFAULT_ROLE, model)
+        }
         _ => {
             let marker = if one_m { ONE_M_MARKER_FOR_CLIENT } else { "" };
             format!("{CLAUDE_PREFIX}{key}{CLAUDE_SEPARATOR}{model}{marker}")
@@ -142,16 +160,17 @@ pub fn encode(app: &AppType, key: &str, model: &str, one_m: bool) -> String {
     }
 }
 
-/// Claude Desktop 的 Stack 模型 id：`claude-<role>-k<6 位数字>m<8 位数字>`。
+/// Claude Desktop's Stack model id: `claude-<role>-k<6 digits>m<8 digits>`.
 ///
-/// 数字是 provider key 和上游模型名的稳定哈希，id 里**不能**出现真实名字：Desktop 的
-/// gateway 模型校验（app.asar 里的 `So`）先拿一张第三方模型名黑名单匹配 id——deepseek、
-/// mimo、glm、qwen、kimi、gpt……命中就把这个模型从选择器里删掉，不报错，只在日志里留下
-/// `picker = 0`。只用数字也是为了这个：十六进制都可能拼出黑名单里的 `abab`。真实名字放在
-/// `display_name`（Desktop 的 `labelOverride`），那里不校验。
+/// The digits are stable hashes of the provider key and the upstream model name. Real names must
+/// **not** appear in the id: Desktop's gateway model check (`So` in app.asar) first matches ids
+///  against a blocklist of third-party model names (deepseek, mimo, glm, qwen, kimi, gpt…) and
+///  drops a match from the picker without an error, leaving only `picker = 0` in the log. That is
+///  also why only digits are used: even hex could spell `abab`, which is on the blocklist. The
+///  real name goes in `display_name` (Desktop's `labelOverride`), which is not checked.
 ///
-/// `role` 不在白名单里就退回 [`DESKTOP_DEFAULT_ROLE`]。1M 不写进 id，能力由 `/v1/models`
-/// 的 `supports_1m` 字段表达。
+/// A `role` outside the allowlist falls back to [`DESKTOP_DEFAULT_ROLE`]. 1M is not part of the
+/// id; the `supports_1m` field of `/v1/models` expresses it.
 pub fn encode_desktop(key: &str, role: &str, model: &str) -> String {
     format!(
         "{DESKTOP_PREFIX}{}-{DESKTOP_KEY_MARK}{:06}{DESKTOP_MODEL_MARK}{}",
@@ -164,14 +183,15 @@ pub fn encode_desktop(key: &str, role: &str, model: &str) -> String {
 const DESKTOP_KEY_MARK: char = 'k';
 const DESKTOP_MODEL_MARK: char = 'm';
 
-/// FNV-1a：跨进程、跨版本稳定（`DefaultHasher` 不保证），旧会话里的 id 重启后还能解。
+/// FNV-1a: stable across processes and versions (`DefaultHasher` doesn't guarantee that), so ids
+/// in old sessions still decode after a restart.
 fn desktop_hash(text: &str) -> u64 {
     text.bytes().fold(0xcbf2_9ce4_8422_2325, |hash, byte| {
         (hash ^ u64::from(byte)).wrapping_mul(0x0100_0000_01b3)
     })
 }
 
-/// 模型名的哈希段（和 [`encode_desktop`] 里写进 id 的一致）。
+/// The model name's hash segment (the same one [`encode_desktop`] writes into the id).
 fn desktop_model_digits(model: &str) -> String {
     format!(
         "{:08}",
@@ -179,12 +199,13 @@ fn desktop_model_digits(model: &str) -> String {
     )
 }
 
-/// key 的哈希段（和 [`encode_desktop`] 里写进 id 的一致）。
+/// The key's hash segment (the same one [`encode_desktop`] writes into the id).
 fn desktop_key_digits(key: &str) -> String {
     format!("{:06}", desktop_hash(key) % 1_000_000)
 }
 
-/// 取出白名单里对应的角色名（不带结尾 `-`）。找不到就用默认角色。
+/// Returns the matching role name from the allowlist (without the trailing `-`), or the default
+/// role if there is none.
 pub fn normalize_desktop_role(role: &str) -> &'static str {
     let wanted = role.trim().trim_end_matches('-').to_ascii_lowercase();
     DESKTOP_ROLES
@@ -194,16 +215,19 @@ pub fn normalize_desktop_role(role: &str) -> &'static str {
         .unwrap_or(DESKTOP_DEFAULT_ROLE)
 }
 
-/// 大小写无关地切掉前缀，返回剩下的起始字节偏移；不是这个前缀则 `None`。
+/// Strips a prefix case-insensitively and returns the byte offset where the rest starts, or `None`
+/// if the prefix doesn't match.
 fn strip_prefix_offset(haystack: &str, prefix: &str) -> Option<usize> {
     let head = haystack.as_bytes().get(..prefix.len())?;
-    head.eq_ignore_ascii_case(prefix.as_bytes()).then_some(prefix.len())
+    head.eq_ignore_ascii_case(prefix.as_bytes())
+        .then_some(prefix.len())
 }
 
-/// 从 Desktop 聚合 id 里取出角色段（`sonnet`/`opus`/`haiku`/`fable`）。
+/// Extracts the role segment (`sonnet`/`opus`/`haiku`/`fable`) from an aggregated Desktop id.
 ///
-/// 角色决定这个模型在 Claude Desktop 里顶哪一档（`anthropicFamilyTier`），也决定了 id 能不能
-/// 过 fail-all validator。id 开头没有角色段时（拼错的名字）退回默认角色。
+/// The role decides which tier the model fills in Claude Desktop (`anthropicFamilyTier`) and
+/// whether the id passes the fail-all validator. An id that doesn't start with a role segment (a
+/// misspelled name) falls back to the default role.
 pub fn desktop_role(id: &str) -> &'static str {
     let Some(rest_start) = strip_prefix_offset(id, DESKTOP_PREFIX) else {
         return DESKTOP_DEFAULT_ROLE;
@@ -212,29 +236,30 @@ pub fn desktop_role(id: &str) -> &'static str {
     DESKTOP_ROLES
         .iter()
         .find_map(|role| {
-            strip_prefix_offset(rest, role)
-                .map(|_| normalize_desktop_role(&role[..role.len() - 1]))
+            strip_prefix_offset(rest, role).map(|_| normalize_desktop_role(&role[..role.len() - 1]))
         })
         .unwrap_or(DESKTOP_DEFAULT_ROLE)
 }
 
-/// 解码的结果。
+/// The result of decoding.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Decoded<'a> {
-    /// 不带保留前缀：普通模型名，照旧走代理路由。
+    /// No reserved prefix: a plain model name that takes the proxy route as before.
     Plain,
-    /// 带保留前缀，但切不出 key 和模型。
+    /// Has the reserved prefix, but can't be split into a key and a model.
     Malformed,
-    /// 带保留前缀。`model` 可以含 `/` 和 `--`（key 里没有这两种分隔符，在第一个处切开）。
+    /// Has the reserved prefix. `model` may contain `/` and `--`: keys contain neither separator,
+    /// so the id is split at the first one.
     Stack {
         key: &'a str,
         model: &'a str,
-        /// Claude id 末尾带着 1M 标记。
+        /// The Claude id ends with the 1M marker.
         one_m: bool,
     },
 }
 
-/// 按客户端的格式解码模型 id。Claude：`ccs-claude-` 开头；Codex：`ccs-` 开头且含 `/`。
+/// Decodes a model id in the client's format. Claude: starts with `ccs-claude-`. Codex: starts
+/// with `ccs-` and contains `/`.
 pub fn decode<'a>(app: &AppType, id: &'a str) -> Decoded<'a> {
     let (rest, separator, one_m) = match app {
         AppType::ClaudeDesktop | AppType::ClaudeScience => return decode_desktop(id),
@@ -264,12 +289,13 @@ pub fn decode<'a>(app: &AppType, id: &'a str) -> Decoded<'a> {
     }
 }
 
-/// 解开 Claude Desktop 的聚合 id：`claude-<role>-<key>--<model>`。
+/// Decodes an aggregated Claude Desktop id: `claude-<role>-<key>--<model>`.
 ///
-/// 官方模型名（`claude-sonnet-5`、`claude-haiku-4-5`）虽然也是 `claude-` + 角色开头，但没有
-/// `--`，按普通模型名走默认路由（[`Decoded::Plain`]）——不能判成 Malformed，否则官方模型全
-/// 被拒收。key 里不会出现 `--`（[`slug`] 保证），所以按**第一个** `--` 切开，模型名里可以
-/// 继续带 `--`。
+/// Official model names (`claude-sonnet-5`, `claude-haiku-4-5`) also start with `claude-` and a
+/// role but have no `--`, so they take the default route as plain names ([`Decoded::Plain`]). They
+/// must not be treated as Malformed, or every official model would be rejected. A key never
+/// contains `--` (guaranteed by [`slug`]), so the id is split at the **first** `--` and the model
+/// name may contain more.
 fn decode_desktop(id: &str) -> Decoded<'_> {
     let Some(rest_start) = strip_prefix_offset(id, DESKTOP_PREFIX) else {
         return Decoded::Plain;
@@ -283,8 +309,9 @@ fn decode_desktop(id: &str) -> Decoded<'_> {
     };
     let tail = &rest[tail_start..];
     let bytes = tail.as_bytes();
-    // k + 6 位 + m + 8 位。官方名（`claude-sonnet-5`、`claude-haiku-4-5-20251001`）不是这个
-    // 形状，照旧当普通模型名。
+    // k + 6 digits + m + 8 digits. Official names (`claude-sonnet-5`,
+    // `claude-haiku-4-5-20251001`) don't have this shape and are still treated as plain model
+    // names.
     let shaped = bytes.len() == 16
         && bytes[0].eq_ignore_ascii_case(&(DESKTOP_KEY_MARK as u8))
         && bytes[7].eq_ignore_ascii_case(&(DESKTOP_MODEL_MARK as u8))
@@ -293,8 +320,8 @@ fn decode_desktop(id: &str) -> Decoded<'_> {
     if !shaped {
         return Decoded::Plain;
     }
-    // Desktop 的 id 不带 1M 标记，能力走 `supports_1m` 字段。key、model 都是哈希段，
-    // 由 [`resolve`] 对着名单还原。
+    // Desktop ids carry no 1M marker; the `supports_1m` field expresses it. The key and model are
+    // both hash segments, which [`resolve`] matches against the member list.
     Decoded::Stack {
         key: &tail[1..7],
         model: &tail[8..],
@@ -302,29 +329,38 @@ fn decode_desktop(id: &str) -> Decoded<'_> {
     }
 }
 
-/// Claude Stack 供应商发布给客户端的一个模型（Codex 的由目录条目描述，见
-/// `codex_config::plan_codex_stack_catalog`）。
+/// A model that a Claude Stack provider publishes to the client (Codex models are described by
+/// catalog entries, see `codex_config::plan_codex_stack_catalog`).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct StackModel {
-    /// 发布给客户端的 id（带保留前缀）。
+    /// The id published to the client (with the reserved prefix).
     pub id: String,
-    /// 发往上游的模型名：行里配置的原值（可能带 `[1M]`，转发时和路由请求一样处理）。
+    /// The model name sent upstream: the value configured in the row (it may carry `[1M]`, which
+    /// is handled on forwarding just like in routed requests).
     pub upstream: String,
-    /// 模型自己的显示名（行里配的，没有是模型名），不带供应商名。
+    /// The model's own display name (from the row, or the model name if unset), without the
+    /// provider name.
     pub name: String,
-    /// 选择器里显示的名字：`<显示名>（<供应商名>）`。
+    /// The name shown in the picker: `<display name>（<provider name>）`.
     pub display_name: String,
-    /// 选择器里的说明。
+    /// The description shown in the picker.
     pub description: String,
-    /// 上游是 1M 窗口（id 带 `[1M]`）。
+    /// The upstream has a window of at least 1M (the id carries `[1M]`).
     pub one_m: bool,
-    /// 非 1M 模型的窗口：行里的 `CLAUDE_CODE_MAX_CONTEXT_TOKENS`，没有是 200K。
+    /// The upstream's window. The model's own value wins. Without one, a 1M model is 1M (or the
+    /// row's `CLAUDE_CODE_MAX_CONTEXT_TOKENS` if that is larger); any other model takes the row's
+    /// value, or 200K if there is none. For Desktop and Science an unset window is `0` (unknown).
     pub window: u64,
+    /// `window` was entered by the user (on the model or in the row) rather than assumed by
+    /// default.
+    pub declared: bool,
 }
 
-/// Claude 行发布的模型：配了 Stack 模型列表（`meta.stackModels`）就是列表，清空了就什么都不
-/// 发布；没配时是模型映射，即 `ANTHROPIC_MODEL` 和各档 `ANTHROPIC_DEFAULT_*_MODEL`，显示名取
-/// 对应档位的 `*_MODEL_NAME`。按去掉 1M 标记后的名字去重（任何一处带标记就按 1M）。
+/// The models a Claude row publishes: the Stack model list (`meta.stackModels`) if configured, and
+/// nothing if that list was emptied. Without a list, the model mapping is used, that is
+/// `ANTHROPIC_MODEL` and each `ANTHROPIC_DEFAULT_*_MODEL`, with the display name from the tier's
+/// `*_MODEL_NAME`. Names are deduplicated after removing the 1M marker (one marked entry makes the
+/// model 1M).
 pub fn claude_models(key: &str, provider: &Provider) -> Vec<StackModel> {
     let listed = provider
         .meta
@@ -337,13 +373,15 @@ pub fn claude_models(key: &str, provider: &Provider) -> Vec<StackModel> {
     stack_models(key, provider, found)
 }
 
-/// Claude Desktop 行发布的模型：取该行的模型路由（`meta.claude_desktop_model_routes`），
-/// id 走 [`encode_desktop`]。upstream 就是路由的上游模型名——Desktop 的 id 不带 1M 标记，
-/// 能力由 `supports_1m` 单独表达。
+/// The models a Claude Desktop row publishes: taken from its model routes
+/// (`meta.claude_desktop_model_routes`), with ids from [`encode_desktop`]. `upstream` is the
+/// route's upstream model name: Desktop ids carry no 1M marker, and `supports_1m` expresses it
+/// separately.
 ///
-/// 角色统一是 [`DESKTOP_AGGREGATED_ROLE`]，Desktop 才给 effort 选择。
-/// 几个角色指向同一个上游模型时（MiMo 三档全是 `mimo-v2.6-pro`）只发布一次：不去重的话
-/// 它们 id 相同或者在选择器里重复出现。路由按 id 排好序，所以留下哪一档是确定的。
+/// The role is always [`DESKTOP_AGGREGATED_ROLE`], which is what makes Desktop offer an effort
+/// choice. When several roles point to the same upstream model (all three MiMo tiers are
+/// `mimo-v2.6-pro`), it is published once; otherwise the ids would collide or the picker would
+/// show duplicates. Routes are sorted by id, so which tier is kept is deterministic.
 pub fn desktop_models(key: &str, provider: &Provider) -> Vec<StackModel> {
     let Ok(routes) = crate::claude_desktop_config::proxy_model_routes(provider) else {
         return Vec::new();
@@ -364,31 +402,36 @@ pub fn desktop_models(key: &str, provider: &Provider) -> Vec<StackModel> {
                 .unwrap_or_else(|| upstream.clone());
             Some(StackModel {
                 id: encode_desktop(key, DESKTOP_AGGREGATED_ROLE, &upstream),
-                // Desktop 的选择器：名字一行只放模型，供应商放在下面那行灰字（description）。
+                // In Desktop's picker the name line holds only the model; the provider goes on
+                // the grey line below it (description).
                 display_name: name.clone(),
                 name,
                 description: provider.name.clone(),
                 upstream,
                 one_m: route.supports_1m,
-                window: 0,
+                window: route.context_window.unwrap_or(0),
+                declared: route.context_window.is_some(),
             })
         })
         .collect()
 }
 
-/// 行里要发布的一个模型（还没加前缀）。
+/// A model to publish from a row (before the prefix is added).
 struct Found {
-    /// 去掉 1M 标记的模型名。
+    /// The model name without the 1M marker.
     model: String,
-    /// 发往上游的原值（1M 模型带标记）。
+    /// The original value sent upstream (with the marker for 1M models).
     upstream: String,
     name: Option<String>,
     one_m: bool,
+    /// The window entered on the model.
+    window: Option<u64>,
 }
 
-/// 按去掉 1M 标记后的名字去重地加入 `found`。同一个模型有一处带 1M 标记就按 1M，发往上游的
-/// 也用带标记的那个写法；显示名取第一个有的。
-fn push_found(found: &mut Vec<Found>, upstream: &str, name: Option<String>) {
+/// Adds to `found`, deduplicated by the name without the 1M marker. One marked entry makes the
+/// model 1M, and the marked spelling is then sent upstream; the first display name present is
+/// used.
+fn push_found(found: &mut Vec<Found>, upstream: &str, name: Option<String>, window: Option<u64>) {
     let model = strip_one_m_suffix_for_upstream(upstream).trim().to_string();
     if model.is_empty() {
         return;
@@ -403,12 +446,14 @@ fn push_found(found: &mut Vec<Found>, upstream: &str, name: Option<String>) {
             if entry.name.is_none() {
                 entry.name = name;
             }
+            entry.window = entry.window.or(window);
         }
         None => found.push(Found {
             model,
             upstream: upstream.to_string(),
             name,
             one_m,
+            window,
         }),
     }
 }
@@ -420,7 +465,7 @@ fn claude_env(provider: &Provider) -> Option<&Map<String, Value>> {
         .and_then(Value::as_object)
 }
 
-/// Stack 模型列表（`meta.stackModels`）里的模型。
+/// The models in the Stack model list (`meta.stackModels`).
 fn listed_models(list: &[ClaudeStackModel]) -> Vec<Found> {
     let mut found = Vec::new();
     for entry in list {
@@ -437,12 +482,13 @@ fn listed_models(list: &[ClaudeStackModel]) -> Vec<Found> {
             .map(str::trim)
             .filter(|name| !name.is_empty())
             .map(str::to_string);
-        push_found(&mut found, &upstream, name);
+        let window = entry.context_window.filter(|window| *window > 0);
+        push_found(&mut found, &upstream, name, window);
     }
     found
 }
 
-/// 模型映射里的模型：`ANTHROPIC_MODEL` 和各档 `ANTHROPIC_DEFAULT_*_MODEL`。
+/// The models in the model mapping: `ANTHROPIC_MODEL` and each `ANTHROPIC_DEFAULT_*_MODEL`.
 fn mapped_models(env: &Map<String, Value>) -> Vec<Found> {
     const ROLES: [(&str, Option<&str>); 5] = [
         ("ANTHROPIC_MODEL", None),
@@ -469,43 +515,61 @@ fn mapped_models(env: &Map<String, Value>) -> Vec<Found> {
             continue;
         };
         let name = name_key.and_then(|name_key| env_string(env, name_key).map(str::to_string));
-        push_found(&mut found, upstream, name);
+        push_found(&mut found, upstream, name, None);
     }
     found
 }
 
-/// 给找到的模型加上前缀、显示名和窗口。非 1M 模型的窗口是行里的
-/// `CLAUDE_CODE_MAX_CONTEXT_TOKENS`（Claude Code 只有一个全局窗口，没法按模型设），没有是 200K。
+/// Adds the prefix, display name and window to the models found (rules in [`StackModel::window`]).
+/// A window entered on the model also decides the 1M marker: only 1M or more gets it.
 fn stack_models(key: &str, provider: &Provider, found: Vec<Found>) -> Vec<StackModel> {
-    let window = claude_env(provider)
+    let row_window = claude_env(provider)
         .and_then(|env| env.get("CLAUDE_CODE_MAX_CONTEXT_TOKENS"))
         .and_then(|value| match value {
             Value::Number(number) => number.as_u64(),
             Value::String(text) => text.trim().parse().ok(),
             _ => None,
         })
-        .filter(|window| *window > 0)
-        .unwrap_or(CLAUDE_DEFAULT_WINDOW);
+        .filter(|window| *window > 0);
     found
         .into_iter()
         .map(|found| {
             let name = found.name.unwrap_or_else(|| found.model.clone());
-            let shown_window = if found.one_m { 1_000_000 } else { window };
+            let one_m = found
+                .window
+                .map_or(found.one_m, |window| window >= ONE_M_WINDOW);
+            // A smaller row window doesn't affect the 1M marker: Claude Code still counts such a
+            // model as 1M.
+            let declared = found
+                .window
+                .or(row_window.filter(|window| !one_m || *window >= ONE_M_WINDOW));
+            let window = declared.unwrap_or(if one_m {
+                ONE_M_WINDOW
+            } else {
+                CLAUDE_DEFAULT_WINDOW
+            });
+            let upstream = match (found.window, one_m) {
+                (None, _) => found.upstream,
+                (Some(_), true) => format!("{}{ONE_M_MARKER_FOR_CLIENT}", found.model),
+                (Some(_), false) => found.model.clone(),
+            };
             StackModel {
-                id: encode(&AppType::Claude, key, &found.model, found.one_m),
+                id: encode(&AppType::Claude, key, &found.model, one_m),
                 display_name: display_name(&name, &provider.name),
                 name,
-                description: model_description(&found.model, shown_window),
-                upstream: found.upstream,
-                one_m: found.one_m,
+                description: model_description(&found.model, window),
+                upstream,
+                one_m,
                 window,
+                declared: declared.is_some(),
             }
         })
         .collect()
 }
 
-/// Codex 行发布的模型 id：行里的模型目录，没有配置目录时只有行的 `model`。显示名和窗口
-/// 由目录条目决定（`codex_config::plan_codex_stack_catalog`）。
+/// The model ids a Codex row publishes: its model catalog, or just the row's `model` when no
+/// catalog is configured. Display names and windows come from the catalog entries
+/// (`codex_config::plan_codex_stack_catalog`).
 pub fn codex_model_ids(key: &str, provider: &Provider) -> Vec<String> {
     let config = provider
         .settings_config
@@ -518,14 +582,15 @@ pub fn codex_model_ids(key: &str, provider: &Provider) -> Vec<String> {
         .collect()
 }
 
-/// 选择器里 Stack 模型的显示名：`<模型显示名>（<供应商名>）`。
+/// A Stack model's display name in the picker: `<model display name>（<provider name>）`.
 pub fn display_name(model: &str, provider_name: &str) -> String {
     format!("{model}（{provider_name}）")
 }
 
-/// 选择器里 Stack 模型的说明：`<上游模型名> · <窗口>`。显示名可以是用户自己起的，id 又带着
-/// 前缀，上游真正的模型名只有这里看得到；供应商名已经在显示名里，不再重复。窗口未知
-/// （`0`）时只写模型名。
+/// A Stack model's description in the picker: `<upstream model name> · <window>`. The display name
+/// may be the user's own and the id carries a prefix, so this is the only place that shows the
+/// real upstream name. The provider is already in the display name and is not repeated. With an
+/// unknown window (`0`) only the model name is written.
 pub fn model_description(model: &str, window: u64) -> String {
     match window_label(window) {
         Some(window) => format!("{model} · {window}"),
@@ -533,19 +598,22 @@ pub fn model_description(model: &str, window: u64) -> String {
     }
 }
 
-/// 窗口的简写：整百万写 `1M`，其余按千写 `256K`，不足一千照原样。
+/// Short form of a window: whole millions as `1M`, thousands as `256K`, and anything under a
+/// thousand as is.
 fn window_label(window: u64) -> Option<String> {
     match window {
         0 => None,
         w if w % 1_000_000 == 0 => Some(format!("{}M", w / 1_000_000)),
+        w if w % 1_048_576 == 0 => Some(format!("{}M", w / 1_048_576)),
         w if w >= 1_000 => Some(format!("{}K", (w + 500) / 1_000)),
         w => Some(w.to_string()),
     }
 }
 
-/// 一家 Stack 供应商发布给客户端的模型 id。Codex 路由那家的整张目录就是默认路由的目录行，
-/// 不再带前缀发布；Claude 路由那家整张列表照常发布（它的第一个模型同时占着四档别名，见
-/// [`claude_route_default`]）。
+/// The model ids a Stack provider publishes to the client. The catalog of the provider that is
+/// Codex's route already forms the default route's catalog rows and isn't published again with a
+/// prefix. The list of the provider that is Claude's route is published as usual (its first model
+/// also fills the four tier aliases, see [`claude_route_default`]).
 fn model_ids_of(app: &AppType, key: &str, provider: &Provider, route: bool) -> Vec<String> {
     match app {
         AppType::Claude => claude_models(key, provider)
@@ -561,19 +629,20 @@ fn model_ids_of(app: &AppType, key: &str, provider: &Provider, route: bool) -> V
     }
 }
 
-/// 名单里的一家。
+/// A provider in the member list.
 #[derive(Debug, Clone)]
 pub struct Member {
     pub provider: Provider,
     pub key: String,
-    /// 这家是路由那家（默认），见 [`is_published`]。
+    /// This provider is the route (the default), see [`is_published`].
     pub route: bool,
-    /// 发布给客户端的模型 id。
+    /// The model ids published to the client.
     pub model_ids: Vec<String>,
 }
 
-/// 名单里还在库里的成员，按加入顺序。库里已经没有的跳过（删除供应商会先把它移出名单，
-/// 删行前失败才会留下）。`route` 是代理模式下的路由供应商（不在代理模式时为 `None`）。
+/// The members still present in the database, in the order they were added. Missing ones are
+/// skipped (deleting a provider first removes it from the list, so one is left only if the
+/// deletion then failed). `route` is the routed provider in proxy mode, or `None` outside it.
 pub fn members(
     db: &Database,
     app: &AppType,
@@ -601,15 +670,17 @@ pub fn members(
     Ok(members)
 }
 
-/// 这个成员发布 Stack 模型。Codex 路由那家不发布（它的模型已经是默认路由的目录行），Claude
-/// 路由那家照常发布；名单都保留。契约、Codex 目录、Claude Code 的模型发现和给前端的名单都按
-/// 这一条算。
+/// Whether this member publishes Stack models. Codex's route provider doesn't (its models are
+/// already the default route's catalog rows); Claude's does. Both stay in the member list. The
+/// contract, the Codex catalog, Claude Code's model discovery and the list sent to the frontend
+/// all follow this rule.
 pub fn is_published(member: &Member) -> bool {
     !member.route || !member.model_ids.is_empty()
 }
 
-/// 发布 Stack 模型的成员（按名单顺序，见 [`is_published`]）。Stack 模式关着（路由模式）时
-/// 没有：名单留着，下次进入 Stack 模式时恢复。
+/// The members that publish Stack models, in list order (see [`is_published`]). There are none
+/// while Stack mode is off (routing mode): the list is kept and restored the next time Stack mode
+/// is entered.
 pub fn published_members(
     db: &Database,
     app: &AppType,
@@ -624,7 +695,7 @@ pub fn published_members(
     Ok(members)
 }
 
-/// Claude 的这些成员发布给客户端的模型，按名单顺序。
+/// The models these Claude members publish to the client, in list order.
 pub fn claude_published(members: &[Member]) -> Vec<StackModel> {
     members
         .iter()
@@ -632,31 +703,40 @@ pub fn claude_published(members: &[Member]) -> Vec<StackModel> {
         .collect()
 }
 
-/// 任意应用的这些成员发布给客户端的模型，按名单顺序。Desktop 和 Claude Code 的 id 格式
-/// 不同，见 [`encode_desktop`]。
+/// The models these members of any app publish to the client, in list order. Desktop and Claude
+/// Code use different id formats, see [`encode_desktop`].
 ///
-/// Desktop 还要跨成员去重：两家都提供同一个上游模型（比如两个中转都有 `deepseek-v4-pro`）
-/// 时只发布名单里靠前那家的，选择器里不出现两条一样的模型。想换一家提供，就调整名单顺序。
+/// Desktop also needs deduplication across members: when two providers offer the same upstream
+/// model (say, two relays that both have `deepseek-v4-pro`), only the one earlier in the list
+/// publishes it, so the picker never shows two identical models. To use the other provider, change
+/// the list order.
 pub fn published_models(app: &AppType, members: &[Member]) -> Vec<StackModel> {
-    published_by_member(app, members).into_iter().flatten().collect()
+    published_by_member(app, members)
+        .into_iter()
+        .flatten()
+        .collect()
 }
 
-/// 和 [`published_models`] 一样，但按成员分组（顺序与 `members` 一致），给前端名单用。
+/// Like [`published_models`], but grouped by member (in the same order as `members`), for the
+/// frontend list.
 fn published_by_member(app: &AppType, members: &[Member]) -> Vec<Vec<StackModel>> {
     let mut seen = std::collections::HashSet::new();
     members
         .iter()
         .map(|member| match app {
-            AppType::ClaudeDesktop | AppType::ClaudeScience => desktop_models(&member.key, &member.provider)
-                .into_iter()
-                .filter(|model| seen.insert(model.upstream.to_ascii_lowercase()))
-                .collect(),
+            AppType::ClaudeDesktop | AppType::ClaudeScience => {
+                desktop_models(&member.key, &member.provider)
+                    .into_iter()
+                    .filter(|model| seen.insert(model.upstream.to_ascii_lowercase()))
+                    .collect()
+            }
             _ => claude_models(&member.key, &member.provider),
         })
         .collect()
 }
 
-/// 任意应用现在发布的 Stack 模型：代理模式下按已落定的名单和路由算，不在代理模式时没有。
+/// The Stack models any app publishes right now: computed from the settled member list and route
+/// in proxy mode, and none outside it.
 pub fn published_now(db: &Database, app: AppType) -> Result<Vec<StackModel>, AppError> {
     let store = DeviceStore::for_device();
     let mode = state::mode_state(&store, app.as_str())?;
@@ -670,10 +750,11 @@ pub fn published_now(db: &Database, app: AppType) -> Result<Vec<StackModel>, App
     ))
 }
 
-/// 默认那家（路由）列表里的第一个模型：Stack 模式下 Claude Code 的四档别名（启动默认、后台
-/// 任务、子代理别名）都指向它。列表的顺序就是模型映射的顺序（`ANTHROPIC_MODEL` 在前），
-/// 所以没配列表的行用的是它的主模型。路由那家不在发布的成员里（Stack 模式关着、它没有模型）
-/// 时没有。
+/// The first model in the default (route) provider's list: in Stack mode Claude Code's four tier
+/// aliases (startup default, background tasks, subagent aliases) all point to it. The list follows
+/// the model mapping's order (`ANTHROPIC_MODEL` first), so a row without a list uses its main
+/// model. `None` when the route provider is not among the publishing members (Stack mode is off,
+/// or it has no models).
 pub fn claude_route_default(members: &[Member]) -> Option<StackModel> {
     let route = members.iter().find(|member| member.route)?;
     claude_models(&route.key, &route.provider)
@@ -681,7 +762,8 @@ pub fn claude_route_default(members: &[Member]) -> Option<StackModel> {
         .next()
 }
 
-/// 这个应用在 Stack 模式（代理模式且 Stack 模式开着）。读不出状态按不在处理。
+/// Whether this app is in Stack mode (proxy mode with Stack on). An unreadable state counts as
+/// not.
 pub fn stack_mode_now(app: &AppType) -> bool {
     if !supports_stack(app) {
         return false;
@@ -695,7 +777,7 @@ pub fn stack_mode_now(app: &AppType) -> bool {
     })
 }
 
-/// 在 Stack 名单里（不管什么模式）。
+/// Whether the provider is in the Stack member list, in any mode.
 pub fn is_member(app: &AppType, provider_id: &str) -> Result<bool, AppError> {
     if !supports_stack(app) {
         return Ok(false);
@@ -703,36 +785,38 @@ pub fn is_member(app: &AppType, provider_id: &str) -> Result<bool, AppError> {
     Ok(state::stack(&DeviceStore::for_device(), app.as_str())?.is_member(provider_id))
 }
 
-/// Claude Code 现在发布的 Stack 模型：代理模式下按已落定的名单和路由算，不在代理模式时没有。
+/// The Stack models Claude Code publishes right now: computed from the settled member list and
+/// route in proxy mode, and none outside it.
 pub fn claude_published_now(db: &Database) -> Result<Vec<StackModel>, AppError> {
     published_now(db, AppType::Claude)
 }
 
-/// 选中 Stack 模型的请求要发往的那一家。
+/// The provider that a request for a chosen Stack model goes to.
 #[derive(Debug, Clone)]
 pub struct StackTarget {
     pub provider: Provider,
-    /// 发往上游的模型名。
+    /// The model name sent upstream.
     pub upstream_model: String,
-    /// 客户端发来的带前缀 id（只用于日志展示）。
+    /// The prefixed id sent by the client (used only in logs).
     pub original_model: String,
 }
 
-/// 带保留前缀的 id 为什么解不出来。
+/// Why an id with the reserved prefix can't be resolved.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum StackMiss {
-    /// 这个应用不在 Stack 模式（路由模式下名单留着，但不发布、也不转发）。
+    /// The app is not in Stack mode (in routing mode the member list is kept, but nothing is
+    /// published or forwarded).
     StackOff,
-    /// key 没登记，或 id 切不出 key 和模型。
+    /// The key isn't registered, or the id can't be split into a key and a model.
     Unknown,
-    /// 这家已经从 Stack 名单移除。
+    /// The provider was removed from the Stack member list.
     Removed,
-    /// 这家已经从 MultiClaude 删除。
+    /// The provider was deleted from MultiClaude.
     Deleted,
 }
 
 impl StackMiss {
-    /// 返回给客户端的错误文案。
+    /// The error message returned to the client.
     pub fn message(&self, model: &str) -> String {
         match self {
             Self::StackOff => format!(
@@ -753,15 +837,17 @@ impl StackMiss {
 
 #[derive(Debug, Clone)]
 pub enum Resolved {
-    /// 普通模型名，照旧走代理路由。
+    /// A plain model name that takes the proxy route as before.
     Plain,
     Hit(Box<StackTarget>),
-    /// 带保留前缀但解不出来：报错，不回落到默认路由。名单为空时也一样。
+    /// Has the reserved prefix but can't be resolved: an error, never a fallback to the default
+    /// route. The same applies when the member list is empty.
     Miss(StackMiss),
 }
 
-/// 解析请求里的模型 id。不带保留前缀时不读任何状态，路由请求的路径不变。带前缀的只在
-/// Stack 模式下解析：路由模式下名单留着，客户端手里旧的 Stack id 也不能转给名单里的那家。
+/// Resolves the model id in a request. Without the reserved prefix no state is read and the routed
+/// path is unchanged. Prefixed ids resolve only in Stack mode: routing mode keeps the member list,
+/// but an old Stack id held by a client must not be forwarded to a provider in it.
 pub fn resolve(
     db: &Database,
     store: &DeviceStore,
@@ -777,7 +863,7 @@ pub fn resolve(
         return Ok(Resolved::Miss(StackMiss::StackOff));
     }
     let stack = state::stack(store, app.as_str())?;
-    // Desktop 的 id 里 key 是哈希段，对着登记过的 key 还原。
+    // In Desktop ids the key is a hash segment, matched against the registered keys.
     let desktop_key = uses_desktop_ids(app)
         .then(|| {
             stack
@@ -798,8 +884,9 @@ pub fn resolve(
     if !stack.is_member(provider_id) {
         return Ok(Resolved::Miss(StackMiss::Removed));
     }
-    // Claude 发往上游的是行里配置的原值（可能带 1M 标记），和路由请求映射出来的一样；
-    // 行里已经没有这个模型时照原样发（上游自己决定认不认）。Codex 的 id 就是行里的模型名。
+    // Claude sends upstream the value configured in the row (it may carry the 1M marker), just as
+    // mapped routed requests do. If the row no longer has the model, the name is sent as is and
+    // the upstream decides whether to accept it. For Codex the id is the model name from the row.
     let upstream_model = match app {
         AppType::Claude => claude_models(key, &provider)
             .into_iter()
@@ -807,9 +894,11 @@ pub fn resolve(
                 strip_one_m_suffix_for_upstream(&published.upstream).trim() == model_part
             })
             .map(|published| published.upstream),
-        // Desktop 的 id 里模型名也是哈希：按哈希在这家发布的模型里找，不看角色段——角色
-        // 只是 Desktop 的展示档位，换过档位的旧会话 id 还得能用。找不到（行里已经删了这个
-        // 模型）就报错：哈希没法当模型名发给上游。
+        // In Desktop ids the model name is a hash too: it is looked up among the models this
+        // provider publishes, ignoring the role segment, which is only a display tier in Desktop;
+        // ids from old sessions must keep working after a tier change. If nothing matches (the
+        // row no longer has the model) it is an error, since a hash can't be sent upstream as a
+        // model name.
         AppType::ClaudeDesktop | AppType::ClaudeScience => {
             let Some(published) = desktop_models(key, &provider)
                 .into_iter()
@@ -835,69 +924,81 @@ pub fn resolve(
     })))
 }
 
-/// 给前端：Stack 里一家发布的一个模型。
+/// For the frontend: a model published by a Stack provider.
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct StackModelView {
-    /// 发布给客户端的 id（带保留前缀）。
+    /// The id published to the client (with the reserved prefix).
     pub id: String,
-    /// 选择器里显示的名字：`<显示名>（<供应商名>）`。
+    /// The name shown in the picker: `<display name>（<provider name>）`.
     pub display_name: String,
-    /// 发往上游的模型名。
+    /// The model name sent upstream.
     pub upstream: String,
-    /// 1M 上下文能力（Desktop 用 `supports1m` 字段，id 里不带标记）。
+    /// 1M context capability (Desktop uses the `supports1m` field; the id carries no marker).
     pub supports_1m: bool,
-    /// 这个模型顶哪一档（`anthropicFamilyTier`）。只有 Claude Desktop 的聚合 id 带角色，
-    /// Claude Code 的 id 不分档，为 `None`。
+    /// The window entered by the user, in tokens; `None` if unset.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub context_window: Option<u64>,
+    /// The tier this model fills (`anthropicFamilyTier`). Only Claude Desktop's aggregated ids
+    /// carry a role; Claude Code ids have no tiers, so it is `None`.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub tier: Option<&'static str>,
 }
 
-/// 给前端：名单里的一家。
+/// For the frontend: a provider in the member list.
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct StackMemberView {
     pub provider_id: String,
-    /// 发布给客户端的模型 id。
+    /// The model ids published to the client.
     pub model_ids: Vec<String>,
-    /// 发布的模型明细（显示名、上游名）。Codex 的模型由目录条目描述，这里为空。
+    /// Details of the published models (display name, upstream name). Empty for Codex, whose
+    /// models are described by catalog entries.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub models: Vec<StackModelView>,
-    /// 这家是默认那家（代理路由）。Claude 的照常发布，第一个模型同时占着四档别名；Codex 的
-    /// 模型是默认路由的目录行，`model_ids` 为空，默认换到别家后才带前缀发布。
+    /// This provider is the default one (the proxy route). Claude's publishes as usual, and its
+    /// first model also fills the four tier aliases. Codex's models are the default route's
+    /// catalog rows, so `model_ids` is empty until another provider becomes the default and they
+    /// are published with a prefix.
     pub route: bool,
 }
 
-/// 给前端：Stack 模式的状态、名单和提示。
+/// For the frontend: Stack mode's state, member list and notices.
 #[derive(Debug, Clone, Default, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct StackView {
-    /// 在 Stack 模式（代理模式且 Stack 模式开着）。
+    /// In Stack mode (proxy mode with Stack on).
     pub active: bool,
     pub members: Vec<StackMemberView>,
-    /// Codex Stack 模型客户端看不到或看不全：`routeOwnsCatalog` 路由那家自己管理模型目录
-    /// 文件，Stack 模型不发布；官方做路由时官方模型列表暂未取到：`officialModelsBundled`
-    /// 暂用 Codex 自带的列表（可能缺账号专属的模型），`officialModelsUnavailable` Stack 模型
-    /// 暂不可用；`officialModelsOutdated` 本机 Codex 太旧，拉到的官方列表里没有能选的模型。
+    /// Why the client can't see some or all Codex Stack models. `routeOwnsCatalog`: the route
+    /// provider manages its own model catalog file, so Stack models aren't published. When the
+    /// official provider is the route and the official model list hasn't been fetched yet,
+    /// `officialModelsBundled`: Codex's bundled list is used for now (account-specific models may
+    /// be missing); `officialModelsUnavailable`: Stack models are unavailable for now.
+    /// `officialModelsOutdated`: the local Codex is too old and the fetched official list has no
+    /// model it can select.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub notice: Option<&'static str>,
-    /// `notice` 是 `officialModelsBundled` / `officialModelsUnavailable` 时，没取到列表的原因
-    /// 码：先是官方列表的（`noLogin`、`loginStale`、`loginIncomplete`、`noVersion`、
-    /// `fetchFailed`、`invalidList`），不可用时再跟自带列表的（`noCli`、`cliFailed`、
-    /// `nothingUsable`）。
+    /// When `notice` is `officialModelsBundled` or `officialModelsUnavailable`, the reason codes
+    /// for the missing list: first for the official list (`noLogin`, `loginStale`,
+    /// `loginIncomplete`, `noVersion`, `fetchFailed`, `invalidList`), then, when unavailable, for
+    /// the bundled list (`noCli`, `cliFailed`, `nothingUsable`).
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub notice_reasons: Vec<&'static str>,
-    /// Codex 客户端还在用旧的模型列表（启动时读的目录），Stack 模型看不到，要重启才行。
+    /// The Codex client still uses an old model list (the catalog it read at startup) and can't
+    /// see the Stack models until it restarts.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub stale_clients: Option<StaleClients>,
-    /// `stale_clients` 对应的目录和登录（见 `codex_client_catalog::revision`）：用户关掉提示后，
-    /// 同一个供应商上目录又改了，这个值变了，前端重新显示。
+    /// The catalog and login that `stale_clients` refers to (see
+    /// `codex_client_catalog::revision`). If the catalog changes again under the same provider
+    /// after the user dismisses the notice, this value changes and the frontend shows it again.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub stale_revision: Option<String>,
 }
 
-/// 给前端：名单里每家发布什么。`models` 只对 Claude / Claude Desktop 填——Codex 的模型由
-/// 目录条目描述（`codex_config::plan_codex_stack_catalog`），不是这里发布的。
+/// For the frontend: what each member publishes. `models` is filled only for Claude and Claude
+/// Desktop; Codex models are described by catalog entries
+/// (`codex_config::plan_codex_stack_catalog`) and aren't published here.
 pub fn member_views(app: &AppType, members: &[Member]) -> Vec<StackMemberView> {
     let mut published = published_by_member(app, members).into_iter();
     members
@@ -914,13 +1015,15 @@ pub fn member_views(app: &AppType, members: &[Member]) -> Vec<StackMemberView> {
                             display_name: model.display_name,
                             upstream: model.upstream,
                             supports_1m: model.one_m,
+                            context_window: model.declared.then_some(model.window),
                             tier,
                         }
                     })
                     .collect(),
                 _ => Vec::new(),
             };
-            // Desktop 跨成员去重过，名单上的 id 要和真正发布的一致。
+            // Desktop deduplicates across members, so the ids in the list must match what is
+            // actually published.
             let model_ids = if uses_desktop_ids(app) {
                 models.iter().map(|model| model.id.clone()).collect()
             } else {
@@ -974,10 +1077,11 @@ mod tests {
     }
 
     // =====================================================================
-    // Claude Desktop 聚合 id
+    // Claude Desktop aggregated ids
     // =====================================================================
 
-    /// 生成的 id 必须过 Claude Desktop 的 fail-all validator，否则整组模型被拒收。
+    /// Generated ids must pass Claude Desktop's fail-all validator, or the whole set of models is
+    /// rejected.
     #[test]
     fn desktop_ids_pass_the_fail_all_validator() {
         let cases = [
@@ -985,7 +1089,7 @@ mod tests {
             encode_desktop("mimo", "opus", "mimo-v2.6-pro"),
             encode_desktop("anthropic", "haiku", "claude-haiku-4-5"),
             encode_desktop("a", "fable", "claude-fable-5"),
-            // 角色不在白名单时回退，生成的 id 仍要合法。
+            // A role outside the allowlist falls back, and the generated id must still be valid.
             encode_desktop("a", "mythos", "whatever"),
             encode_desktop("a", "", "whatever"),
         ];
@@ -997,8 +1101,8 @@ mod tests {
         }
     }
 
-    /// 官方模型名虽然也是 `claude-` + 角色开头，但没有 `--`，必须当普通模型名处理。
-    /// 判成 Malformed 会让所有官方模型被拒收。
+    /// Official model names also start with `claude-` and a role but have no `--`, so they must be
+    /// treated as plain model names. Calling them Malformed would reject every official model.
     #[test]
     fn official_model_names_stay_plain_on_desktop() {
         for id in [
@@ -1017,8 +1121,9 @@ mod tests {
         }
     }
 
-    /// Claude Desktop 的 gateway 模型校验（app.asar 里的 `So`，2.31226 版）：id 含第三方
-    /// 模型名就整条丢掉，选择器里一个都不剩。这里照抄它的黑名单和放行条件。
+    /// Claude Desktop's gateway model check (`So` in app.asar, version 2.31226): an id containing
+    /// a third-party model name is dropped entirely, leaving nothing in the picker. The blocklist
+    /// and the pass conditions are copied here verbatim.
     fn passes_desktop_gateway_check(id: &str) -> bool {
         let blocked = regex::Regex::new(
             r"ark-code|astron|command-r|deepseek|doubao|gemini|gemma|glm|gpt|grok|hermes|hy3|kimi|lfm|\bling\b|llama|longcat|mimo|minimax|mistral|mixtral|moonshot|nemotron|openai|phi-|qianfan|qwen|tc-code|\bunic\b|yi-|stepfun|step-3|seed-|bytedance|hunyuan|granite|amazon\.nova|nova-|devstral|ministral|ernie|codex|arcee|trinity|abab|phi\d|\bk2\.|\bm2\.|jamba|arctic|solar|mercury|zamba|kat-coder|\bds-|dpsk",
@@ -1026,12 +1131,21 @@ mod tests {
         .unwrap();
         let id = id.to_ascii_lowercase();
         !blocked.is_match(&id)
-            && ["claude", "sonnet", "opus", "haiku", "fable", "mythos", "anthropic"]
-                .iter()
-                .any(|word| id.contains(word))
+            && [
+                "claude",
+                "sonnet",
+                "opus",
+                "haiku",
+                "fable",
+                "mythos",
+                "anthropic",
+            ]
+            .iter()
+            .any(|word| id.contains(word))
     }
 
-    /// 第三方模型的 id 不能带真实名字，否则 Desktop 的选择器是空的（`picker = 0`）。
+    /// Ids of third-party models must not contain real names, or Desktop's picker is empty
+    /// (`picker = 0`).
     #[test]
     fn desktop_ids_pass_the_gateway_model_check() {
         for (key, model) in [
@@ -1044,7 +1158,10 @@ mod tests {
         ] {
             for role in DESKTOP_ROLES {
                 let id = encode_desktop(key, role, model);
-                assert!(passes_desktop_gateway_check(&id), "dropped by Desktop: {id}");
+                assert!(
+                    passes_desktop_gateway_check(&id),
+                    "dropped by Desktop: {id}"
+                );
             }
         }
     }
@@ -1062,11 +1179,15 @@ mod tests {
                 one_m: false,
             }
         );
-        // 稳定：同一家同一个模型永远是同一个 id，旧会话重启后还能用。
-        assert_eq!(id, encode_desktop("deepseek", "opus", "  DeepSeek-V4-Flash "));
+        // Stable: the same model from the same provider always gets the same id, so old sessions
+        // work after a restart.
+        assert_eq!(
+            id,
+            encode_desktop("deepseek", "opus", "  DeepSeek-V4-Flash ")
+        );
     }
 
-    /// 前缀和角色的大小写不影响解码。
+    /// Upper or lower case in the prefix and role doesn't affect decoding.
     #[test]
     fn desktop_decode_is_case_insensitive() {
         let id = encode_desktop("acme", "sonnet", "m1").to_ascii_uppercase();
@@ -1076,7 +1197,8 @@ mod tests {
         ));
     }
 
-    /// 形状不对（旧版的 `--` id、位数不够）都不是我们的 id，按普通模型名走。
+    /// Ids of the wrong shape (the old `--` form, too few digits) are not ours and are treated as
+    /// plain names.
     #[test]
     fn desktop_misshaped_ids_stay_plain() {
         for id in [
@@ -1094,12 +1216,12 @@ mod tests {
         assert_eq!(normalize_desktop_role("opus"), "opus");
         assert_eq!(normalize_desktop_role("opus-"), "opus");
         assert_eq!(normalize_desktop_role("  HAIKU "), "haiku");
-        // mythos 在 validator 白名单里，但我们不发布它。
+        // mythos is in the validator's allowlist, but we don't publish it.
         assert_eq!(normalize_desktop_role("mythos"), DESKTOP_DEFAULT_ROLE);
         assert_eq!(normalize_desktop_role(""), DESKTOP_DEFAULT_ROLE);
     }
 
-    /// 角色段就是 `anthropicFamilyTier`，读错整档就错位。
+    /// The role segment is `anthropicFamilyTier`; reading it wrong shifts the whole tier.
     #[test]
     fn desktop_role_comes_from_the_id() {
         for role in DESKTOP_ROLES {
@@ -1107,10 +1229,10 @@ mod tests {
             let id = encode_desktop("acme", expected, "m");
             assert_eq!(desktop_role(&id), expected, "id: {id}");
         }
-        // 官方模型名也带角色段，读出来的就是它自己那一档。
+        // Official model names carry a role segment too, and it reads as their own tier.
         assert_eq!(desktop_role("claude-opus-5"), "opus");
         assert_eq!(desktop_role("claude-fable-5"), "fable");
-        // 开头没有角色段（拼错的名字）退回默认档。
+        // Without a leading role segment (a misspelled name) the default tier is used.
         assert_eq!(desktop_role("claude-bogus-thing"), DESKTOP_DEFAULT_ROLE);
         assert_eq!(desktop_role("not-a-claude-id"), DESKTOP_DEFAULT_ROLE);
     }
@@ -1125,6 +1247,7 @@ mod tests {
                     model: model.to_string(),
                     label_override: None,
                     supports_1m: None,
+                    context_window: None,
                 },
             );
         }
@@ -1156,9 +1279,25 @@ mod tests {
     #[test]
     fn science_shares_desktop_ids() {
         assert!(supports_stack(&AppType::ClaudeScience));
-        let id = encode(&AppType::ClaudeScience, "deepseek", "deepseek-v4-pro", false);
-        assert_eq!(id, encode(&AppType::ClaudeDesktop, "deepseek", "deepseek-v4-pro", false));
-        assert!(!matches!(decode(&AppType::ClaudeScience, &id), Decoded::Plain));
+        let id = encode(
+            &AppType::ClaudeScience,
+            "deepseek",
+            "deepseek-v4-pro",
+            false,
+        );
+        assert_eq!(
+            id,
+            encode(
+                &AppType::ClaudeDesktop,
+                "deepseek",
+                "deepseek-v4-pro",
+                false
+            )
+        );
+        assert!(!matches!(
+            decode(&AppType::ClaudeScience, &id),
+            Decoded::Plain
+        ));
     }
 
     fn desktop_member(key: &str, provider: Provider) -> Member {
@@ -1173,10 +1312,11 @@ mod tests {
         }
     }
 
-    /// 端到端：Anthropic（API key）+ DeepSeek + MiMo 同时进聚合。
+    /// End to end: Anthropic (API key) + DeepSeek + MiMo aggregated together.
     ///
-    /// Claude 模型和第三方模型必须同框出现在 Desktop 的模型表里；每条 id 都要过 app.asar
-    /// 的黑名单（`passes_desktop_gateway_check`），否则选择器整组为空、一个模型都不剩。
+    /// Claude and third-party models must appear side by side in Desktop's model list, and every
+    /// id must pass app.asar's blocklist (`passes_desktop_gateway_check`), or the picker ends up
+    /// with no models at all.
     #[test]
     fn desktop_aggregation_merges_anthropic_with_third_party() {
         let anthropic = desktop_provider(
@@ -1206,9 +1346,9 @@ mod tests {
         let models = published_models(&AppType::ClaudeDesktop, &members);
         let labels: Vec<&str> = models.iter().map(|model| model.name.as_str()).collect();
 
-        // 3 + 2 + 1：三家都发布到了
+        // 3 + 2 + 1: all three providers are published
         assert_eq!(models.len(), 6, "{labels:?}");
-        // 同一张表里既有 Claude，也有第三方
+        // One list holds both Claude and third-party models
         for want in [
             "claude-opus-5-5",
             "claude-sonnet-5-5",
@@ -1220,20 +1360,22 @@ mod tests {
             assert!(labels.contains(&want), "{want} missing from {labels:?}");
         }
         for model in &models {
-            // 过 app.asar 黑名单：没过的选择器里根本不出现
+            // Passes app.asar's blocklist: anything that fails never appears in the picker
             assert!(
                 passes_desktop_gateway_check(&model.id),
                 "Desktop would drop it: {}",
                 model.id
             );
-            // id 里不能出现真实名字——黑名单就是拿名字匹配的
+            // Real names must not appear in ids, since names are exactly what the blocklist
+            // matches
             for word in ["deepseek", "mimo", "claude-opus-5-5"] {
                 assert!(!model.id.contains(word), "id leaks {word}: {}", model.id);
             }
         }
     }
 
-    /// 三家的模型按 id 各回各家，上游名不被哈希段带偏；官方模型名不被聚合吃掉。
+    /// Each provider's models resolve back to it by id, the hash segments don't distort the
+    /// upstream names, and official model names aren't swallowed by aggregation.
     #[test]
     fn desktop_aggregation_routes_each_model_to_its_own_provider() {
         let dir = tempfile::tempdir().unwrap();
@@ -1312,15 +1454,16 @@ mod tests {
             }
         }
 
-        // 官方模型名照旧走默认路由，不被聚合接管
+        // Official model names still take the default route and aren't taken over by aggregation
         assert!(matches!(
             resolve_in(&fx, AppType::ClaudeDesktop, "claude-sonnet-5"),
             Resolved::Plain
         ));
     }
 
-    /// 聚合模型统一发布成 fable 档：Desktop 只对 `claude-fable-…` 这种前缀的未知 id 给 effort
-    /// 选择（app.asar 的 `R0t`），别的档在选择器里没有 effort。
+    /// Aggregated models are always published as the fable tier: Desktop offers effort for unknown
+    /// ids only when they start with `claude-fable-…` (`R0t` in app.asar); other tiers get no
+    /// effort in the picker.
     #[test]
     fn desktop_models_are_published_under_the_effort_capable_role() {
         let deepseek = desktop_provider(
@@ -1348,7 +1491,8 @@ mod tests {
         }
     }
 
-    /// 几档指向同一个上游模型（MiMo 三档全是同一个）只发布一次。
+    /// Several tiers pointing to one upstream model (all three MiMo tiers are the same) are
+    /// published once.
     #[test]
     fn desktop_models_collapse_roles_sharing_an_upstream() {
         let mimo = desktop_provider(
@@ -1365,7 +1509,8 @@ mod tests {
         assert_eq!(models[0].upstream, "MiMo-V2.6-Pro");
     }
 
-    /// 两家都提供同一个模型时只发布名单靠前那家，前端名单和 `/v1/models` 一致。
+    /// When two providers offer the same model, only the one earlier in the list publishes it, and
+    /// the frontend list matches `/v1/models`.
     #[test]
     fn desktop_stack_does_not_publish_a_model_twice() {
         let members = vec![
@@ -1417,7 +1562,11 @@ mod tests {
             .flat_map(|view| view.model_ids.iter().cloned())
             .collect();
         assert_eq!(from_views, published);
-        assert_eq!(views[1].models.len(), 1, "relay's duplicate sonnet is hidden");
+        assert_eq!(
+            views[1].models.len(),
+            1,
+            "relay's duplicate sonnet is hidden"
+        );
     }
 
     #[test]
@@ -1442,10 +1591,11 @@ mod tests {
 
         assert_eq!(allocate_key(&mut stack, &a), "kimi");
         stack.members.push("a".to_string());
-        // A 移除（登记簿保留）后，同图标的 B 拿不到 A 的 key。
+        // After A is removed (its registry entry stays), B with the same icon doesn't get A's
+        // key.
         stack.members.clear();
         assert_eq!(allocate_key(&mut stack, &b), "kimi-2");
-        // A 重新加入，拿回原来的 key。
+        // A is added again and gets its original key back.
         assert_eq!(allocate_key(&mut stack, &a), "kimi");
         assert_eq!(stack.keys.len(), 2);
     }
@@ -1470,7 +1620,7 @@ mod tests {
                 "{id}"
             );
         }
-        // 标记大小写不敏感。
+        // The marker is case-insensitive.
         assert_eq!(
             decode(&claude, "ccs-claude-k--m[1m]"),
             Decoded::Stack {
@@ -1501,7 +1651,7 @@ mod tests {
         let (claude, codex) = (AppType::Claude, AppType::Codex);
         assert_eq!(decode(&claude, "claude-sonnet-5"), Decoded::Plain);
         assert_eq!(decode(&claude, "kimi-k3"), Decoded::Plain);
-        // 路由那家自己的 `deepseek/…` 不被同名的 Stack key 截走。
+        // The route provider's own `deepseek/…` isn't captured by a Stack key of the same name.
         assert_eq!(decode(&codex, "deepseek/deepseek-v4-pro"), Decoded::Plain);
         assert_eq!(decode(&codex, "ccs-without-separator"), Decoded::Plain);
         assert_eq!(
@@ -1547,7 +1697,8 @@ mod tests {
                     display_name: "GLM 5.2（Zhipu）".to_string(),
                     description: "glm-5.2 · 1M".to_string(),
                     one_m: true,
-                    window: 128_000,
+                    window: 1_000_000,
+                    declared: false,
                 },
                 StackModel {
                     id: "ccs-claude-zhipu--glm-4.7-air".to_string(),
@@ -1557,6 +1708,7 @@ mod tests {
                     description: "glm-4.7-air · 128K".to_string(),
                     one_m: false,
                     window: 128_000,
+                    declared: true,
                 },
             ]
         );
@@ -1575,7 +1727,72 @@ mod tests {
         assert_eq!(model_description("kimi-k3", 262_144), "kimi-k3 · 262K");
         assert_eq!(model_description("glm-5.2", 1_000_000), "glm-5.2 · 1M");
         assert_eq!(model_description("glm-5.2", 1_050_000), "glm-5.2 · 1050K");
+        assert_eq!(
+            model_description("subq-savant", 4_000_000),
+            "subq-savant · 4M"
+        );
+        assert_eq!(model_description("m", 1_048_576), "m · 1M");
         assert_eq!(model_description("m", 0), "m");
+    }
+
+    #[test]
+    fn a_declared_window_decides_the_marker_and_the_description() {
+        let row = with_stack_models(
+            provider("p", "SubQ", None, json!({ "ANTHROPIC_MODEL": "x" })),
+            json!([
+                { "model": "subq-savant", "contextWindow": 4_000_000 },
+                { "model": "small[1M]", "oneM": true, "contextWindow": 400_000 },
+                { "model": "plain", "oneM": true, "contextWindow": 0 }
+            ]),
+        );
+        let models = claude_models("subq", &row);
+        let summary: Vec<_> = models
+            .iter()
+            .map(|m| {
+                (
+                    m.id.as_str(),
+                    m.upstream.as_str(),
+                    m.description.as_str(),
+                    m.window,
+                )
+            })
+            .collect();
+        assert_eq!(
+            summary,
+            vec![
+                (
+                    "ccs-claude-subq--subq-savant[1M]",
+                    "subq-savant[1M]",
+                    "subq-savant · 4M",
+                    4_000_000
+                ),
+                ("ccs-claude-subq--small", "small", "small · 400K", 400_000),
+                (
+                    "ccs-claude-subq--plain[1M]",
+                    "plain[1M]",
+                    "plain · 1M",
+                    1_000_000
+                ),
+            ]
+        );
+        assert_eq!(
+            models.iter().map(|m| m.declared).collect::<Vec<_>>(),
+            vec![true, true, false]
+        );
+    }
+
+    #[test]
+    fn a_row_window_above_1m_lifts_its_1m_models() {
+        let row = provider(
+            "p",
+            "SubQ",
+            None,
+            json!({
+                "ANTHROPIC_MODEL": "subq-savant[1M]",
+                "CLAUDE_CODE_MAX_CONTEXT_TOKENS": "4000000"
+            }),
+        );
+        assert_eq!(claude_models("subq", &row)[0].window, 4_000_000);
     }
 
     fn with_stack_models(mut provider: Provider, models: Value) -> Provider {
@@ -1647,14 +1864,14 @@ mod tests {
                     "kimi-k3[1M]".to_string(),
                     "Kimi K3（Kimi）".to_string(),
                     true,
-                    256_000,
+                    1_000_000,
                 ),
                 (
                     "ccs-claude-kimi--kimi-k3-thinking[1M]".to_string(),
                     "kimi-k3-thinking[1M]".to_string(),
                     "kimi-k3-thinking（Kimi）".to_string(),
                     true,
-                    256_000,
+                    1_000_000,
                 ),
             ]
         );
@@ -1666,8 +1883,9 @@ mod tests {
         db: Database,
     }
 
-    /// Claude Code、Codex 都在 Stack 模式。Claude 的 kimi、zhipu 在名单里；gone 登记过但已
-    /// 移除；deleted 在名单里但行已经删了。Codex 名单为空。
+    /// Claude Code and Codex are both in Stack mode. Claude's kimi and zhipu are members; gone was
+    /// registered but has been removed; deleted is still a member but its row is gone. Codex's
+    /// member list is empty.
     fn fixture() -> Fixture {
         let dir = tempfile::tempdir().unwrap();
         let store = DeviceStore::at(dir.path());
@@ -1743,7 +1961,7 @@ mod tests {
                 .map(|model| model.id)
                 .collect::<Vec<_>>()
         };
-        // 路由那家照常发布，和不在代理模式时算出来的一样。
+        // The route provider publishes as usual, with the same result as outside proxy mode.
         let all = ids(None);
         assert!(all.contains(&"ccs-claude-kimi--kimi-k3".to_string()));
         assert_eq!(ids(Some("kimi")), all);
@@ -1754,12 +1972,11 @@ mod tests {
             ("ccs-claude-zhipu--glm-5.2[1M]", "glm-5.2")
         );
 
-        // 界面上标出路由那家，它的模型 id 照常列出。
-        let views =
-            member_views(
-                &AppType::Claude,
-                &super::members(&fx.db, &AppType::Claude, &stack, Some("kimi")).unwrap(),
-            );
+        // The UI marks the route provider, and its model ids are listed as usual.
+        let views = member_views(
+            &AppType::Claude,
+            &super::members(&fx.db, &AppType::Claude, &stack, Some("kimi")).unwrap(),
+        );
         let route_flags: Vec<(&str, bool, usize)> = views
             .iter()
             .map(|view| (view.provider_id.as_str(), view.route, view.model_ids.len()))
@@ -1815,7 +2032,8 @@ mod tests {
                 "ccs-claude-kimi--kimi-k3".to_string()
             )
         );
-        // 行里带 1M 标记的模型：不管客户端发来的 id 带不带标记，上游都用行里的原值。
+        // A model with the 1M marker in the row: the upstream always gets the row's value,
+        // whether or not the client's id carries the marker.
         for id in ["ccs-claude-zhipu--glm-5.2", "ccs-claude-zhipu--glm-5.2[1m]"] {
             assert_eq!(
                 hit(resolve_in(&fx, AppType::Claude, id)).1,
@@ -1823,7 +2041,7 @@ mod tests {
                 "{id}"
             );
         }
-        // 行里已经没有的模型照原样发。
+        // A model no longer in the row is sent as is.
         assert_eq!(
             hit(resolve_in(&fx, AppType::Claude, "ccs-claude-kimi--kimi-k9")).1,
             "kimi-k9"
@@ -1838,7 +2056,7 @@ mod tests {
         assert_eq!(claude("ccs-claude-deleted--d-1"), StackMiss::Deleted);
         assert_eq!(claude("ccs-claude-nobody--m"), StackMiss::Unknown);
         assert_eq!(claude("ccs-claude-kimi"), StackMiss::Unknown);
-        // 名单为空（这个应用从没加过 Stack 模型）也一样报错。
+        // An empty member list (this app never added a Stack model) is an error as well.
         assert_eq!(
             miss(resolve_in(&fx, AppType::Codex, "ccs-kimi/kimi-k3")),
             StackMiss::Unknown
@@ -1856,7 +2074,8 @@ mod tests {
             Resolved::Hit(_)
         ));
 
-        // 路由模式：名单和 key 都留着，客户端手里的旧 id 也不能转给名单里的那家。
+        // Routing mode: the member list and keys are kept, but old ids held by a client must not
+        // be forwarded to a provider in the list.
         state::update(&fx.store, |live| {
             live.apps.get_mut("claude").unwrap().stack.enabled = false;
         })
@@ -1866,7 +2085,7 @@ mod tests {
             StackMiss::StackOff
         );
 
-        // 退回直连后附加位不动，同样不解析。
+        // Returning to direct mode leaves the extra flag unchanged, and ids still don't resolve.
         state::update(&fx.store, |live| {
             let claude = live.apps.get_mut("claude").unwrap();
             claude.stack.enabled = true;
@@ -1914,7 +2133,8 @@ mod tests {
                 "ccs-deepseek/deepseek-v4-pro".to_string()
             )
         );
-        // 路由那家自己的 `deepseek/...`（OpenRouter 写法）不带保留前缀，照旧走默认路由。
+        // The route provider's own `deepseek/...` (OpenRouter style) has no reserved prefix and
+        // still takes the default route.
         assert!(matches!(
             resolve_in(&fx, AppType::Codex, "deepseek/deepseek-v4-pro"),
             Resolved::Plain
@@ -1924,7 +2144,8 @@ mod tests {
     #[test]
     fn plain_models_do_not_read_any_state() {
         let fx = fixture();
-        // 状态文件坏了也不影响普通请求：不带保留前缀时根本不读。
+        // A corrupt state file doesn't affect plain requests: without the reserved prefix it is
+        // never read.
         std::fs::write(fx.store.state_path(), "{ not json").unwrap();
         for (app, model) in [
             (AppType::Claude, "claude-sonnet-5"),

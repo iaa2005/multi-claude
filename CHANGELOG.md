@@ -5,6 +5,16 @@ All notable changes to CC Switch will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Added
+
+- **Any context window per model**: the 1M checkbox in the Claude Desktop, Claude Science and Claude Code aggregation forms is now a field that takes `256K`, `4M` or an exact token count, and the Claude Code form has a provider-wide window. In aggregation Claude Code gets the smallest window in the list, because it has a single setting for all models. `/v1/models` reports the entered window as `max_input_tokens`.
+
+### Changed
+
+- README and the Claude Science notes describe MultiClaude instead of CC Switch.
+
 ## [4.0.11] - 2026-10-13
 
 This release adds uninstall to the Apps page, so coding clients can now be installed, updated and uninstalled from CC Switch. The Apps page removes a detected client installation after showing the exact path and command, and lists manual uninstall commands for every install method. Coding-plan quota queries are enabled by default for every app, both when adding a provider and when importing a link. Codex usage import no longer rereads deferred fork rollouts every minute and now resolves fork parents across paginated Codex Desktop rollouts. Fixes cover install and update commands losing the user PATH after an MSI auto-restart on Windows, full-screen panels flickering, and bulk Skills and MCP toggles reporting success when writes failed. New presets: StreamLake China, AIComing, SoruxGPT Coding Plan and GrooRoute Pro.

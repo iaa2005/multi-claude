@@ -3,16 +3,17 @@ import { Plus, Trash2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { HelpTip } from "@/components/ui/help-tip";
 import { HoverTip } from "@/components/ui/hover-tip";
-import { Checkbox } from "@/components/ui/checkbox";
 import { FormLabel } from "@/components/ui/form";
 import { ImeSafeInput } from "@/components/ui/ime-safe-input";
 import { Input } from "@/components/ui/input";
 import type { FetchedModel } from "@/lib/api/model-fetch";
 import type { ClaudeStackModel } from "@/types";
+import { ONE_M_WINDOW } from "@/lib/contextWindow";
 import {
   FetchedModelPicker,
   type FetchedModelSelection,
 } from "./FetchedModelPicker";
+import { ContextWindowInput } from "./ContextWindowInput";
 import { ModelDropdown } from "./shared";
 import {
   hasClaudeOneMMarker,
@@ -33,7 +34,7 @@ export function createClaudeStackModelRow(
 
 /**
  * 存进 `meta.stackModels` 的样子：去掉空行，模型名里写的 `[1M]` 换成 `oneM`，同名的合并
- * （有一处勾了 1M 就按 1M，显示名取第一个填了的）。
+ * （有一处是 1M 就按 1M，显示名和窗口取第一个填了的）。填了窗口时 `oneM` 由窗口决定。
  */
 export function normalizeClaudeStackModels(
   rows: ClaudeStackModel[],
@@ -43,11 +44,21 @@ export function normalizeClaudeStackModels(
     const raw = row.model.trim();
     const model = stripClaudeOneMMarker(raw).trim();
     if (!model) continue;
-    const oneM = row.oneM === true || hasClaudeOneMMarker(raw);
+    const contextWindow = row.contextWindow || undefined;
+    const oneM = contextWindow
+      ? contextWindow >= ONE_M_WINDOW
+      : row.oneM === true || hasClaudeOneMMarker(raw);
     const displayName = row.displayName?.trim() || undefined;
     const existing = result.find((entry) => entry.model === model);
     if (existing) {
-      if (oneM) existing.oneM = true;
+      if (!existing.contextWindow) {
+        if (contextWindow) {
+          existing.contextWindow = contextWindow;
+          existing.oneM = oneM || undefined;
+        } else if (oneM) {
+          existing.oneM = true;
+        }
+      }
       if (!existing.displayName && displayName) {
         existing.displayName = displayName;
       }
@@ -57,6 +68,7 @@ export function normalizeClaudeStackModels(
       model,
       ...(displayName ? { displayName } : {}),
       ...(oneM ? { oneM: true } : {}),
+      ...(contextWindow ? { contextWindow } : {}),
     });
   }
   return result;
@@ -190,7 +202,7 @@ export function ClaudeStackModelsField({
         </p>
       ) : (
         <div className="space-y-2">
-          <div className="hidden grid-cols-[1fr_minmax(0,1fr)_64px_36px] gap-2 px-1 text-xs font-medium text-fg-2 md:grid">
+          <div className="hidden grid-cols-[1fr_minmax(0,1fr)_96px_36px] gap-2 px-1 text-xs font-medium text-fg-2 md:grid">
             <span>
               {t("providerForm.modelDisplayNameLabel", {
                 defaultValue: "显示名称",
@@ -201,8 +213,20 @@ export function ClaudeStackModelsField({
                 defaultValue: "实际请求模型",
               })}
             </span>
-            <span>
-              {t("providerForm.modelOneMLabel", { defaultValue: "1M" })}
+            <span className="flex items-center gap-0.5">
+              {t("providerForm.contextWindowLabel", {
+                defaultValue: "上下文窗口",
+              })}
+              <HelpTip
+                title={t("providerForm.contextWindowLabel", {
+                  defaultValue: "上下文窗口",
+                })}
+              >
+                {t("providerForm.contextWindowStackHelp", {
+                  defaultValue:
+                    "填模型的真实窗口：200K、1M、4M，或准确的 token 数。Claude Code 只有一个全局窗口，聚合时取所有模型里最小的；超过 1M 的值只有在每个聚合模型都超过 1M 时才生效。",
+                })}
+              </HelpTip>
             </span>
             <span />
           </div>
@@ -211,7 +235,7 @@ export function ClaudeStackModelsField({
             return (
               <div
                 key={row.rowId}
-                className="grid grid-cols-1 gap-2 md:grid-cols-[1fr_minmax(0,1fr)_64px_36px]"
+                className="grid grid-cols-1 gap-2 md:grid-cols-[1fr_minmax(0,1fr)_96px_36px]"
               >
                 <ImeSafeInput
                   value={row.displayName ?? ""}
@@ -251,20 +275,22 @@ export function ClaudeStackModelsField({
                     />
                   )}
                 </div>
-                <label className="flex h-9 items-center gap-2 text-sm text-fg-2">
-                  <Checkbox
-                    checked={
-                      row.oneM === true || hasClaudeOneMMarker(row.model)
-                    }
-                    onCheckedChange={(checked) =>
-                      updateRow(row.rowId, {
-                        model: stripClaudeOneMMarker(row.model),
-                        oneM: checked === true,
-                      })
-                    }
-                  />
-                  {t("providerForm.modelOneMLabel", { defaultValue: "1M" })}
-                </label>
+                <ContextWindowInput
+                  contextWindow={row.contextWindow}
+                  oneM={row.oneM === true || hasClaudeOneMMarker(row.model)}
+                  onChange={(value) =>
+                    updateRow(row.rowId, {
+                      model: stripClaudeOneMMarker(row.model),
+                      ...value,
+                    })
+                  }
+                  placeholder={t("providerForm.contextWindowPlaceholder", {
+                    defaultValue: "自动",
+                  })}
+                  aria-label={t("providerForm.contextWindowLabel", {
+                    defaultValue: "上下文窗口",
+                  })}
+                />
                 <HoverTip content={t("common.delete")}>
                   <Button
                     type="button"

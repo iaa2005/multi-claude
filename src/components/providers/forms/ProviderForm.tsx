@@ -560,6 +560,7 @@ function ProviderFormFull({
     defaultFableModel,
     defaultFableModelName,
     subagentModel,
+    maxContextTokens,
     handleModelChange,
   } = useModelState({
     settingsConfig: form.getValues("settingsConfig"),
@@ -2610,6 +2611,7 @@ function ProviderFormFull({
               defaultFableModel={defaultFableModel}
               defaultFableModelName={defaultFableModelName}
               subagentModel={subagentModel}
+              maxContextTokens={maxContextTokens}
               onModelChange={handleModelChange}
               speedTestEndpoints={speedTestEndpoints}
               apiFormat={localApiFormat}

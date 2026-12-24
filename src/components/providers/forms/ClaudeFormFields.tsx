@@ -51,6 +51,8 @@ import {
   showFetchModelsError,
   type FetchedModel,
 } from "@/lib/api/model-fetch";
+import { ONE_M_WINDOW, parseContextWindow } from "@/lib/contextWindow";
+import { ContextWindowInput } from "./ContextWindowInput";
 import { CustomUserAgentField } from "./CustomUserAgentField";
 import {
   ClaudeStackModelsField,
@@ -144,6 +146,8 @@ interface ClaudeFormFieldsProps {
   defaultFableModel: string;
   defaultFableModelName: string;
   subagentModel: string;
+  /** `CLAUDE_CODE_MAX_CONTEXT_TOKENS`：这家所有模型共用的窗口，空是没设。 */
+  maxContextTokens?: string;
   onModelChange: (field: ClaudeModelEnvField, value: string) => void;
 
   // Speed Test Endpoints
@@ -231,6 +235,7 @@ export function ClaudeFormFields({
   defaultFableModel,
   defaultFableModelName,
   subagentModel,
+  maxContextTokens = "",
   onModelChange,
   speedTestEndpoints,
   apiFormat,
@@ -1334,6 +1339,47 @@ export function ClaudeFormFields({
                       })}
                 </p>
               )}
+            </div>
+
+            <div className="space-y-2 border-t border-border pt-4">
+              <div className="flex items-center gap-0.5">
+                <FormLabel htmlFor="claudeMaxContextTokens">
+                  {t("providerForm.contextWindowLabel", {
+                    defaultValue: "上下文窗口",
+                  })}
+                </FormLabel>
+                <HelpTip
+                  title={t("providerForm.contextWindowLabel", {
+                    defaultValue: "上下文窗口",
+                  })}
+                >
+                  {t("providerForm.contextWindowEnvHelp", {
+                    defaultValue:
+                      "写进 CLAUDE_CODE_MAX_CONTEXT_TOKENS，这家所有模型共用：200K、4M，或准确的 token 数。小于 1M 时要取消勾选模型上的 1M。大于 1M 在直连和聚合模式下生效；路由模式下 Claude Code 看到的是 claude-* 名字，最多 1M。",
+                  })}
+                </HelpTip>
+              </div>
+              <div className="max-w-40">
+                <ContextWindowInput
+                  id="claudeMaxContextTokens"
+                  contextWindow={
+                    parseContextWindow(maxContextTokens) ?? undefined
+                  }
+                  oneM={false}
+                  onChange={({ contextWindow, oneM }) =>
+                    onModelChange(
+                      "CLAUDE_CODE_MAX_CONTEXT_TOKENS",
+                      String(contextWindow ?? (oneM ? ONE_M_WINDOW : "")),
+                    )
+                  }
+                  placeholder={t("providerForm.contextWindowPlaceholder", {
+                    defaultValue: "自动",
+                  })}
+                  aria-label={t("providerForm.contextWindowLabel", {
+                    defaultValue: "上下文窗口",
+                  })}
+                />
+              </div>
             </div>
 
             {/* Copilot 的请求由转发层按 Copilot 客户端的样子发，UA 和请求覆盖都会被跳过 */}

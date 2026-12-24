@@ -3,6 +3,7 @@ import { useTranslation } from "react-i18next";
 import { ChevronDown, Layers } from "lucide-react";
 import type { Provider } from "@/types";
 import type { ProxyStackMember } from "@/types/proxy";
+import { formatContextWindow } from "@/lib/contextWindow";
 import { cn } from "@/lib/utils";
 
 interface AggregatedModelsPanelProps {
@@ -90,7 +91,11 @@ export function AggregatedModelsPanel({
                         <span className="text-fg-3">{model.tier} · </span>
                       )}
                       {model.displayName}
-                      {model.supports1m ? " · 1M" : ""}
+                      {model.contextWindow
+                        ? ` · ${formatContextWindow(model.contextWindow)}`
+                        : model.supports1m
+                          ? " · 1M"
+                          : ""}
                     </span>
                   ))}
                 </div>

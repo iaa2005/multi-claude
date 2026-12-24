@@ -123,6 +123,8 @@ pub struct ResolvedModelRoute {
     pub upstream_model: String,
     pub label_override: Option<String>,
     pub supports_1m: bool,
+    /// 用户填写的窗口（token 数）。
+    pub context_window: Option<u64>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -540,7 +542,7 @@ fn direct_inference_model_specs(provider: &Provider) -> Result<Vec<InferenceMode
 
     let mut result = Vec::new();
     for (route_id, route) in routes {
-        let supports_1m = route.supports_1m.unwrap_or(false);
+        let supports_1m = route.is_one_m();
         let route_id = route_id.trim();
         if route_id.is_empty() {
             continue;
@@ -614,7 +616,7 @@ pub fn proxy_model_routes(provider: &Provider) -> Result<Vec<ResolvedModelRoute>
     let mut entries = routes.iter().collect::<Vec<_>>();
     entries.sort_by_key(|(left, _)| *left);
     for (route_id, route) in entries {
-        let supports_1m = route.supports_1m.unwrap_or(false);
+        let supports_1m = route.is_one_m();
         let route_id = route_id.trim();
         let upstream_model = route.model.trim();
         if route_id.is_empty() || upstream_model.is_empty() {
@@ -638,6 +640,7 @@ pub fn proxy_model_routes(provider: &Provider) -> Result<Vec<ResolvedModelRoute>
                     (!is_claude_safe_model_id(route_id)).then(|| upstream_model.to_string())
                 }),
             supports_1m,
+            context_window: route.declared_window(),
         });
     }
 
@@ -702,6 +705,9 @@ pub fn model_list_response(provider: &Provider) -> Result<Value, AppError> {
             if route.supports_1m {
                 item["supports1m"] = json!(true);
             }
+            if let Some(window) = route.context_window {
+                item["max_input_tokens"] = json!(window);
+            }
             item
         })
         .collect();
@@ -747,7 +753,8 @@ pub fn science_route_models(
                 name,
                 description: provider.name.clone(),
                 one_m: route.supports_1m,
-                window: 0,
+                window: route.context_window.unwrap_or(0),
+                declared: route.context_window.is_some(),
             }
         })
         .collect())
@@ -772,10 +779,14 @@ pub fn stack_model_list_response(models: &[crate::mode::stack::StackModel]) -> V
             if model.one_m {
                 item["supports_1m"] = json!(true);
             }
+            // 真实窗口，和 Anthropic 的 `/v1/models` 同名。Desktop 有 `supports_1m` 时只看它，
+            // 界面上最多按 1M 算；其他读这个接口的客户端能拿到准确的数。
+            if model.window > 0 {
+                item["max_input_tokens"] = json!(model.window);
+            }
             // 这个模型顶哪一档：id 里的角色段就是档位，显式声明一遍，Claude Desktop 才知道
             // 光名字（`claude-sonnet-…`）猜不出来的别名该归哪一档。
-            item["anthropic_family_tier"] =
-                json!(crate::mode::stack::desktop_role(&model.id));
+            item["anthropic_family_tier"] = json!(crate::mode::stack::desktop_role(&model.id));
             item
         })
         .collect();
@@ -1173,7 +1184,11 @@ fn inherited_profile_settings(paths: &ClaudeDesktopPaths) -> Vec<(KeyPath, Value
     const KEEP_INFERENCE_KEYS: &[&str] = &["inferenceModelPricingEnabled"];
     let applied = read_json_file::<Value>(&paths.meta_path)
         .ok()
-        .and_then(|meta| meta.get("appliedId").and_then(Value::as_str).map(str::to_string));
+        .and_then(|meta| {
+            meta.get("appliedId")
+                .and_then(Value::as_str)
+                .map(str::to_string)
+        });
     let Some(applied) = applied.filter(|id| id != PROFILE_ID && is_safe_profile_id(id)) else {
         return Vec::new();
     };
@@ -1748,6 +1763,7 @@ mod tests {
                     model: "kimi-k2".to_string(),
                     label_override: Some("Kimi K2".to_string()),
                     supports_1m: Some(true),
+                    context_window: None,
                 },
             )]),
             ..Default::default()
@@ -1773,6 +1789,7 @@ mod tests {
                     model: "mimo-v2.5-pro".to_string(),
                     label_override: Some("MiMo v2.5 Pro".to_string()),
                     supports_1m: Some(true),
+                    context_window: None,
                 },
             )]),
             ..Default::default()
@@ -1801,6 +1818,7 @@ mod tests {
                     model: "gpt-5.4".to_string(),
                     label_override: Some("GPT-5.4".to_string()),
                     supports_1m: Some(false),
+                    context_window: None,
                 },
             )]),
             ..Default::default()
@@ -1819,6 +1837,7 @@ mod tests {
                     model: "claude-sonnet-4-6".to_string(),
                     label_override: None,
                     supports_1m: Some(true),
+                    context_window: None,
                 },
             )]),
             ..Default::default()
@@ -1946,9 +1965,9 @@ mod tests {
             assert_eq!(
                 profile["inferenceGatewayBaseUrl"],
                 json!(format!(
-                "http://127.0.0.1:{}/claude-desktop",
-                crate::database::DEFAULT_PROXY_PORT
-            ))
+                    "http://127.0.0.1:{}/claude-desktop",
+                    crate::database::DEFAULT_PROXY_PORT
+                ))
             );
             assert_eq!(
                 profile["inferenceModels"],
@@ -1994,6 +2013,7 @@ mod tests {
                     model: "deepseek-v4-pro".to_string(),
                     label_override: None,
                     supports_1m: Some(true),
+                    context_window: None,
                 },
             ),
             (
@@ -2002,6 +2022,7 @@ mod tests {
                     model: "deepseek-v4-pro".to_string(),
                     label_override: None,
                     supports_1m: Some(true),
+                    context_window: None,
                 },
             ),
             (
@@ -2010,6 +2031,7 @@ mod tests {
                     model: "deepseek-v4-flash".to_string(),
                     label_override: None,
                     supports_1m: Some(true),
+                    context_window: None,
                 },
             ),
         ]);
@@ -2050,6 +2072,7 @@ mod tests {
                     model: "upstream-opus".to_string(),
                     label_override: None,
                     supports_1m: Some(true),
+                    context_window: None,
                 },
             ),
             (
@@ -2058,6 +2081,7 @@ mod tests {
                     model: "upstream-sonnet".to_string(),
                     label_override: None,
                     supports_1m: Some(true),
+                    context_window: None,
                 },
             ),
         ]);
@@ -2099,6 +2123,7 @@ mod tests {
                 model: "upstream-sonnet".to_string(),
                 label_override: None,
                 supports_1m: Some(true),
+                context_window: None,
             },
         )]);
 
@@ -2126,6 +2151,7 @@ mod tests {
                     model: "upstream-opus".to_string(),
                     label_override: None,
                     supports_1m: Some(true),
+                    context_window: None,
                 },
             ),
             (
@@ -2134,6 +2160,7 @@ mod tests {
                     model: "upstream-fable".to_string(),
                     label_override: None,
                     supports_1m: Some(true),
+                    context_window: None,
                 },
             ),
         ]);
@@ -2164,6 +2191,7 @@ mod tests {
                 model: "upstream-opus-new".to_string(),
                 label_override: None,
                 supports_1m: Some(true),
+                context_window: None,
             },
         )]);
         provider
@@ -2185,6 +2213,7 @@ mod tests {
                 model: "upstream-opus-legacy".to_string(),
                 label_override: None,
                 supports_1m: Some(true),
+                context_window: None,
             },
         )]);
         provider
@@ -2308,6 +2337,7 @@ mod tests {
                         model: "deepseek-v4-pro".to_string(),
                         label_override: None,
                         supports_1m: Some(true),
+                        context_window: None,
                     },
                 ),
                 (
@@ -2316,6 +2346,7 @@ mod tests {
                         model: "legacy-upstream".to_string(),
                         label_override: None,
                         supports_1m: Some(false),
+                        context_window: None,
                     },
                 ),
                 (
@@ -2324,6 +2355,7 @@ mod tests {
                         model: "claude-sonnet-5".to_string(),
                         label_override: None,
                         supports_1m: Some(false),
+                        context_window: None,
                     },
                 ),
             ]),
@@ -2376,6 +2408,7 @@ mod tests {
                     model: "upstream-sonnet".to_string(),
                     label_override: None,
                     supports_1m: Some(true),
+                    context_window: None,
                 },
             ),
             (
@@ -2384,6 +2417,7 @@ mod tests {
                     model: "upstream-opus".to_string(),
                     label_override: None,
                     supports_1m: Some(true),
+                    context_window: None,
                 },
             ),
         ]);

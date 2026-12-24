@@ -123,6 +123,8 @@ export interface ClaudeDesktopModelRoute {
   model: string;
   labelOverride?: string;
   supports1m?: boolean;
+  // 上游模型的真实窗口（token 数）；没写时只看 supports1m
+  contextWindow?: number;
 }
 
 export type CodexChatThinkingParam =
@@ -249,6 +251,8 @@ export interface ClaudeStackModel {
   displayName?: string;
   // 上游是 1M 窗口
   oneM?: boolean;
+  // 上游的真实窗口（token 数）；填了就以它为准，没填看 oneM
+  contextWindow?: number;
 }
 
 // Skill 同步方式

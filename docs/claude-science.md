@@ -1,17 +1,24 @@
-# Claude Science in CC Switch
+# Claude Science in MultiClaude
 
-Status: **wired end to end, not yet tested against a running install.**
-`claude_science.rs` owns environment construction and the daemon lifecycle;
-`AppType::ClaudeScience` exists across the Rust and TS registries; provider
-switching validates, restarts the daemon, and commits the pointer only after
-it starts. The gateway serves `/claude-science/v1/{models,messages}` with its
-own provider namespace and usage bucket, inheriting Claude's pricing settings
-like Desktop does. Science is in `PROXY_APPS`, so the existing direct/route
-mode panel drives it: entering proxy writes the gateway environment and
-leaving writes the direct provider back (or restarts on the official account
-when there is none). The app page shows a daemon status bar on a 5s poll.
-Remaining: a real end-to-end run (see the warning below), and optional usage
-import from Science's own database.
+Status: **shipped in 4.0.12; the subscription joined Aggregation in 4.0.15.**
+
+| Mode | Official account | Third-party and local models |
+| --- | --- | --- |
+| Direct | yes | no |
+| Routing | no | yes, one provider |
+| Aggregation | yes | yes, several providers |
+
+**Aggregation serves both at once**: add Claude Science Official next to other
+providers and Science lists your account's Claude models together with theirs.
+Claude requests are forwarded to Anthropic unchanged, with the sign-in Science
+itself sends; the rest go to their providers with their own keys. After adding
+or removing the official account, switch to Routing and back: Science reads its
+model list only when the daemon starts.
+
+`claude_science.rs` owns environment construction and the daemon lifecycle.
+The gateway serves `/claude-science/v1/{models,messages}` with its own provider
+namespace and usage bucket. The rest of this document is the original design
+note, corrected where the behaviour turned out different.
 
 ## What Claude Science is
 
@@ -59,7 +66,7 @@ Caveats measured or visible in the code:
 
 ## Recommended shape
 
-Point Science at the **CC Switch gateway**, not at the upstream provider
+Point Science at the **MultiClaude gateway**, not at the upstream provider
 directly:
 
 ```
@@ -75,8 +82,8 @@ Reasons:
   replacement for the official Anthropic provider");
 - `/v1/models` can publish `claude-*` route ids and hide upstream names,
   which is what Science (like Desktop) expects;
-- direct mode (env pointing straight at a provider's `/anthropic` endpoint)
-  remains useful as a fallback, but gives up usage and failover.
+- direct mode cannot reach a third-party endpoint at all: Science signs its
+  requests with the claude.ai token, which only Anthropic accepts.
 
 The existing Desktop machinery is the template:
 

@@ -30,7 +30,7 @@ use crate::live::project::claude::{
 };
 use crate::live::project::gemini::GeminiProjection;
 use crate::live::project::grok::GrokProjection;
-use crate::provider::Provider;
+use crate::provider::{Provider, ONE_M_WINDOW};
 use crate::services::provider::codex_client_catalog;
 use crate::services::provider::codex_direct::{self, Owner};
 use crate::services::provider::codex_official_models;
@@ -219,8 +219,8 @@ const CLAUDE_MAX_CONTEXT_ENV: &str = "CLAUDE_CODE_MAX_CONTEXT_TOKENS";
 const CLAUDE_MODEL_PICKER: &str = "modelPicker";
 
 /// 发布了 Stack 模型时：`/model` 换成 Stack 模型列表；`CLAUDE_CODE_MAX_CONTEXT_TOKENS` 改由
-/// Stack 模型决定，取非 1M 模型里最小的窗口（等于默认 200K 时不写）。四档别名也写成 Stack id，
-/// 同样受 MAX 约束；1M 的 Stack 模型不受 MAX 影响。没有发布 Stack 模型时契约和原来逐字节一致。
+/// Stack 模型决定（[`stack_window`]）。四档别名也写成 Stack id，同样受 MAX 约束。没有发布
+/// Stack 模型时契约和原来逐字节一致。
 fn with_stack_models(projection: &mut ClaudeProjection, stack: &[StackModel]) {
     if stack.is_empty() {
         return;
@@ -240,17 +240,29 @@ fn with_stack_models(projection: &mut ClaudeProjection, stack: &[StackModel]) {
         json!({ "replaceBuiltInOptions": true, "options": options }),
     );
     projection.exclusive.shift_remove(CLAUDE_MAX_CONTEXT_ENV);
-    let smallest = stack
-        .iter()
-        .filter(|model| !model.one_m)
-        .map(|model| model.window)
-        .min();
-    if let Some(window) = smallest.filter(|window| *window != stack::CLAUDE_DEFAULT_WINDOW) {
+    if let Some(window) = stack_window(stack) {
         projection.exclusive.insert(
             CLAUDE_MAX_CONTEXT_ENV.to_string(),
             Value::String(window.to_string()),
         );
     }
+}
+
+/// Stack 模式写的 `CLAUDE_CODE_MAX_CONTEXT_TOKENS`。Claude Code 只有这一个全局窗口：
+/// - 小于 1M 的值只管不带 `[1M]` 的模型，带标记的照样按 1M；
+/// - 大于 1M 的值对所有 Stack id 生效（带不带标记都是），窗口小的模型会被当成大的，
+///   到了上限不压缩而是直接报错。
+///
+/// 所以取所有模型里最小的窗口：只有每个模型都超过 1M 时才会写超过 1M 的值。全是 1M 不用写；
+/// 最小的是没填、按默认算的 200K 时也不写。
+fn stack_window(stack: &[StackModel]) -> Option<u64> {
+    let window = stack.iter().map(|model| model.window).min()?;
+    let marker_is_enough = window == ONE_M_WINDOW && stack.iter().all(|model| model.one_m);
+    let guessed = window == stack::CLAUDE_DEFAULT_WINDOW
+        && !stack
+            .iter()
+            .any(|model| model.declared && model.window == window);
+    (!marker_is_enough && !guessed).then_some(window)
 }
 
 /// 关掉某个功能的兼容开关：任何一家要关，契约就关（值取第一个要关的那家的）。上游不支持的
@@ -510,9 +522,8 @@ async fn write_proxy(
             }
             let token = crate::claude_desktop_config::get_or_create_gateway_token(&state.db)
                 .map_err(err)?;
-            let gateway =
-                crate::claude_science::ScienceGateway::via_gateway(&proxy_url, &token)
-                    .map_err(err)?;
+            let gateway = crate::claude_science::ScienceGateway::via_gateway(&proxy_url, &token)
+                .map_err(err)?;
             // Science reads /v1/models when the daemon starts, so entering or
             // leaving aggregation restarts it like a route change does.
             let key = if stack.enabled {
@@ -5417,6 +5428,30 @@ model_provider = "c"
                 json!({ "ANTHROPIC_MODEL": "glm-5.2[1M]" }),
             ),
         ]
+    }
+
+    #[test]
+    fn the_global_window_never_exceeds_the_smallest_stack_model() {
+        let window = |models: Value| {
+            let mut row = claude("p", "https://p.example", json!({}));
+            row.meta = Some(crate::provider::ProviderMeta {
+                stack_models: serde_json::from_value(models).unwrap(),
+                ..Default::default()
+            });
+            stack_window(&stack::claude_models("p", &row))
+        };
+        let savant = json!({ "model": "subq-savant", "contextWindow": 4_000_000 });
+        let one_m = json!({ "model": "big", "oneM": true });
+        let small = json!({ "model": "small", "contextWindow": 400_000 });
+        assert_eq!(window(json!([savant])), Some(4_000_000));
+        assert_eq!(window(json!([savant, one_m])), None);
+        assert_eq!(window(json!([savant, one_m, small])), Some(400_000));
+        assert_eq!(window(json!([savant, { "model": "unknown" }])), None);
+        assert_eq!(
+            window(json!([{ "model": "m", "contextWindow": 200_000 }])),
+            Some(200_000)
+        );
+        assert_eq!(window(json!([])), None);
     }
 
     fn stack_state() -> StackState {

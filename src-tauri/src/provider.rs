@@ -401,6 +401,31 @@ pub struct ClaudeDesktopModelRoute {
     /// Claude Desktop 3P 识别的 1M 上下文能力标记。
     #[serde(rename = "supports1m", skip_serializing_if = "Option::is_none")]
     pub supports_1m: Option<bool>,
+    /// 上游模型的真实窗口（token 数）。没写时只看 `supports1m`。
+    #[serde(
+        rename = "contextWindow",
+        default,
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub context_window: Option<u64>,
+}
+
+/// 1M 窗口：Claude 客户端的 `[1M]` 标记和 `supports_1m` 从这个数开始算。
+pub const ONE_M_WINDOW: u64 = 1_000_000;
+
+impl ClaudeDesktopModelRoute {
+    /// 填写的窗口；`0` 当没填。
+    pub fn declared_window(&self) -> Option<u64> {
+        self.context_window.filter(|window| *window > 0)
+    }
+
+    /// 至少 1M：填了窗口按窗口算，没填看 `supports1m`。
+    pub fn is_one_m(&self) -> bool {
+        match self.declared_window() {
+            Some(window) => window >= ONE_M_WINDOW,
+            None => self.supports_1m.unwrap_or(false),
+        }
+    }
 }
 
 /// Codex Copilot protocol selection; independent of legacy `apiFormat` metadata.
@@ -627,6 +652,9 @@ pub struct ClaudeStackModel {
     /// 上游是 1M 窗口。
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub one_m: bool,
+    /// 上游的真实窗口（token 数）。填了就以它为准，没填看 `one_m`。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub context_window: Option<u64>,
 }
 
 /// 解析 Provider 级自定义 User-Agent 字符串（单一真理来源）。

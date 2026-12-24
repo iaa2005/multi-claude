@@ -15,7 +15,8 @@ export type ClaudeModelEnvField =
   | "ANTHROPIC_DEFAULT_OPUS_MODEL_NAME"
   | "ANTHROPIC_DEFAULT_FABLE_MODEL"
   | "ANTHROPIC_DEFAULT_FABLE_MODEL_NAME"
-  | "CLAUDE_CODE_SUBAGENT_MODEL";
+  | "CLAUDE_CODE_SUBAGENT_MODEL"
+  | "CLAUDE_CODE_MAX_CONTEXT_TOKENS";
 
 export const CLAUDE_ONE_M_MARKER = "[1M]";
 
@@ -86,6 +87,7 @@ function parseModelsFromConfig(settingsConfig: string) {
       typeof env.CLAUDE_CODE_SUBAGENT_MODEL === "string"
         ? env.CLAUDE_CODE_SUBAGENT_MODEL
         : "";
+    const maxContextTokens = String(env.CLAUDE_CODE_MAX_CONTEXT_TOKENS ?? "");
 
     return {
       model,
@@ -98,6 +100,7 @@ function parseModelsFromConfig(settingsConfig: string) {
       fable,
       fableName,
       subagent,
+      maxContextTokens,
     };
   } catch {
     return {
@@ -111,6 +114,7 @@ function parseModelsFromConfig(settingsConfig: string) {
       fable: "",
       fableName: "",
       subagent: "",
+      maxContextTokens: "",
     };
   }
 }
@@ -142,6 +146,9 @@ export function useModelState({
     initial.fableName,
   );
   const [subagentModel, setSubagentModel] = useState(initial.subagent);
+  const [maxContextTokens, setMaxContextTokens] = useState(
+    initial.maxContextTokens,
+  );
 
   const isUserEditingRef = useRef(false);
   const lastConfigRef = useRef(settingsConfig);
@@ -173,6 +180,7 @@ export function useModelState({
     setDefaultFableModel(parsed.fable);
     setDefaultFableModelName(parsed.fableName);
     setSubagentModel(parsed.subagent);
+    setMaxContextTokens(parsed.maxContextTokens);
   }, [settingsConfig]);
 
   const handleModelChange = useCallback(
@@ -196,6 +204,8 @@ export function useModelState({
       if (field === "ANTHROPIC_DEFAULT_FABLE_MODEL_NAME")
         setDefaultFableModelName(value);
       if (field === "CLAUDE_CODE_SUBAGENT_MODEL") setSubagentModel(value);
+      if (field === "CLAUDE_CODE_MAX_CONTEXT_TOKENS")
+        setMaxContextTokens(value);
 
       try {
         const currentConfig = latestConfigRef.current
@@ -245,6 +255,7 @@ export function useModelState({
     setDefaultFableModelName,
     subagentModel,
     setSubagentModel,
+    maxContextTokens,
     handleModelChange,
   };
 }
