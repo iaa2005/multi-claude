@@ -103,13 +103,13 @@ export function GeminiFormFields({
       .finally(() => setIsFetchingModels(false));
   }, [baseUrl, apiKey, t]);
 
-  // 检测是否为 Google 官方（使用 OAuth）
+  // Detect whether it is Google official (using OAuth)
   const isGoogleOfficial =
     partnerPromotionKey?.toLowerCase() === "google-official";
 
   return (
     <>
-      {/* Google OAuth 提示 */}
+      {/* Google OAuth hint */}
       {isGoogleOfficial && (
         <div className="rounded-lg border border-border-strong bg-subtle p-4">
           <div className="flex gap-3">
@@ -131,7 +131,7 @@ export function GeminiFormFields({
         </div>
       )}
 
-      {/* API Key 输入框 */}
+      {/* API Key input */}
       {shouldShowApiKey && !isGoogleOfficial && (
         <ApiKeySection
           value={apiKey}
@@ -145,7 +145,7 @@ export function GeminiFormFields({
         />
       )}
 
-      {/* Base URL 输入框（统一使用与 Codex 相同的样式与交互） */}
+      {/* Base URL input (uses the same style and interaction as Codex) */}
       {shouldShowSpeedTest && (
         <EndpointField
           id="baseUrl"
@@ -159,7 +159,7 @@ export function GeminiFormFields({
         />
       )}
 
-      {/* Model 输入框 */}
+      {/* Model input */}
       {shouldShowModelField && (
         <div className="space-y-2">
           <div className="flex items-center justify-between">
@@ -193,7 +193,7 @@ export function GeminiFormFields({
         </div>
       )}
 
-      {/* 端点测速弹窗 */}
+      {/* Endpoint speed test dialog */}
       {shouldShowSpeedTest && isEndpointModalOpen && (
         <EndpointSpeedTest
           appId="gemini"

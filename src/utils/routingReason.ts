@@ -10,8 +10,9 @@ import {
 import { providerNeedsRouting } from "@/utils/providerCapabilities";
 
 /**
- * 这家为什么需要路由（「需要路由」徽标的说明、直连切换时的提示、对话框 F 的正文都用它）。
- * 不需要路由时返回 null。
+ * Why this provider needs routing (used by the note on the "Routing required"
+ * badge, the hint when switching direct, and the body of dialog F).
+ * Returns null when routing isn't needed.
  */
 export function getRoutingReason(
   app: AppId,
@@ -49,10 +50,12 @@ export function getRoutingReason(
         defaultValue: "使用 GitHub Copilot 作为 Claude 供应商",
       });
     } else if (isOAuthProviderType(provider.meta?.providerType)) {
-      // 托管 OAuth（codex_oauth / xai_oauth 等）：凭据由本地代理注入，
-      // 是否需路由由 providerType 权威决定，不看 apiFormat（后端亦无视，
-      // 见 forwarder.rs）——避免 codex_oauth 被改成 anthropic / 旧数据缺省
-      // apiFormat 时漏判。Claude 下的 Copilot 保留上面的专属文案。
+      // Managed OAuth (codex_oauth / xai_oauth etc.): credentials are injected
+      // by the local proxy, and whether routing is needed is decided
+      // authoritatively by providerType, not apiFormat (the backend ignores it
+      // too, see forwarder.rs), to avoid missing it when codex_oauth is changed
+      // to anthropic / old data omits apiFormat. Copilot under Claude keeps the
+      // dedicated text above.
       proxyRequiredReason = t("notifications.proxyReasonManagedOAuth", {
         defaultValue: "使用托管 OAuth 登录（令牌由本地路由注入）",
       });

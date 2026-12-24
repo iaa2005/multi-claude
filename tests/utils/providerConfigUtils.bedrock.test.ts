@@ -26,7 +26,9 @@ describe("Bedrock API Key field", () => {
     expect(getApiKeyFromConfig(updated, "claude")).toBe("bedrock-key");
   });
 
-  // 旧版预设把 Key 写在顶层 apiKey：存量行照常显示，编辑时写回原处，不改写行结构
+  // The old preset wrote the Key in a top-level apiKey: existing rows display
+  // as usual, edits are written back in place without rewriting the row
+  // structure
   it("keeps legacy rows with a top-level apiKey working", () => {
     const legacy = bedrockConfig({}, { apiKey: "legacy-key" });
     expect(hasApiKeyField(legacy, "claude")).toBe(true);

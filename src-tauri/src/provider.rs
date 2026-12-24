@@ -4,9 +4,9 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::HashMap;
 
-// SSOT 模式：不再写供应商副本文件
+// SSOT mode: provider copy files are no longer written
 
-/// 供应商结构体
+/// Provider struct
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Provider {
     pub id: String,
@@ -24,27 +24,27 @@ pub struct Provider {
     #[serde(skip_serializing_if = "Option::is_none")]
     #[serde(rename = "sortIndex")]
     pub sort_index: Option<usize>,
-    /// 备注信息
+    /// Notes
     #[serde(skip_serializing_if = "Option::is_none")]
     pub notes: Option<String>,
-    /// 供应商元数据（不写入 live 配置，仅存于 ~/.cc-switch/config.json）
+    /// Provider metadata (not written to the live config, stored only in ~/.cc-switch/config.json)
     #[serde(skip_serializing_if = "Option::is_none")]
     pub meta: Option<ProviderMeta>,
-    /// 图标名称（如 "openai", "anthropic"）
+    /// Icon name (e.g. "openai", "anthropic")
     #[serde(skip_serializing_if = "Option::is_none")]
     pub icon: Option<String>,
-    /// 图标颜色（Hex 格式，如 "#00A67E"）
+    /// Icon color (hex format, e.g. "#00A67E")
     #[serde(skip_serializing_if = "Option::is_none")]
     #[serde(rename = "iconColor")]
     pub icon_color: Option<String>,
-    /// 是否加入故障转移队列
+    /// Whether it is in the failover queue
     #[serde(default)]
     #[serde(rename = "inFailoverQueue")]
     pub in_failover_queue: bool,
 }
 
 impl Provider {
-    /// 从现有ID创建供应商
+    /// Creates a provider from an existing ID
     pub fn with_id(
         id: String,
         name: String,
@@ -195,12 +195,14 @@ impl Provider {
                 let api_key = first_non_empty(env, &["GEMINI_API_KEY", "GOOGLE_API_KEY"]);
                 (base_url, api_key)
             }
-            // GrokBuild 的 base_url 与 api_key 必须各自解析：extract_credentials 在
-            // 凭据缺失时整个 Option 变 None，一并 unwrap_or_default 会把明明写在
-            // 配置里的 base_url 也清成空串。凭据缺失是常态（env_key 指向的变量在
-            // GUI 进程里读不到），端点不该被连坐——否则用量脚本的 {{baseUrl}} 变成
-            // 相对路径、余额查询只报「API key is empty」掩盖真因。
-            // 与上面 Codex 分支的写法保持一致。
+            // GrokBuild's base_url and api_key must each be parsed separately:
+            // extract_credentials turns the whole Option into None when a credential is missing,
+            // and unwrap_or_default on both would also clear a base_url that is plainly written
+            // in the config to an empty string. A missing credential is normal (the variable
+            // env_key points to cannot be read in a GUI process), and the endpoint should not
+            // suffer for it, otherwise {{baseUrl}} in the usage script becomes a relative path
+            // and the balance query only reports "API key is empty", hiding the real cause. Kept
+            // consistent with the Codex branch above.
             AppType::GrokBuild => {
                 let config_text = settings.get("config").and_then(Value::as_str);
                 let base_url = config_text
@@ -261,14 +263,14 @@ impl Provider {
     }
 }
 
-/// 供应商管理器
+/// Provider manager
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
 pub struct ProviderManager {
     pub providers: IndexMap<String, Provider>,
     pub current: String,
 }
 
-/// 用量查询脚本配置
+/// Usage query script config
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct UsageScript {
     pub enabled: bool,
@@ -276,53 +278,54 @@ pub struct UsageScript {
     pub code: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub timeout: Option<u64>,
-    /// 用量查询专用的 API Key（通用模板使用）
+    /// API Key dedicated to usage queries (used by the generic template)
     #[serde(skip_serializing_if = "Option::is_none")]
     #[serde(rename = "apiKey")]
     pub api_key: Option<String>,
-    /// 用量查询专用的 Base URL（通用和 NewAPI 模板使用）
+    /// Base URL dedicated to usage queries (used by the generic and NewAPI templates)
     #[serde(skip_serializing_if = "Option::is_none")]
     #[serde(rename = "baseUrl")]
     pub base_url: Option<String>,
-    /// 访问令牌（用于需要登录的接口，NewAPI 模板使用）
+    /// Access token (for endpoints requiring login, used by the NewAPI template)
     #[serde(skip_serializing_if = "Option::is_none")]
     #[serde(rename = "accessToken")]
     pub access_token: Option<String>,
-    /// 用户ID（用于需要用户标识的接口，NewAPI 模板使用）
+    /// User ID (for endpoints requiring a user identifier, used by the NewAPI template)
     #[serde(skip_serializing_if = "Option::is_none")]
     #[serde(rename = "userId")]
     pub user_id: Option<String>,
-    /// 模板类型（用于后端判断验证规则）
+    /// Template type (used by the backend to decide validation rules)
     #[serde(skip_serializing_if = "Option::is_none")]
     #[serde(rename = "templateType")]
     pub template_type: Option<String>,
-    /// 自动查询间隔（单位：分钟，0 表示禁用自动查询）
+    /// Auto query interval (unit: minutes, 0 disables auto query)
     #[serde(skip_serializing_if = "Option::is_none")]
     #[serde(rename = "autoQueryInterval")]
     pub auto_query_interval: Option<u64>,
-    /// Coding Plan 供应商标识（如 "kimi", "zhipu", "minimax"）
+    /// Coding Plan provider identifier (e.g. "kimi", "zhipu", "minimax")
     #[serde(skip_serializing_if = "Option::is_none")]
     #[serde(rename = "codingPlanProvider")]
     pub coding_plan_provider: Option<String>,
-    /// 火山方舟控制面 OpenAPI 的 AccessKey ID（用量查询签名用，与推理 Key 是两套凭据）
+    /// AccessKey ID of the Volcengine Ark control plane OpenAPI (for signing usage queries; a
+    /// separate set of credentials from the inference Key)
     #[serde(skip_serializing_if = "Option::is_none")]
     #[serde(rename = "accessKeyId")]
     pub access_key_id: Option<String>,
-    /// 火山方舟控制面 OpenAPI 的 SecretAccessKey（同上）
+    /// SecretAccessKey of the Volcengine Ark control plane OpenAPI (same as above)
     #[serde(skip_serializing_if = "Option::is_none")]
     #[serde(rename = "secretAccessKey")]
     pub secret_access_key: Option<String>,
-    /// 智谱团队套餐（Team Plan）的组织 ID（用量查询请求头 bigmodel-organization）
+    /// Organization ID of the Zhipu Team Plan (usage query request header bigmodel-organization)
     #[serde(skip_serializing_if = "Option::is_none")]
     #[serde(rename = "teamOrganizationId")]
     pub team_organization_id: Option<String>,
-    /// 智谱团队套餐（Team Plan）的项目 ID（用量查询请求头 bigmodel-project）
+    /// Project ID of the Zhipu Team Plan (usage query request header bigmodel-project)
     #[serde(skip_serializing_if = "Option::is_none")]
     #[serde(rename = "teamProjectId")]
     pub team_project_id: Option<String>,
 }
 
-/// 用量数据
+/// Usage data
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct UsageData {
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -346,42 +349,42 @@ pub struct UsageData {
     pub unit: Option<String>,
 }
 
-/// 用量查询结果（支持多套餐）
+/// Usage query result (supports multiple plans)
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct UsageResult {
     pub success: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub data: Option<Vec<UsageData>>, // 支持返回多个套餐
+    pub data: Option<Vec<UsageData>>, // Supports returning multiple plans
     #[serde(skip_serializing_if = "Option::is_none")]
     pub error: Option<String>,
 }
 
-/// 认证绑定来源
+/// Auth binding source
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, Default)]
 #[serde(rename_all = "snake_case")]
 pub enum AuthBindingSource {
-    /// 从 provider 自身配置读取认证信息（默认）
+    /// Read auth info from the provider's own config (default)
     #[default]
     ProviderConfig,
-    /// 使用托管账号认证（如 GitHub Copilot OAuth）
+    /// Use managed account authentication (e.g. GitHub Copilot OAuth)
     ManagedAccount,
 }
 
-/// 通用认证绑定
+/// Generic auth binding
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
 pub struct AuthBinding {
-    /// 认证来源
+    /// Auth source
     #[serde(default)]
     pub source: AuthBindingSource,
-    /// 托管认证供应商标识（如 github_copilot）
+    /// Managed auth provider identifier (e.g. github_copilot)
     #[serde(rename = "authProvider", skip_serializing_if = "Option::is_none")]
     pub auth_provider: Option<String>,
-    /// 托管账号 ID；为空表示跟随该认证供应商的默认账号
+    /// Managed account ID; empty means follow that auth provider's default account
     #[serde(rename = "accountId", skip_serializing_if = "Option::is_none")]
     pub account_id: Option<String>,
 }
 
-/// Claude Desktop 3P 写入模式。
+/// Claude Desktop 3P write mode.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "lowercase")]
 pub enum ClaudeDesktopMode {
@@ -389,19 +392,20 @@ pub enum ClaudeDesktopMode {
     Proxy,
 }
 
-/// Claude Desktop 本地路由模式下暴露给 Desktop 的安全模型路由。
+/// Safe model route exposed to Desktop in Claude Desktop local routing mode.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub struct ClaudeDesktopModelRoute {
-    /// 真实上游模型名，只保存在 MultiClaude 内部，不写入 Claude Desktop profile。
+    /// Real upstream model name, stored only inside MultiClaude, not written to the Claude Desktop
+    /// profile.
     pub model: String,
-    /// Claude Desktop 模型菜单显示名；写入 profile 的 `labelOverride`。
+    /// Display name in the Claude Desktop model menu; written to the profile's `labelOverride`.
     #[serde(rename = "labelOverride", skip_serializing_if = "Option::is_none")]
     pub label_override: Option<String>,
-    /// Claude Desktop 3P 识别的 1M 上下文能力标记。
+    /// 1M context capability flag recognized by Claude Desktop 3P.
     #[serde(rename = "supports1m", skip_serializing_if = "Option::is_none")]
     pub supports_1m: Option<bool>,
-    /// 上游模型的真实窗口（token 数）。没写时只看 `supports1m`。
+    /// The upstream model's real window (in tokens). When not set, only `supports1m` is looked at.
     #[serde(
         rename = "contextWindow",
         default,
@@ -410,16 +414,16 @@ pub struct ClaudeDesktopModelRoute {
     pub context_window: Option<u64>,
 }
 
-/// 1M 窗口：Claude 客户端的 `[1M]` 标记和 `supports_1m` 从这个数开始算。
+/// 1M window: the Claude client's `[1M]` flag and `supports_1m` start counting from this number.
 pub const ONE_M_WINDOW: u64 = 1_000_000;
 
 impl ClaudeDesktopModelRoute {
-    /// 填写的窗口；`0` 当没填。
+    /// The entered window; `0` is treated as not entered.
     pub fn declared_window(&self) -> Option<u64> {
         self.context_window.filter(|window| *window > 0)
     }
 
-    /// 至少 1M：填了窗口按窗口算，没填看 `supports1m`。
+    /// At least 1M: if a window is entered, go by the window; otherwise look at `supports1m`.
     pub fn is_one_m(&self) -> bool {
         match self.declared_window() {
             Some(window) => window >= ONE_M_WINDOW,
@@ -451,7 +455,7 @@ impl CodexCopilotApiFormat {
     }
 }
 
-/// Codex Responses -> Chat Completions 的 reasoning 能力描述。
+/// Description of reasoning capability for Codex Responses -> Chat Completions.
 #[derive(Debug, Clone, Serialize, Deserialize, Default, PartialEq, Eq)]
 pub struct CodexChatReasoningConfig {
     #[serde(rename = "supportsThinking", skip_serializing_if = "Option::is_none")]
@@ -464,15 +468,17 @@ pub struct CodexChatReasoningConfig {
     pub effort_param: Option<String>,
     #[serde(rename = "effortValueMode", skip_serializing_if = "Option::is_none")]
     pub effort_value_mode: Option<String>,
-    /// 声明性字段：标注上游 reasoning 的回传位置（reasoning_content / reasoning /
-    /// reasoning_details / think_tags）。当前响应侧 `extract_reasoning_field_text`
-    /// 靠穷举字段提取、并不读取本字段；保留作文档说明与未来按格式分发（如 think_tags）的预留。
+    /// Declarative field: marks where the upstream returns reasoning (reasoning_content /
+    /// reasoning / reasoning_details / think_tags). The response side currently extracts with
+    /// `extract_reasoning_field_text` by exhausting the fields and does not read this field; kept
+    /// as documentation and reserved for future per-format dispatch (e.g. think_tags).
     #[serde(rename = "outputFormat", skip_serializing_if = "Option::is_none")]
     pub output_format: Option<String>,
-    /// 运行时字段（不持久化、不进 meta）：当前请求模型在平台侧声明的合法 effort
-    /// 档位，由 resolve 按请求模型从供应商 `settings_config.modelCatalog` 的
-    /// `reasoningLevels`（逐模型声明，见 #6228）查表填充。仅 "zen" 值映射消费：
-    /// Some → 钳到合法档；None → 不发 effort 字段（模型未收录或为 toggle 型）。
+    /// Runtime field (not persisted, not put in meta): the legal effort levels declared on the
+    /// platform side for the current request model, filled by resolve by looking up the request
+    /// model in the `reasoningLevels` of the provider's `settings_config.modelCatalog` (declared
+    /// per model, see #6228). Consumed only by the "zen" value mapping: Some → clamp to a legal
+    /// level; None → do not send the effort field (model not listed or toggle type).
     #[serde(skip)]
     pub effort_levels: Option<Vec<String>>,
 }
@@ -492,60 +498,62 @@ impl LocalProxyRequestOverrides {
     }
 }
 
-/// 供应商元数据
+/// Provider metadata
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
 pub struct ProviderMeta {
-    /// 自定义端点列表（按 URL 去重存储）
+    /// Custom endpoint list (deduplicated by URL)
     #[serde(default, skip_serializing_if = "HashMap::is_empty")]
     pub custom_endpoints: HashMap<String, crate::settings::CustomEndpoint>,
-    /// 是否在写入 live 时应用通用配置片段
+    /// Whether to apply the common config snippet when writing live
     #[serde(
         rename = "commonConfigEnabled",
         skip_serializing_if = "Option::is_none"
     )]
     pub common_config_enabled: Option<bool>,
-    /// Claude Desktop 3P 写入模式：direct（直连）或 proxy（预留）
+    /// Claude Desktop 3P write mode: direct or proxy (reserved)
     #[serde(rename = "claudeDesktopMode", skip_serializing_if = "Option::is_none")]
     pub claude_desktop_mode: Option<ClaudeDesktopMode>,
-    /// Claude Desktop proxy 模式的模型路由映射：Claude-safe route -> upstream model。
+    /// Model route mapping for Claude Desktop proxy mode: Claude-safe route -> upstream model.
     #[serde(
         default,
         rename = "claudeDesktopModelRoutes",
         skip_serializing_if = "HashMap::is_empty"
     )]
     pub claude_desktop_model_routes: HashMap<String, ClaudeDesktopModelRoute>,
-    /// 用量查询脚本配置
+    /// Usage query script config
     #[serde(skip_serializing_if = "Option::is_none")]
     pub usage_script: Option<UsageScript>,
-    /// 请求地址管理：测速后自动选择最佳端点
+    /// Endpoint management: automatically select the best endpoint after speed testing
     #[serde(rename = "endpointAutoSelect", skip_serializing_if = "Option::is_none")]
     pub endpoint_auto_select: Option<bool>,
-    /// 合作伙伴标记（前端使用 isPartner，保持字段名一致）
+    /// Partner flag (the frontend uses isPartner; keep the field name consistent)
     #[serde(rename = "isPartner", skip_serializing_if = "Option::is_none")]
     pub is_partner: Option<bool>,
-    /// 合作伙伴促销 key，用于识别 PackyCode 等特殊供应商
+    /// Partner promotion key, used to identify special providers such as PackyCode
     #[serde(
         rename = "partnerPromotionKey",
         skip_serializing_if = "Option::is_none"
     )]
     pub partner_promotion_key: Option<String>,
-    /// 已停用：供应商级成本倍率。新版不再读取，只为与旧版设备同步时原样往返保留
+    /// Deprecated: provider-level cost multiplier. The new version no longer reads it; kept only
+    /// to round-trip as is when syncing with devices on old versions
     #[serde(rename = "costMultiplier", skip_serializing_if = "Option::is_none")]
     pub cost_multiplier: Option<String>,
-    /// 已停用：供应商级计费模式覆盖（response/request）。新版只读全局设置，
-    /// 该字段只为与旧版设备同步时原样往返保留
+    /// Deprecated: provider-level billing mode override (response/request). The new version reads
+    /// only the global setting; this field is kept only to round-trip as is when syncing with
+    /// devices on old versions
     #[serde(rename = "pricingModelSource", skip_serializing_if = "Option::is_none")]
     pub pricing_model_source: Option<String>,
-    /// 每日消费限额（USD）
+    /// Daily spending limit (USD)
     #[serde(rename = "limitDailyUsd", skip_serializing_if = "Option::is_none")]
     pub limit_daily_usd: Option<String>,
-    /// 每月消费限额（USD）
+    /// Monthly spending limit (USD)
     #[serde(rename = "limitMonthlyUsd", skip_serializing_if = "Option::is_none")]
     pub limit_monthly_usd: Option<String>,
-    /// Claude API 格式（仅 Claude 供应商使用）
-    /// - "anthropic": 原生 Anthropic Messages API，直接透传
-    /// - "openai_chat": OpenAI Chat Completions 格式，需要转换
-    /// - "openai_responses": OpenAI Responses API 格式，需要转换
+    /// Claude API format (used only by Claude providers)
+    /// - "anthropic": native Anthropic Messages API, passed through directly
+    /// - "openai_chat": OpenAI Chat Completions format, needs conversion
+    /// - "openai_responses": OpenAI Responses API format, needs conversion
     #[serde(rename = "apiFormat", skip_serializing_if = "Option::is_none")]
     pub api_format: Option<String>,
     /// Codex Copilot only: absent or auto prefers advertised Responses, then Chat.
@@ -555,15 +563,15 @@ pub struct ProviderMeta {
         skip_serializing_if = "Option::is_none"
     )]
     pub codex_copilot_api_format: Option<String>,
-    /// 通用认证绑定（provider_config / managed_account）
+    /// Generic auth binding (provider_config / managed_account)
     ///
-    /// 新代码应只写入该字段；githubAccountId 仅保留兼容读取。
+    /// New code should write only this field; githubAccountId is kept only for compatible reading.
     #[serde(rename = "authBinding", skip_serializing_if = "Option::is_none")]
     pub auth_binding: Option<AuthBinding>,
-    /// Claude 认证字段名（"ANTHROPIC_AUTH_TOKEN" 或 "ANTHROPIC_API_KEY"）
+    /// Claude auth field name ("ANTHROPIC_AUTH_TOKEN" or "ANTHROPIC_API_KEY")
     #[serde(rename = "apiKeyField", skip_serializing_if = "Option::is_none")]
     pub api_key_field: Option<String>,
-    /// 是否将 base_url 视为完整 API 端点（不拼接 endpoint 路径）
+    /// Whether to treat base_url as a full API endpoint (do not append the endpoint path)
     #[serde(rename = "isFullUrl", skip_serializing_if = "Option::is_none")]
     pub is_full_url: Option<bool>,
     /// Prompt cache key for OpenAI Responses-compatible endpoints.
@@ -611,8 +619,8 @@ pub struct ProviderMeta {
         skip_serializing_if = "Option::is_none"
     )]
     pub local_proxy_request_overrides: Option<LocalProxyRequestOverrides>,
-    /// 累加模式应用中，该 provider 是否已写入 live config。
-    /// `None` 表示旧数据/未知状态，`Some(false)` 表示明确仅存在于数据库中。
+    /// In additive-mode apps, whether this provider has been written to live config. `None` means
+    /// old data/unknown state, `Some(false)` means it explicitly exists only in the database.
     #[serde(rename = "liveConfigManaged", skip_serializing_if = "Option::is_none")]
     pub live_config_managed: Option<bool>,
     /// Source format for OpenCode entries whose fields alone are ambiguous
@@ -622,16 +630,17 @@ pub struct ProviderMeta {
         skip_serializing_if = "Option::is_none"
     )]
     pub opencode_config_format: Option<OpenCodeConfigFormat>,
-    /// 供应商类型标识（用于特殊供应商检测）
-    /// - "github_copilot": GitHub Copilot 供应商
+    /// Provider type identifier (for detecting special providers)
+    /// - "github_copilot": GitHub Copilot provider
     #[serde(rename = "providerType", skip_serializing_if = "Option::is_none")]
     pub provider_type: Option<String>,
-    /// GitHub Copilot 关联账号 ID（仅 github_copilot 供应商使用）
-    /// 用于多账号支持，关联到特定的 GitHub 账号
+    /// Account ID associated with GitHub Copilot (used only by github_copilot providers). For
+    /// multi-account support, links to a specific GitHub account
     #[serde(rename = "githubAccountId", skip_serializing_if = "Option::is_none")]
     pub github_account_id: Option<String>,
-    /// Stack 模式下这家 Claude Code 供应商发布的模型（`mode::stack`）。`None` 是没配列表，
-    /// 按模型映射（`ANTHROPIC_MODEL` 和各档）发布；空列表是用户清空了，什么都不发布。
+    /// Models this Claude Code provider publishes in Stack mode (`mode::stack`). `None` means no
+    /// list was configured, so publish by the model mapping (`ANTHROPIC_MODEL` and each tier); an
+    /// empty list means the user cleared it, so publish nothing.
     #[serde(
         rename = "stackModels",
         default,
@@ -640,38 +649,42 @@ pub struct ProviderMeta {
     pub stack_models: Option<Vec<ClaudeStackModel>>,
 }
 
-/// Stack 模式下 Claude Code 供应商发布的一个模型。
+/// One model published by a Claude Code provider in Stack mode.
 #[derive(Debug, Clone, Serialize, Deserialize, Default, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub struct ClaudeStackModel {
-    /// 发往上游的模型名。
+    /// Model name sent upstream.
     pub model: String,
-    /// 选择器里的显示名，没有时用模型名。
+    /// Display name in the picker; uses the model name when absent.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub display_name: Option<String>,
-    /// 上游是 1M 窗口。
+    /// The upstream has a 1M window.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub one_m: bool,
-    /// 上游的真实窗口（token 数）。填了就以它为准，没填看 `one_m`。
+    /// The upstream's real window (in tokens). If entered, it takes precedence; otherwise look at
+    /// `one_m`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub context_window: Option<u64>,
 }
 
-/// 解析 Provider 级自定义 User-Agent 字符串（单一真理来源）。
+/// Parses the Provider-level custom User-Agent string (single source of truth).
 ///
-/// 转发（forwarder）、流式检测（stream_check）、获取模型列表（model_fetch）三条路径
-/// 共用同一口径，避免出现"某条路径用了 UA、另一条没用 / 报错"的不一致。
+/// The three paths of forwarding (forwarder), streaming check (stream_check) and model list
+/// fetching (model_fetch) share the same rule, avoiding the inconsistency of "one path uses the UA
+/// while another does not / errors".
 ///
-/// 合法性由 `http::HeaderValue::from_str` 按**字节**判定（`b >= 32 && b != 127 || b == '\t'`），
-/// 与前端 `src/lib/userAgent.ts::isValidUserAgentHeader` 严格一致：
-/// - `Ok(None)`：未设置或纯空白（trim 后为空）。
-/// - `Ok(Some(hv))`：合法。制表符、可见 ASCII（0x20–0x7E）、以及任意非 ASCII 字符
-///   （UTF-8 字节均 ≥ 0x80）都合法。
-/// - `Err(_)`：仅含控制字符时——除 `\t` 外的 0x00–0x1F（含换行）与 0x7F（DEL）。
+/// Validity is judged by `http::HeaderValue::from_str` on **bytes** (`b >= 32 && b != 127 || b ==
+/// '\t'`), strictly consistent with the frontend `src/lib/userAgent.ts::isValidUserAgentHeader`:
+/// - `Ok(None)`: not set or pure whitespace (empty after trim).
+/// - `Ok(Some(hv))`: valid. Tabs, visible ASCII (0x20–0x7E), and any non-ASCII characters (all
+///   UTF-8 bytes ≥ 0x80) are valid.
+/// - `Err(_)`: only when it contains control characters, i.e. 0x00–0x1F except `\t` (including
+///   newlines) and 0x7F (DEL).
 ///
-/// 非法值的处理：三条运行时路径**均静默忽略**（`.ok().flatten()`，绝不让某条路径报错而
-/// 另一条放行）；前端在输入框处给出非阻断提示。当前**不在保存时阻断**——deeplink 导入等
-/// 非表单路径应宽容，运行时静默忽略即为安全网。
+/// Handling of invalid values: all three runtime paths **silently ignore** them
+/// (`.ok().flatten()`, never letting one path error while another lets it through); the frontend
+/// shows a non-blocking hint at the input box. Currently **saving is not blocked**: non-form paths
+/// such as deeplink import should be lenient, and silently ignoring at runtime is the safety net.
 pub fn parse_custom_user_agent(
     raw: Option<&str>,
 ) -> Result<Option<HeaderValue>, InvalidHeaderValue> {
@@ -682,20 +695,22 @@ pub fn parse_custom_user_agent(
 }
 
 impl ProviderMeta {
-    /// Codex OAuth FAST mode 是否启用。默认关闭，因为 `service_tier="priority"`
-    /// 会按更高速率消耗 ChatGPT 订阅配额，用户需显式开启以换取更低延迟。
+    /// Whether Codex OAuth FAST mode is enabled. Off by default, because `service_tier="priority"`
+    /// consumes ChatGPT subscription quota at a higher rate, and the user must explicitly turn it
+    /// on in exchange for lower latency.
     pub fn codex_fast_mode_enabled(&self) -> bool {
         self.codex_fast_mode.unwrap_or(false)
     }
 
-    /// 经校验的 Provider 级自定义 User-Agent。见 [`parse_custom_user_agent`]。
+    /// Validated Provider-level custom User-Agent. See [`parse_custom_user_agent`].
     pub fn custom_user_agent_header(&self) -> Result<Option<HeaderValue>, InvalidHeaderValue> {
         parse_custom_user_agent(self.custom_user_agent.as_deref())
     }
 
-    /// 解析指定托管认证供应商绑定的账号 ID。
+    /// Resolves the account ID bound to the given managed auth provider.
     ///
-    /// 新版优先读取 authBinding，旧版继续兼容 githubAccountId。
+    /// The new version reads authBinding first; old versions remain compatible with
+    /// githubAccountId.
     pub fn managed_account_id_for(&self, auth_provider: &str) -> Option<String> {
         if let Some(binding) = self.auth_binding.as_ref() {
             if binding.source == AuthBindingSource::ManagedAccount
@@ -714,17 +729,17 @@ impl ProviderMeta {
 }
 
 impl ProviderManager {
-    /// 获取所有供应商
+    /// Get all providers
     pub fn get_all_providers(&self) -> &IndexMap<String, Provider> {
         &self.providers
     }
 }
 
 // ============================================================================
-// 统一供应商（Universal Provider）- 跨应用共享配置
+// Universal Provider - config shared across apps
 // ============================================================================
 
-/// 统一供应商的应用启用状态
+/// Per-app enabled state of a universal provider
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
 pub struct UniversalProviderApps {
     #[serde(default)]
@@ -735,47 +750,47 @@ pub struct UniversalProviderApps {
     pub gemini: bool,
 }
 
-/// Claude 模型配置
+/// Claude model config
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
 pub struct ClaudeModelConfig {
-    /// 主模型
+    /// Main model
     #[serde(skip_serializing_if = "Option::is_none")]
     pub model: Option<String>,
-    /// Haiku 默认模型
+    /// Haiku default model
     #[serde(skip_serializing_if = "Option::is_none")]
     #[serde(rename = "haikuModel")]
     pub haiku_model: Option<String>,
-    /// Sonnet 默认模型
+    /// Sonnet default model
     #[serde(skip_serializing_if = "Option::is_none")]
     #[serde(rename = "sonnetModel")]
     pub sonnet_model: Option<String>,
-    /// Opus 默认模型
+    /// Opus default model
     #[serde(skip_serializing_if = "Option::is_none")]
     #[serde(rename = "opusModel")]
     pub opus_model: Option<String>,
 }
 
-/// Codex 模型配置
+/// Codex model config
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
 pub struct CodexModelConfig {
-    /// 模型名称
+    /// Model name
     #[serde(skip_serializing_if = "Option::is_none")]
     pub model: Option<String>,
-    /// 推理强度
+    /// Reasoning effort
     #[serde(skip_serializing_if = "Option::is_none")]
     #[serde(rename = "reasoningEffort")]
     pub reasoning_effort: Option<String>,
 }
 
-/// Gemini 模型配置
+/// Gemini model config
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
 pub struct GeminiModelConfig {
-    /// 模型名称
+    /// Model name
     #[serde(skip_serializing_if = "Option::is_none")]
     pub model: Option<String>,
 }
 
-/// 各应用的模型配置
+/// Model config of each app
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
 pub struct UniversalProviderModels {
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -786,56 +801,56 @@ pub struct UniversalProviderModels {
     pub gemini: Option<GeminiModelConfig>,
 }
 
-/// 统一供应商（跨应用共享配置）
+/// Universal provider (config shared across apps)
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct UniversalProvider {
-    /// 唯一标识
+    /// Unique identifier
     pub id: String,
-    /// 供应商名称
+    /// Provider name
     pub name: String,
-    /// 供应商类型（如 "newapi", "custom"）
+    /// Provider type (e.g. "newapi", "custom")
     #[serde(rename = "providerType")]
     pub provider_type: String,
-    /// 应用启用状态
+    /// App enabled state
     pub apps: UniversalProviderApps,
-    /// API 基础地址
+    /// API base URL
     #[serde(rename = "baseUrl")]
     pub base_url: String,
-    /// API 密钥
+    /// API key
     #[serde(rename = "apiKey")]
     pub api_key: String,
-    /// 各应用的模型配置
+    /// Model config of each app
     #[serde(default)]
     pub models: UniversalProviderModels,
-    /// 网站链接
+    /// Website link
     #[serde(skip_serializing_if = "Option::is_none")]
     #[serde(rename = "websiteUrl")]
     pub website_url: Option<String>,
-    /// 备注信息
+    /// Notes
     #[serde(skip_serializing_if = "Option::is_none")]
     pub notes: Option<String>,
-    /// 图标名称
+    /// Icon name
     #[serde(skip_serializing_if = "Option::is_none")]
     pub icon: Option<String>,
-    /// 图标颜色
+    /// Icon color
     #[serde(skip_serializing_if = "Option::is_none")]
     #[serde(rename = "iconColor")]
     pub icon_color: Option<String>,
-    /// 元数据
+    /// Metadata
     #[serde(skip_serializing_if = "Option::is_none")]
     pub meta: Option<ProviderMeta>,
-    /// 创建时间戳
+    /// Creation timestamp
     #[serde(skip_serializing_if = "Option::is_none")]
     #[serde(rename = "createdAt")]
     pub created_at: Option<i64>,
-    /// 排序索引
+    /// Sort index
     #[serde(skip_serializing_if = "Option::is_none")]
     #[serde(rename = "sortIndex")]
     pub sort_index: Option<usize>,
 }
 
 impl UniversalProvider {
-    /// 创建新的统一供应商
+    /// Create a new universal provider
     pub fn new(
         id: String,
         name: String,
@@ -861,7 +876,7 @@ impl UniversalProvider {
         }
     }
 
-    /// 生成 Claude 供应商配置
+    /// Generate the Claude provider config
     pub fn to_claude_provider(&self) -> Option<Provider> {
         if !self.apps.claude {
             return None;
@@ -908,7 +923,7 @@ impl UniversalProvider {
         })
     }
 
-    /// 生成 Codex 供应商配置
+    /// Generate the Codex provider config
     pub fn to_codex_provider(&self) -> Option<Provider> {
         if !self.apps.codex {
             return None;
@@ -922,7 +937,8 @@ impl UniversalProvider {
             .and_then(|m| m.reasoning_effort.clone())
             .unwrap_or_else(|| "high".to_string());
 
-        // Codex/OpenAI 的 base_url 既可能是纯 origin（需要补 /v1），也可能包含自定义前缀（不应强行补版本）
+        // The base_url of Codex/OpenAI may be a pure origin (needs /v1 appended) or may contain a
+        // custom prefix (a version should not be forced on)
         let base_trimmed = self.base_url.trim_end_matches('/');
         let origin_only = match base_trimmed.split_once("://") {
             Some((_scheme, rest)) => !rest.contains('/'),
@@ -936,7 +952,7 @@ impl UniversalProvider {
             base_trimmed.to_string()
         };
 
-        // 生成 Codex 的 config.toml 内容
+        // Generate the content of Codex's config.toml
         let config_toml = format!(
             r#"model_provider = "custom"
 model = "{model}"
@@ -973,7 +989,7 @@ requires_openai_auth = true"#
         })
     }
 
-    /// 生成 Gemini 供应商配置
+    /// Generate the Gemini provider config
     pub fn to_gemini_provider(&self) -> Option<Provider> {
         if !self.apps.gemini {
             return None;
@@ -1010,7 +1026,7 @@ requires_openai_auth = true"#
 }
 
 // ============================================================================
-// OpenCode 供应商配置结构
+// OpenCode provider config structure
 // ============================================================================
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -1020,10 +1036,10 @@ pub enum OpenCodeConfigFormat {
     V2,
 }
 
-/// OpenCode 供应商的 settings_config 结构
+/// The settings_config structure of an OpenCode provider
 ///
-/// OpenCode 使用 AI SDK 包名来指定供应商类型，与其他应用的配置格式不同。
-/// 配置示例：
+/// OpenCode uses AI SDK package names to specify the provider type, a config format different from
+/// other apps. Config example:
 /// ```json
 /// {
 ///   "npm": "@ai-sdk/openai-compatible",
@@ -1033,20 +1049,20 @@ pub enum OpenCodeConfigFormat {
 /// ```
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct OpenCodeProviderConfig {
-    /// AI SDK 包名，如 "@ai-sdk/openai-compatible", "@ai-sdk/anthropic"
-    /// 内置供应商可以省略，沿用 OpenCode 的包和模型定义。
+    /// AI SDK package name, e.g. "@ai-sdk/openai-compatible", "@ai-sdk/anthropic". Built-in
+    /// providers may omit it and keep OpenCode's package and model definitions.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub npm: String,
 
-    /// 供应商名称（可选，用于显示）
+    /// Provider name (optional, for display)
     #[serde(skip_serializing_if = "Option::is_none")]
     pub name: Option<String>,
 
-    /// 供应商选项（API 密钥、基础 URL 等）
+    /// Provider options (API key, base URL, etc.)
     #[serde(default)]
     pub options: OpenCodeProviderOptions,
 
-    /// 模型定义映射
+    /// Model definition map
     #[serde(default)]
     pub models: HashMap<String, OpenCodeModel>,
 }
@@ -1062,56 +1078,56 @@ impl Default for OpenCodeProviderConfig {
     }
 }
 
-/// OpenCode 供应商选项
+/// OpenCode provider options
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
 pub struct OpenCodeProviderOptions {
-    /// API 基础 URL
+    /// API base URL
     #[serde(rename = "baseURL", skip_serializing_if = "Option::is_none")]
     pub base_url: Option<String>,
 
-    /// API 密钥（支持环境变量引用，如 "{env:API_KEY}"）
+    /// API key (supports environment variable references, e.g. "{env:API_KEY}")
     #[serde(rename = "apiKey", skip_serializing_if = "Option::is_none")]
     pub api_key: Option<String>,
 
-    /// 自定义请求头
+    /// Custom request headers
     #[serde(skip_serializing_if = "Option::is_none")]
     pub headers: Option<HashMap<String, String>>,
 
-    /// 额外选项（timeout, setCacheKey 等）
-    /// 使用 flatten 捕获所有未明确定义的字段
+    /// Extra options (timeout, setCacheKey, etc.). Uses flatten to capture all fields not
+    /// explicitly defined
     #[serde(flatten, default, skip_serializing_if = "HashMap::is_empty")]
     pub extra: HashMap<String, Value>,
 }
 
-/// OpenCode 模型定义
+/// OpenCode model definition
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct OpenCodeModel {
-    /// 模型显示名称
+    /// Model display name
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub name: String,
 
-    /// 模型限制（上下文和输出 token 数）
+    /// Model limits (context and output token counts)
     #[serde(skip_serializing_if = "Option::is_none")]
     pub limit: Option<OpenCodeModelLimit>,
 
-    /// 模型额外选项（provider 路由等）
+    /// Extra model options (provider routing, etc.)
     #[serde(skip_serializing_if = "Option::is_none")]
     pub options: Option<HashMap<String, Value>>,
 
-    /// 额外字段（cost、modalities、thinking、variants 等）
-    /// 使用 flatten 捕获所有未明确定义的字段
+    /// Extra fields (cost, modalities, thinking, variants, etc.). Uses flatten to capture all
+    /// fields not explicitly defined
     #[serde(flatten, default, skip_serializing_if = "HashMap::is_empty")]
     pub extra: HashMap<String, Value>,
 }
 
-/// OpenCode 模型限制
+/// OpenCode model limits
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
 pub struct OpenCodeModelLimit {
-    /// 上下文 token 限制
+    /// Context token limit
     #[serde(skip_serializing_if = "Option::is_none")]
     pub context: Option<u64>,
 
-    /// 输出 token 限制
+    /// Output token limit
     #[serde(skip_serializing_if = "Option::is_none")]
     pub output: Option<u64>,
 }

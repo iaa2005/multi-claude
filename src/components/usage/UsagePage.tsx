@@ -4,13 +4,13 @@ import type { AppTypeFilter } from "@/types/usage";
 import { UsageDashboard } from "./UsageDashboard";
 
 interface UsagePageProps {
-  /** 从应用页「查看此应用的用量」进入时带上的应用筛选 */
+  /** The app filter carried over when entering from 「查看此应用的用量」 (View this app's usage) on an app page */
   initialAppType?: AppTypeFilter;
-  /** 打开设置 → 本地路由（「记录请求用量」开关在那里） */
+  /** Open Settings → Local routing (the 「记录请求用量」 (Record request usage) toggle is there) */
   onOpenRoutingSettings?: () => void;
 }
 
-/** 侧栏「用量统计」全局页（v7 S6）：不开路由也有数据（读会话日志）。 */
+/** Global 「用量统计」 (Usage statistics) page in the sidebar (v7 S6): there is data even without routing enabled (session logs are read). */
 export function UsagePage({
   initialAppType,
   onOpenRoutingSettings,
@@ -21,7 +21,8 @@ export function UsagePage({
     try {
       return (await autoSaveSettings(updates)) != null;
     } catch {
-      // useSettings 已提示保存失败；将结果传回面板，回滚乐观更新的刷新间隔。
+      // useSettings has already reported the save failure; pass the result back
+      // to the panel to roll back the optimistically updated refresh interval.
       return false;
     }
   };

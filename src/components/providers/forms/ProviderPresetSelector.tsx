@@ -85,7 +85,7 @@ export function getPresetDisplayName(
   return presetDisplayName(preset, t);
 }
 
-/** 搜索：名称、显示名、域名主体、别名（中文名、公司名） */
+/** Search: name, display name, main part of the domain, aliases (Chinese name, company name) */
 export function filterPresetEntries(
   entries: PresetEntry[],
   query: string,
@@ -95,7 +95,7 @@ export function filterPresetEntries(
   return entries.filter((entry) => presetMatches(entry, query, t));
 }
 
-/** 一律按名称排（中文名按拼音插进字母序），不再有官方 / 赞助商置顶 */
+/** Always sorted by name (Chinese names are inserted into alphabetical order by pinyin), with no more official / sponsor pinning */
 export function getVisiblePresetEntries(
   entries: PresetEntry[],
   { query, t }: { query: string; t: PresetTranslator },
@@ -103,13 +103,13 @@ export function getVisiblePresetEntries(
   return sortPresetsByName(filterPresetEntries(entries, query, t), t);
 }
 
-/** 第 1 步的一行和搜索命中的版本下标（空 = 整家命中） */
+/** One row of step 1 and the indices of the versions hit by the search (empty = the whole vendor hit) */
 export interface VisiblePresetRow {
   row: PresetRowItem;
   hits: number[];
 }
 
-/** 同一家的多个版本合成一行，再按名称排 */
+/** Merge multiple versions of the same vendor into one row, then sort by name */
 export function getVisiblePresetRows(
   entries: PresetEntry[],
   { query, t }: { query: string; t: PresetTranslator },
@@ -126,7 +126,7 @@ type PickerCategory = "all" | PresetGroup | "universal";
 interface ProviderPresetSelectorProps {
   selectedPresetId: string | null;
   presetEntries: PresetEntry[];
-  /** 旧的分类名表，保留给调用方；v7 的分类由预设字段推算 */
+  /** The old category name table, kept for callers; v7 categories are derived from preset fields */
   presetCategoryLabels?: Record<string, string>;
   onPresetChange: (value: string) => void;
   onUniversalPresetSelect?: (preset: UniversalProviderPreset) => void;
@@ -135,8 +135,10 @@ interface ProviderPresetSelectorProps {
 }
 
 /**
- * 添加供应商的预设（v7 两步）：第 1 步在添加页的内容区里选（常驻搜索 + 左侧分类 + 两列列表），
- * 第 2 步在表单最上面只剩一条「预设条」，点「更换」回到第 1 步。
+ * Presets for adding a provider (v7 two steps): step 1 picks in the content
+ * area of the add page (persistent search + categories on the left + two-column
+ * list), and in step 2 only a "preset bar" remains at the top of the form;
+ * clicking "Change" returns to step 1.
  */
 export function ProviderPresetSelector({
   selectedPresetId,
@@ -173,7 +175,9 @@ export function ProviderPresetSelector({
       : undefined;
 
   if (!step) {
-    // 没有两步外壳（单独渲染的表单）：就地显示选择列表，选中多版本的那一家时下面跟版本切换
+    // Without the two-step shell (a form rendered on its own): show the
+    // selection list in place, with the version switcher below when a vendor
+    // with multiple versions is selected
     const versions = entry ? presetVersions(presetEntries, entry) : [];
     return (
       <div className="space-y-3" data-preset-selector="">
@@ -203,13 +207,15 @@ export function ProviderPresetSelector({
       entry={entry}
       versions={entry ? presetVersions(presetEntries, entry) : []}
       onChange={() => step.setStep("pick")}
-      // 换版本 = 选了同一家的另一个预设，表单按它重填
+      // Changing version = selecting another preset of the same vendor, and the
+      // form is refilled from it
       onVersionChange={onPresetChange}
     />
   );
 }
 
-// ─── 图标块 ─────────────────────────────────────────────────────────────────
+// ─── Icon block
+// ─────────────────────────────────────────────────────────────────
 
 function PresetIconBox({ preset }: { preset?: AnyPreset }) {
   const { t } = useTranslation();
@@ -254,7 +260,8 @@ function PresetIconBox({ preset }: { preset?: AnyPreset }) {
   );
 }
 
-// ─── 第 2 步：预设条 ────────────────────────────────────────────────────────
+// ─── Step 2: preset bar
+// ────────────────────────────────────────────────────────
 
 function PresetBar({
   appId,
@@ -265,7 +272,7 @@ function PresetBar({
 }: {
   appId: AppId;
   entry?: PresetEntry;
-  /** 同一家的所有版本（含选中的这个）；只有一个时不显示「版本」 */
+  /** All versions of the same vendor (including the selected one); "Version" is not shown when there is only one */
   versions: PresetEntry[];
   onChange: () => void;
   onVersionChange: (id: string) => void;
@@ -320,9 +327,13 @@ function PresetBar({
 }
 
 /**
- * 用户在表单里手动改过东西没有：只认表单里的 input / change 事件。预设填充是程序改值，
- * 不发这些事件；Radix Select / Checkbox / Switch 跟着值同步的隐藏控件（aria-hidden）会发，
- * 要排除；预设选择器自己（搜索框、版本按钮）也不算。`resetKey` 变了（换了预设）就重新算。
+ * Whether the user has changed anything in the form by hand: only input /
+ * change events within the form count. Preset filling changes values
+ * programmatically and doesn't emit these events; the hidden controls
+ * (aria-hidden) that Radix Select / Checkbox / Switch keep in sync with values
+ * do emit them and must be excluded; the preset selector itself (search box,
+ * version buttons) doesn't count either. Recomputed when `resetKey` changes
+ * (the preset changed).
  */
 function useFormEditedSince(
   anchor: React.RefObject<HTMLElement | null>,
@@ -354,10 +365,14 @@ function useFormEditedSince(
 }
 
 /**
- * 选版本（换版本 = 选同一家的另一个预设，表单按它重填）。版本按「套餐 × 地区」两个维度摆：
- * 只有一维在变 → 一个分段控件；两维都变且成完整网格 → 套餐、地区各一个分段控件
- * （切一维时另一维保持不变）；不成网格 → 下拉。见 presetVersionLayout。
- * 用户已经手动改过表单时先确认（后果写在确认框里），没改过直接切。
+ * Choose a version (changing version = selecting another preset of the same
+ * vendor, and the form is refilled from it). Versions are laid out along the
+ * two dimensions "plan × region":
+ * only one dimension varies → one segmented control; both vary and form a
+ * complete grid → one segmented control each for plan and region (switching one
+ * keeps the other); not a grid → dropdown. See presetVersionLayout.
+ * Confirm first when the user has already edited the form by hand (the
+ * consequence is written in the dialog); otherwise switch directly.
  */
 function VersionSwitch({
   entry,
@@ -385,7 +400,7 @@ function VersionSwitch({
     }
   };
 
-  // 网格里切一维：另一维保持当前值
+  // Switching one dimension in the grid: the other keeps its current value
   const requestCell = (
     plan = entry.preset.planKey,
     region = entry.preset.regionKey,
@@ -493,7 +508,7 @@ function VersionSwitch({
   );
 }
 
-/** 版本区左侧的小标签（版本 / 套餐 / 地区），和控件第一行垂直居中 */
+/** The small label left of the version area (Version / Plan / Region), vertically centered with the first row of controls */
 function DimensionLabel({ children }: { children: React.ReactNode }) {
   return (
     <span
@@ -514,7 +529,8 @@ function NeedsRouteBadge() {
   );
 }
 
-// ─── 第 1 步：选预设 ────────────────────────────────────────────────────────
+// ─── Step 1: pick a preset
+// ────────────────────────────────────────────────────────
 
 interface PresetPickerProps {
   appId?: AppId;
@@ -543,7 +559,8 @@ function PresetPicker({
     return () => cancelAnimationFrame(frame);
   }, []);
 
-  // ⌘F / Ctrl+F 回到搜索框（捕获阶段，别让后面供应商列表的同名快捷键接到）
+  // ⌘F / Ctrl+F returns to the search box (capture phase, so the same shortcut
+  // of the provider list behind doesn't get it)
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
       if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "f") {
@@ -565,7 +582,8 @@ function PresetPicker({
     return byGroup;
   }, [entries]);
 
-  // 同一家的多个版本合成一行，数量也按行数算
+  // Multiple versions of the same vendor are merged into one row, and counts
+  // are by row too
   const matching = useMemo(
     () => getVisiblePresetRows(entries, { query, t }),
     [entries, query, t],
@@ -582,7 +600,7 @@ function PresetPicker({
 
   const countFor = (key: PickerCategory) => {
     if (key === "universal") return matchingUniversal.length;
-    // 「自定义配置」固定在第一行，不计入数量
+    // "Custom config" is fixed on the first row and not counted
     if (key === "all") return matching.length;
     return matching.filter((item) => presetRowGroup(item.row) === key).length;
   };
@@ -611,7 +629,7 @@ function PresetPicker({
   );
   const renderRow = ({ row, hits }: VisiblePresetRow) => {
     const first = row.versions[0];
-    // 搜索命中某个版本时选中那个版本，否则选第一个
+    // Select the version hit by the search, otherwise the first one
     const target = row.versions[hits[0] ?? 0];
     return (
       <PresetRow
@@ -756,7 +774,8 @@ function PresetPicker({
               )}
             </div>
           ) : category === "all" ? (
-            // 「全部」按左侧分类分段，段内按名称；自定义配置固定在最上面
+            // "All" is sectioned by the left categories, sorted by name within
+            // a section; custom config is fixed at the top
             <div className="flex flex-col gap-4">
               <div className="grid grid-cols-2 gap-2">{customRow}</div>
               {sectionPresetRows(shown).map((section) => (
@@ -790,8 +809,9 @@ function PresetPicker({
 }
 
 /**
- * 副行：搜索命中某个版本时写「匹配：火山 Coding Plan」；账号登录类写登录说明；
- * 有多个版本的写「kimi.com · 4 个版本」；其余写域名。
+ * Sub-line: when the search hits a version, write "Match: Volcano Coding Plan";
+ * account-login ones describe the login; ones with multiple versions write
+ * "kimi.com · 4 versions"; the rest write the domain.
  */
 function presetRowDetail(
   appId: AppId | undefined,

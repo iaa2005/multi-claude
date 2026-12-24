@@ -1,19 +1,20 @@
 import { describe, expect, it } from "vitest";
 import { decodeBase64Utf8 } from "./base64";
 
-/** 标准 Base64（带 padding）。 */
+/** Standard Base64 (with padding). */
 const toStandard = (text: string) =>
   Buffer.from(text, "utf8").toString("base64");
 
-/** RFC 4648 §5 URL-safe，去掉 padding。 */
+/** RFC 4648 §5 URL-safe, padding removed. */
 const toUrlSafe = (text: string) =>
   toStandard(text).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
 
 /**
- * 构造一段标准 Base64 中确实含有 `+` 或 `/` 的文本。
+ * Construct a text whose standard Base64 really contains `+` or `/`.
  *
- * 不这样做，URL-safe 转换就是空操作，测试会在什么都没验证的情况下变绿——
- * 这个 PoC 的前提必须自己断言，不能靠"我觉得应该有"。
+ * Without this, the URL-safe conversion is a no-op and the test goes green
+ * while verifying nothing: the premise of this PoC must assert itself and
+ * cannot rely on "I think it should be there".
  */
 function payloadWithNonAlphanumericBase64(): string {
   for (let shift = 0; shift < 8; shift++) {
@@ -44,14 +45,17 @@ describe("decodeBase64Utf8", () => {
   });
 
   describe("URL-safe alphabet (RFC 4648 §5)", () => {
-    // 后端 `deeplink/utils.rs::decode_base64_param` 会尝试 URL_SAFE 与
-    // URL_SAFE_NO_PAD。前端若不认这套字母表，deeplink 确认框就会显示不透明
-    // Base64（用量脚本）或空列表（MCP），而后端照常解码并写入真实内容——
-    // 用户在看不见 payload 的情况下点了确认。这是安全属性，不是兼容性细节。
+    // The backend `deeplink/utils.rs::decode_base64_param` tries URL_SAFE and
+    // URL_SAFE_NO_PAD. If the frontend does not recognize this alphabet, the
+    // deeplink confirmation dialog shows opaque Base64 (usage script) or an
+    // empty list (MCP), while the backend decodes and writes the real content
+    // as usual: the user clicks confirm without seeing the payload. This is a
+    // security property, not a compatibility detail.
 
     it("decodes a payload whose standard encoding contains '+' or '/'", () => {
       const text = payloadWithNonAlphanumericBase64();
-      // 前提自断言：URL-safe 形态必须真的和标准形态不同，否则本用例无效
+      // Self-assert the premise: the URL-safe form must really differ from the
+      // standard form, otherwise this case is invalid
       expect(toUrlSafe(text)).not.toBe(toStandard(text));
       expect(toUrlSafe(text)).toMatch(/[-_]/);
 
@@ -59,8 +63,10 @@ describe("decodeBase64Utf8", () => {
     });
 
     it("decodes a URL-safe MCP config to the same object as the backend saves", () => {
-      // 服务器名长度决定 '?' 落在哪个 3 字节组，进而决定 Base64 里出不出现 '/'。
-      // 逐位移位直到确实出现，否则 URL-safe 转换是空操作、用例形同虚设。
+      // The server name length decides which 3-byte group '?' falls in, and
+      // thus whether '/' appears in the Base64. Shift position by position
+      // until it really appears, otherwise the URL-safe conversion is a no-op
+      // and the case is useless.
       const build = (shift: number) =>
         JSON.stringify({
           mcpServers: {
@@ -78,7 +84,8 @@ describe("decodeBase64Utf8", () => {
       expect(toStandard(config)).toMatch(/[+/]/);
       expect(toUrlSafe(config)).toMatch(/[-_]/);
 
-      // 解不开时旧实现返回原始串，`JSON.parse` 抛错 → 确认框渲染 0 个服务器
+      // When it cannot be decoded, the old implementation returned the original
+      // string, `JSON.parse` threw → the confirmation dialog rendered 0 servers
       expect(() =>
         JSON.parse(decodeBase64Utf8(toUrlSafe(config))),
       ).not.toThrow();
@@ -96,7 +103,9 @@ describe("decodeBase64Utf8", () => {
   });
 
   it("returns the input unchanged when it is not Base64 at all", () => {
-    // 回落到原串而不是空串：确认框宁可显示看不懂的东西，也不能让 payload 消失
+    // Fall back to the original string rather than an empty string: the
+    // confirmation dialog would rather show something unreadable than make the
+    // payload disappear
     expect(decodeBase64Utf8("!!!not base64!!!")).toBe("!!!not base64!!!");
   });
 });

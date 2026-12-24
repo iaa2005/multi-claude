@@ -26,7 +26,7 @@ interface SessionDeleteDialogProps {
   onCancel: () => void;
 }
 
-/** 删除确认：按应用写清删了什么、没删什么。会话删除不经过废纸篓，不给撤销。 */
+/** Delete confirmation: states per app what is deleted and what isn't. Session deletion doesn't go through the trash, so there is no undo. */
 export function SessionDeleteDialog({
   targets,
   pending,
@@ -171,7 +171,7 @@ interface SessionSourcesDialogProps {
   onClose: () => void;
 }
 
-/** 「会话记录在哪里」：列出 9 个来源的默认位置。 */
+/** "Where session records are": lists the default locations of 9 sources. */
 export function SessionSourcesDialog({
   open,
   onClose,

@@ -63,8 +63,10 @@ import {
 } from "./utils";
 
 const GROUP_MODE_STORAGE_KEY = "cc-switch.sessionManager.groupMode";
-// 按项目分组时默认全部收起，只记住用户手动展开过的项目。
-// 换了新键：旧的 collapsedProjects 记的是「收起了哪些」，语义相反，直接弃用。
+// When grouped by project, all are collapsed by default, and only the projects
+// the user has expanded by hand are remembered.
+// A new key is used: the old collapsedProjects recorded "which were collapsed",
+// with the opposite meaning, and is simply discarded.
 const EXPANDED_STORAGE_KEY = "cc-switch.sessionManager.expandedProjects";
 
 type AppFilter = SessionAppId | "all";
@@ -119,7 +121,7 @@ type SessionListRow =
     }
   | { kind: "session"; key: string; session: SessionMeta; bordered: boolean };
 
-/** 虚拟列表每种行的固定高度：时间分组标题 h-7、项目分组标题 h-9、会话行 h-14 */
+/** Fixed height of each row type in the virtual list: time group header h-7, project group header h-9, session row h-14 */
 const LIST_ROW_HEIGHT = { time: 28, project: 36, session: 56 } as const;
 
 const linkButton =
@@ -127,9 +129,9 @@ const linkButton =
 
 interface SessionManagerPageProps {
   appId: string;
-  /** 侧栏上当前的应用（从 Claude Desktop 进来时要提示一句） */
+  /** The current app in the sidebar (a note is needed when coming from Claude Desktop) */
   fromApp?: AppId;
-  /** 打开设置里的「首选终端」 */
+  /** Open "Preferred terminal" in settings */
   onOpenTerminalSettings?: () => void;
 }
 
@@ -171,7 +173,7 @@ export function SessionManagerPage({
     try {
       window.localStorage.setItem(GROUP_MODE_STORAGE_KEY, groupMode);
     } catch {
-      // 存不了就算了，下次用默认值
+      // If it can't be saved, never mind; use the default next time
     }
   }, [groupMode]);
 
@@ -182,7 +184,7 @@ export function SessionManagerPage({
         JSON.stringify(Array.from(expanded).sort()),
       );
     } catch {
-      // 同上
+      // Same as above
     }
   }, [expanded]);
 
@@ -193,7 +195,8 @@ export function SessionManagerPage({
     staleTime: 30 * 1000,
   });
 
-  // 下拉里只列「应用」页设为显示的应用；Claude Code 的会话在 Claude Desktop 显示时也算
+  // The dropdown only lists apps set to show on the "Applications" page; Claude
+  // Code sessions also count when Claude Desktop is shown
   const availableApps = useMemo(() => {
     const visible = { ...DEFAULT_VISIBLE_APPS, ...settings?.visibleApps };
     return SESSION_APP_IDS.filter(
@@ -234,7 +237,8 @@ export function SessionManagerPage({
     providerFilter: appFilter,
   });
   const trimmedQuery = query.trim();
-  // 搜索时全部展开，否则匹配到的会话会藏在收起的项目里
+  // Expand everything while searching, otherwise matched sessions would be
+  // hidden in collapsed projects
   const isGroupOpen = useCallback(
     (key: string) => trimmedQuery !== "" || expanded.has(key),
     [trimmedQuery, expanded],
@@ -258,7 +262,7 @@ export function SessionManagerPage({
     () => (groupMode === "time" ? groupSessionsByTime(matches) : []),
     [groupMode, matches],
   );
-  // 阅读页的「上一个 / 下一个」按列表上的顺序走
+  // "Previous / Next" on the reading page follows the order in the list
   const orderedSessions = useMemo(
     () =>
       groupMode === "project"
@@ -281,7 +285,8 @@ export function SessionManagerPage({
       )
     : -1;
 
-  // 阅读中的会话被删掉（或刷新后消失）就回到列表
+  // If the session being read is deleted (or disappears after a refresh),
+  // return to the list
   useEffect(() => {
     if (readerKey && !isLoading && !readerSession) {
       setReaderKey(null);
@@ -296,7 +301,7 @@ export function SessionManagerPage({
   const deleteSessionMutation = useDeleteSessionMutation();
   const isDeleting = deleteSessionMutation.isPending || isBatchDeleting;
 
-  // 选择里去掉已经不存在的会话
+  // Remove sessions that no longer exist from the selection
   useEffect(() => {
     const valid = new Set(sessions.map(getSessionKey));
     setSelectedKeys((current) => {
@@ -360,7 +365,7 @@ export function SessionManagerPage({
       try {
         await navigator.clipboard.writeText(command);
       } catch {
-        // 复制失败时错误信息里照样给出原因
+        // When copying fails, the reason is still given in the error message
       }
       toast.error(
         t("sessionManager.launchFailed", {
@@ -393,7 +398,9 @@ export function SessionManagerPage({
   const backToList = () => {
     const key = readerKey;
     setReaderKey(null);
-    // 阅读页里翻过上一个 / 下一个时，原来那行可能已经滚出虚拟列表：先滚回去再把焦点放回去
+    // When stepping previous / next on the reading page, the original row may
+    // have scrolled out of the virtual list: scroll back first, then put focus
+    // back
     window.setTimeout(() => {
       const index = key
         ? listRows.findIndex((row) => row.kind === "session" && row.key === key)
@@ -475,7 +482,7 @@ export function SessionManagerPage({
           sourcePath: target.sourcePath!,
         });
       } catch {
-        // 失败的 toast 由 mutation 统一给
+        // The failure toast is given uniformly by the mutation
         return;
       }
       setSelectedKeys((current) => {
@@ -628,7 +635,7 @@ export function SessionManagerPage({
     defaultValue: "无会话",
   });
 
-  // ─── 列表行 ────────────────────────────────────────────────────────────
+  // ─── List rows ────────────────────────────────────────────────────────────
   const renderRow = (session: SessionMeta, bordered: boolean) => {
     const key = getSessionKey(session);
     return (
@@ -691,8 +698,10 @@ export function SessionManagerPage({
       earlier: t("sessionManager.bucketEarlier", { defaultValue: "更早" }),
     })[bucket];
 
-  // 列表虚拟化：几千个会话也只渲染可视区域和前后几行。分组标题和会话行拍平成一列，
-  // 项目分组的标题用 rangeExtractor 留在渲染范围里并吸顶（原来的 sticky 效果）。
+  // List virtualization: even with thousands of sessions only the visible area
+  // and a few rows around it are rendered. Group headers and session rows are
+  // flattened into one column, and project group headers are kept in the render
+  // range via rangeExtractor and stick to the top (the original sticky effect).
   const listRows = useMemo<SessionListRow[]>(() => {
     const rows: SessionListRow[] = [];
     if (groupMode === "time") {
@@ -761,8 +770,10 @@ export function SessionManagerPage({
     getItemKey: (index) => listRows[index]?.key ?? index,
     overscan: 10,
     rangeExtractor,
-    // 阅读页打开时列表是 display:none，ResizeObserver 会报 0×0。照收的话虚拟列表把行全卸掉，
-    // 返回时先画一帧空列表、等下一次测量才回来；忽略这种尺寸，原来的行一直留着
+    // While the reading page is open the list is display:none, and
+    // ResizeObserver reports 0×0. Accepting it would make the virtual list
+    // unmount all rows, so on return an empty list is painted for one frame
+    // until the next measurement; ignore such sizes and the original rows stay
     observeElementRect: (instance, cb) =>
       observeElementRect(instance, (rect) => {
         if (rect.width === 0 && rect.height === 0) return;
@@ -882,7 +893,8 @@ export function SessionManagerPage({
     </div>
   );
 
-  // ─── 空状态 ────────────────────────────────────────────────────────────
+  // ─── Empty state
+  // ────────────────────────────────────────────────────────────
   const renderEmpty = () => {
     if (trimmedQuery) {
       return (
@@ -935,7 +947,7 @@ export function SessionManagerPage({
       onKeyDown={handleRootKeyDown}
       onWheel={(event) => event.stopPropagation()}
     >
-      {/* 阅读页自己画页头（返回、会话名和会话的操作并在一条里），这里只在列表时画 */}
+      {/* The reading page draws its own page header (back, session name and session actions merged into one bar); here it is only drawn for the list */}
       {!readerSession && (
         <AppPageHeader
           icon={<History className="h-5 w-5" strokeWidth={1.5} />}
@@ -1047,7 +1059,7 @@ export function SessionManagerPage({
           />
         )}
 
-        {/* 列表在阅读页打开时只是藏起来，返回后滚动位置还在 */}
+        {/* The list is only hidden while the reading page is open, so the scroll position is still there on return */}
         <div
           hidden={Boolean(readerSession)}
           className={cn(

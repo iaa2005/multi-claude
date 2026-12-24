@@ -1,7 +1,9 @@
-//! TOML 配置（Codex、Grok Build 的 `config.toml`）编辑器的共用部分：把配置拆成可以单独
-//! 改动的位置，算出打开编辑器之后用户改了哪些全局设置，再按三方比较写进 live。
+//! Shared part of the TOML config editors (the `config.toml` of Codex and Grok Build): splits the
+//! config into locations that can be changed separately, computes which global settings the user
+//! changed after opening the editor, and writes them into live by three-way comparison.
 //!
-//! 哪些位置算全局设置由各应用的编辑器决定（关键字段、MultiClaude 写的表不算）。
+//! Which locations count as global settings is decided by each app's editor (key fields and tables
+//! MultiClaude writes do not count).
 
 use std::path::Path;
 
@@ -14,12 +16,13 @@ use crate::live::patch::LiveWriteError;
 
 use super::claude_editor::{ConflictPolicy, InactiveField};
 
-/// 行（或编辑器内容）里的 TOML 文本。
+/// The TOML text in the row (or editor content).
 pub(crate) fn config_text(settings: &Value) -> &str {
     settings.get("config").and_then(Value::as_str).unwrap_or("")
 }
 
-/// 解析编辑器里的 TOML。`key`、`app` 用来报错，`what` 说明是哪一份。
+/// Parses the TOML in the editor. `key` and `app` are used for errors, `what` states which one it
+/// is.
 pub(crate) fn parse_text(
     text: &str,
     key: &'static str,
@@ -35,7 +38,8 @@ pub(crate) fn parse_text(
     })
 }
 
-/// 行里保存着、但不随切换生效的全局设置（值和显示的不同才列出）。值是可以照抄的 TOML。
+/// Global settings stored in the row that do not take effect with switching (listed only when the
+/// value differs from the displayed one). Values are TOML that can be copied as is.
 pub(crate) fn inactive_fields(
     row_entries: Vec<Entry>,
     display: &DocumentMut,
@@ -54,13 +58,13 @@ pub(crate) fn inactive_fields(
         .collect()
 }
 
-/// 一个可以单独改动的位置和它的内容。
+/// One separately changeable location and its content.
 pub(crate) struct Entry {
     pub path: Vec<String>,
     pub item: Item,
 }
 
-/// 比较用的规范文本：不看两侧的空白和注释。
+/// Canonical text for comparison: ignores whitespace and comments on both sides.
 pub(crate) fn render(item: &Item) -> String {
     let mut doc = DocumentMut::new();
     let mut item = item.clone();
@@ -85,17 +89,17 @@ pub(crate) fn item_at<'a>(doc: &'a DocumentMut, path: &[String]) -> Option<&'a I
     current.get(last)
 }
 
-/// 编辑器里对全局设置的一处改动。
+/// One change to a global setting in the editor.
 #[derive(Debug, Clone)]
 struct Change {
     path: Vec<String>,
-    /// 打开编辑器时的内容；`None` 表示当时没有。
+    /// Content when the editor was opened; `None` means it did not exist then.
     before: Option<String>,
-    /// 保存的内容；`None` 表示删掉。
+    /// Saved content; `None` means delete.
     after: Option<Item>,
 }
 
-/// 一次编辑器保存要写进 live 的全局改动。
+/// The global changes one editor save writes into live.
 #[derive(Debug, Clone)]
 pub(crate) struct TomlEdits {
     changes: Vec<Change>,
@@ -103,7 +107,7 @@ pub(crate) struct TomlEdits {
 }
 
 impl TomlEdits {
-    /// 从打开编辑器时和保存时的全局设置算出改动。
+    /// Computes the changes from the global settings at open and at save.
     pub(crate) fn between(base: &[Entry], edited: &[Entry], on_conflict: ConflictPolicy) -> Self {
         Self {
             changes: changes(base, edited),
@@ -115,7 +119,7 @@ impl TomlEdits {
         self.changes.is_empty()
     }
 
-    /// 改动的位置（`a.b`），按顺序。
+    /// Changed locations (`a.b`), in order.
     #[cfg(test)]
     pub(crate) fn paths(&self) -> Vec<String> {
         self.changes
@@ -124,7 +128,7 @@ impl TomlEdits {
             .collect()
     }
 
-    /// 按三方比较把改动应用到 live 文档上。
+    /// Applies the changes to the live document by three-way comparison.
     pub(crate) fn apply_to(
         &self,
         path: &Path,
@@ -156,7 +160,8 @@ pub(crate) fn insert_at(doc: &mut DocumentMut, path: &[String], item: Item) {
         return;
     };
     let mut current: &mut dyn TableLike = doc.as_table_mut();
-    // 内联表（`model_providers = { … }`）里只能放值：表要转成内联表。
+    // An inline table (`model_providers = { … }`) can only hold values: tables must be converted
+    // to inline tables.
     let mut inline = false;
     for segment in parents {
         if current.get(segment).and_then(Item::as_table_like).is_none() {

@@ -8,7 +8,8 @@ vi.mock("@/components/providers/forms/hooks/useXaiOauth", () => ({
   useXaiOauth: mockUseXaiOauth,
 }));
 
-// 「N 个供应商在用」要读供应商列表（React Query）；这里不关心，给空
+// "In use by N providers" reads the provider list (React Query); not relevant
+// here, give an empty one
 vi.mock("@/components/providers/forms/hooks/useManagedAccountUsers", () => ({
   useManagedAccountUsers: () => () => [],
 }));

@@ -1,20 +1,24 @@
 /**
- * 轻量 semver 比较 —— 用于工具版本"是否有可用更新"的判断。
+ * Lightweight semver comparison, used to judge whether a tool version "has an
+ * available update".
  *
- * 为什么不直接用字符串 `!==` 比较:版本号是偏序关系,"不相等"不等于"落后"。
- * 当本地装的是抢先/预发布通道(如 Claude Code 的 npm `next` tag,版本号反而
- * 高于 `latest`)时,字符串 `!==` 会把"领先"误判成"需要更新",造成永久误报
- * (永远提示可更新,点了升级又触发"版本未变"警告,提示消不掉)。
+ * Why not compare strings with `!==` directly: version numbers are a partial
+ * order, and "not equal" does not mean "behind". When an early/prerelease
+ * channel is installed locally (e.g. Claude Code's npm `next` tag, whose
+ * version number is higher than `latest`), string `!==` misjudges "ahead" as
+ * "needs update", causing a permanent false report (always says an update is
+ * available, and clicking upgrade triggers the "version unchanged" warning, so
+ * the notice never goes away).
  */
 
 interface ParsedVersion {
-  /** 主版本三段 [major, minor, patch] */
+  /** Three main version segments [major, minor, patch] */
   core: [number, number, number];
-  /** 预发布标识符段,如 "2.1.156-beta.1" → ["beta", "1"];正式版为空数组 */
+  /** Prerelease identifier segments, e.g. "2.1.156-beta.1" → ["beta", "1"]; empty array for releases */
   pre: string[];
 }
 
-/** 解析 "2.1.156" / "2.1.156-beta.1";无法解析返回 null。 */
+/** Parses "2.1.156" / "2.1.156-beta.1"; returns null if it cannot be parsed. */
 function parseVersion(v: string): ParsedVersion | null {
   const m = v.trim().match(/^(\d+)\.(\d+)\.(\d+)(?:-([0-9A-Za-z.-]+))?/);
   if (!m) return null;
@@ -25,11 +29,12 @@ function parseVersion(v: string): ParsedVersion | null {
 }
 
 /**
- * 比较预发布段(遵循 semver):
- * - 双方都无预发布 → 相等
- * - 有预发布的版本 < 没有的(正式版更高)
- * - 都有则逐段比较:数字段按数值、数字段 < 非数字段、非数字段按 ASCII,
- *   前缀相同则段更多的更大
+ * Compares prerelease segments (following semver):
+ * - neither has a prerelease → equal
+ * - a version with prerelease < one without (release is higher)
+ * - if both have one, compare segment by segment: numeric segments by value,
+ *   numeric < non-numeric, non-numeric by ASCII, and with the same prefix more
+ *   segments is greater
  */
 function comparePre(a: string[], b: string[]): number {
   if (a.length === 0 && b.length === 0) return 0;
@@ -57,9 +62,11 @@ function comparePre(a: string[], b: string[]): number {
 }
 
 /**
- * 比较两个版本号。
- * @returns >0 表示 a 比 b 新;<0 表示 a 比 b 旧;0 表示相等或无法判定。
- *   任一无法解析时返回 0(保守:视为"无法判定差异",不触发更新提示)。
+ * Compares two version numbers.
+ * @returns >0 means a is newer than b; <0 means a is older than b; 0 means
+ * equal or undeterminable.
+ *   Returns 0 when either cannot be parsed (conservative: treated as
+ *   "difference undeterminable", no update notice triggered).
  */
 export function compareVersions(a: string, b: string): number {
   const pa = parseVersion(a);
@@ -73,8 +80,9 @@ export function compareVersions(a: string, b: string): number {
 }
 
 /**
- * 是否有可用更新:仅当 `latest` 严格高于 `current` 时为 true。
- * 本地版本 ≥ latest(含抢先/预发布版反超 latest 的情况)一律返回 false。
+ * Whether an update is available: true only when `latest` is strictly higher
+ * than `current`. Always false when the local version ≥ latest (including
+ * early/prerelease versions overtaking latest).
  */
 export function isUpdateAvailable(
   current: string | null | undefined,

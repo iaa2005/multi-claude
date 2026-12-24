@@ -31,7 +31,8 @@ vi.mock("@/lib/platform", async (importOriginal) => {
   return { ...actual, isMac: () => platform.mac };
 });
 
-// jsdom 没有布局，虚拟列表一条都不渲染；这里让它把全部条目都画出来
+// jsdom has no layout and the virtual list renders nothing; here make it draw
+// all entries
 vi.mock("@tanstack/react-virtual", () => ({
   useVirtualizer: ({ count }: { count: number }) => ({
     getTotalSize: () => count * 100,
@@ -85,7 +86,8 @@ describe("SessionManagerPage", () => {
     toastErrorMock.mockReset();
     platform.mac = false;
     window.localStorage.clear();
-    // 项目分组默认收起；其余用例要直接看到会话，先把模拟项目都记成已展开
+    // Project groups are collapsed by default; other cases need to see sessions
+    // directly, so record the mock projects as expanded first
     window.localStorage.setItem(
       EXPANDED_KEY,
       JSON.stringify(["/mock/codex", "/mock/claude", UNKNOWN_PROJECT_DIR_KEY]),
@@ -199,9 +201,9 @@ describe("SessionManagerPage", () => {
     expect(headings[0]).toContain("codex");
     expect(headings[1]).toContain("未知目录");
     expect(screen.queryByText("Claude Session")).not.toBeInTheDocument();
-    // 归档的 Codex 会话带「已归档」
+    // Archived Codex sessions carry "Archived"
     expect(screen.getByText("已归档")).toBeInTheDocument();
-    // 应用按钮写全称和数量
+    // App buttons write the full name and the count
     expect(screen.getByRole("button", { name: /^应用：/ })).toHaveTextContent(
       "Codex3",
     );
@@ -245,7 +247,8 @@ describe("SessionManagerPage", () => {
     fireEvent.change(screen.getByRole("textbox", { name: "搜索会话" }), {
       target: { value: "Alpha" },
     });
-    // 标题里的匹配部分会被高亮拆开，按高亮的那段找
+    // The matched part of a title is split off by highlighting; search by the
+    // highlighted piece
     expect(await screen.findByText("Alpha")).toBeInTheDocument();
   });
 
@@ -256,7 +259,7 @@ describe("SessionManagerPage", () => {
     await openAppMenu();
     const menu = await screen.findByRole("menu");
     const items = within(menu).getAllByRole("menuitemradio");
-    // 全部应用 + 9 个来源，按会话数从多到少
+    // All apps + 9 sources, sorted by session count from most to least
     expect(items).toHaveLength(10);
     expect(items[0]).toHaveTextContent("全部应用5");
     expect(items[1]).toHaveTextContent("Codex3");
@@ -300,7 +303,7 @@ describe("SessionManagerPage", () => {
     });
     const menu = screen.getByRole("menu");
     expect(within(menu).queryByText("Hermes")).not.toBeInTheDocument();
-    // 隐藏应用的会话也不计入「全部应用」
+    // Sessions of hidden apps don't count in "All apps" either
     expect(within(menu).getAllByRole("menuitemradio")[0]).toHaveTextContent(
       "全部应用4",
     );
@@ -343,10 +346,11 @@ describe("SessionManagerPage", () => {
     expect(
       await screen.findByRole("heading", { level: 1, name: "Alpha Session" }),
     ).toBeInTheDocument();
-    // 返回和会话名并进页头：只剩一层页头，「会话」那条不再单独出现
+    // Back and session name merge into the page header: only one header layer
+    // is left, and the "Sessions" one no longer appears on its own
     expect(screen.getAllByRole("heading", { level: 1 })).toHaveLength(1);
     expect(screen.getByRole("button", { name: "返回会话列表" })).toBeVisible();
-    // 正文和右侧对话目录各出现一次
+    // The body and the conversation outline on the right each appear once
     expect(await screen.findAllByText("alpha question")).toHaveLength(2);
     expect(
       within(screen.getByRole("navigation", { name: "对话目录" })).getByText(
@@ -354,14 +358,15 @@ describe("SessionManagerPage", () => {
       ),
     ).toBeInTheDocument();
     expect(screen.getByText("const a = 1;")).toBeInTheDocument();
-    // 工具调用和输出合并进执行过程，默认折叠成一行摘要；展开后能看到
+    // Tool calls and outputs merge into the execution process, folded to a
+    // one-line summary by default; visible after expanding
     expect(screen.queryByText("shell")).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: /^展开执行过程/ }));
     expect(screen.getByText("shell")).toBeInTheDocument();
-    // 列表藏起来了
+    // The list is hidden
     expect(screen.queryByRole("region", { name: "会话列表" })).toBeNull();
 
-    // 只看对话：工具调用隐藏
+    // Conversation only: tool calls hidden
     fireEvent.click(screen.getByRole("button", { name: "对话" }));
     expect(screen.queryByText("shell")).not.toBeInTheDocument();
     expect(screen.getAllByText("alpha question")).toHaveLength(2);
@@ -508,7 +513,7 @@ describe("SessionManagerPage", () => {
     );
     expect(screen.queryByText("Beta Session")).not.toBeInTheDocument();
     expect(screen.getByText("Gamma Session")).toBeInTheDocument();
-    // 删完退出选择
+    // Exit selection after deleting
     expect(screen.queryByText(/已选/)).not.toBeInTheDocument();
     deleteMany.mockRestore();
   });
@@ -548,7 +553,7 @@ describe("SessionManagerPage", () => {
     renderPage("codex");
     await screen.findByText("Alpha Session");
 
-    // 行首的复选框直接进入选择态
+    // The checkbox at the start of a row enters selection state directly
     fireEvent.click(
       screen.getAllByRole("checkbox", { name: "选择 Alpha Session" })[0],
     );

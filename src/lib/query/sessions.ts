@@ -14,8 +14,8 @@ import type {
 import { buildTurnIndex, buildTurns } from "@/components/sessions/reader/turns";
 
 /**
- * 会话阅读页的数据层：
- * 分块流式读取会话、按需取块全文、图片转 Blob URL。
+ * Data layer of the session reading page: read sessions in chunked streaming,
+ * fetch block full text on demand, turn images into Blob URLs.
  */
 
 export const sessionKeys = {
@@ -32,7 +32,7 @@ export const sessionKeys = {
     ] as const,
 };
 
-/** 键顺序无关的序列化：ContentRef / ImageRef 做 query key、缓存 key 用 */
+/** Key-order-independent serialization: used for query keys and cache keys of ContentRef / ImageRef */
 export const stableKey = (value: unknown): string => {
   if (Array.isArray(value)) return `[${value.map(stableKey).join(",")}]`;
   if (value && typeof value === "object") {
@@ -45,7 +45,8 @@ export const stableKey = (value: unknown): string => {
   return JSON.stringify(value);
 };
 
-// ─── 一次性读取（旧接口，复制整段等场景） ─────────────────────────────────
+// ─── One-shot read (old interface, for scenarios such as copying a whole
+// segment) ─────────────────────────────────
 
 export const useSessionMessagesQuery = (
   providerId?: string,
@@ -59,14 +60,15 @@ export const useSessionMessagesQuery = (
   });
 };
 
-// ─── 分块流式读取 ─────────────────────────────────────────────────────────
+// ─── Chunked streaming read
+// ─────────────────────────────────────────────────────────
 
 export type TranscriptHeader = Extract<TranscriptChunk, { type: "header" }>;
 
 export interface TranscriptState {
   header: TranscriptHeader | null;
   messages: SessionMessage[];
-  /** 已收到 Done（或回退到一次性读取） */
+  /** Done received (or fell back to one-shot read) */
   done: boolean;
   payloadBytes?: number;
 }
@@ -77,7 +79,7 @@ export const EMPTY_TRANSCRIPT: TranscriptState = {
   done: false,
 };
 
-/** 把一个 chunk 合进累积状态（不可变更新）；Error chunk 抛错 */
+/** Merge one chunk into the accumulated state (immutable update); an Error chunk throws */
 export const applyTranscriptChunk = (
   state: TranscriptState,
   chunk: TranscriptChunk,
@@ -97,10 +99,10 @@ export const applyTranscriptChunk = (
   }
 };
 
-/** 命令返回后再等 Done 的宽限时间：Channel 消息与命令返回值不保证先后 */
+/** Grace time to wait for Done after the command returns: the order of Channel messages and the command return value is not guaranteed */
 export const TRANSCRIPT_DONE_GRACE_MS = 3000;
 
-/** 旧后端（没有 stream_session_messages）回退：一次性读取 + 前端自算轮次索引 */
+/** Fallback for old backends (without stream_session_messages): one-shot read + the frontend computes the turn index itself */
 const loadTranscriptOnce = async (
   providerId: string,
   sourcePath: string,
@@ -120,8 +122,9 @@ const loadTranscriptOnce = async (
 };
 
 /**
- * 读取整份会话：每收到一个 chunk 回调一次累积状态，Done 后 resolve。
- * 一个 chunk 都没收到就失败时回退到 get_session_messages。
+ * Reads the whole session: calls back with the accumulated state on every chunk
+ * received and resolves after Done. Falls back to get_session_messages if it
+ * fails without receiving any chunk.
  */
 export const loadTranscript = async (
   providerId: string,
@@ -169,7 +172,7 @@ export const loadTranscript = async (
 export interface SessionTranscriptResult {
   header: TranscriptHeader | null;
   messages: SessionMessage[];
-  /** 正在接收首份数据（后台刷新不算） */
+  /** Receiving the first data (background refresh does not count) */
   isStreaming: boolean;
   progress: { loaded: number; total: number | null };
   isLoading: boolean;
@@ -179,8 +182,10 @@ export interface SessionTranscriptResult {
 }
 
 /**
- * stream_session_messages 的 TanStack Query 封装：queryFn 里每收到一个 chunk 就
- * setQueryData，首包到达即可渲染。后台刷新时不推中间态（避免已显示的内容闪回半截）。
+ * TanStack Query wrapper of stream_session_messages: setQueryData on every
+ * chunk received in queryFn, so rendering can happen as soon as the first
+ * packet arrives. During background refresh intermediate states are not pushed
+ * (to avoid already shown content flashing back to half).
  */
 export const useSessionTranscript = (
   providerId?: string,
@@ -216,19 +221,20 @@ export const useSessionTranscript = (
   };
 };
 
-// ─── 块全文 ───────────────────────────────────────────────────────────────
+// ─── Block full text
+// ───────────────────────────────────────────────────────────────
 
-/** 单次取的字符数（§5.1 默认 512KB） */
+/** Characters fetched per request (§5.1 default 512KB) */
 export const BLOCK_PAGE_CHARS = 512 * 1024;
-/** 前端累计超过 2MB 停止加载，提示复制源文件路径（规则 12） */
+/** The frontend stops loading after accumulating more than 2MB and suggests copying the source file path (rule 12) */
 export const BLOCK_MAX_CHARS = 2 * 1024 * 1024;
 
 export interface BlockContentResult {
   text: string;
   totalLen: number | null;
-  /** 还能「加载更多」 */
+  /** Can still "加载更多" (load more) */
   hasMore: boolean;
-  /** 已到 2MB 上限但后面还有内容 */
+  /** The 2MB limit is reached but there is more content */
   tooLarge: boolean;
   loadMore: () => void;
   isLoading: boolean;
@@ -236,7 +242,7 @@ export interface BlockContentResult {
   error: unknown;
 }
 
-/** get_session_block_content：按需取全文，分页「加载更多」，结果永不过期 */
+/** get_session_block_content: fetch the full text on demand, paginated "加载更多" (load more), results never expire */
 export const useBlockContent = (
   providerId: string | undefined,
   sourcePath: string | undefined,
@@ -280,9 +286,9 @@ export const useBlockContent = (
   };
 };
 
-// ─── 图片 ─────────────────────────────────────────────────────────────────
+// ─── Images ─────────────────────────────────────────────────────────────────
 
-/** Blob URL 缓存上限（§6.3：LRU 32 张） */
+/** Blob URL cache limit (§6.3: LRU 32 images) */
 export const SESSION_IMAGE_CACHE_SIZE = 32;
 
 interface CachedImage {
@@ -292,7 +298,7 @@ interface CachedImage {
 
 const imageCache = new Map<string, CachedImage>();
 const imageLoads = new Map<string, Promise<string>>();
-/** 每张图还在等加载结果、尚未占用的等待方个数；有等待方的图不淘汰 */
+/** Number of waiters per image still waiting for the load result and not yet holding it; images with waiters are not evicted */
 const imageWaiters = new Map<string, number>();
 
 const startWaiting = (key: string) =>
@@ -305,8 +311,10 @@ const stopWaiting = (key: string) => {
 };
 
 /**
- * 超出上限时按最久未用淘汰没人在用的图并 revoke。
- * 加载完、等待方还没来得及占用的图也算在用（几张图同时加载完时会互相淘汰）
+ * When over the limit, evict unused images least recently used and revoke. An
+ * image that finished loading but whose waiters have not yet taken it also
+ * counts as in use (when several images finish loading at once they would evict
+ * each other)
  */
 const evictImages = () => {
   for (const [key, entry] of imageCache) {
@@ -341,7 +349,7 @@ const loadImageUrl = (
   return pending;
 };
 
-/** 取出并占用缓存项（移到 LRU 末尾） */
+/** Take out and hold the cache entry (move to the LRU tail) */
 const acquireImage = (key: string) => {
   const entry = imageCache.get(key);
   if (!entry) return undefined;
@@ -356,7 +364,7 @@ const releaseImage = (key: string) => {
   evictImages();
 };
 
-/** 清空图片缓存并 revoke 全部 Blob URL（离开阅读页、测试用） */
+/** Clear the image cache and revoke all Blob URLs (leaving the reading page, for tests) */
 export const clearSessionImageCache = () => {
   imageCache.forEach((entry) => URL.revokeObjectURL(entry.url));
   imageCache.clear();
@@ -371,8 +379,10 @@ export interface SessionImageResult {
 }
 
 /**
- * get_session_image → Blob URL。enabled 交给调用方（进入视口才开，规则 13）；
- * 同一张图多处使用共享一个 URL，卸载后留在 LRU 里，被淘汰时才 revoke。
+ * get_session_image → Blob URL. enabled is left to the caller (turned on only
+ * when entering the viewport, rule 13); the same image used in several places
+ * shares one URL, which stays in the LRU after unmount and is revoked only when
+ * evicted.
  */
 export const useSessionImage = (
   providerId: string | undefined,
@@ -406,7 +416,8 @@ export const useSessionImage = (
       loadImageUrl(key, providerId!, sourcePath!, image!).then(
         () => {
           stopWaiting(key);
-          // 已卸载就不占用；不再等它了，补一次淘汰以免超出上限
+          // Do not hold if already unmounted; no longer waiting for it, run one
+          // more eviction to avoid exceeding the limit
           if (cancelled) evictImages();
           else take();
         },
@@ -420,8 +431,8 @@ export const useSessionImage = (
       cancelled = true;
       if (acquired) releaseImage(key);
     };
-    // image 内容已体现在 key 里
-    // eslint-disable-next-line react-hooks/exhaustive-deps
+    // image content is already reflected in the key. eslint-disable-next-line
+    // react-hooks/exhaustive-deps
   }, [enabled, key]);
 
   return enabled ? state : { url: null, isLoading: false, error: null };

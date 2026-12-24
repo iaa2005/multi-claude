@@ -1,14 +1,18 @@
-//! Grok Build 的投影：供应商行 → `config.toml` 的 `models.default` 和 MultiClaude 写的那张
-//! `[model."<名称>"]` 整表。
+//! Grok Build projection: provider row -> `models.default` in `config.toml` and the whole
+//! `[model."<name>"]` table written by MultiClaude.
 //!
-//! 整表指表里的所有键（`model`、`base_url`、`api_key` / `env_key`，以及
-//! `reasoning_summary`、`extra_headers` 等）：只换其中几个键会留下上一家的 `env_key`、
-//! 模型名，同一张表换供应商后可能继续用旧凭据。用户自己的其他 `[model.*]` 表不碰。
+//! "Whole table" means all keys in the table (`model`, `base_url`, `api_key` / `env_key`, as well
+//! as `reasoning_summary`, `extra_headers`, etc.): swapping only some of them would leave the
+//! previous provider's `env_key` and model name, and after changing providers in the same table
+//! the old credentials might still be used. The user's own other `[model.*]` tables are not
+//! touched.
 //!
-//! 切走时按写入记录删表，不按 live 里的 `models.default` 找：Grok 的 `/settings` 会把它
-//! 改成内置模型，按它找就会漏删上一家的表（见 `mode::state::Written`）。
+//! When switching away, delete the table according to the write record, not by looking up
+//! `models.default` in live: Grok's `/settings` changes it to a built-in model, and looking it up
+//! that way would fail to delete the previous provider's table (see `mode::state::Written`).
 //!
-//! Grok 没有供应商独有字段：兼容选项都在模型表里，随整表切换。
+//! Grok has no provider-exclusive fields: the compatibility options are all in the model table and
+//! switch with the whole table.
 
 use std::path::Path;
 
@@ -19,22 +23,25 @@ use crate::error::AppError;
 use crate::live::patch::toml::TomlDocPatch;
 use crate::live::patch::{KeyPath, LiveWriteError};
 
-/// 代理契约写进模型表的接口类型（本地代理只提供 Responses）。
+/// The interface type the proxy contract writes into the model table (the local proxy only offers
+/// Responses).
 pub const PROXY_API_BACKEND: &str = "responses";
 
-/// 一个供应商在 `config.toml` 里拥有的东西。
+/// What a provider owns in `config.toml`.
 #[derive(Debug, Clone)]
 pub struct GrokProjection {
-    /// `models.default` 指向的表名和整张表；官方卡没有（Grok 回落到内置模型和自带的
-    /// xAI 登录）。
+    /// The table name `models.default` points to and the whole table; the official card has none
+    /// (Grok falls back to the built-in model and its own xAI login).
     pub table: Option<(String, Table)>,
 }
 
 impl GrokProjection {
-    /// 从供应商行取出要写的模型表。`official` 由调用方按分类判定。
+    /// Extract the model table to write from a provider row. `official` is determined by the
+    /// caller from the category.
     ///
-    /// 行里的 `models.default` 指不到表时（旧版回填存进了用户在 Grok 里选的内置模型），
-    /// 取行里唯一的那张 `[model.*]` 表；有多张时报错，让用户在编辑器里选。
+    /// When the row's `models.default` does not resolve to a table (older versions' backfill saved
+    /// a built-in model the user selected in Grok), take the only `[model.*]` table in the row; if
+    /// there are several, report an error and let the user choose in the editor.
     pub fn of(settings: &Value, official: bool) -> Result<Self, AppError> {
         if official {
             return Ok(Self { table: None });
@@ -64,8 +71,8 @@ impl GrokProjection {
             .and_then(fresh_table)
             .expect("resolve_table_name 只返回存在的表");
 
-        // 形状校验沿用现有规则（model、base_url、name、api_key / env_key、api_backend、
-        // context_window），对象是归一化后的这一张表。
+        // Shape validation follows the existing rules (model, base_url, name, api_key / env_key,
+        // api_backend, context_window), applied to this one normalized table.
         crate::grok_config::validate_config_toml(&normalized_text(&name, &table))?;
         Ok(Self {
             table: Some((name, table)),
@@ -76,9 +83,10 @@ impl GrokProjection {
         self.table.as_ref().map(|(name, _)| name.as_str())
     }
 
-    /// 代理契约：路由供应商的表，地址、Key、接口类型换成本地代理的。`env_key` 原样保留：
-    /// Grok 优先用表里的 `api_key`。官方卡没有模型表，不能作为路由（xAI 登录不经本地
-    /// 代理）。
+    /// Proxy contract: the routed provider's table, with address, Key and interface type replaced
+    /// by the local proxy's. `env_key` is kept as is: Grok prefers the `api_key` in the table. The
+    /// official card has no model table and cannot be a route (xAI login does not go through the
+    /// local proxy).
     pub fn proxy_contract(
         route: &Self,
         proxy_base_url: &str,
@@ -100,7 +108,7 @@ impl GrokProjection {
         })
     }
 
-    /// 摘要用的规范形式。
+    /// Canonical form used for digests.
     pub fn to_value(&self) -> Value {
         match &self.table {
             Some((name, table)) => json!({"table": name, "toml": normalized_text(name, table)}),
@@ -108,13 +116,14 @@ impl GrokProjection {
         }
     }
 
-    /// 写入记录里的表名。
+    /// Table name in the write record.
     pub fn written_tables(&self) -> Vec<String> {
         self.table_name().map(str::to_string).into_iter().collect()
     }
 }
 
-/// 行里要写的表名：`models.default` 指得到表就用它，否则取唯一的那张表。
+/// Name of the table to write from the row: use `models.default` if it resolves to a table,
+/// otherwise take the only table.
 fn resolve_table_name(doc: &DocumentMut) -> Result<String, AppError> {
     let tables: Vec<String> = doc
         .get("model")
@@ -159,7 +168,7 @@ fn resolve_table_name(doc: &DocumentMut) -> Result<String, AppError> {
     }
 }
 
-/// `[models] default = <name>` 加这一张表，给校验和摘要用。
+/// `[models] default = <name>` plus this one table, for validation and digests.
 fn normalized_text(name: &str, table: &Table) -> String {
     let mut doc = DocumentMut::new();
     let mut models = Table::new();
@@ -172,10 +181,12 @@ fn normalized_text(name: &str, table: &Table) -> String {
     doc.to_string()
 }
 
-/// 把行里的表（标准表或内联表）复制成一张不带原文档排版和位置的新表。
+/// Copy a table in the row (standard or inline) into a new table without the original document's
+/// layout and position.
 ///
-/// 位置号是按原文档算的，带进 live 会和 live 自己的表按号交错排序；新建的表没有位置，
-/// 输出时跟在前一张表后面。
+/// Position numbers are computed against the original document; carried into live, they would sort
+/// interleaved with live's own tables by number. A newly created table has no position and is
+/// output after the preceding table.
 fn fresh_table(item: &Item) -> Option<Table> {
     let source = item.as_table_like()?;
     Some(copy_table(source))
@@ -205,15 +216,17 @@ fn copy_table(source: &dyn TableLike) -> Table {
     table
 }
 
-/// 补丁：`models.default` 换成目标的表名（官方卡删掉），按写入记录删上一家的表，写目标
-/// 的整张表。
+/// Patch: change `models.default` to the target table name (delete it for the official card),
+/// delete the previous provider's table according to the write record, and write the target's
+/// whole table.
 #[derive(Debug, Clone, Default)]
 pub struct GrokConfigPatch {
     pub target: Option<(String, Table)>,
-    /// 上次写入记录里的表。目标自己的表不删，由整表替换覆盖。
+    /// Tables in the last write record. The target's own table is not deleted; the whole-table
+    /// replacement overwrites it.
     pub retired: Vec<String>,
-    /// 这个值作为 `api_key` 的表都是 MultiClaude 的代理契约留下的，一律删（目标自己的
-    /// 表除外）。
+    /// Tables with this value as `api_key` are all leftovers of MultiClaude's proxy contract and
+    /// are always deleted (except the target's own table).
     pub placeholder: Option<String>,
 }
 
@@ -251,7 +264,8 @@ impl GrokConfigPatch {
             }
         }
 
-        // 这次删掉的表（写入记录里的，加上代理契约留下的）
+        // Tables deleted this time (those in the write record, plus those left by the proxy
+        // contract)
         let mut retired_here: Vec<String> = Vec::new();
         if let Some(tables) = table_mut(path, root, "model", false)? {
             let placeholder = self.placeholder.as_deref();
@@ -295,7 +309,8 @@ impl GrokConfigPatch {
             }
         }
 
-        // 删空了的 `[models]`、`[model]` 一并去掉：Grok 靠「没有这两张表」认出官方状态。
+        // Also remove `[models]` and `[model]` when they end up empty: Grok recognizes the
+        // official state by "these two tables are absent".
         for key in ["model", "models"] {
             if root
                 .get(key)
@@ -310,12 +325,15 @@ impl GrokConfigPatch {
 }
 
 impl GrokConfigPatch {
-    /// `models.session_summary`：Grok 生成会话标题和摘要用的模型。没设时 Grok（1.0.50 实测）
-    /// 用内置的 `grok-4.6`，请求却发到默认模型表的地址，第三方上游不认这个模型名，标题生成
-    /// 就失败（#7003）。
+    /// `models.session_summary`: the model Grok uses to generate session titles and summaries.
+    /// When unset, Grok (tested on 1.0.50) uses the built-in `grok-4.6`, but sends the request to
+    /// the address of the default model table; a third-party upstream does not know this model
+    /// name, so title generation fails (#7003).
     ///
-    /// 没设、或者指向 MultiClaude 写的表（目标表、写入记录里的、这次删掉的）时跟着目标走：有
-    /// 目标就指向它，切到官方就删掉。指向用户自己的表或内置模型时不动。
+    /// When unset, or pointing to a table written by MultiClaude (the target table, one in the
+    /// write record, one deleted this time), it follows the target: if there is a target, point to
+    /// it; when switching to official, delete it. When it points to the user's own table or a
+    /// built-in model, leave it.
     fn follow_session_summary(
         &self,
         path: &Path,
@@ -371,7 +389,8 @@ impl TomlDocPatch for GrokConfigPatch {
     }
 }
 
-/// 根下的表；`create` 时缺失就建（`model` 建成隐式表，只输出 `[model."<名称>"]`）。
+/// A table under the root; with `create`, it is created if missing (`model` is created as an
+/// implicit table, so only `[model."<name>"]` is output).
 fn table_mut<'a>(
     path: &Path,
     root: &'a mut Table,
@@ -441,7 +460,8 @@ api_backend = "chat_completions"
 context_window = 200000
 "#;
 
-    /// #7003：没设 session_summary 时 Grok 用内置模型生成标题，第三方上游不认。
+    /// #7003: when session_summary is unset, Grok generates titles with a built-in model, which
+    /// third-party upstreams do not recognize.
     #[test]
     fn session_summary_follows_the_written_table() {
         let b = GrokProjection::of(&row(ROW_B), false).unwrap();
@@ -453,11 +473,11 @@ context_window = 200000
                 .map(str::to_string)
         };
 
-        // 没设：指向目标表
+        // Unset: point to the target table
         let out = apply(&GrokConfigPatch::direct(&b, vec![], PLACEHOLDER), "");
         assert_eq!(summary(&out).as_deref(), Some("b"), "{out}");
 
-        // 指向上一家写的表：跟着换
+        // Points to a table the previous provider wrote: follow the switch
         let live = ROW_A.replace(
             "default = \"grok-4.5\"\n",
             "default = \"grok-4.5\"\nsession_summary = \"grok-4.5\" # titles\n",
@@ -472,7 +492,7 @@ context_window = 200000
             "keeps the comment: {out}"
         );
 
-        // 指向用户自己选的模型：不动
+        // Points to a model the user chose: leave it
         let live = ROW_A.replace(
             "default = \"grok-4.5\"\n",
             "default = \"grok-4.5\"\nsession_summary = \"grok-4.6\"\n",
@@ -483,7 +503,8 @@ context_window = 200000
         );
         assert_eq!(summary(&out).as_deref(), Some("grok-4.6"), "{out}");
 
-        // 切到官方：指向上一家的删掉，不留一个指不到表的名字
+        // Switching to official: delete the one pointing to the previous provider, so no name
+        // that resolves to no table is left behind
         let official = GrokProjection::of(&row(""), true).unwrap();
         let live = ROW_A.replace(
             "default = \"grok-4.5\"\n",
@@ -528,7 +549,8 @@ context_window = 200000
 
     #[test]
     fn the_client_changing_the_default_does_not_hide_the_old_table() {
-        // 用户在 Grok 里把默认模型改成内置的 grok-4.6：按写入记录照样删掉 grok-4.5。
+        // The user changed the default model in Grok to the built-in grok-4.6: grok-4.5 is still
+        // deleted according to the write record.
         let live = ROW_A.replace("default = \"grok-4.5\"", "default = \"grok-4.6\"");
         let official = GrokProjection::of(&row(""), true).unwrap();
         let out = apply(

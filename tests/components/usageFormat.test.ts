@@ -108,7 +108,8 @@ describe("usage format helpers", () => {
   });
 
   it("hides speed when the generation window is a transport burst", () => {
-    // 2842 tps 实例：输出在首字后 19ms 内全部到达，算出来的是传输突发
+    // 2842 tps case: the output all arrived within 19ms after the first token,
+    // so what was computed is a transfer burst
     expect(
       getOutputTokensPerSecond({
         outputTokens: 154,
@@ -144,15 +145,16 @@ describe("usage format helpers", () => {
       latencyMs: 20_000,
       dataSource: "session_log",
     };
-    // 1800 token / 20 s，等首字的时间也算在内
+    // 1800 tokens / 20 s, with the time waiting for the first token included
     expect(getEstimatedTokensPerSecond(session)).toBe(90);
     expect(formatEstimatedTokensPerSecond(session)).toBe("90");
-    // 估算的不算精确速度
+    // Estimated values don't count as exact speed
     expect(getOutputTokensPerSecond(session)).toBeNull();
     expect(
       getEstimatedTokensPerSecond({ ...session, dataSource: "codex_session" }),
     ).toBe(90);
-    // 推出了首字的会话日志：仍按整段耗时估，不当成精确速度
+    // Session log with a derived first token: still estimated over the whole
+    // duration, not treated as exact speed
     const withFirstToken = { ...session, firstTokenMs: 4_000 };
     expect(getEstimatedTokensPerSecond(withFirstToken)).toBe(90);
     expect(getOutputTokensPerSecond(withFirstToken)).toBeNull();
@@ -176,22 +178,23 @@ describe("usage format helpers", () => {
       latencyMs: 20_000,
       dataSource: "session_log",
     };
-    // 路由服务的请求：非流式没有首字，也不估
+    // Routing service requests: non-streaming has no first token, so not
+    // estimated either
     expect(
       getEstimatedTokensPerSecond({ ...session, dataSource: "proxy" }),
     ).toBeNull();
     expect(
       getEstimatedTokensPerSecond({ ...session, dataSource: undefined }),
     ).toBeNull();
-    // 输出不到 200
+    // Output under 200
     expect(
       getEstimatedTokensPerSecond({ ...session, outputTokens: 199 }),
     ).toBeNull();
-    // 没估出耗时
+    // No duration estimated
     expect(
       getEstimatedTokensPerSecond({ ...session, latencyMs: 0 }),
     ).toBeNull();
-    // 耗时不到 1 秒
+    // Duration under 1 second
     expect(
       getEstimatedTokensPerSecond({ ...session, latencyMs: 999 }),
     ).toBeNull();
@@ -201,11 +204,12 @@ describe("usage format helpers", () => {
     const logs = [
       // 1000 token / 10 s = 100 tok/s
       { outputTokens: 1_000, latencyMs: 11_000, firstTokenMs: 1_000 },
-      // 200 token / 0.5 s = 400 tok/s（逐条平均会被它拉高）
+      // 200 tokens / 0.5 s = 400 tok/s (a per-entry average would be pulled up
+      // by it)
       { outputTokens: 200, latencyMs: 1_500, firstTokenMs: 1_000 },
-      // 不计：输出不到 100
+      // Not counted: output under 100
       { outputTokens: 50, latencyMs: 1_100, firstTokenMs: 1_000 },
-      // 不计：没有首字
+      // Not counted: no first token
       { outputTokens: 5_000, latencyMs: 9_000 },
     ];
     const totals = sumSpeedTotals(logs);

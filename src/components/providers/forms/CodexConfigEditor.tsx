@@ -22,9 +22,9 @@ interface CodexConfigEditorProps {
 
   authError: string;
 
-  configError: string; // config.toml 错误提示
+  configError: string; // config.toml error message
 
-  /** 行里保存着、但不随切换生效的全局设置。 */
+  /** Global settings stored in the row that do not take effect with switching. */
   inactiveFields?: ProviderEditorInactiveField[];
 }
 

@@ -8,10 +8,11 @@ use crate::support::ensure_test_home;
 
 const UPDATE_ENV: &str = "CC_SWITCH_UPDATE_GOLDEN";
 
-/// 按字节比对 `snapshots/<name>`；设了 `CC_SWITCH_UPDATE_GOLDEN` 时改为写入。
+/// Compare `snapshots/<name>` byte for byte; write it instead when `CC_SWITCH_UPDATE_GOLDEN` is
+/// set.
 ///
-/// 快照扩展名只用 `.json` / `.toml` / `.txt`：`.gitattributes` 对它们固定 `eol=lf`，
-/// Windows 上 checkout 出来不会变成 CRLF。
+/// Snapshot extensions are only `.json` / `.toml` / `.txt`: `.gitattributes` fixes `eol=lf` for
+/// them, so checkouts on Windows don't turn into CRLF.
 pub fn assert_golden(name: &str, actual: &str) {
     let path = Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("tests/golden/snapshots")
@@ -70,7 +71,8 @@ pub fn read_home_json(rel: &str) -> Value {
     serde_json::from_str(&read_home_file(rel)).unwrap_or_else(|e| panic!("parse {rel}: {e}"))
 }
 
-/// `common_config`：`None` 表示 meta 里不写 `commonConfigEnabled`（旧行的形态）。
+/// `common_config`: `None` means `commonConfigEnabled` isn't written in meta (the shape of old
+/// rows).
 pub fn provider(id: &str, settings: Value, common_config: Option<bool>) -> Provider {
     let mut provider = Provider::with_id(id.to_string(), id.to_string(), settings, None);
     if common_config.is_some() {
@@ -88,7 +90,8 @@ pub fn official(id: &str, settings: Value) -> Provider {
     provider
 }
 
-/// 存入供应商并把 `current` 设为当前（DB 的 is_current；设备级设置在测试里为空）。
+/// Store the provider and set `current` as current (the DB's is_current; device-level settings are
+/// empty in tests).
 pub fn seed_providers(state: &AppState, app: &AppType, providers: &[Provider], current: &str) {
     for provider in providers {
         state
@@ -119,13 +122,16 @@ pub fn mcp_server(id: &str, server: Value, apps: &[AppType]) -> McpServer {
     }
 }
 
-/// 读 DB 里某个应用的供应商原始行（列里存的 JSON 文本原样输出）。
+/// Read the raw provider rows of one app in the DB (the JSON text stored in the column is output
+/// as is).
 ///
-/// 锁原始文本而不是反序列化后的结构：降级后旧版读的就是这些字节。
-/// `created_at` 是时间戳，不进快照；`id_filter` 用来把含时间戳的 id 换成稳定写法。
+/// Lock the raw text rather than the deserialized structure: after a downgrade old versions read
+/// exactly these bytes.
+/// `created_at` is a timestamp and isn't in the snapshot; `id_filter` replaces ids containing
+/// timestamps with a stable form.
 ///
-/// `settings_sort`：`settings_config` 里键序不稳定的对象（JSON 指针），比对前按键排序，
-/// 见 [`sort_objects`]。
+/// `settings_sort`: objects in `settings_config` with unstable key order (JSON pointers), sorted
+/// by key before comparison, see [`sort_objects`].
 pub fn dump_provider_rows(
     app: &AppType,
     id_filter: impl Fn(&str) -> String,
@@ -204,10 +210,11 @@ fn open_db_read_only() -> rusqlite::Connection {
         .unwrap_or_else(|e| panic!("open {}: {e}", path.display()))
 }
 
-/// 从 TOML 文本里截出以 `header_prefix` 开头的那几张连续的表（含表头行）。
+/// Cut out of the TOML text the consecutive tables starting with `header_prefix` (including header
+/// lines).
 ///
-/// 用来单独比对 `[mcp_servers.*]` 这一段：切换时文件其余部分按设计会变，
-/// 这一段的字节不应该变。
+/// Used to compare the `[mcp_servers.*]` section separately: the rest of the file changes by
+/// design on switching, but the bytes of this section should not.
 pub fn toml_section(text: &str, header_prefix: &str) -> String {
     let mut out = String::new();
     let mut inside = false;
@@ -224,12 +231,13 @@ pub fn toml_section(text: &str, header_prefix: &str) -> String {
     out.trim_end().to_string()
 }
 
-/// 把 `pointers` 指到的对象按键排序。
+/// Sort by key the objects that `pointers` point to.
 ///
-/// 只用在旧代码输出顺序本身不稳定的地方：MCP 投影按 `HashMap` 遍历写
-/// `mcpServers`（`claude_mcp.rs` / `gemini_mcp.rs` 的 `set_mcp_servers_map`），
-/// Gemini 的 `.env` 解析进 `HashMap` 后再存进 `env`。这几处每次运行顺序都可能不同，
-/// 其余内容仍按原样比对。
+/// Used only where the old code's output order itself is unstable: the MCP projection writes
+/// `mcpServers` by iterating a `HashMap` (`set_mcp_servers_map` of `claude_mcp.rs` /
+/// `gemini_mcp.rs`), and Gemini's `.env` is parsed into a `HashMap` before being stored into
+/// `env`. The order in these places may differ on every run; everything else is still compared as
+/// is.
 pub fn sort_objects(value: &mut Value, pointers: &[&str]) {
     for pointer in pointers {
         if let Some(Value::Object(map)) = value.pointer_mut(pointer) {
@@ -240,8 +248,8 @@ pub fn sort_objects(value: &mut Value, pointers: &[&str]) {
     }
 }
 
-/// 读 JSON 文件，锁住它是 `to_string_pretty` 的原样输出（格式、键序），
-/// 再把 `pointers` 处排序后返回，供快照比对。
+/// Read a JSON file, lock that it is the unmodified output of `to_string_pretty` (format, key
+/// order), then sort the places at `pointers` and return it for snapshot comparison.
 pub fn stable_json_file(rel: &str, pointers: &[&str]) -> String {
     let raw = read_home_file(rel);
     let mut parsed: Value =

@@ -42,7 +42,7 @@ const DOT: Record<CardTone | "muted", string> = {
   muted: "bg-fg-3",
 };
 
-/** 主操作位只放图标，名字由 HoverTip 悬停即显（key 见 presentation.ts）。 */
+/** The primary action slot holds only an icon; the name appears via HoverTip on hover (keys in presentation.ts). */
 const BUTTON_ICON: Record<string, LucideIcon> = {
   switch: Play,
   exitAndUse: Plug,
@@ -70,10 +70,12 @@ interface ProviderCardActionsProps {
 }
 
 /**
- * 卡片右侧（v7）：主操作位（状态文字或按钮）→ 上移 / 下移（故障转移队列）→ 编辑 → ⋯。
- * 次要操作都在 ⋯ 里：跟当前模式有关的（聚合页的「设为默认」）在最前，然后是复制、检测连通、
- * 配置用量查询、打开终端、删除。
- * 按钮一律纯图标 + HoverTip；有禁用原因时改由 DisabledReason 的说明卡报原因。
+ * Right side of the card (v7): primary action slot (status text or button) →
+ * move up / down (failover queue) → edit → ⋯. Secondary actions are all in ⋯:
+ * those related to the current mode ("设为默认" (Set as default) on the aggregation
+ * page) first, then copy, check connectivity, configure usage query, open
+ * terminal, delete. Buttons are always icon only + HoverTip; when there is a
+ * disabled reason, DisabledReason's explanation card reports it instead.
  */
 export function ProviderCardActions({
   providerName,
@@ -228,7 +230,7 @@ export function ProviderCardActions({
   );
 }
 
-/** 有禁用原因时只挂说明卡（报原因），否则挂 HoverTip（报名字），两者不叠。 */
+/** With a disabled reason attach only the explanation card (reason), otherwise attach HoverTip (name); the two are not stacked. */
 function IconAction({
   tip,
   disabledReason,

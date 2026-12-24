@@ -1,12 +1,14 @@
-//! Pi（1.0+ 内置 MCP）的 MCP 同步：用户级 `<Pi 配置目录>/mcp.json`。
+//! MCP sync for Pi (1.0+ built-in MCP): user-level `<Pi config dir>/mcp.json`.
 //!
-//! 格式与 Claude / MiniMax Code 相同（顶层 `mcpServers`），差别：
-//! - 不支持 SSE；`type` 只能是 `stdio` / `http` / `streamable-http` 或省略
-//! - 服务器名只能用字母、数字、`_`、`-`，只差 `-` 和 `_` 的两个名字算同一个
-//! - `enabled`、`timeout`、`description`、`exposure`、`toolExposure`、`oauth`、`auth`
-//!   是 Pi 自己的字段，写入时原样保留，只替换连接字段
+//! The format is the same as Claude / MiniMax Code (top-level `mcpServers`), with these
+//! differences:
+//! - SSE is not supported; `type` can only be `stdio` / `http` / `streamable-http` or omitted
+//! - Server names may only use letters, digits, `_` and `-`, and two names that differ only in `-`
+//!   versus `_` count as the same
+//! - `enabled`, `timeout`, `description`, `exposure`, `toolExposure`, `oauth`, `auth` are Pi's own
+//!   fields; they are kept as is on write, and only the connection fields are replaced
 //!
-//! 项目级 `.pi/mcp.json` 不在这里管。
+//! The project-level `.pi/mcp.json` is not managed here.
 
 use crate::app_config::{McpApps, McpServer};
 use crate::config::atomic_write_private;
@@ -21,7 +23,8 @@ use std::{
 
 static WRITE_LOCK: Mutex<()> = Mutex::new(());
 const TRANSPORT_FIELDS: [&str; 7] = ["command", "args", "env", "cwd", "url", "headers", "type"];
-/// Pi 自己的条目字段：重建条目时从数据库里保存的连接定义（导入时原样存下）带回来
+/// Pi's own entry fields: when rebuilding an entry, brought back from the connection definition
+/// saved in the database (stored as is at import)
 const PI_FIELDS: [&str; 6] = [
     "timeout",
     "description",
@@ -31,19 +34,20 @@ const PI_FIELDS: [&str; 6] = [
     "auth",
 ];
 
-/// 对 Pi 条目的改动
+/// Change to a Pi entry
 #[derive(Clone, Copy)]
 pub(crate) enum PiChange<'a> {
-    /// 写入连接字段并启用
+    /// Write the connection fields and enable
     Enable(&'a Value),
-    /// 取消勾选：只标 `enabled: false`，保留条目和 Pi 自己的设置，重新勾选时原样恢复
+    /// Unchecked: only mark `enabled: false`, keeping the entry and Pi's own settings, which are
+    /// restored as they were when checked again
     Disable,
-    /// 从 MultiClaude 删除服务器：删掉条目
+    /// Server deleted from MultiClaude: delete the entry
     Remove,
 }
 
 impl<'a> PiChange<'a> {
-    /// 勾选状态 → 改动：勾选写入，未勾选只禁用
+    /// Checked state → change: write when checked, only disable when unchecked
     pub(crate) fn from_enabled(spec: Option<&'a Value>) -> Self {
         spec.map_or(Self::Disable, Self::Enable)
     }
@@ -67,7 +71,7 @@ fn read(path: &Path) -> Result<Value, AppError> {
     Ok(value)
 }
 
-/// Pi 的服务器名规则：只能用字母、数字、`_`、`-`
+/// Pi's server name rule: only letters, digits, `_` and `-`
 fn validate_name(id: &str) -> Result<(), AppError> {
     if id.is_empty()
         || !id
@@ -81,12 +85,12 @@ fn validate_name(id: &str) -> Result<(), AppError> {
     Ok(())
 }
 
-/// 只差 `-` 和 `_` 的名字在 Pi 里是同一个服务器
+/// Names that differ only in `-` versus `_` are the same server in Pi
 fn normalized_name(id: &str) -> String {
     id.replace('-', "_")
 }
 
-/// MultiClaude 的统一格式 → 写进 Pi 的连接字段。SSE 直接拒绝
+/// MultiClaude's unified format → the connection fields written into Pi. SSE is rejected outright
 fn native_transport(spec: &Value) -> Result<Value, AppError> {
     super::validation::validate_server_spec(spec)?;
     if spec.get("type").and_then(Value::as_str) == Some("sse") {
@@ -109,8 +113,9 @@ pub fn sync(id: &str, spec: Option<&Value>) -> Result<(), AppError> {
     sync_file(&config_path()?, id, PiChange::from_enabled(spec))
 }
 
-/// 删除服务器时清掉 Pi 里由 MultiClaude 写入、后来被取消勾选的条目：
-/// 只删 `enabled: false` 且连接方式和这个服务器一致的同名条目，用户自己的同名条目不动
+/// When deleting a server, clean up entries in Pi that MultiClaude wrote and that were later
+/// unchecked: delete only same-named entries with `enabled: false` whose connection matches this
+/// server; the user's own same-named entries are untouched
 pub(crate) fn remove_disabled_if_managed(id: &str, spec: &Value) -> Result<(), AppError> {
     let _guard = WRITE_LOCK
         .lock()
@@ -128,7 +133,7 @@ pub(crate) fn remove_disabled_if_managed(id: &str, spec: &Value) -> Result<(), A
     Ok(())
 }
 
-/// 先写 Pi 的 `mcp.json` 再提交数据库；数据库失败就把文件恢复原样
+/// Write Pi's `mcp.json` first, then commit the database; if the database fails, restore the file
 pub(crate) fn sync_and_commit<T>(
     id: &str,
     change: PiChange<'_>,
@@ -160,7 +165,8 @@ fn sync_file(path: &Path, id: &str, change: PiChange<'_>) -> Result<(), AppError
                 )));
             }
             let transport = native_transport(spec)?;
-            // 条目还在就沿用它（用户在 Pi 里改过的设置优先）；不在就从保存的 Pi 字段重建
+            // If the entry is still there, reuse it (settings the user changed in Pi take
+            // priority); if not, rebuild it from the saved Pi fields
             let mut merged = servers.get(id).cloned().unwrap_or_else(|| pi_fields(spec));
             let object = merged
                 .as_object_mut()
@@ -176,7 +182,7 @@ fn sync_file(path: &Path, id: &str, change: PiChange<'_>) -> Result<(), AppError
             Some(Value::Object(entry)) => {
                 entry.insert("enabled".into(), json!(false));
             }
-            // 没有条目就没什么可禁用的，不为此新建
+            // With no entry there is nothing to disable, so don't create one for it
             _ => return Ok(()),
         },
         PiChange::Remove => {
@@ -193,8 +199,9 @@ fn sync_file(path: &Path, id: &str, change: PiChange<'_>) -> Result<(), AppError
     )
 }
 
-/// 从 Pi 的 `mcp.json` 导入。Pi 自己的字段（`timeout`、`exposure` 等）留在连接定义里原样保存；
-/// `enabled: false` 的条目导入后不勾选 Pi。和已有服务器连接方式不同的同名条目跳过并报告。
+/// Import from Pi's `mcp.json`. Pi's own fields (`timeout`, `exposure`, etc.) are stored as is in
+/// the connection definition; entries with `enabled: false` are imported without checking Pi.
+/// Same-named entries whose connection differs from an existing server are skipped and reported.
 pub fn import(state: &AppState) -> Result<usize, AppError> {
     let document = read(&config_path()?)?;
     let mut existing = state.db.get_all_mcp_servers()?;
@@ -254,7 +261,8 @@ fn transport_spec(spec: &Value) -> Value {
     spec
 }
 
-/// 连接定义里保存的 Pi 字段（导入时原样存下）→ 重建条目的起点
+/// Pi fields saved in the connection definition (stored as is at import) → the starting point for
+/// rebuilding the entry
 fn pi_fields(spec: &Value) -> Value {
     let mut fields = serde_json::Map::new();
     if let Some(object) = spec.as_object() {
@@ -267,7 +275,8 @@ fn pi_fields(spec: &Value) -> Value {
     Value::Object(fields)
 }
 
-/// Pi 的条目 → MultiClaude 的统一格式：`streamable-http` 记作 `http`，省略的 `type` 按字段补上
+/// Pi entry → MultiClaude's unified format: `streamable-http` is recorded as `http`, and an
+/// omitted `type` is filled in from the fields
 pub(crate) fn unified_spec(native: &Value) -> Value {
     let mut spec = native.clone();
     if spec["type"] == "streamable-http"
@@ -338,7 +347,7 @@ mod tests {
         assert!(read(&path).unwrap()["mcpServers"].get("docs").is_none());
     }
 
-    /// 审查 #7862：取消勾选再勾选不能丢掉 Pi 自己的设置
+    /// Review #7862: unchecking and checking again must not lose Pi's own settings
     #[test]
     fn disable_keeps_the_entry_and_enable_restores_it_with_pi_fields() {
         let dir = tempfile::tempdir().unwrap();
@@ -365,7 +374,8 @@ mod tests {
             assert_eq!(entry[field], pi_settings[field], "{field}");
         }
 
-        // 条目被删掉了（比如用户在 Pi 里删的）：从保存的连接定义里的 Pi 字段重建
+        // The entry was deleted (e.g. by the user in Pi): rebuild from the Pi fields in the saved
+        // connection definition
         sync_file(&path, "srv", PiChange::Remove).unwrap();
         let mut saved = spec.clone();
         saved
@@ -380,7 +390,7 @@ mod tests {
         }
         assert!(rebuilt.get("tools").is_none());
 
-        // 没有条目时禁用什么都不做，不新建
+        // Disabling when there is no entry does nothing and creates nothing
         sync_file(&path, "absent", PiChange::Disable).unwrap();
         assert!(read(&path).unwrap()["mcpServers"].get("absent").is_none());
     }

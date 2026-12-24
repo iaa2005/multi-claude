@@ -17,7 +17,7 @@ const item = (text: string) => ({
   ja: text,
 });
 
-// 新到旧，和 WHATS_NEW_ENTRIES 的顺序一致
+// Newest to oldest, matching the order of WHATS_NEW_ENTRIES
 const ENTRIES: WhatsNewEntry[] = [
   { version: "4.1.0", items: [item("future")] },
   { version: "4.0.4", items: [item("four")] },

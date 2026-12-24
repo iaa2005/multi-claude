@@ -11,7 +11,7 @@ import { failedLines, tierLine } from "@/components/quota/quotaRules";
 interface CopilotQuotaFooterProps {
   meta?: ProviderMeta;
   inline?: boolean;
-  /** 是否为当前激活的供应商 */
+  /** Whether it is the currently active provider */
   isCurrent?: boolean;
 }
 

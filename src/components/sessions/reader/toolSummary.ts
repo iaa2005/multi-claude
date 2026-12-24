@@ -12,9 +12,10 @@ import {
 import type { MergedStep, SessionTurn, TimelineStep, ToolStep } from "./turns";
 
 /**
- * 步骤 / 轮的一行摘要与各 Agent 合并规则。
- * 只产出结构化数据和品牌固定字面（Ran / Explored / Called…）；需要翻译的通用文案
- * 交给调用方传入的 t()，或由组件按 i18n key 自行拼接。
+ * One-line summary of steps / turns and the merge rules of each Agent. Only
+ * produces structured data and fixed brand wording (Ran / Explored / Called…);
+ * generic copy that needs translation is left to the t() passed by the caller,
+ * or assembled by the components from i18n keys.
  */
 
 export type Translate = (
@@ -22,9 +23,9 @@ export type Translate = (
   options?: Record<string, unknown>,
 ) => string;
 
-// ─── 状态 ─────────────────────────────────────────────────────────────────
+// ─── Status ─────────────────────────────────────────────────────────────────
 
-/** 失败类状态：失败与中断都要常显（规则 2） */
+/** Failure-class statuses: failures and interruptions must both be always visible (rule 2) */
 export const isFailureStatus = (status: ToolStatus) =>
   status === "error" || status === "interrupted";
 
@@ -32,7 +33,7 @@ export const isFailureStep = (step: TimelineStep) =>
   (step.kind === "tool" || step.kind === "merged") &&
   isFailureStatus(step.status);
 
-// ─── 合并 ─────────────────────────────────────────────────────────────────
+// ─── Merging ─────────────────────────────────────────────────────────────────
 
 const mergeKeyOf = (step: TimelineStep, style: AgentReaderStyle): string => {
   if (step.kind !== "tool" || step.status !== "success" || !step.call) {
@@ -49,9 +50,10 @@ const mergeKeyOf = (step: TimelineStep, style: AgentReaderStyle): string => {
 };
 
 /**
- * 按风格配置合并连续步骤：Codex 连续成功的 read/search → Explored；
- * Claude 连续成功的同一 MCP 服务器调用 → Called X N times。
- * 只合并成功的步骤（失败要单独常显），且至少 2 步才合并。
+ * Merge consecutive steps according to the style config: Codex consecutive
+ * successful read/search → Explored; Claude consecutive successful calls to the
+ * same MCP server → Called X N times. Only successful steps are merged
+ * (failures must be shown separately), and only with at least 2 steps.
  */
 export const mergeSteps = (
   steps: TimelineStep[],
@@ -94,7 +96,8 @@ export const mergeSteps = (
   return merged;
 };
 
-// ─── 格式化小工具 ─────────────────────────────────────────────────────────
+// ─── Formatting helpers
+// ─────────────────────────────────────────────────────────
 
 /** 0.3s / 12s / 2m14s / 4m / 1h3m */
 export const formatDuration = (ms: number): string => {
@@ -133,8 +136,10 @@ const escapeRegExp = (text: string) =>
 const HOME_PREFIX = /(^|[\s"'(])\/(?:Users|home)\/[^/\s"']+(?=\/)/g;
 
 /**
- * 路径缩短：projectDir 之下显示相对路径（projectDir 本身显示为 `.`），
- * 其余家目录下的路径显示为 `~/…`。对整段文本替换，搜索标题里的 `in <path>` 也适用。
+ * Path shortening: under projectDir show a relative path (projectDir itself
+ * shows as `.`), other paths under the home directory show as `~/…`.
+ * Replacement is applied to whole text, which also covers `in <path>` in search
+ * titles.
  */
 export const shortenPath = (text: string, projectDir?: string | null) => {
   let result = text;
@@ -148,39 +153,39 @@ export const shortenPath = (text: string, projectDir?: string | null) => {
   return result.replace(HOME_PREFIX, "$1~");
 };
 
-// ─── 步骤标题 ─────────────────────────────────────────────────────────────
+// ─── Step titles ─────────────────────────────────────────────────────────────
 
 export interface StepTitle {
-  /** icon 格式的前缀符号（OpenCode 的 `$` `→` `←`…）；其余格式为空串 */
+  /** Prefix symbol of the icon format (OpenCode's `$` `→` `←`…); an empty string for other formats */
   icon: string;
-  /** 动作 / 工具名（品牌固定字面，generic 为翻译后的通用动词） */
+  /** Action / tool name (fixed brand wording; a translated generic verb for generic) */
   verb: string;
-  /** 对象：命令、路径、搜索词、URL… */
+  /** Object: command, path, search term, URL… */
   target: string;
-  /** 次要信息：description、workdir、参数首个字段… */
+  /** Secondary info: description, workdir, the first argument field… */
   detail?: string;
-  /** 拼好的一行标题 */
+  /** The assembled one-line title */
   text: string;
 }
 
 export interface StepTitleOptions {
   projectDir?: string | null;
-  /** 翻译 generic 动词（`sessionManager.reader.verb.*`）；缺省时原样返回 key */
+  /** Translate generic verbs (`sessionManager.reader.verb.*`); returns the key as is by default */
   t?: Translate;
 }
 
-/** 无配对的工具输出（Grok Build）用的通用动词 key */
+/** Generic verb key used for unpaired tool output (Grok Build) */
 export const TOOL_OUTPUT_VERB_KEY = `${READER_VERB_I18N_PREFIX}output`;
 
-/** 风格自带动词之外、按原始工具名覆盖的叫法 */
+/** Names overriding by raw tool name, beyond the style's own verbs */
 const RAW_NAME_VERBS: Partial<Record<ReaderStyleId, Record<string, string>>> = {
-  // Claude Code CLI 把 Edit 显示为 Update
+  // Claude Code CLI shows Edit as Update
   claude: { Edit: "Update", MultiEdit: "Update" },
   gemini: { google_web_search: "GoogleSearch" },
   opencode: { glob: "Glob", list: "List", websearch: "WebSearch" },
 };
 
-/** OpenCode TUI 的工具前缀符号 */
+/** Tool prefix symbols of the OpenCode TUI */
 const OPENCODE_ICONS: Record<ToolKind, string> = {
   shell: "$",
   read: "→",
@@ -216,7 +221,7 @@ const verbFor = (
   return verb === undefined ? call.rawName : translate(verb, t);
 };
 
-/** Codex 的文件改动动词：全是新增 Added、全是删除 Deleted，多文件显示「N files」 */
+/** Codex file change verbs: all additions Added, all deletions Deleted; multiple files show "N files" */
 const codexDiffTitle = (call: ToolCallBlock, verb: string, target: string) => {
   const files = call.diff?.files ?? [];
   if (files.length === 0) return { verb, target };
@@ -230,10 +235,12 @@ const codexDiffTitle = (call: ToolCallBlock, verb: string, target: string) => {
 };
 
 /**
- * 步骤标题（动作 + 对象）。
- * - call（Claude）：`Bash(cargo build)`、`Read(src/a.ts:1-40)`、`Update(path)`、MCP `server.tool(arg)`
- * - verb（Codex / Gemini / Pi / generic）：`Ran cargo build`、`Edited 2 files`、`Called server.tool(arg)`
- * - icon（OpenCode）：`$ cargo build`、`→ Read path`、`✱ Grep "p" in dir`
+ * Step title (action + object).
+ * - call (Claude): `Bash(cargo build)`, `Read(src/a.ts:1-40)`, `Update(path)`,
+ *   MCP `server.tool(arg)`
+ * - verb (Codex / Gemini / Pi / generic): `Ran cargo build`, `Edited 2 files`,
+ *   `Called server.tool(arg)`
+ * - icon (OpenCode): `$ cargo build`, `→ Read path`, `✱ Grep "p" in dir`
  */
 export const formatStepTitle = (
   step: ToolStep,
@@ -255,7 +262,8 @@ export const formatStepTitle = (
     detail = undefined;
   }
   if (call.kind === "mcp" && style.titleFormat !== "icon") {
-    // MCP 的对象是 server.tool，参数首个字段放进括号
+    // The MCP object is server.tool, with the first argument field put in
+    // parentheses
     if (style.titleFormat === "call") {
       verb = call.title;
       target = detail ?? "";
@@ -283,14 +291,14 @@ export const formatStepTitle = (
 };
 
 export interface MergedTitle extends StepTitle {
-  /** 子步骤数 */
+  /** Number of sub-steps */
   count: number;
-  /** explored：读了几个不同文件、搜索了几次 */
+  /** explored: how many different files were read and how many searches made */
   reads: number;
   searches: number;
 }
 
-/** 合并步骤标题：Codex `Explored`；Claude `Called {server} {N} times`（品牌固定字面） */
+/** Merged step title: Codex `Explored`; Claude `Called {server} {N} times` (fixed brand wording) */
 export const formatMergedTitle = (step: MergedStep): MergedTitle => {
   const count = step.children.length;
   const reads = new Set(
@@ -308,22 +316,22 @@ export const formatMergedTitle = (step: MergedStep): MergedTitle => {
   return { icon: "", verb, target: "", text: verb, count, reads, searches };
 };
 
-// ─── 步骤元信息 ───────────────────────────────────────────────────────────
+// ─── Step meta ───────────────────────────────────────────────────────────
 
 export type StatusTone = "success" | "danger" | "warning" | "muted" | "neutral";
 
 export interface StepMeta {
   status: ToolStatus;
-  /** 风格配置里的状态符 */
+  /** Status symbol from the style config */
   glyph: string;
-  /** 状态色：success → text-success-text，danger → text-danger-text… */
+  /** Status color: success → text-success-text, danger → text-danger-text… */
   tone: StatusTone;
   exitCode?: number;
   durationMs?: number;
-  /** 输出行数（有 diff 计数时不给） */
+  /** Output line count (not given when there is a diff count) */
   lineCount?: number;
   diff?: { added: number; removed: number; files: number };
-  /** OpenCode 每步 tokens / 费用（showStepCost） */
+  /** OpenCode per-step tokens / cost (showStepCost) */
   tokens?: number;
   costUsd?: number;
 }
@@ -339,7 +347,7 @@ const STATUS_TONE: Record<ToolStatus, StatusTone> = {
 export const statusGlyph = (status: ToolStatus, style: AgentReaderStyle) =>
   status === "unknown" ? style.step.success : style.step[status];
 
-/** 步骤一行的状态与元信息：状态符 + exit + 耗时 + 行数 / +x −y + tokens/费用 */
+/** Status and meta of a step row: status symbol + exit + duration + line count / +x −y + tokens/cost */
 export const formatStepMeta = (
   step: ToolStep | MergedStep,
   style: AgentReaderStyle,
@@ -383,14 +391,15 @@ export const formatStepMeta = (
   return meta;
 };
 
-// ─── 思考 ─────────────────────────────────────────────────────────────────
+// ─── Thinking
+// ─────────────────────────────────────────────────────────────────
 
 export interface ThinkingSummary {
-  /** 可见预览的字数；partial = 还有全文可取 */
+  /** Character count of the visible preview; partial = there is more full text to fetch */
   chars: number;
   partial: boolean;
   durationMs?: number;
-  /** Codex summary_text / Gemini subject：有则在该行直接显示（决策 D6） */
+  /** Codex summary_text / Gemini subject: shown directly on that line when present (decision D6) */
   summary?: string;
   redacted: boolean;
 }
@@ -403,26 +412,27 @@ export const summarizeThinking = (block: ThinkingBlock): ThinkingSummary => ({
   redacted: Boolean(block.redacted),
 });
 
-// ─── 轮摘要 ───────────────────────────────────────────────────────────────
+// ─── Turn summary
+// ───────────────────────────────────────────────────────────────
 
 export interface TurnSummary {
-  /** 工具步骤数（合并步骤按子步骤计） */
+  /** Number of tool steps (merged steps count by sub-steps) */
   stepCount: number;
   commandCount: number;
-  /** 成功改动的不同文件数 */
+  /** Number of different files successfully changed */
   filesChanged: number;
-  /** 失败 + 中断 */
+  /** Failed + interrupted */
   errorCount: number;
   thinkingCount: number;
-  /** 提问到本轮最后一条消息的时长；没有时间戳时用各步耗时之和 */
+  /** Duration from the question to the last message of the turn; when there are no timestamps use the sum of the step durations */
   durationMs?: number;
   kindCounts: Partial<Record<ToolKind, number>>;
-  /** OpenCode step-finish 合计（决策 D13：摘要显示合计） */
+  /** OpenCode step-finish total (decision D13: the summary shows the total) */
   tokens?: number;
   costUsd?: number;
 }
 
-/** 轮内全部工具步骤（展开合并步骤） */
+/** All tool steps in the turn (expanding merged steps) */
 export const toolStepsOf = (turn: SessionTurn): ToolStep[] =>
   turn.steps.flatMap((step) =>
     step.kind === "merged" ? step.children : step.kind === "tool" ? [step] : [],
@@ -435,7 +445,7 @@ const sumDefined = (values: (number | undefined)[]) => {
   return present.length ? present.reduce((a, b) => a + b, 0) : undefined;
 };
 
-/** 折叠摘要行：`执行过程 · N 步 · M 个命令 · 改了 K 个文件 · F 个失败 · ⏱ 2m14s` */
+/** Collapsed summary row: `执行过程 · N 步 · M 个命令 · 改了 K 个文件 · F 个失败 · ⏱ 2m14s` (execution process · N steps · M commands · changed K files · F failed) */
 export const summarizeTurn = (turn: SessionTurn): TurnSummary => {
   const tools = toolStepsOf(turn);
   const kindCounts: Partial<Record<ToolKind, number>> = {};

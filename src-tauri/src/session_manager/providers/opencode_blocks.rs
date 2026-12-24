@@ -1,6 +1,6 @@
-//! OpenCode 的 part → block 映射（§4.4）。文件存储、SQLite v1、SQLite v2 三条读取路径
-//! 都把一条消息的 parts 交给 [`message_from_parts`]，只在「全文引用指向哪里」上不同
-//! （见 [`PartLocator`]）。
+//! OpenCode part → block mapping (§4.4). The three read paths (file storage, SQLite v1, SQLite v2)
+//! all hand a message's parts to [`message_from_parts`] and differ only in "where the full-text
+//! reference points" (see [`PartLocator`]).
 
 use serde_json::Value;
 
@@ -15,16 +15,19 @@ use super::blocks::{
 };
 use super::utils::parse_timestamp_to_ms;
 
-/// 一个 part 在源存储里的位置，用来生成按需取全文的 [`ContentRef`]。
+/// The position of a part in the source storage, used to generate the [`ContentRef`] for fetching
+/// the full text on demand.
 #[derive(Debug, Clone)]
 pub(super) enum PartLocator {
-    /// SQLite 行：`table` 白名单内（`part` / `session_message`），`base` 是 part 在列 JSON 里的前缀
+    /// SQLite row: `table` is in the allowlist (`part` / `session_message`), and `base` is the
+    /// part's prefix inside the column's JSON
     Sqlite {
         table: &'static str,
         id: String,
         base: String,
     },
-    /// 文件存储：相对 storage 根的 part 文件路径（`part/<msgId>/<partId>.json`）
+    /// File storage: path of the part file relative to the storage root
+    /// (`part/<msgId>/<partId>.json`)
     File { rel_path: String },
 }
 
@@ -45,10 +48,11 @@ impl PartLocator {
     }
 }
 
-/// 把一条 OpenCode 消息（`message.data` + 有序 parts）转成 [`SessionMessage`]。
+/// Convert one OpenCode message (`message.data` + ordered parts) into a [`SessionMessage`].
 ///
-/// `info` 是消息本体（v1 `message.data` / 文件存储的 message JSON / v2 `session_message.data`），
-/// 用来取 meta 与消息级错误；`role` 由调用方给出（v2 的角色在 `type` 列）。
+/// `info` is the message itself (v1 `message.data` / the message JSON of file storage / v2
+/// `session_message.data`), used to get meta and message-level errors; `role` is given by the
+/// caller (in v2 the role is in the `type` column).
 pub(super) fn message_from_parts(
     role: &str,
     id: Option<String>,
@@ -75,7 +79,8 @@ pub(super) fn message_from_parts(
 fn push_part_blocks(blocks: &mut Vec<SessionBlock>, locator: &PartLocator, part: &Value) {
     match part.get("type").and_then(Value::as_str) {
         Some("text") => {
-            // synthetic（OpenCode 自己拼进去的提示）与 ignored 的文本不属于对话
+            // synthetic (prompts OpenCode splices in itself) and ignored text are not part of the
+            // conversation
             if part.get("synthetic").and_then(Value::as_bool) == Some(true)
                 || part.get("ignored").and_then(Value::as_bool) == Some(true)
             {
@@ -122,12 +127,13 @@ fn push_part_blocks(blocks: &mut Vec<SessionBlock>, locator: &PartLocator, part:
         }
         Some("patch") => push_patch_blocks(blocks, part),
         Some("file") => push_file_block(blocks, locator, part),
-        // snapshot / compaction / subtask / retry 等不进入阅读视图
+        // snapshot / compaction / subtask / retry, etc. do not go into the reading view
         _ => {}
     }
 }
 
-/// `tool{callID, tool, state}` → ToolCall + ToolResult（v2 的工具项字段为 `name`/`id`）。
+/// `tool{callID, tool, state}` → ToolCall + ToolResult (in v2 the fields of the tool item are
+/// `name`/`id`).
 fn push_tool_blocks(blocks: &mut Vec<SessionBlock>, locator: &PartLocator, part: &Value) {
     let name = part
         .get("tool")
@@ -160,7 +166,8 @@ fn push_tool_blocks(blocks: &mut Vec<SessionBlock>, locator: &PartLocator, part:
     } = &mut call
     {
         use crate::session_manager::model::ToolKind;
-        // edit/write 的 state.title 是相对项目的路径，比参数里的绝对路径更短
+        // The state.title of edit/write is a path relative to the project, shorter than the
+        // absolute path in the arguments
         if matches!(kind, ToolKind::Edit | ToolKind::Write) {
             if let Some(t) = state_title {
                 *title = title_path(t);
@@ -171,7 +178,8 @@ fn push_tool_blocks(blocks: &mut Vec<SessionBlock>, locator: &PartLocator, part:
                 *title = title_path(t);
             }
         }
-        // 工具自己给的改动统计优先于参数估算（字段名待核实：filediff / diff / exists）
+        // Change statistics given by the tool itself take priority over estimates from the
+        // arguments (field names to be verified: filediff / diff / exists)
         if let Some(meta) = metadata {
             let path = str_field(&input, &["filePath", "file_path", "path"])
                 .unwrap_or(title.as_str())
@@ -245,7 +253,8 @@ fn push_tool_blocks(blocks: &mut Vec<SessionBlock>, locator: &PartLocator, part:
     blocks.push(result);
 }
 
-/// `patch{hash, files[]}`：一步结束时的文件快照，只有文件列表、没有行数（待核实）。
+/// `patch{hash, files[]}`: a snapshot of files at the end of a step, with only the file list and
+/// no line counts (to be verified).
 fn push_patch_blocks(blocks: &mut Vec<SessionBlock>, part: &Value) {
     let files: Vec<&str> = part
         .get("files")
@@ -290,7 +299,7 @@ fn push_patch_blocks(blocks: &mut Vec<SessionBlock>, part: &Value) {
     ));
 }
 
-/// `file{mime, filename, url}`：图片 → Image，其余 → 文件名事件（字段待核实）。
+/// `file{mime, filename, url}`: image → Image, others → a file name event (fields to be verified).
 fn push_file_block(blocks: &mut Vec<SessionBlock>, locator: &PartLocator, part: &Value) {
     let mime = part.get("mime").and_then(Value::as_str).unwrap_or("");
     let url = part.get("url").and_then(Value::as_str).unwrap_or("");
@@ -303,7 +312,8 @@ fn push_file_block(blocks: &mut Vec<SessionBlock>, locator: &PartLocator, part: 
             Some((ImageSource::LocalFile { path: path.into() }, 0))
         } else if url.starts_with("data:") {
             let base64_len = url.split_once(',').map_or(0, |(_, data)| data.len());
-            // data URL 的 base64 在 `,` 之后，P2 解码前需去掉前缀
+            // The base64 of a data URL comes after the `,`, and the prefix must be removed before
+            // P2 decoding
             locator.content_ref("/url").map(|content| {
                 (
                     ImageSource::Inline { content },
@@ -334,7 +344,7 @@ fn push_file_block(blocks: &mut Vec<SessionBlock>, locator: &PartLocator, part: 
     }
 }
 
-/// 消息级 `error{name, data{message}}`：中断 → Aborted，其余 → Error。
+/// Message-level `error{name, data{message}}`: interrupted → Aborted, others → Error.
 fn message_error_event(info: &Value) -> Option<SessionBlock> {
     let error = info.get("error")?;
     let name = error.get("name").and_then(Value::as_str).unwrap_or("");
@@ -353,7 +363,7 @@ fn message_error_event(info: &Value) -> Option<SessionBlock> {
     ))
 }
 
-/// 消息级 `cost/tokens/modelID/providerID/time/finish` → meta（0 视为缺省）。
+/// Message-level `cost/tokens/modelID/providerID/time/finish` → meta (0 is treated as absent).
 fn message_meta(info: &Value) -> Option<MessageMeta> {
     let tokens = info.get("tokens");
     let count = |pointer: &str| {
@@ -398,7 +408,8 @@ fn message_meta(info: &Value) -> Option<MessageMeta> {
     (meta != MessageMeta::default()).then_some(meta)
 }
 
-/// step-finish 的 tokens：有 `total` 用之，否则把各项相加（本机数据没有 total）。
+/// The tokens of step-finish: use `total` if present, otherwise add up the items (local data has
+/// no total).
 fn total_tokens(tokens: &Value) -> Option<u64> {
     if let Some(total) = tokens.get("total").and_then(Value::as_u64) {
         return Some(total);
@@ -416,7 +427,7 @@ fn total_tokens(tokens: &Value) -> Option<u64> {
     (sum > 0).then_some(sum)
 }
 
-/// `time{start, end}` → 毫秒时长
+/// `time{start, end}` → duration in milliseconds
 fn time_span(value: &Value) -> Option<u64> {
     let start = value.pointer("/time/start").and_then(Value::as_i64)?;
     let end = value.pointer("/time/end").and_then(Value::as_i64)?;
@@ -737,7 +748,8 @@ mod tests {
         };
         let parts = vec![(locator, json!({"type":"tool","name":"shell","id":"call_1"}))];
         let msg = message_from_parts("assistant", None, None, &json!({}), &parts);
-        // 内置表之外、不含 `_` 的名字归为 other，标题就是原名
+        // Names outside the built-in table that contain no `_` are classified as other, with the
+        // original name as the title
         assert_eq!(msg.content, "[Tool: shell] shell");
         assert!(matches!(
             &msg.blocks[1],

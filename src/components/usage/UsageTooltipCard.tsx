@@ -5,11 +5,11 @@ interface UsageTooltipCardProps {
   heading: string;
   tokens: number;
   requests: number;
-  /** 美元；null 表示没有可计价的数据 */
+  /** US dollars; null means there is no data that can be priced */
   cost: number | null;
 }
 
-/** 热力图格子、趋势柱的悬停卡片：同一时间段的 Token、请求数和费用一起看。 */
+/** Hover card of heatmap cells and trend bars: Tokens, request count and cost of the same period viewed together. */
 export function UsageTooltipCard({
   heading,
   tokens,

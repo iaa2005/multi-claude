@@ -103,7 +103,7 @@ interface CodexConfigSectionProps {
   showRemoteCompaction?: boolean;
   configError?: string;
   isProxyTakeover?: boolean;
-  /** 行里保存着、但不随切换生效的全局设置（值是可以照抄的 TOML）。 */
+  /** Global settings stored in the row that do not take effect with switching (values are TOML that can be copied as is). */
   inactiveFields?: ProviderEditorInactiveField[];
 }
 

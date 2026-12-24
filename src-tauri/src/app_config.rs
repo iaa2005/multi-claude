@@ -4,7 +4,7 @@ use std::str::FromStr;
 
 use crate::services::skill::SkillStore;
 
-/// MCP 服务器应用状态（标记应用到哪些客户端）
+/// Per-client enablement of an MCP server (which clients it is applied to)
 #[derive(Debug, Clone, Serialize, Deserialize, Default, PartialEq)]
 pub struct McpApps {
     #[serde(default)]
@@ -26,7 +26,7 @@ pub struct McpApps {
 }
 
 impl McpApps {
-    /// 检查指定应用是否启用
+    /// Check whether the given app is enabled
     pub fn is_enabled_for(&self, app: &AppType) -> bool {
         match app {
             AppType::Claude => self.claude,
@@ -42,7 +42,7 @@ impl McpApps {
         }
     }
 
-    /// 设置指定应用的启用状态
+    /// Set the enabled state of the given app
     pub fn set_enabled_for(&mut self, app: &AppType, enabled: bool) {
         match app {
             AppType::Claude => self.claude = enabled,
@@ -58,7 +58,7 @@ impl McpApps {
         }
     }
 
-    /// 获取所有启用的应用列表
+    /// Get the list of all enabled apps
     pub fn enabled_apps(&self) -> Vec<AppType> {
         let mut apps = Vec::new();
         if self.claude {
@@ -88,7 +88,7 @@ impl McpApps {
         apps
     }
 
-    /// 检查是否所有应用都未启用
+    /// Check whether no app is enabled
     pub fn is_empty(&self) -> bool {
         !self.claude
             && !self.codex
@@ -101,7 +101,7 @@ impl McpApps {
     }
 }
 
-/// Skill 应用启用状态（标记 Skill 应用到哪些客户端）
+/// Per-app enablement of a Skill (which clients the Skill is applied to)
 #[derive(Debug, Clone, Serialize, Deserialize, Default, PartialEq)]
 pub struct SkillApps {
     #[serde(default)]
@@ -123,7 +123,7 @@ pub struct SkillApps {
 }
 
 impl SkillApps {
-    /// 检查指定应用是否启用
+    /// Check whether the given app is enabled
     pub fn is_enabled_for(&self, app: &AppType) -> bool {
         match app {
             AppType::Claude => self.claude,
@@ -139,7 +139,7 @@ impl SkillApps {
         }
     }
 
-    /// 设置指定应用的启用状态
+    /// Set the enabled state of the given app
     pub fn set_enabled_for(&mut self, app: &AppType, enabled: bool) {
         match app {
             AppType::Claude => self.claude = enabled,
@@ -155,7 +155,7 @@ impl SkillApps {
         }
     }
 
-    /// 获取所有启用的应用列表
+    /// Get the list of all enabled apps
     pub fn enabled_apps(&self) -> Vec<AppType> {
         let mut apps = Vec::new();
         if self.claude {
@@ -185,7 +185,7 @@ impl SkillApps {
         apps
     }
 
-    /// 检查是否所有应用都未启用
+    /// Check whether no app is enabled
     pub fn is_empty(&self) -> bool {
         !self.claude
             && !self.codex
@@ -197,17 +197,17 @@ impl SkillApps {
             && !self.pi
     }
 
-    /// 仅启用指定应用（其他应用设为禁用）
+    /// Enable only the given app (all others are disabled)
     pub fn only(app: &AppType) -> Self {
         let mut apps = Self::default();
         apps.set_enabled_for(app, true);
         apps
     }
 
-    /// 从来源标签列表构建启用状态
+    /// Build the enablement state from a list of source tags
     ///
-    /// 标签与 AppType::as_str() 一致时启用对应应用，
-    /// 其他标签（如 "agents", "cc-switch"）忽略。
+    /// A tag that matches AppType::as_str() enables that app; other tags (such as "agents",
+    /// "cc-switch") are ignored.
     pub fn from_labels(labels: &[String]) -> Self {
         let mut apps = Self::default();
         for label in labels {
@@ -219,61 +219,61 @@ impl SkillApps {
     }
 }
 
-/// 已安装的 Skill（v3.10.0+ 统一结构）
+/// An installed Skill (unified structure since v3.10.0+)
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct InstalledSkill {
-    /// 唯一标识符（格式："owner/repo:directory" 或 "local:directory"）
+    /// Unique identifier (format: "owner/repo:directory" or "local:directory")
     pub id: String,
-    /// 显示名称
+    /// Display name
     pub name: String,
-    /// 描述
+    /// Description
     #[serde(skip_serializing_if = "Option::is_none")]
     pub description: Option<String>,
-    /// 安装目录名（在 SSOT 目录中的子目录名）
+    /// Install directory name (subdirectory name inside the SSOT directory)
     pub directory: String,
-    /// 仓库所有者（GitHub 用户/组织）
+    /// Repository owner (GitHub user / organization)
     #[serde(skip_serializing_if = "Option::is_none")]
     pub repo_owner: Option<String>,
-    /// 仓库名称
+    /// Repository name
     #[serde(skip_serializing_if = "Option::is_none")]
     pub repo_name: Option<String>,
-    /// 仓库分支
+    /// Repository branch
     #[serde(skip_serializing_if = "Option::is_none")]
     pub repo_branch: Option<String>,
     /// README URL
     #[serde(skip_serializing_if = "Option::is_none")]
     pub readme_url: Option<String>,
-    /// 应用启用状态
+    /// App enablement state
     pub apps: SkillApps,
-    /// 安装时间（Unix 时间戳）
+    /// Install time (Unix timestamp)
     pub installed_at: i64,
-    /// 内容哈希（SHA-256，用于更新检测）
+    /// Content hash (SHA-256, used for update detection)
     #[serde(skip_serializing_if = "Option::is_none")]
     pub content_hash: Option<String>,
-    /// 最近更新时间（Unix 时间戳，0 = 从未更新）
+    /// Last update time (Unix timestamp, 0 = never updated)
     #[serde(default)]
     pub updated_at: i64,
 }
 
-/// 未管理的 Skill（在应用目录中发现但未被 MultiClaude 管理）
+/// Unmanaged Skill (found in an app directory but not managed by MultiClaude)
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct UnmanagedSkill {
-    /// 目录名
+    /// Directory name
     pub directory: String,
-    /// 显示名称（从 SKILL.md 解析）
+    /// Display name (parsed from SKILL.md)
     pub name: String,
-    /// 描述
+    /// Description
     #[serde(skip_serializing_if = "Option::is_none")]
     pub description: Option<String>,
-    /// 在哪些应用目录中发现（如 ["claude", "codex"]）
+    /// Which app directories it was found in (such as ["claude", "codex"])
     pub found_in: Vec<String>,
-    /// 发现路径（首个匹配的完整路径）
+    /// Discovery path (full path of the first match)
     pub path: String,
 }
 
-/// MCP 服务器定义（v3.7.0 统一结构）
+/// MCP server definition (unified structure since v3.7.0)
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct McpServer {
     pub id: String,
@@ -290,29 +290,30 @@ pub struct McpServer {
     pub tags: Vec<String>,
 }
 
-/// MCP 配置：单客户端维度（v3.6.x 及以前，保留用于向后兼容）
+/// MCP config: per-client dimension (v3.6.x and earlier, kept for backward compatibility)
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
 pub struct McpConfig {
-    /// 以 id 为键的服务器定义（宽松 JSON 对象，包含 enabled/source 等 UI 辅助字段）
+    /// Server definitions keyed by id (loose JSON object, including UI helper fields such as
+    /// enabled/source)
     #[serde(default)]
     pub servers: HashMap<String, serde_json::Value>,
 }
 
 impl McpConfig {
-    /// 检查配置是否为空
+    /// Check whether the config is empty
     pub fn is_empty(&self) -> bool {
         self.servers.is_empty()
     }
 }
 
-/// MCP 根配置（v3.7.0 新旧结构并存）
+/// MCP root config (old and new structures coexist since v3.7.0)
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct McpRoot {
-    /// 统一的 MCP 服务器存储（v3.7.0+）
+    /// Unified MCP server store (v3.7.0+)
     #[serde(skip_serializing_if = "Option::is_none")]
     pub servers: Option<HashMap<String, McpServer>>,
 
-    /// 旧的分应用存储（v3.6.x 及以前，保留用于迁移）
+    /// Old per-app storage (v3.6.x and earlier, kept for migration)
     #[serde(default, skip_serializing_if = "McpConfig::is_empty")]
     pub claude: McpConfig,
     #[serde(
@@ -329,13 +330,13 @@ pub struct McpRoot {
     pub gemini: McpConfig,
     #[serde(default, skip_serializing_if = "McpConfig::is_empty")]
     pub grokbuild: McpConfig,
-    /// OpenCode MCP 配置（v4.0.0+，实际使用 opencode.json）
+    /// OpenCode MCP config (v4.0.0+, actually uses opencode.json)
     #[serde(default, skip_serializing_if = "McpConfig::is_empty")]
     pub opencode: McpConfig,
-    /// OpenClaw MCP 配置（v4.1.0+，实际使用 openclaw.json）
+    /// OpenClaw MCP config (v4.1.0+, actually uses openclaw.json)
     #[serde(default, skip_serializing_if = "McpConfig::is_empty")]
     pub openclaw: McpConfig,
-    /// Hermes MCP 配置（实际使用 config.yaml）
+    /// Hermes MCP config (actually uses config.yaml)
     #[serde(default, skip_serializing_if = "McpConfig::is_empty")]
     pub hermes: McpConfig,
 }
@@ -343,9 +344,10 @@ pub struct McpRoot {
 impl Default for McpRoot {
     fn default() -> Self {
         Self {
-            // v3.7.0+ 默认使用新的统一结构（空 HashMap）
+            // v3.7.0+ uses the new unified structure by default (empty HashMap)
             servers: Some(HashMap::new()),
-            // 旧结构保持空，仅用于反序列化旧配置时的迁移
+            // The old structure stays empty and is only used for migration when deserializing old
+            // configs
             claude: McpConfig::default(),
             claude_desktop: McpConfig::default(),
             codex: McpConfig::default(),
@@ -358,14 +360,14 @@ impl Default for McpRoot {
     }
 }
 
-/// Prompt 配置：单客户端维度
+/// Prompt config: per-client dimension
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
 pub struct PromptConfig {
     #[serde(default)]
     pub prompts: HashMap<String, crate::prompt::Prompt>,
 }
 
-/// Prompt 根：按客户端分开维护
+/// Prompt root: maintained separately per client
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
 pub struct PromptRoot {
     #[serde(default)]
@@ -396,7 +398,7 @@ use crate::error::AppError;
 use crate::prompt_files::prompt_file_path;
 use crate::provider::ProviderManager;
 
-/// 应用类型
+/// App type
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum AppType {
@@ -509,7 +511,7 @@ impl FromStr for AppType {
     }
 }
 
-/// 通用配置片段（按应用分治）
+/// Common config snippets (split per app)
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
 pub struct CommonConfigSnippets {
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -532,7 +534,7 @@ pub struct CommonConfigSnippets {
 }
 
 impl CommonConfigSnippets {
-    /// 获取指定应用的通用配置片段
+    /// Get the common config snippet of the given app
     pub fn get(&self, app: &AppType) -> Option<&String> {
         match app {
             AppType::Claude => self.claude.as_ref(),
@@ -547,7 +549,7 @@ impl CommonConfigSnippets {
         }
     }
 
-    /// 设置指定应用的通用配置片段
+    /// Set the common config snippet of the given app
     pub fn set(&mut self, app: &AppType, snippet: Option<String>) {
         match app {
             AppType::Claude => self.claude = snippet,
@@ -563,27 +565,27 @@ impl CommonConfigSnippets {
     }
 }
 
-/// 多应用配置结构（向后兼容）
+/// Multi-app config structure (backward compatible)
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct MultiAppConfig {
     #[serde(default = "default_version")]
     pub version: u32,
-    /// 应用管理器（claude/codex）
+    /// App managers (claude/codex)
     #[serde(flatten)]
     pub apps: HashMap<String, ProviderManager>,
-    /// MCP 配置（按客户端分治）
+    /// MCP config (split per client)
     #[serde(default)]
     pub mcp: McpRoot,
-    /// Prompt 配置（按客户端分治）
+    /// Prompt config (split per client)
     #[serde(default)]
     pub prompts: PromptRoot,
-    /// Claude Skills 配置
+    /// Claude Skills config
     #[serde(default)]
     pub skills: SkillStore,
-    /// 通用配置片段（按应用分治）
+    /// Common config snippets (split per app)
     #[serde(default)]
     pub common_config_snippets: CommonConfigSnippets,
-    /// Claude 通用配置片段（旧字段，用于向后兼容迁移）
+    /// Claude common config snippet (old field, used for backward-compatible migration)
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub claude_common_config_snippet: Option<String>,
 }
@@ -617,31 +619,33 @@ impl Default for MultiAppConfig {
 }
 
 impl MultiAppConfig {
-    /// 从文件加载配置（仅支持 v2 结构）
+    /// Load the config from file (only the v2 structure is supported)
     pub fn load() -> Result<Self, AppError> {
         let config_path = get_app_config_path();
 
         if !config_path.exists() {
             log::info!("配置文件不存在，创建新的多应用配置并自动导入提示词");
-            // 使用新的方法，支持自动导入提示词
+            // Use the new method, which supports automatic prompt import
             let config = Self::default_with_auto_import()?;
-            // 立即保存到磁盘
+            // Save to disk immediately
             config.save()?;
             return Ok(config);
         }
 
-        // 尝试读取文件
+        // Try to read the file
         let content =
             std::fs::read_to_string(&config_path).map_err(|e| AppError::io(&config_path, e))?;
 
-        // 先解析为 Value，以便严格判定是否为 v1 结构；
-        // 满足：顶层同时包含 providers(object) + current(string)，且不包含 version/apps/mcp 关键键，即视为 v1
+        // Parse into a Value first, so that the v1 structure can be detected strictly: it counts
+        // as v1 if the top level has both providers(object) and current(string) and none of the
+        // key fields version/apps/mcp
         let value: serde_json::Value =
             serde_json::from_str(&content).map_err(|e| AppError::json(&config_path, e))?;
         let is_v1 = value.as_object().is_some_and(|map| {
             let has_providers = map.get("providers").map(|v| v.is_object()).unwrap_or(false);
             let has_current = map.get("current").map(|v| v.is_string()).unwrap_or(false);
-            // v1 的充分必要条件：有 providers 和 current，且 apps 不存在（version/mcp 可能存在但不作为 v2 判据）
+            // Necessary and sufficient condition for v1: providers and current are present and
+            // apps is absent (version/mcp may exist but are not used as v2 criteria)
             let has_apps = map.contains_key("apps");
             has_providers && has_current && !has_apps
         });
@@ -657,7 +661,7 @@ impl MultiAppConfig {
             .as_object()
             .is_some_and(|map| map.contains_key("skills"));
 
-        // 解析 v2 结构
+        // Parse the v2 structure
         let mut config: Self =
             serde_json::from_value(value).map_err(|e| AppError::json(&config_path, e))?;
         let mut updated = false;
@@ -683,7 +687,7 @@ impl MultiAppConfig {
             }
         }
 
-        // 确保 gemini 应用存在（兼容旧配置文件）
+        // Make sure the gemini app exists (compatibility with old config files)
         if !config.apps.contains_key("gemini") {
             config
                 .apps
@@ -691,21 +695,22 @@ impl MultiAppConfig {
             updated = true;
         }
 
-        // 执行 MCP 迁移（v3.6.x → v3.7.0）
+        // Run the MCP migration (v3.6.x → v3.7.0)
         let migrated = config.migrate_mcp_to_unified()?;
         if migrated {
             log::info!("MCP 配置已迁移到 v3.7.0 统一结构，保存配置...");
             updated = true;
         }
 
-        // 对于已经存在的配置文件，如果此前版本还没有 Prompt 功能，
-        // 且 prompts 仍然是空的，则尝试自动导入现有提示词文件。
+        // For an existing config file, if the previous version had no Prompt feature yet and
+        // prompts is still empty, try to import the existing prompt files automatically.
         let imported_prompts = config.maybe_auto_import_prompts_for_existing_config()?;
         if imported_prompts {
             updated = true;
         }
 
-        // 迁移通用配置片段：claude_common_config_snippet → common_config_snippets.claude
+        // Migrate the common config snippet: claude_common_config_snippet →
+        // common_config_snippets.claude
         if let Some(old_claude_snippet) = config.claude_common_config_snippet.take() {
             log::info!(
                 "迁移通用配置：claude_common_config_snippet → common_config_snippets.claude"
@@ -722,10 +727,11 @@ impl MultiAppConfig {
         Ok(config)
     }
 
-    /// 保存配置到文件
+    /// Save the config to file
     pub fn save(&self) -> Result<(), AppError> {
         let config_path = get_app_config_path();
-        // 先备份旧版（若存在）到 ~/.cc-switch/config.json.bak，再写入新内容
+        // Back up the old version (if any) to ~/.cc-switch/config.json.bak first, then write the
+        // new content
         if config_path.exists() {
             let backup_path = get_app_config_dir().join("config.json.bak");
             if let Err(e) = copy_file(&config_path, &backup_path) {
@@ -737,17 +743,17 @@ impl MultiAppConfig {
         Ok(())
     }
 
-    /// 获取指定应用的管理器
+    /// Get the manager of the given app
     pub fn get_manager(&self, app: &AppType) -> Option<&ProviderManager> {
         self.apps.get(app.as_str())
     }
 
-    /// 获取指定应用的管理器（可变引用）
+    /// Get the manager of the given app (mutable reference)
     pub fn get_manager_mut(&mut self, app: &AppType) -> Option<&mut ProviderManager> {
         self.apps.get_mut(app.as_str())
     }
 
-    /// 确保应用存在
+    /// Make sure the app exists
     pub fn ensure_app(&mut self, app: &AppType) {
         if !self.apps.contains_key(app.as_str()) {
             self.apps
@@ -755,13 +761,13 @@ impl MultiAppConfig {
         }
     }
 
-    /// 创建默认配置并自动导入已存在的提示词文件
+    /// Create the default config and automatically import any existing prompt files
     fn default_with_auto_import() -> Result<Self, AppError> {
         log::info!("首次启动，创建默认配置并检测提示词文件");
 
         let mut config = Self::default();
 
-        // 为每个应用尝试自动导入提示词
+        // Try to import prompts automatically for each app
         Self::auto_import_prompt_if_exists(&mut config, AppType::Claude)?;
         Self::auto_import_prompt_if_exists(&mut config, AppType::Codex)?;
         Self::auto_import_prompt_if_exists(&mut config, AppType::Gemini)?;
@@ -773,18 +779,22 @@ impl MultiAppConfig {
         Ok(config)
     }
 
-    /// 已存在配置文件时的 Prompt 自动导入逻辑
+    /// Prompt auto-import logic when a config file already exists
     ///
-    /// 适用于「老版本已经生成过 config.json，但当时还没有 Prompt 功能」的升级场景。
-    /// 判定规则：
-    /// - 仅当所有应用的 prompts 都为空时才尝试导入（避免打扰已经在使用 Prompt 功能的用户）
-    /// - 每个应用最多导入一次，对应各自的提示词文件（如 CLAUDE.md/AGENTS.md/GEMINI.md）
+    /// For the upgrade scenario where "an old version already generated config.json, but had no
+    /// Prompt feature at the time".
+    /// Rules:
+    /// - Only try to import when the prompts of all apps are empty (so users already using the
+    ///   Prompt feature are not disturbed)
+    /// - Each app imports at most once, from its own prompt file (such as
+    ///   CLAUDE.md/AGENTS.md/GEMINI.md)
     ///
-    /// 返回值：
-    /// - Ok(true)  表示至少有一个应用成功导入了提示词
-    /// - Ok(false) 表示无需导入或未导入任何内容
+    /// Return value:
+    /// - Ok(true)  at least one app successfully imported a prompt
+    /// - Ok(false) no import was needed or nothing was imported
     fn maybe_auto_import_prompts_for_existing_config(&mut self) -> Result<bool, AppError> {
-        // 如果任一应用已经有提示词配置，说明用户已经在使用 Prompt 功能，避免再次自动导入
+        // If any app already has a prompt configured, the user is already using the Prompt
+        // feature, so don't auto-import again
         if !self.prompts.claude.prompts.is_empty()
             || !self.prompts.claude_desktop.prompts.is_empty()
             || !self.prompts.codex.prompts.is_empty()
@@ -809,7 +819,7 @@ impl MultiAppConfig {
             AppType::OpenClaw,
             AppType::Hermes,
         ] {
-            // 复用已有的单应用导入逻辑
+            // Reuse the existing single-app import logic
             if Self::auto_import_prompt_if_exists(self, app)? {
                 imported = true;
             }
@@ -818,30 +828,30 @@ impl MultiAppConfig {
         Ok(imported)
     }
 
-    /// 检查并自动导入单个应用的提示词文件
+    /// Check for and automatically import the prompt file of a single app
     ///
-    /// 返回值：
-    /// - Ok(true)  表示成功导入了非空文件
-    /// - Ok(false) 表示未导入（文件不存在、内容为空或读取失败）
+    /// Return value:
+    /// - Ok(true)  a non-empty file was imported successfully
+    /// - Ok(false) nothing was imported (file missing, content empty, or read failed)
     fn auto_import_prompt_if_exists(config: &mut Self, app: AppType) -> Result<bool, AppError> {
         let file_path = prompt_file_path(&app)?;
 
-        // 检查文件是否存在
+        // Check whether the file exists
         if !file_path.exists() {
             log::debug!("提示词文件不存在，跳过自动导入: {file_path:?}");
             return Ok(false);
         }
 
-        // 读取文件内容
+        // Read the file content
         let content = match std::fs::read_to_string(&file_path) {
             Ok(c) => c,
             Err(e) => {
                 log::warn!("读取提示词文件失败: {file_path:?}, 错误: {e}");
-                return Ok(false); // 失败时不中断，继续处理其他应用
+                return Ok(false); // Don't abort on failure, continue with the other apps
             }
         };
 
-        // 检查内容是否为空
+        // Check whether the content is empty
         if content.trim().is_empty() {
             log::debug!("提示词文件内容为空，跳过导入: {file_path:?}");
             return Ok(false);
@@ -849,7 +859,7 @@ impl MultiAppConfig {
 
         log::info!("发现提示词文件，自动导入: {file_path:?}");
 
-        // 创建提示词对象
+        // Create the prompt object
         let timestamp = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .map(|d| d.as_secs() as i64)
@@ -867,12 +877,12 @@ impl MultiAppConfig {
             ),
             content,
             description: Some("Automatically imported on first launch".to_string()),
-            enabled: true, // 自动启用
+            enabled: true, // Enable automatically
             created_at: Some(timestamp),
             updated_at: Some(timestamp),
         };
 
-        // 插入到对应的应用配置中
+        // Insert into the corresponding app config
         let prompts = match app {
             AppType::Claude => &mut config.prompts.claude.prompts,
             AppType::ClaudeDesktop => &mut config.prompts.claude_desktop.prompts,
@@ -893,15 +903,15 @@ impl MultiAppConfig {
         Ok(true)
     }
 
-    /// 将 v3.6.x 的分应用 MCP 结构迁移到 v3.7.0 的统一结构
+    /// Migrate the per-app MCP structure of v3.6.x to the unified structure of v3.7.0
     ///
-    /// 迁移策略：
-    /// 1. 检查是否已经迁移（mcp.servers 是否存在）
-    /// 2. 收集所有应用的 MCP，按 ID 去重合并
-    /// 3. 生成统一的 McpServer 结构，标记应用到哪些客户端
-    /// 4. 清空旧的分应用配置
+    /// Migration strategy:
+    /// 1. Check whether it has already been migrated (whether mcp.servers exists)
+    /// 2. Collect the MCP entries of all apps, deduplicated and merged by ID
+    /// 3. Generate the unified McpServer structure, marking which clients each is applied to
+    /// 4. Clear the old per-app config
     pub fn migrate_mcp_to_unified(&mut self) -> Result<bool, AppError> {
-        // 检查是否已经是新结构
+        // Check whether it is already the new structure
         if self.mcp.servers.is_some() {
             log::debug!("MCP 配置已是统一结构，跳过迁移");
             return Ok(false);
@@ -912,7 +922,7 @@ impl MultiAppConfig {
         let mut unified_servers: HashMap<String, McpServer> = HashMap::new();
         let mut conflicts = Vec::new();
 
-        // 收集所有应用的 MCP
+        // Collect the MCP entries of all apps
         for app in [
             AppType::Claude,
             AppType::Codex,
@@ -938,10 +948,10 @@ impl MultiAppConfig {
                     .unwrap_or(true);
 
                 if let Some(existing) = unified_servers.get_mut(id) {
-                    // 该 ID 已存在，合并 apps 字段
+                    // This ID already exists, merge the apps field
                     existing.apps.set_enabled_for(&app, enabled);
 
-                    // 检测配置冲突（同 ID 但配置不同）
+                    // Detect config conflicts (same ID but different config)
                     if existing.server != *entry.get("server").unwrap_or(&serde_json::json!({})) {
                         conflicts.push(format!(
                             "MCP '{id}' 在 {} 和之前的应用中配置不同，将使用首次遇到的配置",
@@ -949,7 +959,7 @@ impl MultiAppConfig {
                         ));
                     }
                 } else {
-                    // 首次遇到该 MCP，创建新条目
+                    // First time this MCP server is seen, create a new entry
                     let name = entry
                         .get("name")
                         .and_then(|v| v.as_str())
@@ -1006,7 +1016,7 @@ impl MultiAppConfig {
             }
         }
 
-        // 记录冲突警告
+        // Log a conflict warning
         if !conflicts.is_empty() {
             log::warn!("MCP 迁移过程中检测到配置冲突：");
             for conflict in &conflicts {
@@ -1024,10 +1034,10 @@ impl MultiAppConfig {
             }
         );
 
-        // 替换为新结构
+        // Replace with the new structure
         self.mcp.servers = Some(unified_servers);
 
-        // 清空旧的分应用配置
+        // Clear the old per-app config
         self.mcp.claude = McpConfig::default();
         self.mcp.codex = McpConfig::default();
         self.mcp.gemini = McpConfig::default();
@@ -1075,7 +1085,7 @@ mod tests {
     }
 
     struct TempHome {
-        #[allow(dead_code)] // 字段通过 Drop trait 管理临时目录生命周期
+        #[allow(dead_code)] // The field manages the temporary directory's lifetime through the Drop trait
         dir: TempDir,
         original_home: Option<String>,
         original_userprofile: Option<String>,
@@ -1187,7 +1197,7 @@ mod tests {
             .clone();
         assert_eq!(claude_prompt, "first version");
 
-        // 覆盖文件内容，但保留 config.json
+        // Overwrite the file content, but keep config.json
         write_prompt_file(AppType::Claude, "second version");
         let second = MultiAppConfig::load().expect("load config again");
 
@@ -1263,12 +1273,12 @@ mod tests {
 
         let config = MultiAppConfig::load().expect("load config");
 
-        // 验证所有三个应用的提示词都被导入
+        // Verify that the prompts of all three apps were imported
         assert_eq!(config.prompts.claude.prompts.len(), 1);
         assert_eq!(config.prompts.codex.prompts.len(), 1);
         assert_eq!(config.prompts.gemini.prompts.len(), 1);
 
-        // 验证所有提示词都被启用
+        // Verify that all prompts are enabled
         assert!(
             config
                 .prompts

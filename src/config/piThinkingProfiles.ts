@@ -188,7 +188,8 @@ export interface PiThinkingBinding {
  * transport semantics.
  */
 export const piThinkingBindings: readonly PiThinkingBinding[] = [
-  // 2026-09-23 按 Anthropic 模型概览和 effort 文档核对：常开自适应思考及对应档位。
+  // Checked against Anthropic's model overview and effort docs on 2026-09-23:
+  // always-on adaptive thinking and the corresponding levels.
   {
     catalogKey: "anthropic/claude-opus-5.5",
     api: "anthropic-messages",

@@ -111,10 +111,13 @@ pub fn import_provider_from_deeplink(
 
     let provider_id = provider.id.clone();
 
-    // `enabled` 是确认框里「导入后立即切换 / 添加到应用」开关的值（链接里的 `enabled` 只是它的
-    // 初始值）。累加式应用（OpenCode、OpenClaw、Hermes、Pi）没有「切换」：开关决定这家要不要
-    // 写进应用的配置文件；旧链接没写时照旧写进去。切换式应用开关关闭时只存进列表：`add` 在
-    // 还没有当前供应商时会让这家直接生效，所以走不写客户端配置的路径。
+    // `enabled` is the value of the "switch immediately / add to app after import" toggle in the
+    // confirmation dialog (the link's `enabled` is only its initial value). Additive apps
+    // (OpenCode, OpenClaw, Hermes, Pi) have no "switching": the toggle decides whether this
+    // provider is written into the app's config file; when old links do not specify it, it is
+    // written as before. For switch-mode apps with the toggle off, it is only saved to the list:
+    // `add` makes this provider take effect directly when there is no current provider yet, so
+    // take the path that does not write the client config.
     let additive = app_type.is_additive_mode();
     let activate = if additive {
         merged_request.enabled.unwrap_or(true)
@@ -155,7 +158,8 @@ pub fn import_provider_from_deeplink(
     Ok(provider_id)
 }
 
-/// 链接声明的接口格式（`apiFormat`）。站长只学这一套词，各应用换算成自己的字段。
+/// The API format declared by the link (`apiFormat`). Site owners learn only this one vocabulary,
+/// and each app translates it into its own fields.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum ApiFormat {
     Anthropic,
@@ -180,11 +184,13 @@ impl ApiFormat {
         }
     }
 
-    /// 这个格式在应用里对应的值；应用不支持这种接口时为 `None`。
+    /// The value this format corresponds to in the app; `None` when the app does not support this
+    /// API.
     ///
-    /// Claude Code、Codex、Grok Build 写进 `meta.apiFormat`（非原生格式由本地路由转换）；
-    /// 其余应用写进各自配置里选择协议的字段：OpenCode 的 `npm`、OpenClaw / Pi 的 `api`、
-    /// Hermes 的 `api_mode`。Gemini CLI 只有原生接口。
+    /// Claude Code, Codex and Grok Build write it into `meta.apiFormat` (non-native formats are
+    /// converted by local routing); the other apps write it into the field of their own config
+    /// that selects the protocol: OpenCode's `npm`, OpenClaw / Pi's `api`, Hermes's `api_mode`.
+    /// Gemini CLI only has its native API.
     fn native_value(self, app_type: &AppType) -> Option<&'static str> {
         use ApiFormat::*;
         match (app_type, self) {
@@ -213,7 +219,8 @@ impl ApiFormat {
         }
     }
 
-    /// 链接没写 `apiFormat` 时各应用用的格式（保持旧链接的行为）。
+    /// The format each app uses when the link does not specify `apiFormat` (keeps the behavior of
+    /// old links).
     fn default_for(app_type: &AppType) -> Self {
         match app_type {
             AppType::Claude | AppType::ClaudeDesktop | AppType::ClaudeScience => Self::Anthropic,
@@ -224,7 +231,8 @@ impl ApiFormat {
     }
 }
 
-/// 核对链接的 `apiFormat` 在这个应用上是否可用（解析和导入两处都调）。
+/// Check whether the link's `apiFormat` is usable on this app (called in two places, parsing and
+/// import).
 pub(super) fn check_api_format(app: &str, value: &str) -> Result<(), AppError> {
     let app_type = AppType::from_str(app)
         .map_err(|_| AppError::InvalidInput(format!("Invalid app type: {app}")))?;
@@ -238,7 +246,8 @@ pub(super) fn check_api_format(app: &str, value: &str) -> Result<(), AppError> {
     Ok(())
 }
 
-/// 链接声明的格式，已核对过这个应用支持它；没写时为 `None`。
+/// The format declared by the link, already verified to be supported by this app; `None` when not
+/// specified.
 fn link_api_format(
     app_type: &AppType,
     request: &DeepLinkImportRequest,
@@ -250,7 +259,8 @@ fn link_api_format(
     ApiFormat::parse(value).map(Some)
 }
 
-/// 应用配置里选择协议的字段值：链接写了就按链接，没写用应用默认。
+/// The value of the protocol-selecting field in the app config: follow the link if it specifies
+/// one, otherwise use the app default.
 fn native_protocol(app_type: &AppType, api_format: Option<ApiFormat>) -> &'static str {
     let format = api_format.unwrap_or_else(|| ApiFormat::default_for(app_type));
     format
@@ -259,15 +269,20 @@ fn native_protocol(app_type: &AppType, api_format: Option<ApiFormat>) -> &'stati
         .unwrap_or_default()
 }
 
-/// 累加式应用读配置时会解释的字符串写法，链接带了就拒绝导入。
+/// String forms that additive apps interpret when reading their config; a link that carries them
+/// is refused import.
 ///
-/// - Pi：`apiKey` 以 `!` 开头会被当成 shell 命令执行；`$NAME`、`${NAME}` 会换成环境变量。
-/// - OpenCode：`{env:NAME}` 读环境变量，`{file:path}` 读本机文件。
-/// - OpenClaw、Hermes：`${NAME}` 读环境变量。
+/// - Pi: an `apiKey` starting with `!` is executed as a shell command; `$NAME` and `${NAME}` are
+///   replaced with environment variables.
+/// - OpenCode: `{env:NAME}` reads an environment variable, `{file:path}` reads a local file.
+/// - OpenClaw, Hermes: `${NAME}` reads an environment variable.
 ///
-/// 链接是不可信输入：这些写法会让客户端执行链接里的命令，或把本机的密钥、文件内容随请求
-/// 发到链接给的地址。确认框把 Key 打码显示，用户也看不出来，所以在后端拒绝。
-/// 名称、地址、Key、模型都会写进这些应用的配置，都要查。
+/// A link is untrusted input: these forms would make the client execute commands from the link, or
+/// send local secrets or file contents along with requests to the address given by the link. The
+/// confirmation dialog shows the Key masked, so the user cannot tell either, which is why the
+/// backend rejects it.
+/// Name, address, Key and model are all written into these apps' configs, so all of them must be
+/// checked.
 pub(super) fn check_link_values(
     app_type: &AppType,
     request: &DeepLinkImportRequest,
@@ -297,8 +312,8 @@ pub(super) fn check_link_values(
     Ok(())
 }
 
-/// 值里有没有环境变量或文件引用。`${` 和 OpenCode 的 `{env:` / `{file:` 对所有累加式应用
-/// 都拒绝；Pi 还会展开不带花括号的 `$NAME`。
+/// Whether the value contains an environment variable or file reference. `${` and OpenCode's
+/// `{env:` / `{file:` are rejected for all additive apps; Pi also expands `$NAME` without braces.
 fn has_dynamic_reference(value: &str, is_pi: bool) -> bool {
     if value.contains("${") || value.contains("{env:") || value.contains("{file:") {
         return true;
@@ -342,8 +357,10 @@ pub(crate) fn build_provider_from_request(
         meta.get_or_insert_with(ProviderMeta::default)
             .claude_desktop_mode = Some(ClaudeDesktopMode::Direct);
     }
-    // Claude Code、Codex、Grok Build 的格式记在 meta 上：非原生格式的卡片会带「需要路由」，
-    // 切过去时由本地路由转换。链接没写时不加这个字段，和旧链接导入的行一致。
+    // The format of Claude Code, Codex and Grok Build is recorded in meta: cards with a
+    // non-native format are marked "需要路由" (requires routing), and local routing converts after
+    // switching to them. When the link does not specify it, this field is not added, consistent
+    // with rows imported from old links.
     if matches!(
         app_type,
         AppType::Claude | AppType::Codex | AppType::GrokBuild
@@ -423,9 +440,10 @@ fn usage_base_url_override(request: &DeepLinkImportRequest) -> Option<String> {
     }
 }
 
-/// 主地址命中套餐用量路由表时返回套餐 id，规则同前端 `injectCodingPlanUsageScript`：
-/// 所有应用一视同仁，只有 ZenMux 限 Claude（它的查询直接 GET base_url，
-/// 其他应用的推理地址没验证过能返回额度）。
+/// When the main address matches the plan usage routing table, return the plan id, with the same
+/// rule as the frontend's `injectCodingPlanUsageScript`: all apps are treated alike, except that
+/// ZenMux is limited to Claude (its query GETs the base_url directly, and the inference addresses
+/// of the other apps have not been verified to return quota).
 fn link_coding_plan_provider(
     app_type: &AppType,
     request: &DeepLinkImportRequest,
@@ -463,8 +481,9 @@ fn build_provider_meta(
         String::new()
     };
 
-    // 套餐地址且没带脚本：和在应用里新建一样，按套餐额度查询并默认启用
-    // （链接写了 `usageEnabled` 仍照办）。额度走后端固定端点，不执行任何脚本。
+    // A plan address without a script: same as creating it inside the app, it queries by plan
+    // quota and is enabled by default (a `usageEnabled` written in the link is still honored).
+    // Quota goes through fixed backend endpoints and no script is executed.
     if let (Some(provider_id), true) = (coding_plan_provider, code.is_empty()) {
         return Ok(Some(ProviderMeta {
             usage_script: Some(UsageScript {
@@ -488,16 +507,21 @@ fn build_provider_meta(
         }));
     }
 
-    // 启用状态：链接写了 `usageEnabled` 就照办；没写时，带了脚本就启用。
+    // Enabled state: if the link specifies `usageEnabled`, honor it; if not, enable it when a
+    // script is included.
     //
-    // 站长放脚本就是为了让用户看到余额，导入后还要再手动打开一次是多余的一步。
-    // 默认启用的代价可控：脚本跑在受限的 QuickJS 里，只能发一个请求，且必须是
-    // 与 base_url 同源的 HTTPS（`usage_script::validate_request_url`；深链接导入
-    // 的脚本没有 template_type，不算自定义模板，这项检查不会被跳过）。
+    // Site owners include a script precisely so that users can see the balance, and having to
+    // turn it on manually after import is a superfluous step.
+    // The cost of enabling by default is controllable: the script runs in a restricted QuickJS,
+    // can send only one request, and it must be HTTPS with the same origin as base_url
+    // (`usage_script::validate_request_url`; a script imported by deep link has no template_type
+    // and does not count as a custom template, so this check is not skipped).
     //
-    // 用户的同意仍然体现在确认框：完整的脚本正文和启用徽章都展示过之后才点导入，
-    // 所以那两处展示是本设计的承重部分，不可省略。前端徽章的判断必须和这里一致。
-    // 链接想导入但不启用，就显式写 `usageEnabled=false`。
+    // The user's consent is still expressed in the confirmation dialog: the import is clicked
+    // only after the full script body and the enabled badge have both been shown, so those two
+    // displays are load-bearing parts of this design and must not be omitted. The frontend's
+    // badge logic must match the logic here.
+    // A link that wants to import without enabling writes `usageEnabled=false` explicitly.
     let enabled = request.usage_enabled.unwrap_or(!code.is_empty());
 
     let usage_script = UsageScript {
@@ -619,9 +643,10 @@ fn extract_claude_config_env(
 
 /// Build Codex settings configuration
 ///
-/// 链接附带了 `config.toml` 时，按白名单收下其中属于这个供应商的部分（[`codex_link`]）；
-/// 没带时用固定模板。模板的字节由 golden 测试锁住：降级后旧版会把行里的 config 整份写进
-/// live，已发布的行形状不能变。
+/// When the link includes a `config.toml`, accept by allowlist the part of it that belongs to this
+/// provider ([`codex_link`]); when it does not, use the fixed template. The template's bytes are
+/// locked by a golden test: after a downgrade the old version writes the row's whole config into
+/// live, so the released row shape must not change.
 fn build_codex_settings(request: &DeepLinkImportRequest) -> Result<serde_json::Value, AppError> {
     let provider_display_name = request
         .name
@@ -714,8 +739,9 @@ fn build_gemini_settings(request: &DeepLinkImportRequest) -> serde_json::Value {
     json!({ "env": env })
 }
 
-/// 链接附带了 `config.toml` 时，按白名单收下选中的那张模型表（[`grok_link`]）；没带时用
-/// 固定模板。模板的字节由 golden 测试锁住（降级后旧版会把行里的 config 整份写进 live）。
+/// When the link includes a `config.toml`, accept by allowlist the selected model table
+/// ([`grok_link`]); when it does not, use the fixed template. The template's bytes are locked by a
+/// golden test (after a downgrade the old version writes the row's whole config into live).
 fn build_grokbuild_settings(
     request: &DeepLinkImportRequest,
 ) -> Result<serde_json::Value, AppError> {
@@ -863,10 +889,12 @@ fn build_hermes_settings(
     json!(config)
 }
 
-/// Pi 的 `models.json` 供应商节点，形状同 Pi 页面的表单：显示名、地址、Key、协议和模型列表。
+/// The provider node of Pi's `models.json`, in the same shape as the form on the Pi page: display
+/// name, address, Key, protocol and model list.
 ///
-/// 节点名是供应商 ID（名称加时间戳），不会和 Pi 内置供应商重名。模型必填：没有模型的节点
-/// 在 Pi 里选不到任何模型，导入了也用不上。
+/// The node name is the provider ID (name plus timestamp), so it does not collide with Pi's
+/// built-in providers. The model is required: a node without a model cannot select any model in
+/// Pi, so importing it would be useless.
 fn build_pi_settings(
     request: &DeepLinkImportRequest,
     api_format: Option<ApiFormat>,
@@ -906,7 +934,8 @@ fn build_pi_settings(
 // Config Merge Logic
 // =============================================================================
 
-/// 解码链接的 `config` 参数（Base64），按 `configFormat` 解析成 JSON 值。没带时返回 `None`。
+/// Decode the link's `config` parameter (Base64) and parse it into a JSON value according to
+/// `configFormat`. Returns `None` when it is absent.
 fn decode_link_config(
     request: &DeepLinkImportRequest,
 ) -> Result<Option<serde_json::Value>, AppError> {
@@ -967,7 +996,8 @@ pub fn parse_and_merge_config(
         // Additive mode apps use JSON config directly; pass through as-is
         "openclaw" | "opencode" | "hermes" | "pi" => {
             merge_additive_config(&mut merged, &config_value)?;
-            // 从 config 里补来的地址和 Key 同样要查，让确认框当场报错
+            // Addresses and Keys filled in from config must be checked as well, so that the
+            // confirmation dialog reports the error on the spot
             if let Ok(app_type) = AppType::from_str(request.app.as_deref().unwrap_or("")) {
                 check_link_values(&app_type, &merged)?;
             }
@@ -1058,7 +1088,8 @@ fn merge_codex_config(
     config: &serde_json::Value,
 ) -> Result<(), AppError> {
     let config_text = codex_link::config_text(config)?;
-    // 先过白名单：拒绝的键在确认框打开时就报出来，而不是点了导入才失败
+    // Run the allowlist first: rejected keys are reported when the confirmation dialog opens,
+    // instead of failing only after clicking import
     let link = config_text
         .as_deref()
         .map(CodexLinkConfig::parse)
@@ -1072,7 +1103,8 @@ fn merge_codex_config(
             request.api_key = Some(api_key.to_string());
         }
     }
-    // 只给了 env_key：Key 在本机环境变量里，不能从不可信的链接导入（同 Grok Build）
+    // Only env_key was given: the Key is in a local environment variable, which cannot be
+    // imported from an untrusted link (same as Grok Build)
     if request.api_key.as_ref().is_none_or(|s| s.is_empty())
         && link.as_ref().is_some_and(|link| link.declares_env_key)
     {
@@ -1157,8 +1189,8 @@ fn merge_gemini_config(
     Ok(())
 }
 
-/// 链接 config 参数里的 Grok Build `config.toml` 文本：`{"config": "<toml 文本>"}`，或者
-/// 整份就是 config.toml（`configFormat=toml`，或 JSON 写的同一份内容）。
+/// The Grok Build `config.toml` text in the link's config parameter: `{"config": "<toml 文本>"}`, or
+/// the whole thing is config.toml (`configFormat=toml`, or the same content written as JSON).
 fn grokbuild_config_text(config: &serde_json::Value) -> Result<String, AppError> {
     if let Some(config_toml) = config.get("config").and_then(|v| v.as_str()) {
         return Ok(config_toml.to_string());
@@ -1173,7 +1205,8 @@ fn merge_grokbuild_config(
     request: &mut DeepLinkImportRequest,
     config: &serde_json::Value,
 ) -> Result<(), AppError> {
-    // 先过白名单：拒绝的键在确认框打开时就报出来，而不是点了导入才失败
+    // Run the allowlist first: rejected keys are reported when the confirmation dialog opens,
+    // instead of failing only after clicking import
     let profile = GrokLinkProfile::parse(&grokbuild_config_text(config)?)?;
 
     if request
@@ -1290,15 +1323,18 @@ mod tests {
         }
     }
 
-    /// deeplink 同时声明 `api_key` 与 `env_key` 时，导入结果只保留用户可见的
-    /// `api_key`：既不能带上解析后的明文环境变量，也不能把 `env_key` 这个间接
-    /// 引用本身写进供应商配置。
+    /// When a deeplink declares both `api_key` and `env_key`, the import result keeps only the
+    /// user-visible `api_key`: it must neither carry the resolved plaintext environment variable
+    /// nor write the indirect reference `env_key` itself into the provider config.
     ///
-    /// 后者容易被误当成「应该补上的功能」，但恰恰不能补：deeplink 是不可信输入，
-    /// 攻击者可以让 `env_key` 指向 `XAI_API_KEY`、`base_url` 指向自己的服务器。
-    /// 密钥虽然导入时没落盘，却会在转发/用量查询调用 `extract_credentials` 时
-    /// 被现场解析并发给攻击者——等于把已修掉的泄露换成延迟触发的版本。
-    /// 手工建供应商的表单路径不受影响，那里的 env_key 是用户自己输入的。
+    /// The latter is easily mistaken for a "feature that should be added", but it is exactly what
+    /// must not be added: a deeplink is untrusted input, and an attacker can make `env_key` point
+    /// to `XAI_API_KEY` and `base_url` point to their own server.
+    /// Although the secret is not written to disk at import time, it would be resolved on the spot
+    /// and sent to the attacker when forwarding or usage queries call `extract_credentials` --
+    /// which amounts to replacing the already fixed leak with a delayed-trigger version.
+    /// The form path for creating a provider by hand is not affected; there the env_key is typed
+    /// by the user.
     #[test]
     #[serial_test::serial]
     fn grokbuild_deeplink_never_carries_env_key_or_resolved_secret() {
@@ -1345,22 +1381,24 @@ mod tests {
         }
     }
 
-    /// `env_key` 独苗的链接必须在**公开入口**上被明确拒绝。
+    /// A link that has only `env_key` must be explicitly rejected at the **public entry point**.
     ///
-    /// 这条走 `parse_and_merge_config` 而不是内部 helper：真实失败路径在这里，
-    /// 而且报错必须指名 `env_key`——否则用户只看到泛化的 "API key is required"，
-    /// 读起来像链接坏了，下一步就会有人「顺手把 env_key 透传过去」，把泄露改成
-    /// 延迟触发的版本。
+    /// This goes through `parse_and_merge_config` rather than an internal helper: the real failure
+    /// path is here, and the error must name `env_key` -- otherwise the user only sees the generic
+    /// "API key is required", which reads like a broken link, and the next step is someone "just
+    /// passing env_key through while at it", turning the leak into a delayed-trigger version.
     #[test]
     #[serial_test::serial]
     fn grokbuild_env_key_only_link_is_rejected_at_the_public_entry() {
         use base64::prelude::*;
 
-        // 探针变量必须**真的设上**。若它在环境里不存在，旧代码的
-        // `extract_credentials` 回退也解析不出东西，api_key 同样留空、同样触发
-        // 拒绝——测试就退化成只覆盖"没有 key 时报错"，对"不得解析环境变量"这条
-        // 真正的安全属性零覆盖。设上之后，一旦有人恢复回退解析，api_key 会变成
-        // 非空、拒绝不再触发，这条断言立刻变红。
+        // The probe variable must be **really set**. If it does not exist in the environment, the
+        // old code's `extract_credentials` fallback cannot resolve anything either, so api_key
+        // stays empty and triggers the rejection all the same -- the test degenerates into
+        // covering only "errors when there is no key" and gives zero coverage of the real
+        // security property "environment variables must not be resolved". With it set, as soon as
+        // someone restores the fallback resolution, api_key becomes non-empty, the rejection no
+        // longer triggers, and this assertion goes red immediately.
         let original = std::env::var_os("CC_SWITCH_DEEPLINK_ENV_PROBE");
         std::env::set_var("CC_SWITCH_DEEPLINK_ENV_PROBE", "secret-must-not-leak");
 

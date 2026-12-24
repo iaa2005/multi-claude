@@ -54,7 +54,7 @@ const titleOf = (
     t,
   });
 
-/** 每个 fixture 里所有工具步骤的标题（含合并步骤的子步骤） */
+/** Titles of all tool steps in each fixture (including sub-steps of merged steps) */
 const fixtureTitles = (id: keyof typeof fixtures) => {
   const style = getAgentReaderStyle(id);
   return buildTurns(fixtures[id], { style }).flatMap((turn) =>

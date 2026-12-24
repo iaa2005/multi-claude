@@ -13,11 +13,11 @@ import { cn } from "@/lib/utils";
 interface FullScreenPanelProps {
   isOpen: boolean;
   title: string;
-  /** 标题后的灰字（应用名） */
+  /** Gray text after the title (app name) */
   subtitle?: React.ReactNode;
-  /** 返回按钮的读屏文字，默认「返回」 */
+  /** Screen reader text of the back button, "返回" (Back) by default */
   backLabel?: string;
-  /** 页头右侧 */
+  /** Right side of the header */
   actions?: React.ReactNode;
   onClose: () => void;
   children: React.ReactNode;
@@ -25,18 +25,20 @@ interface FullScreenPanelProps {
   /** Defaults to no motion to avoid revealing the underlying page during a fade. */
   motionPreset?: "none" | "fade" | "slide-from-right";
   /**
-   * 覆盖内容区滚动容器的内边距/间距类。默认 `px-6 py-6 space-y-6`。
-   * 通过 `cn`(twMerge) 合并，传入如 `pt-3` 只覆盖顶部内边距，其余保持默认。
+   * Padding/spacing classes overriding the content scroll container. Default
+   * `px-6 py-6 space-y-6`. Merged through `cn` (twMerge); passing e.g. `pt-3`
+   * overrides only the top padding and keeps the rest.
    */
   contentClassName?: string;
   /**
-   * 编辑表单：用户改过内容后，从侧栏、托盘、⌘, 离开当前页前会先确认。
-   * 只给编辑页打开；授权中心、测速这类页面不需要。
+   * Edit form: after the user changed content, confirm before leaving the
+   * current page from the sidebar, tray or ⌘,. Turned on only for edit pages;
+   * pages such as the auth center and speed test do not need it.
    */
   trackUnsavedChanges?: boolean;
 }
 
-/** 外壳里的内容区（App 的 <main id="content-area">）：二级页只盖住它，侧栏留着 */
+/** The content area in the shell (the App's <main id="content-area">): the sub-page covers only it, leaving the sidebar */
 const CONTENT_AREA_ID = "content-area";
 
 let bodyScrollLockCount = 0;
@@ -76,7 +78,8 @@ export const FullScreenPanel: React.FC<FullScreenPanelProps> = ({
   motionPreset = "none",
   trackUnsavedChanges = false,
 }) => {
-  // 面板关掉后组件可能还挂着：只在打开时登记，关掉即撤销
+  // The component may stay mounted after the panel closes: register only when
+  // open and unregister on close
   const unsavedChangesHandlers = useUnsavedChangesTracker(
     trackUnsavedChanges && isOpen,
   );
@@ -93,7 +96,7 @@ export const FullScreenPanel: React.FC<FullScreenPanelProps> = ({
     return unlockBodyScroll;
   }, [isOpen]);
 
-  // ESC 键关闭面板
+  // ESC key closes the panel
   const onCloseRef = React.useRef(onClose);
 
   React.useEffect(() => {
@@ -105,21 +108,23 @@ export const FullScreenPanel: React.FC<FullScreenPanelProps> = ({
 
     const handleKeyDown = (event: KeyboardEvent) => {
       if (event.key === "Escape") {
-        // 子组件（例如 Radix 的 Select/Dialog/Dropdown）如果已经消费了 ESC，就不要再关闭整个面板
+        // If a child component (e.g. Radix's Select/Dialog/Dropdown) already
+        // consumed ESC, do not close the whole panel
         if (event.defaultPrevented) {
           return;
         }
 
         if (isTextEditableTarget(event.target)) {
-          return; // 让输入框自己处理 ESC（比如清空、失焦等）
+          return; // Let inputs handle ESC themselves (e.g. clearing, blurring)
         }
 
-        event.stopPropagation(); // 阻止事件继续冒泡到 window，避免触发 App.tsx 的全局监听
+        event.stopPropagation(); // Stop the event from bubbling to window, to avoid triggering the global listener of App.tsx
         onCloseRef.current();
       }
     };
 
-    // 使用冒泡阶段监听，让子组件（如 Radix UI）优先处理 ESC
+    // Listen in the bubbling phase so child components (such as Radix UI)
+    // handle ESC first
     window.addEventListener("keydown", handleKeyDown, false);
     return () => {
       window.removeEventListener("keydown", handleKeyDown, false);
@@ -163,7 +168,9 @@ export const FullScreenPanel: React.FC<FullScreenPanelProps> = ({
           <AppPageHeader
             variant="app"
             title={title}
-            // 标题里常带用户起的名字，不限长度；必须能收缩截断，否则会把窗口按钮挤出可视区
+            // Titles often contain user-chosen names of unlimited length; they
+            // must be able to shrink and truncate, otherwise they push the
+            // window buttons out of the visible area
             truncateTitle
             subtitle={subtitle}
             actions={actions}

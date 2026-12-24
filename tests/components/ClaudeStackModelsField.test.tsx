@@ -43,7 +43,7 @@ describe("ClaudeStackModelsField model picker", () => {
       screen.getByRole("button", { name: "providerForm.modelPicker.title" }),
     );
     const dialog = screen.getByRole("dialog");
-    // 带 [1m] 的行按去掉标记后的 ID 认成已勾选
+    // A row with [1m] is recognized as ticked by the ID with the marker removed
     expect(
       within(dialog).getByRole("checkbox", { name: "glm-5.2" }),
     ).toBeChecked();

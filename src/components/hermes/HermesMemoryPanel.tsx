@@ -26,7 +26,7 @@ import {
 
 const KINDS: HermesMemoryKind[] = ["memory", "user"];
 
-/** 每份记忆的文件名和文案键；上限缺省值与 Hermes 自带的默认值一致。 */
+/** File name and text keys of each memory; the default limits match Hermes's own defaults. */
 const KIND_META: Record<
   HermesMemoryKind,
   {
@@ -60,8 +60,9 @@ function memoryFilePath(configDir: string | undefined, file: string) {
 }
 
 /**
- * 页头的「保存」（记忆页唯一的 solid 按钮）：保存当前页签那份记忆。
- * 「Hermes 下次启动或新建会话时生效」是后果，写在保存成功的 toast 里。
+ * "Save" in the header (the only solid button on the memory page): saves the
+ * memory of the current tab. "Takes effect the next time Hermes starts or a new
+ * session is created" is a consequence, written in the save-success toast.
  */
 export const HermesMemorySaveButton: React.FC = () => {
   const { t } = useTranslation();
@@ -79,7 +80,7 @@ export const HermesMemorySaveButton: React.FC = () => {
       hermesMemoryDrafts.markSaved(kind, content);
       toast.success(t("hermes.memory.saveSuccess"));
     } catch {
-      // useSaveHermesMemory 已经弹出带原因的错误 toast
+      // useSaveHermesMemory already shows an error toast with the reason
     }
   };
 
@@ -121,7 +122,8 @@ const MemoryTabPane: React.FC<MemoryTabPaneProps> = ({
   const drafts = useHermesMemoryDrafts();
   const toggleMutation = useToggleHermesMemoryEnabled();
 
-  // 只在第一次读到文件时填草稿；保存后的重新读取不覆盖正在编辑的内容
+  // Fill the draft only the first time the file is read; rereads after saving
+  // do not overwrite content being edited
   useEffect(() => {
     if (data !== undefined) hermesMemoryDrafts.hydrate(kind, data);
   }, [data, kind]);
@@ -133,7 +135,8 @@ const MemoryTabPane: React.FC<MemoryTabPaneProps> = ({
   const ratio = limit > 0 ? count / limit : 0;
   const isOver = remaining < 0;
   const isLow = !isOver && ratio > 0.9;
-  // 和授权中心的额度条同一套：轨道 --chart-grid，填充画「剩余」
+  // Same set as the quota bar of the auth center: track --chart-grid, fill
+  // shows "remaining"
   const remainingPct =
     limit > 0 ? Math.max(0, Math.min(100, (remaining / limit) * 100)) : 0;
 
@@ -257,7 +260,7 @@ const MemoryTabPane: React.FC<MemoryTabPaneProps> = ({
 };
 
 interface HermesMemoryPanelProps {
-  /** 打开 Hermes Web UI；App 传入带「未启动 → 确认后启动」的版本 */
+  /** Open the Hermes Web UI; the App passes a version with "not started → start after confirmation" */
   onOpenWebUI?: (path?: string) => void | Promise<void>;
 }
 
@@ -272,7 +275,7 @@ const HermesMemoryPanel: React.FC<HermesMemoryPanelProps> = ({
   const { data: limits } = useHermesMemoryLimits(true);
   const { data: configDir } = useHermesConfigDir(true);
 
-  // 离开记忆页就丢掉草稿，回来时重新读文件
+  // Discard drafts when leaving the memory page, and reread the files on return
   useEffect(() => () => hermesMemoryDrafts.reset(), []);
 
   const limitOf = (kind: HermesMemoryKind) =>
@@ -281,9 +284,10 @@ const HermesMemoryPanel: React.FC<HermesMemoryPanelProps> = ({
   const enabledOf = (kind: HermesMemoryKind) =>
     (kind === "memory" ? limits?.memoryEnabled : limits?.userEnabled) ?? true;
 
-  // 两份记忆是两份文件、换的是整块内容：用二级下划线页签。两个面板都保持挂载，
-  // 草稿也各存一份，切过去再切回来不会丢掉还没保存的修改；有未保存修改的那份
-  // 页签上带一个小圆点。
+  // The two memories are two files, and switching replaces the whole content:
+  // use secondary underline tabs. Both panels stay mounted and each keeps its
+  // own draft, so switching away and back does not lose unsaved changes; the
+  // tab with unsaved changes has a small dot.
   return (
     <div className="flex min-h-full flex-col gap-3 px-6 pb-2 pt-3">
       <PageTabs

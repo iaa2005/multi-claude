@@ -69,9 +69,11 @@ pub fn official_provider_supports_proxy_takeover(app_type: &AppType, provider: &
         && crate::proxy::providers::is_codex_official_provider(provider)
 }
 
-/// 统一会话开关变更后，立即按新开关状态重写当前官方 Codex 供应商的选路（关键字段），
-/// 使开关即时生效，无需等下一次切换。当前供应商非官方（或不存在）时为 no-op：开关只
-/// 影响官方直连的选路。代理模式下 live 是代理契约，不受这个开关影响。
+/// After the unified session switch changes, immediately rewrite the routing choice (key fields)
+/// of the current official Codex provider according to the new switch state, so it takes effect
+/// without waiting for the next switch. No-op when the current provider isn't official (or doesn't
+/// exist): the switch only affects routing of official direct connections. In proxy mode live is
+/// the proxy contract and isn't affected by this switch.
 pub fn reapply_current_codex_official_live(state: &AppState) -> Result<bool, AppError> {
     let _switch_guard = crate::mode::controller::lock_settled_blocking(state, &AppType::Codex)?;
     let current_id = ProviderService::current(state, AppType::Codex)?;
@@ -89,8 +91,9 @@ pub fn reapply_current_codex_official_live(state: &AppState) -> Result<bool, App
     Ok(true)
 }
 
-/// 新版不再读通用配置片段，但旧设备经云同步拿到新建的行时仍按这个标记合并片段；不写的
-/// 话，旧版切到它会把 hooks、MCP 等共享设置整份抹掉。
+/// New versions no longer read the common config snippet, but old devices receiving newly created
+/// rows via cloud sync still merge the snippet according to this marker; without writing it, an
+/// old version switching to the row would wipe shared settings such as hooks and MCP entirely.
 fn keep_common_config_for_old_versions(provider: &mut Provider) {
     provider
         .meta
@@ -98,7 +101,7 @@ fn keep_common_config_for_old_versions(provider: &mut Provider) {
         .common_config_enabled = Some(true);
 }
 
-/// 编辑器保存的是新增的供应商，还是已有的。
+/// Whether the editor is saving a newly added provider or an existing one.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum EditorSaveKind {
     Add,
@@ -106,8 +109,9 @@ enum EditorSaveKind {
 }
 
 impl EditorSaveKind {
-    /// 这次保存要不要把关键字段也换进 live：直连模式下编辑的是当前供应商，或者新增的是
-    /// 第一个供应商。代理模式下 live 的关键字段是代理契约，只写全局改动。
+    /// Whether this save should also swap the key fields into live: in direct mode, when editing
+    /// the current provider or adding the first provider. In proxy mode the key fields in live are
+    /// the proxy contract, and only global changes are written.
     fn writes_key_fields(
         self,
         state: &AppState,
@@ -387,7 +391,8 @@ mod tests {
             .expect("generic keyless preview with explicitly cleared metadata");
             let generic = ProviderService::editor_view(state, AppType::Codex, &settings, None)
                 .expect("generic keyless preview without managed metadata");
-            // 普通空 Key 草稿也允许预览，不能再用报错区分身份；检查 Copilot 专属策略。
+            // Plain drafts with an empty Key are allowed to preview too, so errors can no longer
+            // be used to tell identity apart; check the Copilot-specific policy.
             for (view, reason) in [
                 (
                     cleared,
@@ -1004,7 +1009,8 @@ mod tests {
                 Some(provider_id)
             );
 
-            // 旧版「统一会话历史」注入进 live、又被回填进行里的形态，保存时剥掉。
+            // The shape that the old "unified session history" injected into live and was then
+            // backfilled into the row; strip it when saving.
             unbound.settings_config["config"] = Value::String("model_provider = \"custom\"\n\n[model_providers.custom]\nname = \"OpenAI\"\nrequires_openai_auth = true\nsupports_websockets = true\nwire_api = \"responses\"\n".to_string());
             ProviderService::update(state, AppType::Codex, Some(provider_id), unbound)
                 .expect("unbind managed account");
@@ -1033,10 +1039,12 @@ mod tests {
 
     #[test]
     fn extract_gemini_common_config_strips_credentials_keeps_shareable() {
-        // Gemini 的共享片段会被 deep-merge 回**其它** Gemini 供应商的 env
-        // (旧版切换时合并片段；新版片段冻结只给旧版读)，因此任何凭据都不得进入片段。
-        // 之前这里只硬编码跳过 GEMINI_API_KEY/GOOGLE_GEMINI_BASE_URL，而
-        // GOOGLE_API_KEY 是 provider.rs 认可的一等 Gemini 凭据 → 会泄露到别的供应商。
+        // Gemini's shared snippet gets deep-merged back into the env of **other** Gemini
+        // providers (old versions merge snippets when switching; new versions freeze the snippet
+        // for old versions to read only), so no credential may ever enter the snippet.
+        // Previously only GEMINI_API_KEY/GOOGLE_GEMINI_BASE_URL were hardcoded to be skipped
+        // here, but GOOGLE_API_KEY is a first-class Gemini credential recognized by provider.rs →
+        // it would leak to other providers.
         let settings = json!({
             "env": {
                 "GEMINI_API_KEY": "g-gem",
@@ -1044,10 +1052,11 @@ mod tests {
                 "GOOGLE_GEMINI_BASE_URL": "https://gemini.example",
                 "GOOGLE_APPLICATION_CREDENTIALS": "/path/creds.json",
                 "SOME_PROXY_AUTH_TOKEN": "tok-proxy",
-                // 关键字段归供应商：片段已冻结，收进去会从行里剥掉、再也写不回 live
+                // Key fields belong to the provider: the snippet is frozen, and anything
+                // collected into it would be stripped from the row and never written back to live
                 "GEMINI_MODEL": "gemini-2.5-pro",
                 "GOOGLE_GENAI_USE_VERTEXAI": "true",
-                // 可共享的非机密配置必须保留
+                // Shareable non-secret config must be preserved
                 "GEMINI_TIMEOUT_MS": "30000"
             }
         });
@@ -1076,27 +1085,29 @@ mod tests {
         );
     }
 
-    /// 造一个「已被污染」的现场：片段里带 A 账号的凭据 + 一个合法可共享键。
+    /// Create an "already contaminated" scene: the snippet carries account A's credential + one
+    /// legitimate shareable key.
     #[test]
     fn sensitive_key_matcher_covers_common_credential_namings() {
         for key in [
-            // 裸 `_KEY`：最常见的写法，却曾被"只枚举 `_API_KEY` 这些子类"漏在外面
+            // Bare `_KEY`: the most common form, yet it was once missed by "only enumerating
+            // subclasses such as `_API_KEY`"
             "OPENAI_KEY",
             "GROQ_KEY",
             "XAI_KEY",
-            // 不带分隔符的复合写法
+            // Compound forms without separators
             "VOLC_ACCESSKEY",
             "ALIYUN_SECRETKEY",
             "SOME_APITOKEN",
-            // personal access token：既不含 TOKEN 也不含 KEY
+            // personal access token: contains neither TOKEN nor KEY
             "GITHUB_PAT",
             "gitlab_pat",
-            // 口令类缩写
+            // Password-style abbreviations
             "MYSQL_PWD",
             "DB_PASS",
             "GPG_PASSPHRASE",
             "AWS_CREDS",
-            // 发往上游的自定义请求头、Cookie、Authorization
+            // Custom request headers, Cookie and Authorization sent upstream
             "ANTHROPIC_CUSTOM_HEADERS",
             "GEMINI_CLI_CUSTOM_HEADERS",
             "headers",
@@ -1109,7 +1120,7 @@ mod tests {
             );
         }
 
-        // 后缀必须带下划线，不能把正常配置一起卷进来
+        // The suffix must have the underscore, so normal config isn't swept up along with it
         for key in [
             "PATH",
             "OLDPWD",
@@ -1117,7 +1128,8 @@ mod tests {
             "SSL_BYPASS",
             "GEMINI_TIMEOUT_MS",
             "CLAUDE_CODE_MAX_OUTPUT_TOKENS",
-            // 名字带 HEADER 但不是发往上游的凭据：普通开关、用户自己的遥测端点
+            // Names containing HEADER that are not credentials sent upstream: an ordinary switch,
+            // the user's own telemetry endpoint
             "CLAUDE_CODE_ATTRIBUTION_HEADER",
             "OTEL_EXPORTER_OTLP_HEADERS",
         ] {
@@ -1128,7 +1140,7 @@ mod tests {
         }
     }
 
-    /// 测试夹具：按键排序写一份 `~/.gemini/.env`。
+    /// Test fixture: write a `~/.gemini/.env` sorted by key.
     fn write_gemini_env(map: &HashMap<String, String>) -> Result<(), AppError> {
         let mut keys: Vec<&String> = map.keys().collect();
         keys.sort();
@@ -1154,7 +1166,7 @@ mod tests {
         )
         .expect("seed snippet");
 
-        // 受害者 B：泄漏的密钥已经被合并进它的 env
+        // Victim B: the leaked key has already been merged into its env
         let victim = Provider::with_id(
             "b".into(),
             "Relay B".into(),
@@ -1167,7 +1179,8 @@ mod tests {
         );
         db.save_provider("gemini", &victim).expect("save victim");
 
-        // 供应商 C：自己写了同名键但值不同，不能被误删
+        // Provider C: wrote a key of the same name itself but with a different value, which must
+        // not be deleted by mistake
         let unrelated = Provider::with_id(
             "c".into(),
             "Own Key C".into(),
@@ -1222,8 +1235,8 @@ mod tests {
         );
     }
 
-    /// 编辑当前供应商、去掉它的独有字段：live 里 MultiClaude 写进去的那个值随之删掉，
-    /// 用户自己的键不动。
+    /// Editing the current provider and removing one of its exclusive fields: the value
+    /// MultiClaude wrote into live is deleted along with it, and the user's own keys stay.
     #[tokio::test]
     #[serial]
     async fn update_current_claude_provider_drops_the_compat_switch_it_no_longer_has() {
@@ -1265,8 +1278,9 @@ mod tests {
         );
     }
 
-    /// 文件已经写成目标供应商、指针还没改时崩溃：下次启动按 pending 补完指针，
-    /// 文件和指针重新一致。
+    /// Crash after the files were written for the target provider but before the pointer was
+    /// changed: the next start completes the pointer from pending, and files and pointer are
+    /// consistent again.
     #[tokio::test]
     #[serial]
     async fn claude_switch_interrupted_before_the_pointer_rolls_forward() {
@@ -1433,7 +1447,7 @@ mod tests {
             .await
             .expect("scrub must succeed");
 
-        // 片段：凭据清掉，可共享配置保留
+        // Snippet: credentials removed, shareable config kept
         let snippet = db
             .get_config_snippet("gemini")
             .expect("read snippet")
@@ -1447,7 +1461,7 @@ mod tests {
             "shareable config must survive the scrub"
         );
 
-        // 受害者 B：扩散过去的那一份被清掉
+        // Victim B: the copy that spread over is removed
         let providers = db.get_all_providers("gemini").expect("providers");
         let victim_env = &providers["b"].settings_config["env"];
         assert!(
@@ -1474,7 +1488,8 @@ mod tests {
             .await
             .expect("scrub must succeed");
 
-        // 这条最容易写错成「按键名一刀切」：C 自己的密钥值与片段不同，是它自己的凭据
+        // This is the one most easily written wrong as "cut everything by key name": C's own key
+        // value differs from the snippet, so it is C's own credential
         let providers = db.get_all_providers("gemini").expect("providers");
         assert_eq!(
             providers["c"].settings_config["env"]
@@ -1503,14 +1518,16 @@ mod tests {
             .expect("read audit")
             .expect("an audit record must exist so the deletion is not silent");
 
-        // 值绝不能进这条记录：`settings` 会随 WebDAV/S3 同步上传，留值等于把一次
-        // 清除换成一份跨设备扩散、没有界面入口、永不过期的明文副本。
+        // The value must never go into this record: `settings` is uploaded with WebDAV/S3 sync,
+        // and keeping the value would turn one removal into a plaintext copy that spreads across
+        // devices, has no UI entry and never expires.
         assert!(
             !audit_text.contains("key-A-leaked") && !audit_text.contains("tok-A-leaked"),
             "the audit record must never carry credential values: {audit_text}"
         );
 
-        // 但必须说清楚删了什么、从哪删的，否则用户只能靠翻日志
+        // But it must say clearly what was deleted and from where, otherwise the user can only
+        // dig through logs
         let audit: Value = serde_json::from_str(&audit_text).expect("audit is JSON");
         let removed: Vec<&str> = audit["removedFromSnippet"]
             .as_array()
@@ -1544,8 +1561,10 @@ mod tests {
         let state = AppState::new(db.clone());
         seed_leaked_gemini_state(&db);
 
-        // 上一轮改到一半就中止的情形：完成标记没置位，下次启动会重跑，但那时
-        // 读到的"原始状态"已经残缺。无条件覆盖会拿残缺记录盖掉第一轮那份完整的。
+        // The case of the previous round being aborted halfway: the completion flag isn't set, so
+        // the next start reruns it, but by then the "original state" read is already incomplete.
+        // An unconditional overwrite would replace the complete record of the first round with
+        // the incomplete one.
         db.set_setting(
             "gemini_common_config_scrub_audit_v1",
             "{\"from\":\"an earlier, complete run\"}",
@@ -1574,13 +1593,15 @@ mod tests {
         let state = AppState::new(db.clone());
         seed_leaked_gemini_state(&db);
 
-        // 没有当前供应商——这正是 sync_current_provider_for_app 直接返回 Ok 而
-        // 根本不写文件的分支。此时 live 若清不掉，片段又已被清空，下次切换的
-        // backfill 就会把残留永久写进受害供应商的配置。
+        // No current provider: this is exactly the branch where sync_current_provider_for_app
+        // returns Ok directly without writing any file. If live can't be cleaned here while the
+        // snippet is already cleared, the next switch's backfill would permanently write the
+        // leftover into the victim provider's config.
         write_gemini_env(&HashMap::from([
             ("GOOGLE_API_KEY".to_string(), "key-A-leaked".to_string()),
             ("GEMINI_TIMEOUT_MS".to_string(), "30000".to_string()),
-            // 只存在于 live 的手工修改：定向删除必须保住它，全量重投影会抹掉
+            // Manual edits that exist only in live: targeted deletion must preserve them, while a
+            // full reprojection would erase them
             (
                 "HTTPS_PROXY".to_string(),
                 "http://127.0.0.1:7890".to_string(),
@@ -1613,8 +1634,10 @@ mod tests {
         let state = AppState::new(db.clone());
         seed_leaked_gemini_state(&db);
 
-        // 这是一次用户没主动触发的启动期清理，不该顺手重写与泄漏无关的内容。
-        // read→HashMap→write 的往返会把注释、空行、无法识别的行全丢掉并按键名重排。
+        // This is a startup cleanup the user didn't actively trigger and shouldn't rewrite
+        // content unrelated to the leak along the way.
+        // A read→HashMap→write round trip would lose comments, blank lines and unrecognized lines
+        // and reorder by key name.
         let original = "\
 # my own notes
 GOOGLE_API_KEY=key-C-owned
@@ -1643,7 +1666,8 @@ GEMINI_TIMEOUT_MS=30000
             raw.contains("this line is not KEY=VALUE at all"),
             "unparseable lines must survive a targeted removal: {raw:?}"
         );
-        // 被泄漏值遮住的那条重新生效——正是想要的结果，遮住它的恰恰是泄漏值
+        // The entry shadowed by the leaked value takes effect again: exactly the desired result,
+        // since what shadowed it was the leaked value
         assert_eq!(
             crate::gemini_config::read_gemini_env()
                 .expect("read live env")
@@ -1663,8 +1687,10 @@ GEMINI_TIMEOUT_MS=30000
         let state = AppState::new(db.clone());
         seed_leaked_gemini_state(&db);
 
-        // 关代理时这份快照会被原样写回 live。若清不动它却照样清了片段、置了完成标记，
-        // 代理一停凭据就复活，而一次性标记保证不会再清第二次。
+        // This snapshot is written back to live as is when the proxy is turned off. If it can't
+        // be cleaned but the snippet is cleared and the completion flag set anyway, the
+        // credential comes back as soon as the proxy stops, and the one-time flag guarantees it
+        // is never cleaned again.
         db.save_live_backup("gemini", "}not json{")
             .await
             .expect("seed backup");
@@ -1675,8 +1701,9 @@ GEMINI_TIMEOUT_MS=30000
             "a backup that cannot be cleaned must abort the scrub"
         );
 
-        // 片段是「该剥哪些键」的唯一知识来源，中止后必须原样留着，否则下次重试
-        // 会因为 poison 为空而直接短路，反倒把标记置上
+        // The snippet is the only source of knowledge about "which keys to strip", so after an
+        // abort it must be left as is, otherwise the next retry would short-circuit right away
+        // because poison is empty, and would set the flag instead
         let snippet = db
             .get_config_snippet("gemini")
             .expect("read snippet")
@@ -1706,9 +1733,11 @@ GEMINI_TIMEOUT_MS=30000
             .await
             .expect("scrub must succeed");
 
-        // 顺序陷阱回归：如果只清了片段，切走供应商时 remove_common_config_from_settings
-        // 就不再认识这个键，live 里的残留会被 backfill 永久写进供应商配置。
-        // 清理必须是原子的——清完之后，任何地方都不该再有那个值。
+        // Regression for the ordering trap: if only the snippet is cleared,
+        // remove_common_config_from_settings no longer recognizes the key when switching away
+        // from the provider, and the leftover in live gets written permanently into the provider
+        // config by backfill.
+        // Cleanup must be atomic: after it, the value should not exist anywhere.
         let snippet = db
             .get_config_snippet("gemini")
             .expect("read snippet")
@@ -1739,7 +1768,8 @@ GEMINI_TIMEOUT_MS=30000
             .await
             .expect("first run");
 
-        // 第二次必须是 no-op：用户清理后重新填的凭据不能被再抹一遍
+        // The second run must be a no-op: credentials the user refills after the cleanup must not
+        // be erased again
         db.set_config_snippet(
             "gemini",
             Some(json!({"GOOGLE_API_KEY": "restored"}).to_string()),
@@ -1762,8 +1792,9 @@ GEMINI_TIMEOUT_MS=30000
 
     #[test]
     fn extract_claude_common_config_strips_all_credentials_keeps_shareable() {
-        // env 混入多种凭据（Anthropic/OpenRouter/Google/OpenAI/Gemini + AWS/Vertex）
-        // 与可共享配置；顶层混入非标准的 apiKey/api_key 凭据与正常设置。
+        // env mixed with several credentials (Anthropic/OpenRouter/Google/OpenAI/Gemini +
+        // AWS/Vertex) and shareable config; the top level mixed with non-standard apiKey/api_key
+        // credentials and normal settings.
         let settings = json!({
             "env": {
                 "ANTHROPIC_API_KEY": "sk-ant",
@@ -1782,7 +1813,7 @@ GEMINI_TIMEOUT_MS=30000
                 "CLAUDE_CODE_SUBAGENT_MODEL": "gpt-5.4-mini",
                 "CLAUDE_CODE_MAX_CONTEXT_TOKENS": "400000",
                 "CLAUDE_CODE_AUTO_COMPACT_WINDOW": "400000",
-                // 可共享、非机密配置（复数 _TOKENS 不应被误剥）
+                // Shareable non-secret config (plural _TOKENS must not be stripped by mistake)
                 "ENABLE_TOOL_SEARCH": "true",
                 "CLAUDE_CODE_MAX_OUTPUT_TOKENS": "8192"
             },
@@ -1796,7 +1827,7 @@ GEMINI_TIMEOUT_MS=30000
             .expect("extract should succeed");
         let value: Value = serde_json::from_str(&snippet).expect("snippet is valid JSON");
 
-        // 所有凭据都不得出现在共享片段里
+        // No credential may appear in the shared snippet
         let env = value.get("env");
         for leaked in [
             "ANTHROPIC_API_KEY",
@@ -1821,7 +1852,7 @@ GEMINI_TIMEOUT_MS=30000
             "top-level credentials must be stripped"
         );
 
-        // 端点/模型（provider-specific 非机密）也应剥掉
+        // Endpoint/model (provider-specific, non-secret) should be stripped too
         assert!(env.and_then(|e| e.get("ANTHROPIC_BASE_URL")).is_none());
         assert!(env.and_then(|e| e.get("ANTHROPIC_MODEL")).is_none());
         assert!(env
@@ -1834,7 +1865,8 @@ GEMINI_TIMEOUT_MS=30000
             .and_then(|e| e.get("CLAUDE_CODE_AUTO_COMPACT_WINDOW"))
             .is_none());
 
-        // 可共享的非机密配置必须保留（含复数 _TOKENS 不被误剥）
+        // Shareable non-secret config must be preserved (including plural _TOKENS not being
+        // stripped by mistake)
         assert_eq!(
             env.and_then(|e| e.get("ENABLE_TOOL_SEARCH"))
                 .and_then(|v| v.as_str()),
@@ -1849,8 +1881,9 @@ GEMINI_TIMEOUT_MS=30000
         assert_eq!(value.get("includeCoAuthoredBy"), Some(&json!(false)));
     }
 
-    /// 关键字段（协议选择器、Bedrock/Vertex 区域、`/model` 的选择等）不进共享片段；
-    /// 同在 `CLAUDE_CODE_USE_` 前缀下、与供应商无关的开关照常共享。
+    /// Key fields (protocol selector, Bedrock/Vertex region, the `/model` choice etc.) don't go
+    /// into the shared snippet; switches also under the `CLAUDE_CODE_USE_` prefix that are
+    /// unrelated to the provider are shared as usual.
     #[test]
     fn extract_claude_common_config_keeps_key_fields_per_provider() {
         let settings = json!({
@@ -1970,10 +2003,11 @@ GEMINI_TIMEOUT_MS=30000
 
     #[test]
     fn extract_codex_common_config_strips_provider_fields_and_injected_artifacts() {
-        // 顶层 experimental_bearer_token 模拟无活跃路由时的 fallback 注入；
-        // web_search = "disabled" 是 cc-switch 对黑名单网关注入的哨兵；
-        // 顶层 wire_api 模拟无 model_provider 时的 fallback 写法；
-        // [mcp.servers] 是历史错误格式，sync_all_enabled 清不掉它。
+        // The top-level experimental_bearer_token simulates the fallback injection when there is
+        // no active route;
+        // web_search = "disabled" is the sentinel cc-switch injects for blocklisted gateways;
+        // the top-level wire_api simulates the fallback form when there is no model_provider;
+        // [mcp.servers] is a historically wrong format that sync_all_enabled can't clean up.
         let config_toml = r#"model_provider = "azure"
 model = "gpt-4"
 wire_api = "chat"
@@ -2020,7 +2054,8 @@ command = "legacy-cmd"
             !extracted.contains("[model_providers"),
             "should remove entire model_providers table"
         );
-        // MCP 归 DB mcp_servers 表所有，不得进共享片段（含历史错误格式 [mcp.servers]）
+        // MCP is owned by the DB mcp_servers table and must not go into the shared snippet
+        // (including the historically wrong format [mcp.servers])
         assert!(
             !extracted.contains("mcp_servers") && !extracted.contains("http://localhost:8080"),
             "should strip mcp_servers from the shared snippet, got: {extracted}"
@@ -2029,13 +2064,14 @@ command = "legacy-cmd"
             !extracted.contains("[mcp") && !extracted.contains("legacy-cmd"),
             "should strip the legacy [mcp.servers] form from the shared snippet, got: {extracted}"
         );
-        // 顶层 wire_api 是供应商路由语义（model_providers 整表已剥，
-        // 剩余任何 wire_api 都意味着泄漏）
+        // The top-level wire_api is provider routing semantics (the whole model_providers table
+        // has been stripped, so any remaining wire_api means a leak)
         assert!(
             !extracted.contains("wire_api"),
             "should strip top-level wire_api from the shared snippet, got: {extracted}"
         );
-        // 注入产物不得进共享片段（bearer token 泄漏为密钥级问题）
+        // Injected artifacts must not go into the shared snippet (leaking a bearer token is a
+        // key-level problem)
         assert!(
             !extracted.contains("experimental_bearer_token")
                 && !extracted.contains("sk-live-secret"),
@@ -2049,7 +2085,8 @@ command = "legacy-cmd"
             !extracted.contains("web_search"),
             "should strip the cc-switch web_search disabled sentinel, got: {extracted}"
         );
-        // 关键字段归供应商（片段已冻结，收进去会从行里剥掉、再也写不回 live）
+        // Key fields belong to the provider (the snippet is frozen, and anything collected into
+        // it would be stripped from the row and never written back to live)
         for key in [
             "disable_response_storage",
             "model_reasoning_effort",
@@ -2060,7 +2097,7 @@ command = "legacy-cmd"
                 "key field {key} must stay with the provider, got: {extracted}"
             );
         }
-        // 真正可共享的键保留
+        // Truly shareable keys are preserved
         assert!(
             extracted.contains("approval_policy = \"on-request\"")
                 && extracted.contains("max_threads = 4"),
@@ -3285,7 +3322,8 @@ wire_api = "responses"
                         Some("old-local-id")
                     );
 
-                    // 绑定已失效：直连下进入路由要报错让用户重新绑定，客户端文件不动。
+                    // The binding is invalid: entering routing from direct must error so the user
+                    // rebinds, and the client files stay untouched.
                     if mode == "direct" {
                         let error = runtime
                             .block_on(crate::mode::controller::enter(
@@ -3330,8 +3368,9 @@ wire_api = "responses"
                     );
 
                     if mode == "proxy" && !rebind {
-                        // 路由换了，直连指针仍是失效的那家：在路由模式下改它的绑定只存行，
-                        // 退出路由时再写回。
+                        // The route changed, but the direct pointer is still at the invalid one:
+                        // changing its binding in routing mode only saves the row, and it is
+                        // written back on leaving routing.
                         ProviderService::update(
                             state,
                             AppType::Codex,
@@ -3362,8 +3401,9 @@ wire_api = "responses"
         }
     }
 
-    /// 删号但不解绑供应商：模拟旧版删号留下的悬空行。解绑失败、别的设备同步来的行
-    /// 同样会悬空，恢复路径仍要能处理。
+    /// Delete the account without unbinding the provider: simulates the dangling rows left by
+    /// account deletion in old versions. Failed unbinding and rows synced from other devices
+    /// dangle the same way, and the recovery path must still handle them.
     async fn remove_codex_account_leaving_dangling_bindings(
         state: &AppState,
         account_id: &str,
@@ -3406,8 +3446,10 @@ wire_api = "responses"
                     json!({"tokens": {"refresh_token": "stale-snapshot"}});
                 legacy.settings_config["model"] = json!("keep-model");
                 let other = managed_codex_provider("other", "acct-new");
-                // 从另一台设备同步来的行：绑的是那台设备的本地账号，本机删号或登出都不能动它，
-                // 否则解绑会随云同步回去，弄坏那台设备上正常的绑定。
+                // A row synced from another device: it is bound to a local account of that
+                // device, and neither deleting an account nor logging out on this machine may
+                // touch it, otherwise the unbinding would sync back via the cloud and break the
+                // working binding on that device.
                 let foreign = managed_codex_provider("foreign", "acct-other-device");
                 let mut unrelated = managed_codex_provider("unrelated", "acct-old");
                 unrelated
@@ -3644,13 +3686,14 @@ wire_api = "responses"
             write_json_file(&crate::codex_config::get_codex_auth_path(), &native_auth).unwrap();
             runtime.block_on(async {
                 if exit_state == "detached" {
-                    // 直连供应商的账号没了写不出来：只清掉占位符，登录不动。
+                    // The account of a direct provider is gone and can't be written: only clear
+                    // the placeholder, leave the login alone.
                     crate::mode::controller::detach_all(&state).await;
                     assert!(!state
                         .proxy_service
                         .live_has_proxy_placeholder(&AppType::Codex));
                 } else {
-                    // 崩溃：客户端仍指着代理，只是监听没了。
+                    // Crash: the client still points at the proxy, only the listener is gone.
                     state.proxy_service.stop().await.unwrap();
                     assert!(state
                         .proxy_service
@@ -3661,8 +3704,9 @@ wire_api = "responses"
             drop(state);
 
             crate::settings::reload_settings().unwrap();
-            // 内存库跨重启沿用同一实例；要验证的持久化状态（账号库、live-state、
-            // settings、auth.json）都在磁盘上。
+            // The in-memory database reuses the same instance across restarts; the persisted
+            // state to be verified (account store, live-state, settings, auth.json) is all on
+            // disk.
             let restarted = AppState::new(db);
             assert_eq!(
                 ProviderService::managed_codex_oauth_account_id(
@@ -3688,7 +3732,7 @@ wire_api = "responses"
                     .unwrap();
                 crate::initialize_common_config_snippets(&restarted);
                 crate::mode::controller::startup(&restarted).await;
-                // 路由的账号失效，接不上就退回直连。
+                // The route's account is invalid; if it can't be connected, fall back to direct.
                 assert!(
                     !crate::mode::current::is_proxy(&AppType::Codex),
                     "{exit_state}"
@@ -3874,9 +3918,10 @@ wire_api = "responses"
         with_test_home(|state, _| {
             crate::settings::reload_settings().expect("reload settings");
 
-            // 基线：一个普通第三方 provider，可正常切换，作为初始 current。
-            // config 必须带自定义 provider 表：config-only 切换要求 key 有
-            // provider 级落点。
+            // Baseline: a plain third-party provider that switches normally, used as the initial
+            // current.
+            // config must carry a custom provider table: config-only switching requires the key
+            // to have a provider-level place to land.
             let mut baseline = Provider::with_id(
                 "baseline".to_string(),
                 "Baseline".to_string(),
@@ -3888,8 +3933,8 @@ wire_api = "responses"
             );
             baseline.category = Some("custom".to_string());
 
-            // 托管 official provider，绑定一个 manager 中不存在的账号：切换预检
-            // 取 token 必然失败。
+            // Managed official provider bound to an account that doesn't exist in the manager:
+            // fetching the token during switch pre-check is bound to fail.
             let mut managed = Provider::with_id(
                 "managed-official".to_string(),
                 "Managed Official".to_string(),
@@ -3917,15 +3962,17 @@ wire_api = "responses"
 
             ProviderService::switch(state, AppType::Codex, "baseline").expect("switch to baseline");
 
-            // 切到绑定了不存在账号的托管 provider：预检失败 → 返回 Err。
+            // Switch to the managed provider bound to a nonexistent account: pre-check fails →
+            // returns Err.
             let result = ProviderService::switch(state, AppType::Codex, "managed-official");
             assert!(
                 result.is_err(),
                 "switch must fail when the managed OAuth token cannot be resolved"
             );
 
-            // current 必须仍是 baseline：预检在提交 current 之前失败，不留下
-            // 「DB/UI 指向新 provider、但 live 仍是旧 provider」的不一致状态。
+            // current must still be baseline: the pre-check fails before committing current,
+            // leaving no inconsistent state where "DB/UI points to the new provider while live is
+            // still the old one".
             let current =
                 crate::settings::get_effective_current_provider(&state.db, &AppType::Codex)
                     .expect("read current");
@@ -4648,13 +4695,14 @@ wire_api = "responses"
                 "key".into(),
             );
             universal.apps.claude = true;
-            // 只有文件头、没有像素数据的「PNG」
+            // A "PNG" with only the file header and no pixel data
             universal.icon =
                 Some("data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAGAAAABgCAYAAAA=".into());
             assert!(ProviderService::upsert_universal(state, universal.clone()).is_err());
             assert!(state.db.get_universal_provider("icon").unwrap().is_none());
 
-            // 绕过保存直接写进库的坏图标，同步到应用时也不会复制给子供应商
+            // A bad icon written straight into the database bypassing saving isn't copied to
+            // child providers when synced to apps either
             state.db.save_universal_provider(&universal).unwrap();
             assert!(ProviderService::sync_universal_to_apps(state, "icon").is_err());
             assert!(state
@@ -4904,7 +4952,8 @@ wire_api = "responses"
                     .contains("forced first managed Codex current failure"),
                 "add should surface the DB current failure, got: {error}"
             );
-            // 文件已经发布：行留着，pending 等着补完指针，live 不回滚。
+            // The files are already published: the row stays, pending waits to complete the
+            // pointer, and live isn't rolled back.
             assert!(state
                 .db
                 .get_provider_by_id(&provider.id, AppType::Codex.as_str())
@@ -4965,8 +5014,9 @@ wire_api = "responses"
                         read_json_file(&crate::codex_config::get_codex_auth_path()).unwrap();
                     if takeover {
                         runtime.block_on(async {
-                            // 端口 0 启动后实际端口会记进库，重开的 AppState 不启动代理
-                            // 也能算出契约地址。
+                            // After starting on port 0 the actual port is recorded in the
+                            // database, so a reopened AppState can compute the contract address
+                            // without starting the proxy.
                             let mut config = state.db.get_proxy_config().await.unwrap();
                             config.listen_port = 0;
                             state.db.update_proxy_config(config).await.unwrap();
@@ -5142,7 +5192,8 @@ wire_api = "responses"
                 "switch should surface the DB commit failure, got: {error}"
             );
 
-            // 文件已经发布，只是指针没落定：不回滚，pending 等着补完。
+            // The files are already published, only the pointer didn't settle: no rollback,
+            // pending waits to complete it.
             assert_ne!(
                 crate::codex_config::CodexLiveStateSnapshot::capture().expect("capture live"),
                 live_before
@@ -5481,17 +5532,20 @@ impl ProviderService {
 
     /// Get current provider ID
     ///
-    /// 使用有效的当前供应商 ID（验证过存在性）。
-    /// 优先从本地 settings 读取，验证后 fallback 到数据库的 is_current 字段。
-    /// 这确保了云同步场景下多设备可以独立选择供应商，且返回的 ID 一定有效。
+    /// Uses the effective current provider ID (existence verified).
+    /// Reads from local settings first and, after verification, falls back to the database
+    /// is_current field.
+    /// This ensures that in cloud sync scenarios multiple devices can choose providers
+    /// independently, and the returned ID is always valid.
     ///
-    /// 对于累加模式应用（OpenCode, OpenClaw），不存在"当前供应商"概念，直接返回空字符串。
+    /// For additive mode apps (OpenCode, OpenClaw) there is no concept of a "current provider", so
+    /// an empty string is returned directly.
     pub fn current(state: &AppState, app_type: AppType) -> Result<String, AppError> {
         // Additive mode apps have no "current" provider concept
         if app_type.is_additive_mode() {
             return Ok(String::new());
         }
-        // 代理模式下界面上的「当前」是代理路由到的那家。
+        // In proxy mode the "current" one in the UI is the one the proxy routes to.
         crate::mode::current::provider_for(
             &state.db,
             &app_type,
@@ -5526,7 +5580,8 @@ impl ProviderService {
         Ok(true)
     }
 
-    /// 新增供应商之前的规范化和校验，`add` 和 `add_without_switching` 共用。
+    /// Normalization and validation before adding a provider, shared by `add` and
+    /// `add_without_switching`.
     fn prepare_new_provider(app_type: &AppType, provider: &mut Provider) -> Result<(), AppError> {
         // Normalize Claude model keys
         Self::normalize_provider_if_claude(app_type, provider);
@@ -5538,10 +5593,12 @@ impl ProviderService {
         Ok(())
     }
 
-    /// 只把供应商存进列表，不写客户端配置、不动当前指针（切换式应用）。
+    /// Only store the provider into the list, without writing the client config or moving the
+    /// current pointer (switching apps).
     ///
-    /// `add` 在还没有当前供应商时会让新的这家直接生效；深链接导入时用户关掉了「导入后立即
-    /// 切换」，就不能这样，交给用户之后自己切换。
+    /// `add` makes the new provider take effect directly when there is no current provider yet;
+    /// when the user turned off "switch immediately after import" in a deep link import, that
+    /// isn't allowed, and switching is left to the user afterwards.
     pub fn add_without_switching(
         state: &AppState,
         app_type: AppType,
@@ -5552,7 +5609,7 @@ impl ProviderService {
         }
         let mut provider = provider;
         Self::prepare_new_provider(&app_type, &mut provider)?;
-        // 和切换互斥：等着的切换不能看到只存了一半的行
+        // Mutually exclusive with switching: a waiting switch must not see a half-saved row
         let _switch_guard = crate::mode::controller::lock_settled_blocking(state, &app_type)?;
         state.db.save_provider(app_type.as_str(), &provider)?;
         Ok(true)
@@ -5599,7 +5656,8 @@ impl ProviderService {
             return Self::save_mcode_provider(state, &provider, add_to_live, true);
         }
 
-        // 还没有当前供应商时这一家会被写进 live：和进入代理、切换互斥（同 `update`）。
+        // When there is no current provider yet, this one gets written into live: mutually
+        // exclusive with entering the proxy and switching (same as `update`).
         let _switch_guard = crate::mode::controller::lock_settled_blocking(state, &app_type)?;
 
         // Save to database
@@ -5629,7 +5687,8 @@ impl ProviderService {
             crate::mode::current::Purpose::Direct,
         )?;
         if current.is_none() {
-            // 第一个供应商同样只写关键字段，不覆盖用户已有的配置文件。
+            // The first provider likewise only writes key fields and doesn't overwrite the user's
+            // existing config file.
             match app_type {
                 AppType::Claude => {
                     claude_direct::switch_to(state.db.as_ref(), None, &provider)?;
@@ -5659,12 +5718,14 @@ impl ProviderService {
         Ok(true)
     }
 
-    /// 新增 Codex 供应商。还没有当前供应商时，它就是第一个：行、live 和指针一起提交，
-    /// live 只写关键字段，不覆盖用户已有的 config.toml。写 live 失败时撤回刚存的行，
-    /// 免得留下一个看得见却用不了的供应商。
+    /// Add a Codex provider. When there is no current provider yet, it is the first one: row, live
+    /// and pointer are committed together, and live only writes key fields without overwriting the
+    /// user's existing config.toml. If writing live fails, withdraw the row just saved, to avoid
+    /// leaving a provider that is visible but unusable.
     fn add_codex(state: &AppState, provider: Provider) -> Result<bool, AppError> {
         let app_type = AppType::Codex;
-        // 和切换互斥：等着的切换不能看到只存了一半的托管账号绑定。
+        // Mutually exclusive with switching: a waiting switch must not see a half-saved managed
+        // account binding.
         let _switch_guard = crate::mode::controller::lock_settled_blocking(state, &app_type)?;
         let current = crate::mode::current::provider_for(
             &state.db,
@@ -5676,7 +5737,8 @@ impl ProviderService {
             return Ok(true);
         }
 
-        // 行有问题（会把官方登录发给第三方等）在存行之前就拒绝。
+        // Reject problematic rows (ones that would send the official login to a third party,
+        // etc.) before saving the row.
         codex_direct::preflight(state.db.as_ref(), &provider)?;
         let previous = state
             .db
@@ -5691,8 +5753,9 @@ impl ProviderService {
             crate::mode::state::PendingTarget::pointer(Some(provider.id.clone())),
         );
         if let Err(error) = written {
-            // 文件已经发布、只是落定状态失败时，pending 会在下次操作或启动时补完指针，
-            // 行要留着；还没发布就失败，撤回刚存的行。
+            // When the files are already published and only settling the state failed, pending
+            // completes the pointer on the next operation or start, so the row must be kept; if
+            // it failed before publishing, withdraw the row just saved.
             if crate::mode::operation::has_pending(AppType::Codex.as_str()) {
                 return Err(error);
             }
@@ -5710,9 +5773,10 @@ impl ProviderService {
         Ok(true)
     }
 
-    /// 供应商编辑器底部配置的显示内容（Claude Code、Codex、Gemini CLI、Grok Build）：切到
-    /// 这个供应商之后配置文件会是什么样，以及行里不随切换生效的字段。`category` 用来认出
-    /// 官方卡。
+    /// What the configuration section at the bottom of the provider editor shows (Claude Code,
+    /// Codex, Gemini CLI, Grok Build): what the config files will look like after switching to
+    /// this provider, and the fields in the row that don't take effect with switching. `category`
+    /// is used to recognize the official card.
     pub fn editor_view(
         state: &AppState,
         app_type: AppType,
@@ -5758,10 +5822,13 @@ impl ProviderService {
         }
     }
 
-    /// 编辑已有供应商时给 [`Self::editor_view`] 的 `category`：按库里那一行，用切换时同一个
-    /// 判断认官方卡。Gemini 还按合作方标记和名字认出旧版没有 `category` 的 Google 卡，Codex
-    /// 还认固定 id 和托管账号；只看 `category` 的话，这些卡预览里的登录方式和切换写的不同。
-    /// 没有 `provider_id`（新增）或行不存在时原样用 `category`。
+    /// The `category` given to [`Self::editor_view`] when editing an existing provider: judged
+    /// from the row in the database, using the same check as switching to recognize the official
+    /// card. Gemini also recognizes old Google cards without `category` by partner marker and
+    /// name, and Codex also recognizes the fixed id and managed accounts; going by `category`
+    /// alone, the login method in the preview of these cards would differ from what switching
+    /// writes.
+    /// With no `provider_id` (adding) or a nonexistent row, use `category` as is.
     pub fn editor_category(
         state: &AppState,
         app_type: &AppType,
@@ -5786,8 +5853,8 @@ impl ProviderService {
         })
     }
 
-    /// 从编辑器新增供应商。Claude Code、Codex、Gemini CLI、Grok Build 按关键字段拆开保存
-    /// （见各自的 `*_editor`），其余应用和 `add` 一样。
+    /// Add a provider from the editor. Claude Code, Codex, Gemini CLI and Grok Build split the
+    /// save by key fields (see the respective `*_editor`); other apps behave the same as `add`.
     pub fn add_from_editor(
         state: &AppState,
         app_type: AppType,
@@ -5815,8 +5882,8 @@ impl ProviderService {
         }
     }
 
-    /// 从编辑器保存供应商。Claude Code、Codex、Gemini CLI、Grok Build 按关键字段拆开保存
-    /// （见各自的 `*_editor`），其余应用和 `update` 一样。
+    /// Save a provider from the editor. Claude Code, Codex, Gemini CLI and Grok Build split the
+    /// save by key fields (see the respective `*_editor`); other apps behave the same as `update`.
     pub fn update_from_editor(
         state: &AppState,
         app_type: AppType,
@@ -5850,9 +5917,12 @@ impl ProviderService {
         }
     }
 
-    /// 从编辑器新增或保存 Codex 供应商：关键字段、独有字段存回行，其余改动作为全局设置
-    /// 写进 live（三方比较）。直连模式下编辑当前供应商、或新增第一个供应商时，关键字段在
-    /// 同一次写入里换进 live；代理模式下编辑路由那家，全局设置写完后按新行重写代理契约。
+    /// Add or save a Codex provider from the editor: key fields and exclusive fields are saved
+    /// back to the row, and other changes are written into live as global settings (three-way
+    /// comparison). In direct mode, when editing the current provider or adding the first
+    /// provider, the key fields are swapped into live in the same write; in proxy mode, when
+    /// editing the routed provider, the proxy contract is rewritten from the new row after the
+    /// global settings are written.
     fn save_codex_from_editor(
         state: &AppState,
         provider: Provider,
@@ -5912,10 +5982,12 @@ impl ProviderService {
         Self::keep_row_if_written(state, &app_type, &provider.id, existing.as_ref(), written)
     }
 
-    /// 从编辑器新增或保存 Gemini CLI、Grok Build 供应商：关键字段存回行，其余改动作为全局
-    /// 设置写进 live（三方比较）。直连模式下编辑当前供应商、或新增第一个供应商时，关键
-    /// 字段在同一次写入里换进 live；代理模式下编辑路由那家，全局设置写完后按新行重写代理
-    /// 契约。
+    /// Add or save a Gemini CLI or Grok Build provider from the editor: key fields are saved back
+    /// to the row, and other changes are written into live as global settings (three-way
+    /// comparison). In direct mode, when editing the current provider or adding the first
+    /// provider, the key fields are swapped into live in the same write; in proxy mode, when
+    /// editing the routed provider, the proxy contract is rewritten from the new row after the
+    /// global settings are written.
     fn save_gemini_or_grok_from_editor(
         state: &AppState,
         app_type: AppType,
@@ -5982,9 +6054,10 @@ impl ProviderService {
         Self::keep_row_if_written(state, &app_type, &provider.id, existing.as_ref(), written)
     }
 
-    /// 编辑器保存先存行、再写 live（`written`）。写 live 失败时：文件已经发布、只是落定
-    /// 状态失败的，pending 会在下次操作或启动时补完，行要留着；还没发布就失败（没有
-    /// pending），撤回刚存的行。
+    /// Editor saving stores the row first, then writes live (`written`). When writing live fails:
+    /// if the files are already published and only settling the state failed, pending completes it
+    /// on the next operation or start, so the row must be kept; if it failed before publishing (no
+    /// pending), withdraw the row just saved.
     fn keep_row_if_written(
         state: &AppState,
         app_type: &AppType,
@@ -6011,9 +6084,10 @@ impl ProviderService {
         Err(error)
     }
 
-    /// 代理模式下存好了这一行：它是代理路由或在 Stack 名单里时按新行重写代理契约，契约没变
-    /// 就不碰客户端文件（见 [`crate::mode::controller::resync_saved_row_locked`]）。调用方
-    /// 持有这个应用的切换锁。
+    /// This row has been saved in proxy mode: when it is the proxy route or in the Stack member
+    /// list, rewrite the proxy contract from the new row; if the contract didn't change, don't
+    /// touch the client files (see [`crate::mode::controller::resync_saved_row_locked`]). The
+    /// caller holds this app's switch lock.
     fn resync_proxy_for_saved_row(
         state: &AppState,
         app_type: &AppType,
@@ -6061,8 +6135,9 @@ impl ProviderService {
         Self::keep_row_if_written(state, &app_type, &provider.id, existing.as_ref(), written)
     }
 
-    /// 和其他编辑器一样先存行、再写 live：写 live 失败且没有 pending 时撤回行；已经发布的
-    /// 由 pending 补完，行和 live 不会对不上。
+    /// Same as the other editors, save the row first, then write live: if writing live fails and
+    /// there is no pending, withdraw the row; published ones are completed by pending, so row and
+    /// live won't diverge.
     fn update_claude_from_editor(
         state: &AppState,
         provider: Provider,
@@ -6085,9 +6160,10 @@ impl ProviderService {
         Self::normalize_usage_script_credential_overrides(&app_type, &mut provider);
 
         let mode = crate::mode::current::mode_state(&app_type);
-        // 代理模式下 live 的关键字段是代理契约，这里只写全局改动；编辑的是代理路由那家
-        // 或 Stack 名单里的一家时，写完按新行重写契约（契约没变就不动）。直连指针那家在
-        // 退出代理时写回。
+        // In proxy mode the key fields in live are the proxy contract, so only global changes are
+        // written here; when editing the proxy route or one in the Stack member list, rewrite the
+        // contract from the new row after writing (untouched if the contract didn't change). The
+        // one at the direct pointer is written back on leaving the proxy.
         let key_fields = EditorSaveKind::Update
             .writes_key_fields(state, &app_type, &mode, &provider.id)?
             .then_some(claude_editor::KeyFieldWrite {
@@ -6117,9 +6193,12 @@ impl ProviderService {
         let mut provider = provider;
         let original_id = original_id.unwrap_or(provider.id.as_str()).to_string();
         let provider_id_changed = original_id != provider.id;
-        // 读旧行、判断谁是当前供应商、存行、写 live 都在切换锁里：进入代理和切换都等这次
-        // 保存写完，这里也不会在读完模式之后、写 live 之前被它们改掉模式（否则直连的关键
-        // 字段会盖掉刚写的代理契约）。Codex 还要在锁里读旧行，看它是不是托管账号的行。
+        // Reading the old row, deciding who the current provider is, saving the row and writing
+        // live all happen inside the switch lock: entering the proxy and switching both wait for
+        // this save to finish, and they can't change the mode here between reading the mode and
+        // writing live (otherwise the direct key fields would overwrite the proxy contract just
+        // written). Codex also has to read the old row inside the lock to see whether it is a
+        // managed account row.
         let _switch_guard = crate::mode::controller::lock_settled_blocking(state, &app_type)?;
         let existing_provider = state
             .db
@@ -6270,8 +6349,9 @@ impl ProviderService {
             return Ok(true);
         }
 
-        // For other apps: 是否是直连指针那家。代理模式下是不是代理路由或 Stack 名单里的一家，
-        // 由同步 live 的那一步判断。
+        // For other apps: whether it is the one at the direct pointer. In proxy mode, whether it
+        // is the proxy route or one in the Stack member list is judged by the step that syncs
+        // live.
         let mode = crate::mode::current::mode_state(&app_type);
         let is_direct_current = crate::mode::current::provider_for(
             &state.db,
@@ -6315,13 +6395,15 @@ impl ProviderService {
         Ok(true)
     }
 
-    /// 保存 Codex 供应商。调用方持有这个应用的切换锁。
+    /// Save a Codex provider. The caller holds this app's switch lock.
     ///
-    /// - 直连模式下编辑直连那家：先存行，再只替换 live 里的关键字段和独有字段（换托管
-    ///   账号时先采纳、再清掉旧账号的登录）；写 live 失败就把行恢复原样。
-    /// - 代理模式下先存行，编辑的是路由那家或 Stack 名单里的一家时按新行重写代理契约（见
-    ///   [`Self::resync_proxy_for_saved_row`]），写失败同样把行恢复原样。
-    /// - 其余只存行。
+    /// - Editing the direct one in direct mode: save the row first, then replace only the key
+    ///   fields and exclusive fields in live (when changing the managed account, adopt first, then
+    ///   clear the old account's login); if writing live fails, restore the row.
+    /// - In proxy mode save the row first, and when the edited one is the route or one in the
+    ///   Stack member list, rewrite the proxy contract from the new row (see
+    ///   [`Self::resync_proxy_for_saved_row`]); a write failure likewise restores the row.
+    /// - Otherwise only save the row.
     fn update_codex(
         state: &AppState,
         provider: &Provider,
@@ -6378,8 +6460,10 @@ impl ProviderService {
 
     /// Delete a provider
     ///
-    /// 同时检查本地 settings 和数据库的当前供应商，防止删除任一端正在使用的供应商。
-    /// 对于累加模式应用（OpenCode, OpenClaw），可以随时删除任意供应商，同时从 live 配置中移除。
+    /// Checks the current provider in both local settings and the database, to prevent deleting a
+    /// provider in use on either side.
+    /// For additive mode apps (OpenCode, OpenClaw), any provider can be deleted at any time and is
+    /// also removed from the live config.
     pub fn delete(state: &AppState, app_type: AppType, id: &str) -> Result<(), AppError> {
         if app_type == AppType::Pi {
             return pi::delete(state, id);
@@ -6434,15 +6518,18 @@ impl ProviderService {
             return Ok(());
         }
 
-        // For other apps: 本地记录、DB、代理路由任何一处指着它都不能删
+        // For other apps: it can't be deleted if the local record, the DB or the proxy route
+        // points at it
         if crate::mode::current::is_referenced(&state.db, &app_type, id)? {
             return Err(AppError::Message(
                 "无法删除当前正在使用的供应商".to_string(),
             ));
         }
 
-        // Stack 名单里的先移出（和客户端文件同一个操作提交，key 留在登记簿里），成功了再删行。
-        // 删行失败时它已经不在名单里，重新加入即可。
+        // If it is in the Stack member list, remove it first (committed in the same operation as
+        // the client files, the key stays in the registry), and delete the row only after
+        // success.
+        // If deleting the row fails, it is already off the list, so just add it again.
         if crate::mode::stack::is_member(&app_type, id)? {
             futures::executor::block_on(crate::mode::controller::set_stack_member(
                 state, &app_type, id, false,
@@ -6519,11 +6606,13 @@ impl ProviderService {
         Ok(())
     }
 
-    /// 切换供应商。
+    /// Switch provider.
     ///
-    /// - 代理模式：只换代理路由，直连指针不变；契约没变时客户端文件不读也不写。
-    /// - 直连模式：切换式应用只替换客户端文件里的关键字段（不回填），文件和指针在同一个
-    ///   操作里提交；累加式应用按各自的规则写入。
+    /// - Proxy mode: only change the proxy route, the direct pointer stays; the client files are
+    ///   neither read nor written when the contract didn't change.
+    /// - Direct mode: switching apps only replace the key fields in the client files (no
+    ///   backfill), committing files and pointer in the same operation; additive apps write
+    ///   according to their own rules.
     pub fn switch(state: &AppState, app_type: AppType, id: &str) -> Result<SwitchResult, AppError> {
         let app = app_type.as_str().to_string();
         let result = Self::switch_inner(state, app_type, id);
@@ -6537,7 +6626,7 @@ impl ProviderService {
                     result.warnings
                 );
             }
-            // 规则拒绝：什么都没改。
+            // Rejected by rule: nothing was changed.
             Err(error @ AppError::Localized { key, .. })
                 if *key == "switch.official_blocked_by_proxy" =>
             {
@@ -6582,14 +6671,17 @@ impl ProviderService {
             return Self::switch_normal(state, app_type, id, &providers);
         }
 
-        // 切换和进入 / 退出代理都会改客户端文件和指针。按应用串行，拿到锁、补完上一次
-        // 没做完的写入之后再读模式和指针：刚进入代理的应用不会被一次直连写入覆盖，上次
-        // 失败后重试也按补完后的指针删上一家的独有字段。
+        // Switching and entering / leaving the proxy both change the client files and the
+        // pointer. Serialize per app; take the lock and complete the previous unfinished write
+        // before reading the mode and pointer: an app that just entered the proxy won't be
+        // overwritten by a direct write, and a retry after a previous failure also deletes the
+        // previous provider's exclusive fields according to the completed pointer.
         let _switch_guard = crate::mode::controller::lock_settled_blocking(state, &app_type)?;
 
         if crate::mode::current::is_proxy(&app_type) {
-            // 代理模式：只换代理路由，直连指针不变。契约没变时客户端文件不读也不写；
-            // 变了在同一个操作里先改写客户端，再发布路由。
+            // Proxy mode: only change the proxy route, the direct pointer stays. The client files
+            // are neither read nor written when the contract didn't change; if it changed,
+            // rewrite the client first and then publish the route in the same operation.
             if _provider.category.as_deref() == Some("official")
                 && !official_provider_supports_proxy_takeover(&app_type, _provider)
             {
@@ -6612,7 +6704,7 @@ impl ProviderService {
                 state, &app_type, _provider,
             ))
             .map_err(|e| AppError::Message(format!("切换路由失败: {e}")))?;
-            // MCP 不随路由变：客户端文件没按直连重写。
+            // MCP doesn't change with the route: the client files weren't rewritten as direct.
             return Ok(SwitchResult::default());
         }
 
@@ -6699,7 +6791,8 @@ impl ProviderService {
             state.db.set_current_provider(app_type.as_str(), id)?;
         }
 
-        // 写 live（Claude Desktop、累加式应用；切换式应用在上面各自的分支里写完了）。
+        // Write live (Claude Desktop, additive apps; switching apps have finished writing in
+        // their respective branches above).
         write_live_for_state(state, &app_type, provider)?;
 
         // Hermes is additive, so "switching" doesn't overwrite a live config file
@@ -6757,13 +6850,15 @@ impl ProviderService {
             }
         }
 
-        // 切换重写了目标应用的 live，只重投影该应用的 MCP（Grok Build 的
-        // [mcp_servers] 与 live 同文件，整体替换后必须补回；其余应用的
-        // MCP 文件独立于 live，投影是幂等维护）。不用全量 sync_all_enabled：
-        // 无关应用的 live 损坏（如 ~/.claude.json 坏 JSON）不该阻断切换。
-        // 走到这里 DB is_current 与 live 都已落盘，切换事实上已成功；
-        // 投影失败上抛会让前端报"切换失败"制造分裂假象，故降级为警告
-        // （MCP 投影可自愈：下次切换 / 任一 MCP 启停都会重新投影）。
+        // The switch rewrote the target app's live, so reproject only that app's MCP (Grok
+        // Build's [mcp_servers] shares the file with live and must be restored after a whole
+        // replacement; the MCP files of other apps are independent of live, so the projection is
+        // idempotent maintenance). Don't use a full sync_all_enabled: live corruption of
+        // unrelated apps (such as broken JSON in ~/.claude.json) shouldn't block switching.
+        // By this point DB is_current and live are both written to disk and the switch has in
+        // fact succeeded; propagating a projection failure would make the frontend report "switch
+        // failed" and create a split illusion, so it is downgraded to a warning (the MCP
+        // projection self-heals: the next switch / any MCP enable or disable reprojects).
         if let Err(err) = McpService::sync_enabled_for_app(state, &app_type) {
             log::warn!("切换供应商后重投影 {app_type:?} MCP 失败（将在下次同步时自愈）: {err}");
         }
@@ -6771,10 +6866,12 @@ impl ProviderService {
         Ok(result)
     }
 
-    /// Claude Code 直连切换：只替换关键字段和独有字段，文件和指针在同一个操作里提交。
+    /// Claude Code direct switch: only replace key fields and exclusive fields, committing files
+    /// and pointer in the same operation.
     ///
-    /// 不回填、不同步通用配置片段：用户在 live 里的改动本来就留在原处。发布前的失败
-    /// （解析不了、并发冲突）什么都不改；开始发布后由 pending 保证前滚补完。
+    /// No backfill and no syncing of the common config snippet: the user's changes in live stay
+    /// where they were. Failures before publishing (unparseable, concurrent conflict) change
+    /// nothing; once publishing starts, pending guarantees roll-forward completion.
     fn switch_claude_direct(
         state: &AppState,
         provider: &Provider,
@@ -6790,20 +6887,23 @@ impl ProviderService {
             .and_then(|current_id| providers.get(current_id));
         claude_direct::switch_to(state.db.as_ref(), prev, provider)?;
 
-        // MCP 在 ~/.claude.json，和 settings.json 无关；重投影是幂等维护，失败只记警告
-        // （切换已经提交，下次同步会自愈）。
+        // MCP is in ~/.claude.json, unrelated to settings.json; reprojection is idempotent
+        // maintenance, and failure only logs a warning (the switch is already committed, the next
+        // sync self-heals).
         if let Err(err) = McpService::sync_enabled_for_app(state, &AppType::Claude) {
             log::warn!("切换供应商后重投影 claude MCP 失败（将在下次同步时自愈）: {err}");
         }
         Ok(SwitchResult::default())
     }
 
-    /// Codex 直连切换：`config.toml` 只替换关键字段和独有字段；`auth.json`、模型目录、
-    /// 托管账号标记和指针在同一个操作里提交。
+    /// Codex direct switch: in `config.toml` only the key fields and exclusive fields are
+    /// replaced; `auth.json`, the model catalog, the managed account marker and the pointer are
+    /// committed in the same operation.
     ///
-    /// 不回填、不同步通用配置片段、不补回 MCP：用户在 live 里的改动（含 `[mcp_servers]`）
-    /// 本来就留在原处。行有问题（会把官方登录发给第三方、带 Key 却没地方放）时在写任何
-    /// 东西之前报错，指针也不动。
+    /// No backfill, no syncing of the common config snippet, no restoring MCP: the user's changes
+    /// in live (including `[mcp_servers]`) stay where they were. A problematic row (would send the
+    /// official login to a third party, or has a Key with nowhere to put it) errors before
+    /// anything is written, and the pointer doesn't move either.
     fn switch_codex_direct(
         state: &AppState,
         provider: &Provider,
@@ -6828,8 +6928,10 @@ impl ProviderService {
         )?;
 
         let mut result = SwitchResult::default();
-        // 保留登录关闭时切到第三方要删掉 auth.json。删不掉（只读目录、被占用）不让切换
-        // 失败：配置和指针都已提交，但要让用户看到官方登录还在盘上。
+        // Switching to a third party with "keep login" off requires deleting auth.json. Failing
+        // to delete it (read-only directory, in use) doesn't fail the switch: config and pointer
+        // are already committed, but the user must be shown that the official login is still on
+        // disk.
         if !codex_direct::is_official(provider)
             && !crate::settings::preserve_codex_official_auth_on_switch()
             && crate::codex_config::get_codex_auth_path().exists()
@@ -6842,8 +6944,10 @@ impl ProviderService {
         Ok(result)
     }
 
-    /// Grok Build 直连切换：`models.default` 和模型表换成目标的，按写入记录删掉上一家
-    /// 的表；文件、指针和写入记录在同一个操作里提交。不回填、不补回 MCP。
+    /// Grok Build direct switch: `models.default` and the model tables are replaced with the
+    /// target's, and the previous provider's tables are deleted according to the write record;
+    /// files, pointer and write record are committed in the same operation. No backfill, no
+    /// restoring MCP.
     fn switch_grok_direct(
         state: &AppState,
         provider: &Provider,
@@ -6873,7 +6977,8 @@ impl ProviderService {
         if app_type.is_additive_mode() {
             return sync_additive_app_to_live(state, &app_type);
         }
-        // 没有正在用的那家、或者在代理模式（客户端文件没按直连重写）时不重投影 MCP。
+        // Don't reproject MCP when there is no provider in use, or in proxy mode (the client
+        // files weren't rewritten as direct).
         let outcome = live::sync_current_provider_for_app_respecting_mode(state, &app_type)?;
         if outcome != Some(LiveSyncOutcome::WroteLive) {
             return Ok(());
@@ -7004,54 +7109,61 @@ impl ProviderService {
         }
     }
 
-    /// 判断一个 env / 顶层配置键名是否为凭据/机密：凡命中一律不得写入共享的
-    /// 通用配置片段。**故意从严**——多剥一个非机密键只是它不被共享（可恢复的小
-    /// 不便），漏剥一个凭据则会把密钥注入到每个供应商（不可恢复的泄漏）。因此用
-    /// 模式匹配覆盖整类，而非枚举具体名字（枚举永远会漏掉下一个 `*_API_KEY`）。
+    /// Decide whether an env / top-level config key name is a credential/secret: any hit must not
+    /// be written into the shared common config snippet. **Deliberately strict**: stripping one
+    /// extra non-secret key just means it isn't shared (a recoverable minor inconvenience), while
+    /// missing one credential injects the key into every provider (an unrecoverable leak). So
+    /// pattern matching covers whole classes rather than enumerating specific names (enumeration
+    /// will always miss the next `*_API_KEY`).
     ///
-    /// 覆盖：Anthropic / OpenRouter / Google / OpenAI / Gemini 等 `*_API_KEY`
-    /// （Claude provider 的凭据见 `Provider::resolve_usage_credentials`，确实支持
-    /// `OPENROUTER_API_KEY` / `GOOGLE_API_KEY` 等回退）、各类 `*_AUTH_TOKEN` /
-    /// 单数 `*_TOKEN`、AWS Bedrock / Vertex 凭据、通用 secret / password /
-    /// 私钥命名，以及发往上游的自定义请求头、Cookie、Authorization。
+    /// Covers: `*_API_KEY` for Anthropic / OpenRouter / Google / OpenAI / Gemini etc. (for Claude
+    /// provider credentials see `Provider::resolve_usage_credentials`, which does support
+    /// fallbacks such as `OPENROUTER_API_KEY` / `GOOGLE_API_KEY`), all kinds of `*_AUTH_TOKEN` /
+    /// singular `*_TOKEN`, AWS Bedrock / Vertex credentials, generic secret / password / private
+    /// key naming, and custom request headers, Cookie and Authorization sent upstream.
     pub(crate) fn is_sensitive_config_key(name: &str) -> bool {
         let upper = name.to_ascii_uppercase();
 
-        // 单数 `_TOKEN` 命中 AWS_SESSION_TOKEN 等，但**不**误伤复数 `_TOKENS`
-        // （CLAUDE_CODE_MAX_OUTPUT_TOKENS / MAX_THINKING_TOKENS 是正常可共享配置）。
+        // Singular `_TOKEN` hits AWS_SESSION_TOKEN etc. but does **not** wrongly affect plural
+        // `_TOKENS` (CLAUDE_CODE_MAX_OUTPUT_TOKENS / MAX_THINKING_TOKENS are normal shareable
+        // config).
         const SENSITIVE_SUFFIXES: &[&str] = &[
-            // 裸 `_KEY` 是最常见的凭据写法（OPENAI_KEY / GROQ_KEY / XAI_KEY…），
-            // 必须单列：只枚举 `_API_KEY` / `_ACCESS_KEY` 这些子类，等于把最普通
-            // 的那一种漏在外面。下面几条 `_*_KEY` 被它蕴含，保留是为了说明覆盖面。
+            // Bare `_KEY` is the most common credential form (OPENAI_KEY / GROQ_KEY / XAI_KEY…)
+            // and must be listed on its own: enumerating only subclasses such as `_API_KEY` /
+            // `_ACCESS_KEY` leaves the most ordinary kind out. The few `_*_KEY` rules below are
+            // implied by it and are kept to show the coverage.
             "_KEY",
             "_API_KEY",
             "_ACCESS_KEY",
             "_ACCESS_KEY_ID",
             "_KEY_ID",
             "_PRIVATE_KEY",
-            // 不带分隔符的复合写法各走各的后缀：`_KEY` 够不着 `..._APIKEY`
-            // （倒数第四个字符是 I 不是下划线）。VOLC_ACCESSKEY 是火山引擎文档
-            // 里的正式变量名，本仓库就实现了火山 AK/SK 用量查询。
+            // Compound forms without separators each need their own suffix: `_KEY` can't reach
+            // `..._APIKEY` (the fourth character from the end is I, not an underscore).
+            // VOLC_ACCESSKEY is the official variable name in Volcano Engine's docs, and this
+            // repo implements Volcano AK/SK usage queries.
             "_APIKEY",
             "_ACCESSKEY",
             "_SECRETKEY",
             "_APITOKEN",
             "_AUTH_TOKEN",
             "_TOKEN",
-            // GITHUB_PAT / GITLAB_PAT 等 personal access token 的惯用写法，
-            // 既不含 TOKEN 也不含 KEY，前面每一条规则都够不着。
+            // The conventional form of personal access tokens such as GITHUB_PAT / GITLAB_PAT
+            // contains neither TOKEN nor KEY, so none of the rules above reach it.
             "_PAT",
-            // 口令类的常见缩写。`_PASS` 不会误伤 `*_BYPASS`（那个以 `_BYPASS`
-            // 结尾），`_PWD` 也不会误伤 shell 的 PWD / OLDPWD。
+            // Common abbreviations for passwords. `_PASS` doesn't wrongly affect `*_BYPASS` (that
+            // ends with `_BYPASS`), and `_PWD` doesn't wrongly affect the shell's PWD / OLDPWD
+            // either.
             "_PWD",
             "_PASS",
             "_PASSPHRASE",
             "_CREDS",
-            // 发往上游的自定义请求头（ANTHROPIC_CUSTOM_HEADERS、
-            // GEMINI_CLI_CUSTOM_HEADERS）：常见写法是 `Authorization: Bearer …`
-            // 或 `Cookie: …`，整串就是凭据。只认 `_CUSTOM_HEADERS`，不按 HEADER
-            // 一刀切：CLAUDE_CODE_ATTRIBUTION_HEADER 是普通开关，
-            // OTEL_EXPORTER_OTLP_HEADERS 发往用户自己的遥测端点，都应照常共享。
+            // Custom request headers sent upstream (ANTHROPIC_CUSTOM_HEADERS,
+            // GEMINI_CLI_CUSTOM_HEADERS): the common form is `Authorization: Bearer …` or
+            // `Cookie: …`, where the whole string is the credential. Only recognize
+            // `_CUSTOM_HEADERS` rather than cutting everything with HEADER:
+            // CLAUDE_CODE_ATTRIBUTION_HEADER is an ordinary switch and OTEL_EXPORTER_OTLP_HEADERS
+            // goes to the user's own telemetry endpoint, both should be shared as usual.
             "_CUSTOM_HEADERS",
         ];
         const SENSITIVE_EXACT: &[&str] = &[
@@ -7063,8 +7175,8 @@ impl ProviderService {
             "CREDENTIALS",
             "HEADERS",
         ];
-        // contains：覆盖 AWS_SECRET_ACCESS_KEY / *_CLIENT_SECRET /
-        // GOOGLE_APPLICATION_CREDENTIALS / AWS_BEARER_TOKEN_BEDROCK 等变体。
+        // contains: covers variants such as AWS_SECRET_ACCESS_KEY / *_CLIENT_SECRET /
+        // GOOGLE_APPLICATION_CREDENTIALS / AWS_BEARER_TOKEN_BEDROCK.
         const SENSITIVE_CONTAINS: &[&str] = &[
             "SECRET",
             "PASSWORD",
@@ -7081,12 +7193,14 @@ impl ProviderService {
             || SENSITIVE_CONTAINS.iter().any(|c| upper.contains(c))
     }
 
-    /// Claude `env` 里的键能否进通用配置片段。
+    /// Whether a key in Claude's `env` may go into the common config snippet.
     ///
-    /// 片段会合并进每一家勾选了它的供应商，所以只能放与供应商无关的设置。关键字段
-    /// （请求发到哪、凭什么鉴权、哪个模型名、哪种协议）一旦进了片段，就会跟着切换带给
-    /// 下一家：从 Bedrock 切到官方后，官方的 live 里还留着 `CLAUDE_CODE_USE_BEDROCK=1`，
-    /// Claude Code 继续走 Bedrock。凭据另由 `is_sensitive_config_key` 统一剥离。
+    /// The snippet is merged into every provider that ticked it, so it may only hold settings
+    /// unrelated to the provider. Once a key field (where requests go, what authenticates them,
+    /// which model name, which protocol) enters the snippet, it is carried to the next provider on
+    /// switching: after switching from Bedrock to the official one, `CLAUDE_CODE_USE_BEDROCK=1`
+    /// stays in the official live and Claude Code keeps going through Bedrock. Credentials are
+    /// additionally stripped by `is_sensitive_config_key`.
     fn claude_env_key_is_shared(key: &str) -> bool {
         // Context limits follow the actual upstream model. Sharing these
         // across providers can cap GPT/Kimi to the wrong window and make
@@ -7101,8 +7215,9 @@ impl ProviderService {
             && !Self::is_sensitive_config_key(key)
     }
 
-    /// Claude 顶层键能否进通用配置片段，口径同 [`Self::claude_env_key_is_shared`]。
-    /// `model` 是 `/model` 保存的选择，属于当时那一家。
+    /// Whether a Claude top-level key may go into the common config snippet; same rule as
+    /// [`Self::claude_env_key_is_shared`].
+    /// `model` is the choice saved by `/model` and belongs to the provider at that time.
     fn claude_top_key_is_shared(key: &str) -> bool {
         !crate::live::floor::claude_floor_top(key) && !Self::is_sensitive_config_key(key)
     }
@@ -7146,8 +7261,9 @@ impl ProviderService {
             .parse::<toml_edit::DocumentMut>()
             .map_err(|e| AppError::Message(format!("TOML parse error: {e}")))?;
 
-        // 关键字段（选路、模型名、推理档位等，见 `live::floor`）归供应商，不进片段：
-        // 片段已冻结，收进去的值会从行里被迁移剥掉、再也写不回 live。
+        // Key fields (routing, model names, reasoning tier, etc., see `live::floor`) belong to
+        // the provider and don't go into the snippet: the snippet is frozen, and values collected
+        // into it would be stripped from the row by migration and never written back to live.
         let root = doc.as_table_mut();
         for key in crate::live::floor::CODEX_FLOOR_TOP {
             root.remove(key);
@@ -7168,13 +7284,15 @@ impl ProviderService {
         // Remove entire model_providers table (provider-specific configuration)
         root.remove("model_providers");
 
-        // MCP 服务器归 DB mcp_servers 表所有：进了共享片段会绕过按应用的
-        // 启用状态被合并进所有勾选通用配置的供应商，且在通用配置编辑框里
-        // 显示为一份"重复"的 MCP 配置。
+        // MCP servers are owned by the DB mcp_servers table: in the shared snippet they would
+        // bypass the per-app enabled state and be merged into every provider with common config
+        // ticked, and would show up in the common config editor as a "duplicate" MCP
+        // configuration.
         root.remove("mcp_servers");
-        // 历史错误格式 [mcp.servers] 一并剥离（与 strip_codex_mcp_servers_from_settings
-        // 一致）：sync_all_enabled 只管理 [mcp_servers.*]，legacy 形态一旦进了
-        // 片段就会被合并进所有供应商，且没有任何同步路径能清掉这个孤儿。
+        // Also strip the historically wrong format [mcp.servers] (consistent with
+        // strip_codex_mcp_servers_from_settings): sync_all_enabled only manages [mcp_servers.*],
+        // so once the legacy form enters the snippet it is merged into all providers and no sync
+        // path can remove the orphan.
         if let Some(mcp_tbl) = root
             .get_mut("mcp")
             .and_then(|item| item.as_table_like_mut())
@@ -7185,15 +7303,17 @@ impl ProviderService {
             }
         }
 
-        // cc-switch 写 live 时注入的产物一律不进共享片段：
-        // - experimental_bearer_token 正常写在 [model_providers.<id>] 内（上面
-        //   整表已剥），但无活跃路由 / 内建保留 id / 路由表缺失三种 fallback
-        //   会落在顶层——不剥等于把 API 密钥写进共享片段。
+        // Artifacts that cc-switch injects when writing live never go into the shared snippet:
+        // - experimental_bearer_token is normally written inside [model_providers.<id>] (the
+        //   whole table is stripped above), but in three fallbacks (no active route / built-in
+        //   reserved id / route table missing) it lands at the top level; not stripping it would
+        //   write the API key into the shared snippet.
         root.remove("experimental_bearer_token");
-        // - model_catalog_json 指向按供应商生成的 catalog 投影文件（DB 为 SSOT）。
+        // - model_catalog_json points to the catalog projection file generated per provider (the
+        //   DB is the SSOT).
         root.remove("model_catalog_json");
-        // - web_search 只剥 cc-switch 注入的 "disabled" 哨兵；用户手设的其它值
-        //   属于可共享偏好，保留。
+        // - For web_search only strip the "disabled" sentinel injected by cc-switch; other values
+        //   the user set by hand are shareable preferences and are kept.
         if root
             .get(crate::codex_config::CODEX_WEB_SEARCH_FIELD)
             .and_then(|item| item.as_str())
@@ -7232,11 +7352,14 @@ impl ProviderService {
         let mut snippet = serde_json::Map::new();
         if let Some(env) = env {
             for (key, value) in env {
-                // 关键字段（地址、凭据、模型名、Vertex 选择器）归供应商，不进片段：
-                // 片段已冻结，新版不再合并它，收进去的值会从行里被迁移剥掉、再也写不回
-                // live（首启导入的 `GEMINI_MODEL` 就是这样丢的）。凭据另交给
-                // `is_sensitive_config_key` 统一模式匹配（与 Claude 提取器一致），
-                // 兜住关键字段清单以外的 `*_API_KEY`、`*_TOKEN`。
+                // Key fields (address, credentials, model name, Vertex selector) belong to the
+                // provider and don't go into the snippet: the snippet is frozen, new versions no
+                // longer merge it, and values collected into it would be stripped from the row by
+                // migration and never written back to live (that is how the `GEMINI_MODEL`
+                // imported on first start got lost). Credentials are additionally handed to
+                // `is_sensitive_config_key` for uniform pattern matching (consistent with the
+                // Claude extractor), catching `*_API_KEY` and `*_TOKEN` outside the key field
+                // list.
                 if crate::live::floor::gemini_floor_env(key) || Self::is_sensitive_config_key(key) {
                     continue;
                 }
@@ -7258,37 +7381,47 @@ impl ProviderService {
             .map_err(|e| AppError::Message(format!("Serialization failed: {e}")))
     }
 
-    /// 一次性清理：把历史泄漏进 Gemini 共享片段的凭据从所有存储位置抹掉。
+    /// One-time cleanup: erase from every storage location the credentials that historically
+    /// leaked into the Gemini shared snippet.
     ///
-    /// 背景：`extract_gemini_common_config` 曾只剥离两个固定键名，`GOOGLE_API_KEY`
-    /// 等一等凭据会进入共享片段，再在切换时被深合并进
-    /// **其它** Gemini 供应商的 env，随请求发往对方的 base_url。
+    /// Background: `extract_gemini_common_config` once stripped only two fixed key names, so
+    /// first-class credentials such as `GOOGLE_API_KEY` entered the shared snippet, were then
+    /// deep-merged into the env of **other** Gemini providers on switching, and were sent with
+    /// requests to their base_url.
     ///
-    /// 光修提取器不够：Gemini 的片段一旦生成就**永不自动重提取**（启动期
-    /// auto-extract 与导入后补提取都要求 `snippet.is_none()`，切换时的回写又只对
-    /// Claude / Codex 生效），所以存量片段会一直带着密钥继续注入。
+    /// Fixing the extractor alone isn't enough: once generated, a Gemini snippet is **never
+    /// automatically re-extracted** (both the startup auto-extract and the post-import
+    /// supplementary extraction require `snippet.is_none()`, and the write-back on switching only
+    /// applies to Claude / Codex), so existing snippets would keep injecting the keys.
     ///
-    /// 两个关键约束：
+    /// Two key constraints:
     ///
-    /// 1. **不能只清片段**。合并与剥离是一对靠「值相等」严格抵消的操作：切走供应商时
-    ///    `remove_common_config_from_settings` 依据片段内容把注入的键删掉。片段里一旦
-    ///    没了这个键，backfill 就会把 live 中残留的密钥原样写进受害供应商的
-    ///    `settings_config`——泄漏从瞬时污染变成永久污染。所以片段、各供应商配置、
-    ///    live 文件必须一起清。
-    /// 2. **按值相等定向删除，不按键名一刀切**。复用 `remove_common_config_from_settings`
-    ///    可以只清掉扩散出去的那一份，保留某个供应商自己写的、值不同的同名键。
+    /// 1. **Can't just clear the snippet.** Merging and stripping are a pair of operations that
+    ///    cancel exactly by "equal value": when switching away from a provider,
+    ///    `remove_common_config_from_settings` deletes the injected keys according to the snippet
+    ///    content. Once the key is gone from the snippet, backfill writes the leftover key in live
+    ///    as is into the victim provider's `settings_config`, turning a transient contamination
+    ///    into a permanent one. So the snippet, each provider's config and the live files must be
+    ///    cleaned together.
+    /// 2. **Delete precisely by equal value, not wholesale by key name.** Reusing
+    ///    `remove_common_config_from_settings` removes only the copy that spread, keeping a
+    ///    same-named key with a different value that a provider wrote itself.
     ///
-    /// 步骤顺序本身是安全属性的一部分：**清片段必须排在最后**。片段是
-    /// `remove_common_config_from_settings` 唯一的"该剥哪些键"来源，一旦清空，任何
-    /// 残留（live 文件里的、下一轮重试要处理的）都再也无法被识别和剥离。所以所有
-    /// 可能失败的步骤都排在它前面，失败即带错返回，让下次启动能原样重来。
+    /// The step order is itself part of the safety property: **clearing the snippet must come
+    /// last**. The snippet is the only source of "which keys to strip" for
+    /// `remove_common_config_from_settings`; once cleared, any leftover (in the live files, or to
+    /// be handled by the next retry) can never be recognized and stripped again. So every step
+    /// that can fail comes before it, and a failure returns an error so the next start can redo it
+    /// unchanged.
     ///
-    /// 清理后部分供应商会显示缺少 API Key，需用户重填——这是正确行为：那把密钥本就
-    /// 不属于它们。（受害者原有的同名键在合并时已被覆盖，无法恢复。）动手前会往
-    /// settings 的 `gemini_common_config_scrub_audit_v1` 写一条审计记录，内容是
-    /// **键名与受影响的供应商 id，不含值**：`settings` 会随 WebDAV/S3 同步上传，
-    /// 而这里处理的正是必须销毁的凭据，留值等于把一次清除换成一份跨设备扩散、
-    /// 没有界面入口、永不过期的明文副本。
+    /// After the cleanup some providers will show a missing API Key and the user has to refill it.
+    /// That is correct behavior: the key never belonged to them. (The victim's original key of the
+    /// same name was already overwritten during merging and can't be recovered.) Before starting,
+    /// an audit record is written to `gemini_common_config_scrub_audit_v1` in settings, containing
+    /// **key names and affected provider ids, not values**: `settings` is uploaded with WebDAV/S3
+    /// sync, and what is handled here are exactly credentials that must be destroyed, so keeping
+    /// values would turn one removal into a plaintext copy that spreads across devices, has no UI
+    /// entry and never expires.
     pub async fn scrub_leaked_gemini_common_config(state: &AppState) -> Result<(), AppError> {
         const FLAG: &str = "gemini_common_config_credentials_scrubbed_v1";
         const AUDIT_KEY: &str = "gemini_common_config_scrub_audit_v1";
@@ -7303,7 +7436,8 @@ impl ProviderService {
             return Ok(());
         };
 
-        // 片段解析不了就不动它，只标记完成——乱改用户数据比留着更糟
+        // If the snippet can't be parsed, leave it alone and only mark as done: messing with user
+        // data is worse than leaving it
         let Ok(Value::Object(entries)) = serde_json::from_str::<Value>(&snippet_text) else {
             state.db.set_setting(FLAG, "true")?;
             return Ok(());
@@ -7334,7 +7468,7 @@ impl ProviderService {
         let poison_text = serde_json::to_string(&poison_value)
             .map_err(|e| AppError::Message(format!("Serialization failed: {e}")))?;
 
-        // 1) 先算出各供应商清理后的配置，但**先不落库**
+        // 1) First compute each provider's cleaned config, but **don't save to the database yet**
         let providers = state.db.get_all_providers(app.as_str())?;
         let mut pending: Vec<(String, Provider, Value)> = Vec::new();
         for (id, provider) in providers {
@@ -7354,14 +7488,17 @@ impl ProviderService {
             }
         }
 
-        // 2) 落库前留一份审计记录：**只记键名与受影响的供应商，不记值**。
+        // 2) Leave an audit record before saving to the database: **record only key names and
+        // affected providers, not values**.
         //
-        //    「按值相等定向删除」在一种合法场景下也会命中：用户有意在多个供应商里
-        //    复用同一把 key。所以必须留下"删了什么、从哪删的"，否则用户只能靠翻
-        //    日志。但不能留值——`settings` 表不在 `SYNC_SKIP_TABLES` 里，会随
-        //    WebDAV/S3 同步上传，而这里处理的恰恰是必须销毁的泄漏凭据：留值等于
-        //    把一次清除换成一份没有界面入口、永不过期、还会跨设备扩散的明文副本。
-        //    密钥本来就该轮换，可恢复性不值这个代价。
+        //    "Precise deletion by equal value" also hits in one legitimate scenario: the user
+        //    deliberately reuses the same key in several providers. So a record of "what was
+        //    deleted and from where" must be left, otherwise the user can only dig through logs.
+        //    But values can't be kept: the `settings` table is not in `SYNC_SKIP_TABLES` and is
+        //    uploaded with WebDAV/S3 sync, and what is handled here are exactly leaked
+        //    credentials that must be destroyed: keeping values would turn one removal into a
+        //    plaintext copy with no UI entry, never expiring, and spreading across devices.
+        //    The key should be rotated anyway, so recoverability isn't worth that price.
         let removed_env_keys = |before: &Value, after: &Value| -> Vec<String> {
             let before_env = before.get("env").and_then(Value::as_object);
             let after_env = after.get("env").and_then(Value::as_object);
@@ -7387,15 +7524,16 @@ impl ProviderService {
         });
         let audit_text = serde_json::to_string(&audit)
             .map_err(|e| AppError::Message(format!("Serialization failed: {e}")))?;
-        // 只在没有记录时写。provider 的写入不是一个事务（每次 save_provider 各自
-        // 提交），上一轮可能改到一半就中止；此时完成标记没置位，下次启动会重跑，
-        // 而重跑看到的"原始状态"已经残缺。无条件 INSERT OR REPLACE 会拿这份残缺
-        // 记录盖掉第一轮那份完整的。
+        // Only write when there is no record. Provider writes aren't one transaction (each
+        // save_provider commits on its own), and the previous round may have been aborted
+        // halfway; the completion flag isn't set then, so the next start reruns it, and the
+        // "original state" the rerun sees is already incomplete. An unconditional INSERT OR
+        // REPLACE would overwrite the first round's complete record with this incomplete one.
         if state.db.get_setting(AUDIT_KEY)?.is_none() {
             state.db.set_setting(AUDIT_KEY, &audit_text)?;
         }
 
-        // 3) 各供应商 settings_config：按值相等定向删除扩散出去的副本
+        // 3) Each provider's settings_config: precisely delete the spread copies by equal value
         for (id, provider, cleaned) in pending {
             let mut updated = provider;
             updated.settings_config = cleaned;
@@ -7403,16 +7541,20 @@ impl ProviderService {
             log::info!("已从 Gemini 供应商 '{id}' 中清除泄漏的共享凭据");
         }
 
-        // 4) 旧版接管留下的 live 快照（备份行）里也可能有一份副本。这一步的失败**必须
-        //    传播**：
+        // 4) The live snapshot (backup row) left by the old takeover may also contain a copy. A
+        // failure in this step **must be propagated**:
         //
-        //    新版启动时不回放这份快照（转存到本机文件后删除），但同一次启动里它排在
-        //    这里之后；在那之前降级的话，旧版停代理时会把快照原样写回 `~/.gemini/.env`。
-        //    若它仍带毒而我们照样清了片段、置了完成标记，凭据就会复活，而一次性标记又
-        //    保证不会再清第二次。
+        //    The new version doesn't replay this snapshot at startup (it is moved to a local file
+        //    and then deleted), but within the same start that happens after this step; if
+        //    downgraded before then, the old version writes the snapshot back to `~/.gemini/.env`
+        //    as is when stopping the proxy.
+        //    If it is still poisoned while we clear the snippet and set the completion flag
+        //    anyway, the credential comes back, and the one-time flag guarantees it is never
+        //    cleaned again.
         //
-        //    带错返回是安全的失败方式：调用方（lib.rs:1189）只记 warn 不中断启动，
-        //    片段和标记都原样留着，下次启动照原样重来。
+        //    Returning an error is the safe way to fail: the caller (lib.rs:1189) only logs a
+        //    warn and doesn't interrupt startup, the snippet and flag stay as they are, and the
+        //    next start redoes it unchanged.
         if let Some(backup) = state.db.get_live_backup(app.as_str()).await? {
             let original: Value = serde_json::from_str(&backup.original_config)
                 .map_err(|e| AppError::Message(format!("解析 Gemini 代理接管备份失败: {e}")))?;
@@ -7425,22 +7567,28 @@ impl ProviderService {
             }
         }
 
-        // 5) `~/.gemini/.env`：**定向**删除，且必须在清片段之前做，失败即中止。
+        // 5) `~/.gemini/.env`: **targeted** deletion, which must be done before clearing the
+        // snippet, aborting on failure.
         //
-        //    为什么不用 `sync_current_provider_for_app` 重投影：它在没有当前供应商
-        //    时直接返回 Ok 而根本不写文件，泄漏值会原样留在 live 里；等片段被清空
-        //    之后，下次切换时 `remove_common_config_from_settings` 再也认不出这个
-        //    键，backfill 就把它永久写进受害供应商的配置——正是本函数开头说的那个
-        //    顺序陷阱，只是由"没修"变成"修了一半更糟"。定向删除还顺带保住了只存在
-        //    于 live、与供应商无关的手工 env（重投影会把它们抹掉）。
+        //    Why not reproject with `sync_current_provider_for_app`: when there is no current
+        //    provider it returns Ok directly without writing any file, leaving the leaked value
+        //    in live as is; after the snippet is cleared, `remove_common_config_from_settings`
+        //    can no longer recognize the key at the next switch, and backfill writes it
+        //    permanently into the victim provider's config. That is exactly the ordering trap
+        //    described at the top of this function, only turned from "not fixed" into "half
+        //    fixed, which is worse". Targeted deletion also preserves the manual env that exists
+        //    only in live and is unrelated to providers (reprojection would erase it).
         //
-        //    删除走 `remove_gemini_env_entries` 的**保序**实现而不是 read→HashMap→
-        //    write 往返：后者会顺手抹掉注释、空行和无法识别的行，并按键名重排整个
-        //    文件。全量投影时那无所谓，但这里是一次用户没主动触发的启动期清理，不该
-        //    连带改写与泄漏无关的内容。
+        //    The deletion goes through the **order-preserving** implementation of
+        //    `remove_gemini_env_entries` rather than a read→HashMap→write round trip: the latter
+        //    would erase comments, blank lines and unrecognized lines along the way and reorder
+        //    the whole file by key name. That doesn't matter for a full projection, but this is a
+        //    startup cleanup the user didn't actively trigger and shouldn't rewrite content
+        //    unrelated to the leak.
         //
-        //    失败就带着错误返回：片段此刻还留着毒键，完成标记也没置位，下次启动能
-        //    照原样重来。清片段是不可逆的一步，必须排在所有会失败的步骤之后。
+        //    On failure return with the error: the snippet still holds the poisoned keys and the
+        //    completion flag isn't set, so the next start can redo it unchanged. Clearing the
+        //    snippet is the irreversible step and must come after all steps that can fail.
         let poison_env: HashMap<String, String> = poison_value
             .as_object()
             .map(|map| {
@@ -7455,9 +7603,10 @@ impl ProviderService {
             log::info!("已从 ~/.gemini/.env 中清除泄漏的共享凭据");
         }
 
-        // 6) 片段本身：保留可共享的部分。全部清空时删行而不是写 "{}"——留着空行会让
-        //    should_auto_extract_config_snippet 永远为 false，用户的合法共享配置再也
-        //    重建不回来。同理绝不置 cleared 标记。
+        // 6) The snippet itself: keep the shareable part. When everything is cleared, delete the
+        // row instead of writing "{}": leaving an empty row would make
+        // should_auto_extract_config_snippet false forever, and the user's legitimate shared
+        // config could never be rebuilt. For the same reason never set the cleared flag.
         if clean.is_empty() {
             state.db.set_config_snippet(app.as_str(), None)?;
         } else {
@@ -7714,8 +7863,8 @@ impl ProviderService {
                         )
                     })?;
                 if provider.category.as_deref() == Some("official") {
-                    // 官方条目走 Grok CLI 自带 OAuth：空 config 合法，
-                    // 其余内容只要求 TOML 语法合法。
+                    // The official entry goes through Grok CLI's built-in OAuth: an empty config
+                    // is valid, and other content only needs to be valid TOML syntax.
                     crate::grok_config::validate_config_toml_syntax(config)?;
                 } else {
                     crate::grok_config::validate_config_toml(config)?;
@@ -8079,21 +8228,21 @@ pub struct ProviderSortUpdate {
 }
 
 // ============================================================================
-// 统一供应商（Universal Provider）服务方法
+// Universal Provider service methods
 // ============================================================================
 
 use crate::provider::UniversalProvider;
 use std::collections::HashMap;
 
 impl ProviderService {
-    /// 获取所有统一供应商
+    /// Get all universal providers
     pub fn list_universal(
         state: &AppState,
     ) -> Result<HashMap<String, UniversalProvider>, AppError> {
         state.db.get_all_universal_providers()
     }
 
-    /// 获取单个统一供应商
+    /// Get a single universal provider
     pub fn get_universal(
         state: &AppState,
         id: &str,
@@ -8101,27 +8250,28 @@ impl ProviderService {
         state.db.get_universal_provider(id)
     }
 
-    /// 添加或更新统一供应商（不自动同步，需手动调用 sync_universal_to_apps）
+    /// Add or update a universal provider (doesn't sync automatically, sync_universal_to_apps must
+    /// be called manually)
     pub fn upsert_universal(
         state: &AppState,
         provider: UniversalProvider,
     ) -> Result<bool, AppError> {
         icon::validate_icon(provider.icon.as_deref())?;
-        // 保存统一供应商
+        // Save the universal provider
         state.db.save_universal_provider(&provider)?;
 
         Ok(true)
     }
 
-    /// 删除统一供应商
+    /// Delete the universal provider
     pub fn delete_universal(state: &AppState, id: &str) -> Result<bool, AppError> {
-        // 获取统一供应商（用于删除生成的子供应商）
+        // Get the universal provider (used to delete the generated child providers)
         let provider = state.db.get_universal_provider(id)?;
 
-        // 删除统一供应商
+        // Delete the universal provider
         state.db.delete_universal_provider(id)?;
 
-        // 删除生成的子供应商
+        // Delete the generated child providers
         if let Some(p) = provider {
             if p.apps.claude {
                 let claude_id = format!("universal-claude-{id}");
@@ -8140,13 +8290,14 @@ impl ProviderService {
         Ok(true)
     }
 
-    /// 同步统一供应商到各应用
+    /// Sync the universal provider to each app
     pub fn sync_universal_to_apps(state: &AppState, id: &str) -> Result<bool, AppError> {
         let provider = state
             .db
             .get_universal_provider(id)?
             .ok_or_else(|| AppError::Message(format!("统一供应商 {id} 不存在")))?;
-        // 子供应商经 save_provider 直接入库，不走保存校验，图标在这里把关
+        // Child providers go straight into the database via save_provider, bypassing save
+        // validation, so the icon is checked here
         icon::validate_icon(provider.icon.as_deref())?;
 
         // Keep DB and live projections in sync independently per application:
@@ -8154,14 +8305,15 @@ impl ProviderService {
         // updated, but it must still be reported instead of returning success.
         let mut live_failures = Vec::new();
 
-        // 同步到 Claude
+        // Sync to Claude
         if let Some(mut claude_provider) = provider.to_claude_provider() {
-            // 合并已有配置
+            // Merge the existing config
             if let Some(existing) = state.db.get_provider_by_id(&claude_provider.id, "claude")? {
                 let mut merged = existing.settings_config.clone();
                 Self::merge_json(&mut merged, &claude_provider.settings_config);
                 claude_provider.settings_config = merged;
-                // 已有子供应商的应用专属配置与排序不属于统一供应商管理的字段。
+                // The app-specific config and ordering of existing child providers are not fields
+                // managed by the universal provider.
                 claude_provider.meta = existing.meta;
                 claude_provider.created_at = existing.created_at;
                 claude_provider.sort_index = existing.sort_index;
@@ -8174,19 +8326,20 @@ impl ProviderService {
                 &mut live_failures,
             );
         } else {
-            // 如果禁用了 Claude，删除对应的子供应商
+            // If Claude is disabled, delete the corresponding child provider
             let claude_id = format!("universal-claude-{id}");
             let _ = state.db.delete_provider("claude", &claude_id);
         }
 
-        // 同步到 Codex
+        // Sync to Codex
         if let Some(mut codex_provider) = provider.to_codex_provider() {
-            // 合并已有配置
+            // Merge the existing config
             if let Some(existing) = state.db.get_provider_by_id(&codex_provider.id, "codex")? {
                 let mut merged = existing.settings_config.clone();
                 Self::merge_json(&mut merged, &codex_provider.settings_config);
                 codex_provider.settings_config = merged;
-                // 已有子供应商的应用专属配置与排序不属于统一供应商管理的字段。
+                // The app-specific config and ordering of existing child providers are not fields
+                // managed by the universal provider.
                 codex_provider.meta = existing.meta;
                 codex_provider.created_at = existing.created_at;
                 codex_provider.sort_index = existing.sort_index;
@@ -8203,14 +8356,15 @@ impl ProviderService {
             let _ = state.db.delete_provider("codex", &codex_id);
         }
 
-        // 同步到 Gemini
+        // Sync to Gemini
         if let Some(mut gemini_provider) = provider.to_gemini_provider() {
-            // 合并已有配置
+            // Merge the existing config
             if let Some(existing) = state.db.get_provider_by_id(&gemini_provider.id, "gemini")? {
                 let mut merged = existing.settings_config.clone();
                 Self::merge_json(&mut merged, &gemini_provider.settings_config);
                 gemini_provider.settings_config = merged;
-                // 已有子供应商的应用专属配置与排序不属于统一供应商管理的字段。
+                // The app-specific config and ordering of existing child providers are not fields
+                // managed by the universal provider.
                 gemini_provider.meta = existing.meta;
                 gemini_provider.created_at = existing.created_at;
                 gemini_provider.sort_index = existing.sort_index;
@@ -8246,7 +8400,7 @@ impl ProviderService {
         child_id: &str,
         failures: &mut Vec<String>,
     ) {
-        // 正在用的那家（代理模式下是代理路由）才需要重投影。
+        // Only the one in use (the proxy route in proxy mode) needs reprojection.
         let is_current = match crate::mode::current::provider_for(
             &state.db,
             &app_type,
@@ -8275,7 +8429,7 @@ impl ProviderService {
         }
     }
 
-    /// 递归合并 JSON：base 为底，patch 覆盖同名字段
+    /// Recursively merge JSON: base underneath, patch overrides fields of the same name
     fn merge_json(base: &mut serde_json::Value, patch: &serde_json::Value) {
         use serde_json::Value;
 
@@ -8290,7 +8444,7 @@ impl ProviderService {
                     }
                 }
             }
-            // 其它类型：直接覆盖
+            // Other types: override directly
             (base_val, patch_val) => {
                 *base_val = patch_val.clone();
             }

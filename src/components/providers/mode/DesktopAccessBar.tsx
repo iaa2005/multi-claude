@@ -19,8 +19,10 @@ interface DesktopAccessBarProps {
 }
 
 /**
- * Claude Desktop 的接入条（v7 S5）：模式按供应商设置，没有 tab。路由服务由模型映射自动管理，
- * 这里只显示状态；起不来时给「重试」和「更改端口…」。下面是 Desktop 配置的检查结果。
+ * Claude Desktop's access bar (v7 S5): the mode is set per provider, with no
+ * tabs. The routing service is managed automatically by model mapping and only
+ * its status is shown here; when it can't start, "Retry" and "Change port…" are
+ * offered. Below are the Desktop config check results.
  */
 export function DesktopAccessBar({
   current,
@@ -38,7 +40,8 @@ export function DesktopAccessBar({
     queryKey: ["providers", "claude-desktop", "mode"],
     queryFn: () => proxyApi.getAppMode("claude-desktop"),
   });
-  // 聚合时当前卡片也是模型映射卡，但 Desktop 实际在聚合，不能说成「模型映射」
+  // When aggregating, the current card is also a model mapping card, but
+  // Desktop is actually aggregating, so it can't be called "model mapping"
   const stack = appMode?.mode === "stack";
   const mapping =
     stack ||

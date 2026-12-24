@@ -242,7 +242,7 @@ describe("UsageDashboard", () => {
     expect(usageHeroMock).toHaveBeenLastCalledWith(
       expect.objectContaining({ appType: "pi" }),
     );
-    // 芯片只有图标，名字由 aria-label 提供
+    // Chips only have icons; the name is provided by aria-label
     expect(
       screen.getByRole("button", { name: "Pi", pressed: true }),
     ).toBeInTheDocument();
@@ -512,7 +512,8 @@ describe("UsageDashboard", () => {
     expect(
       screen.getByRole("tab", { name: "usage.tabs.pricing" }),
     ).toHaveAttribute("aria-selected", "true");
-    // 空库里没有可看的概览，不画全是 0 的卡
+    // An empty database has no overview worth seeing, so don't draw cards that
+    // are all 0
     expect(screen.queryByTestId("usage-hero")).not.toBeInTheDocument();
   });
 });

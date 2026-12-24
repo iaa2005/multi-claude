@@ -6,10 +6,10 @@ import { extractErrorMessage } from "@/utils/errorUtils";
 import { proxyKeys } from "@/lib/query/proxy";
 import { getAppLabel } from "@/config/appConfig";
 
-// ========== 熔断器 Hooks ==========
+// ========== Circuit breaker Hooks ==========
 
 /**
- * 获取供应商健康状态
+ * Get provider health status
  */
 export function useProviderHealth(
   providerId: string,
@@ -20,16 +20,16 @@ export function useProviderHealth(
     queryKey: ["providerHealth", providerId, appType],
     queryFn: () => failoverApi.getProviderHealth(providerId, appType),
     enabled: enabled && !!providerId && !!appType,
-    refetchInterval: 5000, // 每 5 秒刷新一次
+    refetchInterval: 5000, // Refresh every 5 seconds
     retry: false,
   });
 }
 
 /**
- * 重置熔断器
+ * Reset the circuit breaker
  *
- * 重置后后端会检查是否应该切回优先级更高的供应商，
- * 因此需要同时刷新供应商列表和代理状态。
+ * After reset the backend checks whether to switch back to a higher priority
+ * provider, so both the provider list and proxy status need refreshing.
  */
 export function useResetCircuitBreaker() {
   const queryClient = useQueryClient();
@@ -43,15 +43,16 @@ export function useResetCircuitBreaker() {
       appType: string;
     }) => failoverApi.resetCircuitBreaker(providerId, appType),
     onSuccess: (_, variables) => {
-      // 刷新健康状态
+      // Refresh health status
       queryClient.invalidateQueries({
         queryKey: ["providerHealth", variables.providerId, variables.appType],
       });
-      // 刷新供应商列表（因为可能发生了自动恢复切换）
+      // Refresh the provider list (an automatic recovery switch may have
+      // happened)
       queryClient.invalidateQueries({
         queryKey: ["providers", variables.appType],
       });
-      // 刷新代理状态（更新 active_targets）
+      // Refresh proxy status (update active_targets)
       queryClient.invalidateQueries({
         queryKey: proxyKeys.status,
       });
@@ -60,7 +61,7 @@ export function useResetCircuitBreaker() {
 }
 
 /**
- * 获取熔断器配置
+ * Get the circuit breaker config
  */
 export function useCircuitBreakerConfig() {
   return useQuery({
@@ -70,7 +71,7 @@ export function useCircuitBreakerConfig() {
 }
 
 /**
- * 更新熔断器配置
+ * Update the circuit breaker config
  */
 export function useUpdateCircuitBreakerConfig() {
   const queryClient = useQueryClient();
@@ -84,21 +85,21 @@ export function useUpdateCircuitBreakerConfig() {
 }
 
 /**
- * 获取熔断器统计信息
+ * Get circuit breaker statistics
  */
 export function useCircuitBreakerStats(providerId: string, appType: string) {
   return useQuery({
     queryKey: ["circuitBreakerStats", providerId, appType],
     queryFn: () => failoverApi.getCircuitBreakerStats(providerId, appType),
     enabled: !!providerId && !!appType,
-    refetchInterval: 5000, // 每 5 秒刷新一次
+    refetchInterval: 5000, // Refresh every 5 seconds
   });
 }
 
-// ========== 故障转移队列 Hooks（新） ==========
+// ========== Failover queue Hooks (new) ==========
 
 /**
- * 获取故障转移队列
+ * Get the failover queue
  */
 export function useFailoverQueue(appType: string, enabled = true) {
   return useQuery({
@@ -109,7 +110,7 @@ export function useFailoverQueue(appType: string, enabled = true) {
 }
 
 /**
- * 获取可添加到队列的供应商
+ * Get providers that can be added to the queue
  */
 export function useAvailableProvidersForFailover(appType: string) {
   return useQuery({
@@ -120,7 +121,7 @@ export function useAvailableProvidersForFailover(appType: string) {
 }
 
 /**
- * 添加供应商到故障转移队列
+ * Add a provider to the failover queue
  */
 export function useAddToFailoverQueue() {
   const queryClient = useQueryClient();
@@ -156,7 +157,7 @@ export function useAddToFailoverQueue() {
 }
 
 /**
- * 从故障转移队列移除供应商
+ * Remove a provider from the failover queue
  */
 export function useRemoveFromFailoverQueue() {
   const queryClient = useQueryClient();
@@ -180,11 +181,12 @@ export function useRemoveFromFailoverQueue() {
       queryClient.invalidateQueries({
         queryKey: ["providers", variables.appType],
       });
-      // 清除该供应商的健康状态缓存（退出队列后不再需要健康监控）
+      // Clear this provider's health status cache (no health monitoring needed
+      // after leaving the queue)
       queryClient.invalidateQueries({
         queryKey: ["providerHealth", variables.providerId, variables.appType],
       });
-      // 清除该供应商的熔断器统计缓存
+      // Clear this provider's circuit breaker statistics cache
       queryClient.invalidateQueries({
         queryKey: [
           "circuitBreakerStats",
@@ -203,23 +205,23 @@ export function useRemoveFromFailoverQueue() {
   });
 }
 
-// ========== 自动故障转移开关 Hooks ==========
+// ========== Auto failover switch Hooks ==========
 
 /**
- * 获取指定应用的自动故障转移开关状态
+ * Get the auto failover switch state for the given app
  */
 export function useAutoFailoverEnabled(appType: string, enabled = true) {
   return useQuery({
     queryKey: ["autoFailoverEnabled", appType],
     queryFn: () => failoverApi.getAutoFailoverEnabled(appType),
     enabled: enabled && !!appType,
-    // 默认值为 false（与后端保持一致）
+    // Default is false (consistent with the backend)
     placeholderData: false,
   });
 }
 
 /**
- * 设置指定应用的自动故障转移开关状态
+ * Set the auto failover switch state for the given app
  */
 export function useSetAutoFailoverEnabled() {
   const queryClient = useQueryClient();
@@ -229,7 +231,7 @@ export function useSetAutoFailoverEnabled() {
     mutationFn: ({ appType, enabled }: { appType: string; enabled: boolean }) =>
       failoverApi.setAutoFailoverEnabled(appType, enabled),
 
-    // 乐观更新
+    // Optimistic update
     onMutate: async ({ appType, enabled }) => {
       await queryClient.cancelQueries({
         queryKey: ["autoFailoverEnabled", appType],
@@ -261,7 +263,7 @@ export function useSetAutoFailoverEnabled() {
       );
     },
 
-    // 错误时回滚
+    // Roll back on error
     onError: (error: Error, _variables, context) => {
       if (context?.previousValue !== undefined) {
         queryClient.setQueryData(
@@ -281,14 +283,15 @@ export function useSetAutoFailoverEnabled() {
       );
     },
 
-    // 无论成功失败，都重新获取
+    // Refetch whether it succeeds or fails
     onSettled: (_, __, variables) => {
       queryClient.invalidateQueries({
         queryKey: ["autoFailoverEnabled", variables.appType],
       });
-      // 启用/关闭故障转移可能触发：
-      // - 立即切到队列 P1（当前供应商变化）
-      // - 队列为空时自动把当前供应商加入队列（队列内容变化）
+      // Enabling/disabling failover may trigger:
+      // - an immediate switch to queue P1 (current provider changes)
+      // - automatically adding the current provider to the queue when it is
+      //   empty (queue content changes)
       queryClient.invalidateQueries({
         queryKey: ["failoverQueue", variables.appType],
       });

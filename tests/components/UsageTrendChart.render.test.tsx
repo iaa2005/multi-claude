@@ -39,7 +39,8 @@ describe("UsageTrendChart (single metric)", () => {
     );
 
     const legend = screen.getByTestId("usage-trend-legend");
-    // 默认「Tokens」（与热力图一致），且不再有第二条「成本（右轴）」图例
+    // Default "Tokens" (consistent with the heatmap), and there is no longer a
+    // second "Cost (right axis)" legend
     expect(legend).toHaveTextContent("usage.trend.tokens");
     expect(screen.queryByText(/usage.trend.costLine/)).not.toBeInTheDocument();
 

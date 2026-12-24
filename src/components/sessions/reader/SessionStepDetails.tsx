@@ -18,7 +18,7 @@ import type { ToolStep } from "./turns";
 const linkButton =
   "rounded-[2px] text-caption text-fg-2 underline decoration-border-strong underline-offset-[3px] transition-colors hover:text-fg-1 hover:decoration-fg-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring";
 
-/** 状态色：Gemini 的框线、Pi 的竖条用 */
+/** Status color: used for Gemini's border and Pi's vertical bar */
 export const STATUS_BORDER: Record<ToolStatus, string> = {
   success: "border-success",
   error: "border-danger",
@@ -27,7 +27,7 @@ export const STATUS_BORDER: Record<ToolStatus, string> = {
   unknown: "border-border-strong",
 };
 
-/** 同上，只给起始边（Gemini 的框线左侧加粗着色）；Tailwind 需要完整类名字面量 */
+/** Same as above, but only for the start edge (Gemini's border is thickened and colored on the left); Tailwind needs full class name literals */
 const STATUS_BORDER_START: Record<ToolStatus, string> = {
   success: "border-s-success",
   error: "border-s-danger",
@@ -36,22 +36,23 @@ const STATUS_BORDER_START: Record<ToolStatus, string> = {
   unknown: "border-s-border-strong",
 };
 
-// ─── 可按需取全文的文本块 ─────────────────────────────────────────────────
+// ─── Text block with on-demand full text
+// ─────────────────────────────────────────────────
 
 export interface BlockTextProps {
-  /** 预览文本（后端已截断到 12 行 / 1200 字） */
+  /** Preview text (already truncated by the backend to 12 lines / 1200 characters) */
   preview: string;
-  /** 全文行数；缺省按预览计 */
+  /** Full text line count; defaults to the preview's */
   lineCount?: number;
-  /** 预览之后还有内容，需要按 full 取全文 */
+  /** There is more after the preview, and the full text must be fetched by full */
   truncated: boolean;
   full?: ContentRef;
-  /** 折叠时显示的行数 */
+  /** Number of lines shown when collapsed */
   previewLines: number;
   variant: "output" | "params" | "thinking" | "plain";
-  /** 自定义全文展示（参数 JSON 美化等） */
+  /** Custom full text display (argument JSON prettifying, etc.) */
   format?: (text: string) => string;
-  /** 失败输出用正文色，其余次级色 */
+  /** Failed output uses the body text color, the rest the secondary color */
   emphasis?: boolean;
   className?: string;
 }
@@ -62,13 +63,15 @@ const VARIANT_CLASS = {
   params:
     "whitespace-pre rounded-[8px] bg-subtle px-3 py-2 font-mono text-caption",
   thinking: "whitespace-pre-wrap break-words text-caption italic",
-  /** 注入文本、压缩摘要等长说明 */
+  /** Long explanations such as injected text and compaction summaries */
   plain: "whitespace-pre-wrap break-words text-caption",
 } as const;
 
 /**
- * 输出 / 参数 / 思考的文本块：默认显示前 N 行，「显示全部」时预览已完整就直接展开，
- * 否则按 ContentRef 取全文（512K 一页，「加载更多」；累计超过 2MB 提示复制源文件路径）。
+ * Text blocks for output / arguments / thinking: show the first N lines by
+ * default; on "显示全部" (Show all), if the preview is already complete expand it
+ * directly, otherwise fetch the full text by ContentRef (512K per page, "加载更多"
+ * (Load more); beyond 2MB cumulative, suggest copying the source file path).
  */
 export const BlockText = memo(function BlockText({
   preview,
@@ -189,7 +192,8 @@ export const BlockText = memo(function BlockText({
   );
 });
 
-// ─── 参数 ─────────────────────────────────────────────────────────────────
+// ─── Arguments
+// ─────────────────────────────────────────────────────────────────
 
 const prettyJson = (text: string) => {
   try {
@@ -199,7 +203,7 @@ const prettyJson = (text: string) => {
   }
 };
 
-/** 从完整的参数 JSON 里取 shell 命令全文（多行命令的标题只有首行） */
+/** Take the full shell command from the complete argument JSON (the title of a multi-line command has only the first line) */
 const fullCommand = (call: ToolCallBlock) => {
   if (call.inputPreview.length < call.inputTotalLen) return null;
   try {
@@ -212,7 +216,7 @@ const fullCommand = (call: ToolCallBlock) => {
       }
     }
   } catch {
-    // 不是 JSON（Codex exec 的 JS 源码等）：没有可取的命令
+    // Not JSON (such as the JS source of Codex exec): no command to take
   }
   return null;
 };
@@ -259,7 +263,7 @@ const Section = ({
   );
 };
 
-// ─── 改动 ─────────────────────────────────────────────────────────────────
+// ─── Changes ─────────────────────────────────────────────────────────────────
 
 const DiffFromRef = ({
   diffRef,
@@ -332,20 +336,22 @@ const DiffSection = ({ call }: { call: ToolCallBlock }) => {
   );
 };
 
-// ─── 详情 ─────────────────────────────────────────────────────────────────
+// ─── Details ─────────────────────────────────────────────────────────────────
 
 export interface SessionStepDetailsProps {
   step: ToolStep;
   style: AgentReaderStyle;
-  /** 输出预览行数（失败自动展开 6，其余 12） */
+  /** Number of output preview lines (6 when auto-expanded on failure, otherwise 12) */
   previewLines: number;
   id: string;
   label: string;
 }
 
 /**
- * 步骤展开区（规则 6、7）：参数（失败时展开，成功时折叠在「参数」下；shell 显示完整命令）、
- * 改动、输出预览 + 显示全部、结果图片、落盘路径。结果引出符随风格：tree / box / none。
+ * Step expanded area (rules 6, 7): arguments (expanded on failure, folded under
+ * "参数" (Arguments) on success; shell shows the full command), changes, output
+ * preview + show all, result images, on-disk path. The result leader follows
+ * the style: tree / box / none.
  */
 export const SessionStepDetails = memo(function SessionStepDetails({
   step,
@@ -361,8 +367,10 @@ export const SessionStepDetails = memo(function SessionStepDetails({
 
   const command = call?.kind === "shell" ? fullCommand(call) : null;
   const showCommand = Boolean(command && command.trim() !== call?.title.trim());
-  // shell 一般直接显示完整命令；但参数超过预览上限时取不到全文，
-  // 这时也给出「参数」区，按需加载完整参数（否则只剩最多 200 字的标题）
+  // shell normally shows the full command directly; but when arguments exceed
+  // the preview limit the full text isn't available, and then an "参数"
+  // (Arguments) section is also given to load the full arguments on demand
+  // (otherwise only the title of at most 200 characters remains)
   const shellTruncated =
     call?.kind === "shell" && call.inputPreview.length < call.inputTotalLen;
   const hasParams =

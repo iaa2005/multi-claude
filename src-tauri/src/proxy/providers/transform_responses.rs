@@ -1,12 +1,13 @@
-//! OpenAI Responses API 格式转换模块
+//! OpenAI Responses API format conversion module
 //!
-//! 实现 Anthropic Messages ↔ OpenAI Responses API 格式转换。
-//! Responses API 是 OpenAI 2025 年推出的新一代 API，采用扁平化的 input/output 结构。
+//! Implements format conversion between Anthropic Messages ↔ OpenAI Responses API. The Responses
+//! API is the new generation API OpenAI launched in 2025, using a flattened input/output
+//! structure.
 //!
-//! 与 Chat Completions 的主要差异：
-//! - tool_use/tool_result 从 message content 中"提升"为顶层 input item
-//! - system prompt 使用 `instructions` 字段而非 system role message
-//! - usage 字段命名与 Anthropic 一致 (input_tokens/output_tokens)
+//! Main differences from Chat Completions:
+//! - tool_use/tool_result are "lifted" from message content into top-level input items
+//! - the system prompt uses the `instructions` field instead of a system role message
+//! - usage field names match Anthropic (input_tokens/output_tokens)
 
 use crate::proxy::{
     error::ProxyError,
@@ -24,9 +25,10 @@ use super::reasoning_bridge::{
 
 pub(crate) const TOOL_RESULT_ERROR_MARKER: &str = "[cc-switch:tool-result-error]";
 
-/// OpenAI Responses API 拒绝 `max_output_tokens` 小于 16。Anthropic 侧的合法
-/// 小预算探测请求（如 Claude Desktop 的模型可用性探测发 `max_tokens=1`）
-/// 会被严格网关整体拒绝，转换时把低于下限的预算抬到最小值而不是让请求失败。
+/// The OpenAI Responses API rejects `max_output_tokens` below 16. Legitimate small-budget probe
+/// requests on the Anthropic side (for example Claude Desktop's model availability probe sends
+/// `max_tokens=1`) would be rejected outright by strict gateways; the conversion raises budgets
+/// below the floor to the minimum instead of letting the request fail.
 pub(crate) const RESPONSES_MIN_MAX_OUTPUT_TOKENS: u64 = 16;
 
 fn has_http_url_scheme(value: &str) -> bool {
@@ -1764,14 +1766,15 @@ fn responses_web_search_call_from_anthropic_blocks(
     }))
 }
 
-/// Anthropic 请求 → OpenAI Responses 请求
+/// Anthropic request → OpenAI Responses request
 ///
-/// `cache_key`: optional prompt_cache_key to inject for improved cache routing
-/// `is_codex_oauth`: 当目标后端是 ChatGPT Plus/Pro 反代 (`chatgpt.com/backend-api/codex`) 时为 true。
-/// 该后端强制要求 `store: false`，并要求 `include` 包含 `reasoning.encrypted_content`
-/// 以便在无服务端状态下保持多轮 reasoning 上下文。
-/// `codex_fast_mode`: 仅在 `is_codex_oauth` 为 true 时生效，控制是否注入
-/// `service_tier = "priority"`。
+/// `cache_key`: optional prompt_cache_key to inject for improved cache routing `is_codex_oauth`:
+/// true when the target backend is the ChatGPT Plus/Pro reverse proxy
+/// (`chatgpt.com/backend-api/codex`). That backend requires `store: false` and requires `include`
+/// to contain `reasoning.encrypted_content` to keep multi-turn reasoning context without
+/// server-side state.
+/// `codex_fast_mode`: only takes effect when `is_codex_oauth` is true, controlling whether
+/// `service_tier = "priority"` is injected.
 pub fn anthropic_to_responses(
     body: Value,
     cache_key: Option<&str>,
@@ -1780,12 +1783,13 @@ pub fn anthropic_to_responses(
 ) -> Result<Value, ProxyError> {
     let mut result = json!({});
 
-    // NOTE: 模型映射由上游统一处理（proxy::model_mapper），格式转换层只做结构转换。
+    // NOTE: Model mapping is handled uniformly upstream (proxy::model_mapper); the format
+    // conversion layer only does structural conversion.
     if let Some(model) = body.get("model").and_then(|m| m.as_str()) {
         result["model"] = json!(model);
     }
 
-    // system → instructions (Responses API 使用 instructions 字段)
+    // system → instructions (the Responses API uses the instructions field)
     if let Some(system) = body.get("system") {
         let instructions = if let Some(text) = system.as_str() {
             super::transform::strip_leading_anthropic_billing_header(text).to_string()
@@ -1826,7 +1830,7 @@ pub fn anthropic_to_responses(
         };
     }
 
-    // 直接透传的参数
+    // Parameters passed through directly
     if let Some(v) = body.get("temperature") {
         result["temperature"] = v.clone();
     }
@@ -1846,14 +1850,14 @@ pub fn anthropic_to_responses(
         }
     }
 
-    // stop_sequences → 丢弃 (Responses API 不支持)
+    // stop_sequences → dropped (not supported by the Responses API)
 
-    // 转换 tools (过滤 BatchTool)
+    // Convert tools (filter out BatchTool)
     //
     // The Codex OAuth request contract accepts only a string `tool_choice`.
-    // When Anthropic forces one hosted WebSearch tool, `"required"` is exact
-    // only if no unrelated tools remain in the outbound list. Resolve the
-    // selected tool by its declared name so future versioned names keep working.
+    // When Anthropic forces one hosted WebSearch tool, `"required"` is exact only if no unrelated
+    // tools remain in the outbound list. Resolve the selected tool by its declared name so future
+    // versioned names keep working.
     let forced_hosted_web_search_name = if is_codex_oauth {
         body.get("tool_choice")
             .and_then(Value::as_object)
@@ -1905,16 +1909,17 @@ pub fn anthropic_to_responses(
                 }
                 let mut response_tool = json!({
                     "type": "function",
-                    // Anthropic 工具 schema 允许可选参数（required 是任意子集），而
-                    // Responses 后端把省略的 `strict` 按 true 处理：可选属性会被
-                    // 严格化进 required，模型被迫输出它本应能省略的字段（#7713 中
-                    // Claude Code Agent 的可选 isolation 被强制输出即此形态）。
-                    // 显式 false 保留客户端 schema 的可选语义。
+                    // The Anthropic tool schema allows optional parameters (required is any
+                    // subset), but the Responses backend treats an omitted `strict` as true:
+                    // optional properties are strictified into required, and the model is forced
+                    // to output fields it should have been able to omit (the forced output of
+                    // Claude Code Agent's optional isolation in #7713 is this case). An explicit
+                    // false keeps the optional semantics of the client schema.
                     "strict": false,
                     "name": tool.get("name").and_then(Value::as_str).unwrap_or(""),
                 });
-                // 同 transform.rs：缺失的 description 省略而非输出 null，
-                // 否则严格上游会拒绝整个请求。
+                // Same as transform.rs: a missing description is omitted rather than output as
+                // null, otherwise strict upstreams reject the whole request.
                 if let Some(description) = tool.get("description").filter(|d| !d.is_null()) {
                     response_tool["description"] = description.clone();
                 }
@@ -1986,25 +1991,29 @@ pub fn anthropic_to_responses(
         result["prompt_cache_key"] = json!(key);
     }
 
-    // Codex OAuth (ChatGPT Plus/Pro 反代) 特殊协议约束：
-    // 整体依据：OpenAI 官方 codex-rs 的 `ResponsesApiRequest` 结构体
-    // (codex-rs/codex-api/src/common.rs) 是 ChatGPT 反代后端的协议契约。
-    // 任何不在该结构体里的字段都可能被 ChatGPT 后端以
-    // "Unsupported parameter: ..." 400 拒绝；任何在结构体里的必填字段
-    // 都需要在请求体里出现。
+    // Special protocol constraints of Codex OAuth (ChatGPT Plus/Pro reverse proxy): the overall
+    // basis is that the `ResponsesApiRequest` struct in OpenAI's official codex-rs
+    // (codex-rs/codex-api/src/common.rs) is the protocol contract of the ChatGPT reverse proxy
+    // backend. Any field not in that struct may be rejected by the ChatGPT backend with a 400
+    // "Unsupported parameter: ..."; any required field of the struct must appear in the request
+    // body.
     //
-    // 字段处理：
-    // - store: 必须显式为 false（ChatGPT 消费级后端不允许服务端持久化）
-    // - include: 必须包含 "reasoning.encrypted_content"，
-    //   否则多轮 reasoning 中间态会丢失（无服务端状态 + 无加密回传 = 上下文断链）
-    // - max_output_tokens / temperature / top_p: 必须删除
-    //   （codex-rs 结构体根本没有这三个字段，OpenAI 自己的客户端不发它们）
-    // - instructions / tools / parallel_tool_calls: 必填字段，缺则兜底默认值
-    //   （cc-switch 的 transform 当前是"条件写入"，可能产生缺失）
-    // - service_tier: 仅在 FAST mode 开启时写入 "priority"
-    //   （与 OpenAI 官方 codex-rs 当前请求结构保持一致）
-    // - stream: 必须永远 true（codex-rs 硬编码 true，且 cc-switch 的
-    //   SSE 解析层只处理流式响应，强制覆盖避免客户端误传 false）
+    // Field handling:
+    // - store: must be explicitly false (the ChatGPT consumer backend does not allow server-side
+    //   persistence)
+    // - include: must contain "reasoning.encrypted_content", otherwise the intermediate state of
+    //   multi-turn reasoning is lost (no server-side state + no encrypted echo = broken context
+    //   chain)
+    // - max_output_tokens / temperature / top_p: must be deleted (the codex-rs struct does not
+    //   have these three fields at all, and OpenAI's own client does not send them)
+    // - instructions / tools / parallel_tool_calls: required fields, filled with defaults if
+    //   missing (cc-switch's transform currently writes them conditionally, so they may be
+    //   missing)
+    // - service_tier: write "priority" only when FAST mode is on (consistent with the current
+    //   request structure of OpenAI's official codex-rs)
+    // - stream: must always be true (codex-rs hardcodes true, and cc-switch's SSE parsing layer
+    //   only handles streaming responses; force override so a client cannot mistakenly send
+    //   false)
     if is_codex_oauth {
         result["store"] = json!(false);
         if codex_fast_mode {
@@ -2033,22 +2042,24 @@ pub fn anthropic_to_responses(
         result["include"] = json!(includes);
 
         if let Some(obj) = result.as_object_mut() {
-            // —— 删除 ChatGPT 反代不接受的字段 ——
+            // —— Delete fields the ChatGPT reverse proxy does not accept ——
             obj.remove("max_output_tokens");
             obj.remove("temperature");
             obj.remove("top_p");
 
-            // —— 兜底必填字段（or_insert：客户端送了什么就保留，否则注入默认值）——
+            // —— Fallback for required fields (or_insert: keep whatever the client sent,
+            // otherwise inject a default) ——
             obj.entry("instructions".to_string()).or_insert(json!(""));
             obj.entry("tools".to_string()).or_insert(json!([]));
-            // Anthropic 默认允许并行工具调用。优先保留上方已转换的显式设置，
-            // 否则允许支持该能力的 Codex 模型在同一响应中批量调用独立工具。
+            // Anthropic allows parallel tool calls by default. Prefer keeping the explicit
+            // setting converted above, otherwise let Codex models that support the capability
+            // call independent tools in batches within the same response.
             obj.entry("parallel_tool_calls".to_string())
                 .or_insert(json!(true));
 
-            // —— 强制覆盖 stream = true ——
-            // 即便客户端误传 stream:false 也要覆盖，因为 codex-rs 永远 true，
-            // 且 cc-switch SSE 解析层只支持流式响应。
+            // —— Force override stream = true ——
+            // Override even if the client mistakenly sends stream:false, because codex-rs is
+            // always true and the cc-switch SSE parsing layer only supports streaming responses.
             obj.insert("stream".to_string(), json!(true));
         }
     }
@@ -2270,11 +2281,14 @@ pub(crate) fn build_anthropic_usage_from_responses(usage: Option<&Value>) -> Val
         result["cache_creation"] = v.clone();
     }
 
-    // OpenAI/Responses 的 input(prompt_tokens/input_tokens)含缓存命中，Anthropic input_tokens 不含
-    // → 减去 cache_read 与 cache_creation，使其成为 fresh input。本函数在计量意义上是 claude 专属
-    // （Codex Responses 透传走 from_codex_response_*，不调用本函数），故可安全在此扣减。三桶互斥，
-    // 恒等：input + cache_read + cache_creation == 上游 input(inclusive)。与 build_anthropic_usage_json
-    // (#2774) 及 transform_gemini 的 saturating_sub 对称；一处同时覆盖非流式与流式(streaming_responses)。
+    // OpenAI/Responses input (prompt_tokens/input_tokens) includes cache hits, Anthropic
+    // input_tokens does not → subtract cache_read and cache_creation to make it fresh input. In
+    // metering terms this function is claude-only (Codex Responses passthrough goes through
+    // from_codex_response_* and does not call this function), so subtracting here is safe. The
+    // three buckets are mutually exclusive, with the identity: input + cache_read +
+    // cache_creation == upstream input (inclusive). Symmetric with build_anthropic_usage_json
+    // (#2774) and the saturating_sub in transform_gemini; this one place covers both
+    // non-streaming and streaming (streaming_responses).
     let cached = result
         .get("cache_read_input_tokens")
         .and_then(|v| v.as_u64())
@@ -2290,15 +2304,15 @@ pub(crate) fn build_anthropic_usage_from_responses(usage: Option<&Value>) -> Val
     result
 }
 
-/// 将 Anthropic messages 数组转换为 Responses API input 数组
+/// Convert the Anthropic messages array into the Responses API input array
 ///
-/// 核心转换逻辑：
-/// - user/assistant 的 text 内容 → 对应 role 的 message item
-/// - tool_use 从 assistant message 中"提升"为独立的 function_call item
-/// - tool_result 从 user message 中"提升"为独立的 function_call_output item
+/// Core conversion logic:
+/// - text content of user/assistant → message item of the corresponding role
+/// - tool_use is "lifted" from the assistant message into a standalone function_call item
+/// - tool_result is "lifted" from the user message into a standalone function_call_output item
 /// - hosted WebSearch call/result blocks → restore one Responses web_search_call item
 /// - bridge-owned thinking blocks → restore the original Responses reasoning item
-/// - unrelated native thinking blocks → 丢弃
+/// - unrelated native thinking blocks → dropped
 fn convert_messages_to_input(messages: &[Value]) -> Result<Vec<Value>, ProxyError> {
     let mut input = Vec::new();
 
@@ -2308,7 +2322,7 @@ fn convert_messages_to_input(messages: &[Value]) -> Result<Vec<Value>, ProxyErro
         let message_input_start = input.len();
 
         match content {
-            // 字符串内容
+            // String content
             Some(Value::String(text)) => {
                 let content_type = if role == "assistant" {
                     "output_text"
@@ -2321,7 +2335,7 @@ fn convert_messages_to_input(messages: &[Value]) -> Result<Vec<Value>, ProxyErro
                 }));
             }
 
-            // 数组内容（多模态/工具调用）
+            // Array content (multimodal / tool calls)
             Some(Value::Array(blocks)) => {
                 let mut message_content = Vec::new();
                 let hosted_web_search_results: HashMap<&str, &Value> = blocks
@@ -2376,7 +2390,7 @@ fn convert_messages_to_input(messages: &[Value]) -> Result<Vec<Value>, ProxyErro
                         }
 
                         "tool_use" => {
-                            // 先刷新已累积的消息内容
+                            // First flush the accumulated message content
                             if !message_content.is_empty() {
                                 input.push(json!({
                                     "role": role,
@@ -2385,7 +2399,7 @@ fn convert_messages_to_input(messages: &[Value]) -> Result<Vec<Value>, ProxyErro
                                 message_content.clear();
                             }
 
-                            // 提升为独立的 function_call item
+                            // Lift into a standalone function_call item
                             let id = block.get("id").and_then(|i| i.as_str()).unwrap_or("");
                             let name = block.get("name").and_then(|n| n.as_str()).unwrap_or("");
                             let arguments = block.get("input").cloned().unwrap_or(json!({}));
@@ -2399,7 +2413,7 @@ fn convert_messages_to_input(messages: &[Value]) -> Result<Vec<Value>, ProxyErro
                         }
 
                         "tool_result" => {
-                            // 先刷新已累积的消息内容
+                            // First flush the accumulated message content
                             if !message_content.is_empty() {
                                 input.push(json!({
                                     "role": role,
@@ -2408,7 +2422,7 @@ fn convert_messages_to_input(messages: &[Value]) -> Result<Vec<Value>, ProxyErro
                                 message_content.clear();
                             }
 
-                            // 提升为独立的 function_call_output item
+                            // Lift into a standalone function_call_output item
                             let call_id = block
                                 .get("tool_use_id")
                                 .and_then(|i| i.as_str())
@@ -2468,7 +2482,7 @@ fn convert_messages_to_input(messages: &[Value]) -> Result<Vec<Value>, ProxyErro
                     }
                 }
 
-                // 刷新剩余的消息内容
+                // Flush the remaining message content
                 if !message_content.is_empty() {
                     input.push(json!({
                         "role": role,
@@ -2478,7 +2492,7 @@ fn convert_messages_to_input(messages: &[Value]) -> Result<Vec<Value>, ProxyErro
             }
 
             _ => {
-                // 无内容或 null
+                // No content or null
                 input.push(json!({ "role": role }));
             }
         }
@@ -2509,7 +2523,7 @@ fn convert_messages_to_input(messages: &[Value]) -> Result<Vec<Value>, ProxyErro
     Ok(input)
 }
 
-/// OpenAI Responses 响应 → Anthropic 响应
+/// OpenAI Responses response → Anthropic response
 pub fn responses_to_anthropic(body: Value) -> Result<Value, ProxyError> {
     responses_to_anthropic_with_web_search_name(body, None)
 }
@@ -3347,7 +3361,8 @@ mod tests {
 
         let result = anthropic_to_responses(input, None, false, false).unwrap();
         assert_eq!(result["tools"][0]["type"], "function");
-        // 省略 strict 会被 Responses 后端按 true 严格化，可选参数被强制输出（#7713）
+        // An omitted strict is strictified as true by the Responses backend, forcing optional
+        // parameters to be output (#7713)
         assert_eq!(result["tools"][0]["strict"], json!(false));
         assert_eq!(result["tools"][0]["name"], "get_weather");
         assert!(result["tools"][0].get("parameters").is_some());
@@ -3362,8 +3377,9 @@ mod tests {
 
     #[test]
     fn test_anthropic_to_responses_marks_function_tools_not_strict() {
-        // #7713：可选参数（required 是任意子集）必须保留可选语义。
-        // 省略 strict 时 Responses 后端按 true 严格化，模型被迫输出 isolation。
+        // #7713: optional parameters (required is any subset) must keep their optional semantics.
+        // When strict is omitted the Responses backend strictifies as true, forcing the model to
+        // output isolation.
         let input = json!({
             "model": "gpt-5.6-luna",
             "max_tokens": 1024,
@@ -3385,13 +3401,13 @@ mod tests {
 
         let plain = anthropic_to_responses(input.clone(), None, false, false).unwrap();
         assert_eq!(plain["tools"][0]["strict"], json!(false));
-        // required 保持为原有子集，strict 语义交由后端保留
+        // required stays the original subset, and the backend keeps the strict semantics
         assert_eq!(
             plain["tools"][0]["parameters"]["required"],
             json!(["description", "prompt"])
         );
 
-        // 同一转换分支也服务 Codex OAuth 后端
+        // The same conversion branch also serves the Codex OAuth backend
         let oauth = anthropic_to_responses(input, None, true, false).unwrap();
         assert_eq!(oauth["tools"][0]["strict"], json!(false));
         assert_eq!(
@@ -3416,7 +3432,8 @@ mod tests {
         let result = anthropic_to_responses(input, None, false, false).unwrap();
         let tools = result["tools"].as_array().unwrap();
         assert_eq!(tools.len(), 2);
-        // 缺 description：省略字段而不是序列化成 null（严格上游会 400）
+        // Missing description: omit the field instead of serializing null (strict upstreams
+        // return 400)
         assert!(tools[0].get("description").is_none());
         assert!(tools[0].get("parameters").is_some());
         assert_eq!(tools[1]["description"], json!("Has one"));
@@ -4908,7 +4925,8 @@ mod tests {
         });
 
         let result = responses_to_anthropic(input).unwrap();
-        // input_tokens(100) 含 cached(80)，转换后 input 应为 fresh = 100 - 80 = 20
+        // input_tokens(100) includes cached(80), after conversion input should be fresh = 100 -
+        // 80 = 20
         assert_eq!(result["usage"]["input_tokens"], 20);
         assert_eq!(result["usage"]["output_tokens"], 50);
         assert_eq!(result["usage"]["cache_read_input_tokens"], 80);
@@ -4933,8 +4951,9 @@ mod tests {
         });
 
         let result = responses_to_anthropic(input).unwrap();
-        // cache_read(60)+cache_creation(20) 均从 input(100) 扣除，fresh = 100 - 60 - 20 = 20
-        // 守恒：input(20) + cache_read(60) + cache_creation(20) == 上游 input(100)
+        // cache_read(60)+cache_creation(20) are both subtracted from input(100), fresh = 100 - 60
+        // - 20 = 20. Conservation: input(20) + cache_read(60) + cache_creation(20) == upstream
+        // input(100)
         assert_eq!(result["usage"]["input_tokens"], 20);
         assert_eq!(result["usage"]["cache_read_input_tokens"], 60);
         assert_eq!(result["usage"]["cache_creation_input_tokens"], 20);
@@ -5116,7 +5135,8 @@ mod tests {
         assert!(result.get("reasoning").is_none());
     }
 
-    // ==================== Codex OAuth (ChatGPT 反代) 协议约束 ====================
+    // ==================== Codex OAuth (ChatGPT reverse proxy) protocol constraints
+    // ====================
 
     #[test]
     fn test_anthropic_to_responses_codex_oauth_sets_store_and_include() {
@@ -5128,18 +5148,20 @@ mod tests {
 
         let result = anthropic_to_responses(input, None, true, true).unwrap();
 
-        // store 必须显式为 false（ChatGPT 后端拒绝 true）
+        // store must be explicitly false (the ChatGPT backend rejects true)
         assert_eq!(result["store"], json!(false));
         assert_eq!(result["service_tier"], json!("priority"));
 
-        // include 必须包含 reasoning.encrypted_content（无服务端状态下保持多轮 reasoning）
+        // include must contain reasoning.encrypted_content (keeps multi-turn reasoning without
+        // server-side state)
         assert_eq!(result["include"], json!(["reasoning.encrypted_content"]));
     }
 
     #[test]
     fn test_anthropic_to_responses_non_codex_omits_store_and_include() {
-        // 回归护栏：is_codex_oauth=false 时，行为必须与今日字节级一致
-        // —— 不写 store、不写 include，OpenRouter / Azure / OpenAI 付费 API 路径不受影响
+        // Regression guard: when is_codex_oauth=false, behavior must be byte-for-byte identical
+        // to today's: no store and no include written, the OpenRouter / Azure / paid OpenAI API
+        // paths are unaffected
         let input = json!({
             "model": "gpt-5-codex",
             "max_tokens": 1024,
@@ -5155,7 +5177,8 @@ mod tests {
 
     #[test]
     fn test_anthropic_to_responses_codex_oauth_preserves_existing_include() {
-        // 客户端预置了 include：union 保留原有项 + 添加 marker，不重复
+        // The client preset include: union keeps the original items + adds the marker, without
+        // duplicates
         let input = json!({
             "model": "gpt-5-codex",
             "max_tokens": 1024,
@@ -5168,15 +5191,15 @@ mod tests {
             .as_array()
             .expect("include should be array");
 
-        // 原有项必须保留
+        // The original items must be kept
         assert!(includes
             .iter()
             .any(|v| v.as_str() == Some("something.else")));
-        // marker 必须存在
+        // The marker must be present
         assert!(includes
             .iter()
             .any(|v| v.as_str() == Some("reasoning.encrypted_content")));
-        // 不重复：marker 只出现一次
+        // No duplicates: the marker appears only once
         let marker_count = includes
             .iter()
             .filter(|v| v.as_str() == Some("reasoning.encrypted_content"))
@@ -5201,9 +5224,10 @@ mod tests {
 
     #[test]
     fn test_anthropic_to_responses_codex_oauth_strips_max_output_tokens() {
-        // ChatGPT Plus/Pro 反代不接受 max_output_tokens（OpenAI 官方 codex-rs 的
-        // ResponsesApiRequest 结构体里也没有这个字段），必须删除，否则服务端 400：
-        // "Unsupported parameter: max_output_tokens"
+        // The ChatGPT Plus/Pro reverse proxy does not accept max_output_tokens (the
+        // ResponsesApiRequest struct of OpenAI's official codex-rs does not have this field
+        // either), so it must be deleted, otherwise the server returns 400: "Unsupported
+        // parameter: max_output_tokens"
         let input = json!({
             "model": "gpt-5-codex",
             "max_tokens": 1024,
@@ -5220,8 +5244,8 @@ mod tests {
 
     #[test]
     fn test_anthropic_to_responses_non_codex_keeps_max_output_tokens() {
-        // 回归护栏：非 Codex OAuth 路径必须保留 max_output_tokens
-        // —— OpenAI 付费 Responses API / Azure 等仍然依赖这个字段
+        // Regression guard: non Codex OAuth paths must keep max_output_tokens: the paid OpenAI
+        // Responses API / Azure etc. still depend on this field
         let input = json!({
             "model": "gpt-5-codex",
             "max_tokens": 1024,
@@ -5235,9 +5259,10 @@ mod tests {
 
     #[test]
     fn test_anthropic_to_responses_clamps_sub_floor_max_tokens() {
-        // Responses API 拒绝 max_output_tokens < 16（"The number must be >= 16"）。
-        // Claude Desktop 的模型可用性探测发 max_tokens=1，原样转发会让整个
-        // 探测请求 400，客户端因此判定"配置的模型不可用"（#7103）。
+        // The Responses API rejects max_output_tokens < 16 ("The number must be >= 16"). Claude
+        // Desktop's model availability probe sends max_tokens=1; forwarding it as is makes the
+        // whole probe request return 400, so the client concludes "the configured model is
+        // unavailable" (#7103).
         for budget in [1u64, 8, 15] {
             let input = json!({
                 "model": "claude-haiku-4-5",
@@ -5248,7 +5273,7 @@ mod tests {
             assert_eq!(result["max_output_tokens"], json!(16));
         }
 
-        // 下限本身与正常预算保持原样
+        // The floor itself and normal budgets are left as is
         for budget in [16u64, 1024] {
             let input = json!({
                 "model": "claude-haiku-4-5",
@@ -5259,7 +5284,8 @@ mod tests {
             assert_eq!(result["max_output_tokens"], json!(budget));
         }
 
-        // 0 与非整数不抬升：保持既有透传语义，把非法值留给上游裁决
+        // 0 and non-integers are not raised: keep the existing passthrough semantics and leave
+        // illegal values for upstream to judge
         for raw in [json!(0), json!("16"), json!(12.5)] {
             let input = json!({
                 "model": "claude-haiku-4-5",
@@ -5271,12 +5297,13 @@ mod tests {
         }
     }
 
-    // ==================== 第二轮：P0 + P1 字段对齐 ====================
+    // ==================== Second round: P0 + P1 field alignment ====================
 
     #[test]
     fn test_codex_oauth_strips_temperature() {
-        // P0: ChatGPT 反代不接受 temperature
-        // 依据：OpenAI 官方 codex-rs 的 ResponsesApiRequest 结构体根本没有这个字段
+        // P0: the ChatGPT reverse proxy does not accept temperature. Basis: the
+        // ResponsesApiRequest struct of OpenAI's official codex-rs does not have this field at
+        // all
         let input = json!({
             "model": "gpt-5-codex",
             "max_tokens": 1024,
@@ -5294,7 +5321,7 @@ mod tests {
 
     #[test]
     fn test_codex_oauth_strips_top_p() {
-        // P0: ChatGPT 反代不接受 top_p
+        // P0: the ChatGPT reverse proxy does not accept top_p
         let input = json!({
             "model": "gpt-5-codex",
             "max_tokens": 1024,
@@ -5312,7 +5339,8 @@ mod tests {
 
     #[test]
     fn test_codex_oauth_defaults_required_fields_when_absent() {
-        // P1: 极简输入（无 system / 无 tools / 无 stream），断言四个必填字段都被注入默认值
+        // P1: minimal input (no system / no tools / no stream), assert that all four required
+        // fields are injected with defaults
         let input = json!({
             "model": "gpt-5-codex",
             "max_tokens": 1024,
@@ -5380,7 +5408,8 @@ mod tests {
 
     #[test]
     fn test_codex_oauth_preserves_existing_instructions_and_tools() {
-        // P1: 客户端送了 system 和 tools，应保留原值，不被默认值覆盖
+        // P1: the client sent system and tools; the original values should be kept, not
+        // overwritten by defaults
         let input = json!({
             "model": "gpt-5-codex",
             "max_tokens": 1024,
@@ -5411,8 +5440,8 @@ mod tests {
 
     #[test]
     fn test_codex_oauth_forces_stream_true_even_when_client_sends_false() {
-        // 即使客户端误传 stream:false，也要强制覆盖为 true
-        // 依据：cc-switch SSE 解析层只支持流式响应
+        // Even if the client mistakenly sends stream:false, force override to true. Basis: the
+        // cc-switch SSE parsing layer only supports streaming responses
         let input = json!({
             "model": "gpt-5-codex",
             "max_tokens": 1024,
@@ -5431,8 +5460,8 @@ mod tests {
 
     #[test]
     fn test_non_codex_keeps_temperature_and_top_p() {
-        // 回归护栏：非 Codex OAuth 路径必须保留 temperature/top_p
-        // —— 防止 P0 删除逻辑误扩散到 OpenRouter / Azure / 付费 OpenAI 路径
+        // Regression guard: non Codex OAuth paths must keep temperature/top_p: prevents the P0
+        // deletion logic from spreading to the OpenRouter / Azure / paid OpenAI paths
         let input = json!({
             "model": "gpt-5-codex",
             "max_tokens": 1024,
@@ -5449,8 +5478,8 @@ mod tests {
 
     #[test]
     fn test_non_codex_does_not_inject_default_required_fields() {
-        // 回归护栏：非 Codex OAuth 路径不应被 P1 默认值污染
-        // —— OpenRouter / Azure / 付费 OpenAI 等保持原有"条件写入"语义
+        // Regression guard: non Codex OAuth paths should not be contaminated by the P1 defaults:
+        // OpenRouter / Azure / paid OpenAI etc. keep the original "conditional write" semantics
         let input = json!({
             "model": "gpt-5-codex",
             "max_tokens": 1024,
@@ -5471,7 +5500,7 @@ mod tests {
             result.get("stream").is_none(),
             "非 Codex OAuth 路径不应注入 stream"
         );
-        // instructions 和 tools 因为客户端没送，所以不应出现
+        // instructions and tools should not appear because the client did not send them
         assert!(
             result.get("instructions").is_none(),
             "非 Codex OAuth 路径下 instructions 在客户端未送时不应被注入"
@@ -5554,7 +5583,8 @@ mod tests {
                 "cached_tokens": 80
             }
         })));
-        // input_tokens(100) 含 nested cached(80)，转换后 input 应为 fresh = 100 - 80 = 20
+        // input_tokens(100) includes nested cached(80), after conversion input should be fresh =
+        // 100 - 80 = 20
         assert_eq!(result["input_tokens"], json!(20));
         assert_eq!(result["output_tokens"], json!(50));
         assert_eq!(result["cache_read_input_tokens"], json!(80));
@@ -5585,15 +5615,16 @@ mod tests {
             },
             "cache_read_input_tokens": 100
         })));
-        // 直传 cache_read(100) 优先于 nested(80)；input(100) - 100 = 0（fresh）
+        // The direct cache_read(100) takes priority over nested(80); input(100) - 100 = 0 (fresh)
         assert_eq!(result["input_tokens"], json!(0));
         assert_eq!(result["cache_read_input_tokens"], json!(100)); // Direct field overrides nested
     }
 
     #[test]
     fn test_build_usage_clamps_input_when_cache_exceeds_input() {
-        // input(100) < cache_read(60)+cache_creation(50)=110：saturating 钳到 0，防下溢。
-        // 钉桩：阻止未来把 saturating_sub 误改成普通减法(debug panic / release wrap)。
+        // input(100) < cache_read(60)+cache_creation(50)=110: saturating clamps to 0, preventing
+        // underflow. Pinned: stops a future change from turning saturating_sub into plain
+        // subtraction (debug panic / release wrap).
         let result = build_anthropic_usage_from_responses(Some(&json!({
             "input_tokens": 100,
             "output_tokens": 10,

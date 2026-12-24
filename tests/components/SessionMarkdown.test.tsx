@@ -1,7 +1,9 @@
-// 底本：farion1231/cc-switch#6332 的 tests/components/SessionMessageItem.test.tsx。
-// 迁入后直接测 SessionMarkdown；原先依赖旧 SessionMessageItem 的折叠与
-// 「原文中的匹配」用例改为断言导出的 createCollapsedMarkdownPreview /
-// hasHighlightableMarkdownMatch（片段展示由阅读页组件负责）。
+// Source: tests/components/SessionMessageItem.test.tsx of
+// farion1231/cc-switch#6332.
+// After migration SessionMarkdown is tested directly; the folding and "match in
+// raw text" cases that relied on the old SessionMessageItem now assert the
+// exported createCollapsedMarkdownPreview / hasHighlightableMarkdownMatch
+// (snippet display is the reading page component's job).
 import { fireEvent, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { markdownLanguage } from "@codemirror/lang-markdown";
@@ -401,7 +403,8 @@ describe("SessionMarkdown", () => {
     expect(hasHighlightableMarkdownMatch("A \\* B", "\\*")).toBe(false);
   });
 
-  // 表格行里 cell 之间的分隔符与空白渲染时不输出，只有 cell 内容可见。
+  // Separators and whitespace between cells in a table row aren't output when
+  // rendered; only cell content is visible.
   it("reports matches that only exist between table cells", () => {
     expect(
       hasHighlightableMarkdownMatch(
@@ -473,8 +476,9 @@ describe("SessionMarkdown", () => {
     );
   });
 
-  // lezer 对任何 `[...]` 都产出 Link 节点；未定义引用时必须按 CommonMark
-  // 原样输出，否则 `[0]`、工具调用摘要 `[Tool: shell]` 会丢掉方括号。
+  // lezer produces a Link node for any `[...]`; undefined references must be
+  // output as is per CommonMark, otherwise `[0]` and the tool call summary
+  // `[Tool: shell]` would lose their square brackets.
   it("keeps unresolved bracket text literal", () => {
     const { container } = renderMarkdown(
       "index [0] and arr[1] and [Tool: shell] and [TODO]",

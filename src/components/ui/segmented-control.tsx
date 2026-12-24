@@ -3,9 +3,11 @@ import { cn } from "@/lib/utils";
 import { SegmentThumb, useSlidingIndicator } from "./sliding-indicator";
 
 /**
- * 分段控件（v7 AUTHORING「分段控件」+ R1）：按钮组 + aria-pressed，不是 tablist。
- * 轨道 --bg-subtle，内衬 3px；选中项 --bg-card + 小阴影。内圆角 = 外圆角 − 内衬。
- * 选中块是一块单独的滑块（SegmentThumb），切换时从上一项滑过去。
+ * Segmented control (v7 AUTHORING 「分段控件」 (Segmented control) + R1): a button
+ * group + aria-pressed, not a tablist. Track --bg-subtle with 3px inner
+ * padding; selected item --bg-card + small shadow. Inner radius = outer radius
+ * − padding. The selected block is a separate slider (SegmentThumb) that slides
+ * over from the previous item when switching.
  */
 export interface SegmentedItem<T extends string> {
   value: T;
@@ -14,9 +16,9 @@ export interface SegmentedItem<T extends string> {
     className?: string;
     strokeWidth?: number | string;
   }>;
-  /** 跟在文字后面的附加内容（例如模式 tab 的「生效中」圆点） */
+  /** Extra content following the text (e.g. the 「生效中」 (active) dot on a mode tab) */
   trailing?: React.ReactNode;
-  /** 选中项以外的附加样式（例如生效但没在看的模式格用模式 soft 底） */
+  /** Extra styles for items other than the selected one (e.g. a mode cell that is active but not being viewed gets the mode's soft background) */
   className?: string;
   disabled?: boolean;
 }
@@ -26,7 +28,7 @@ export interface SegmentedControlProps<T extends string> {
   value: T;
   onValueChange: (value: T) => void;
   "aria-label": string;
-  /** 36：模式 tab、页头下的子页面切换；28：面板里的小切换 */
+  /** 36: mode tabs, sub-page switching under the page header; 28: small toggles inside panels */
   size?: "md" | "sm";
   className?: string;
 }

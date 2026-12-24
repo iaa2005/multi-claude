@@ -5,10 +5,10 @@ import { HoverTip } from "@/components/ui/hover-tip";
 import { fmtInt, getLocaleFromLanguage } from "./format";
 
 interface TablePaginationProps {
-  /** 从 0 开始的页码 */
+  /** Page number starting from 0 */
   page: number;
   totalPages: number;
-  /** 总条数，显示在左侧 */
+  /** Total number of entries, shown on the left */
   total: number;
   onPageChange: (page: number) => void;
 }
@@ -16,7 +16,7 @@ interface TablePaginationProps {
 const NAV_BUTTON =
   "inline-flex h-7 w-7 items-center justify-center rounded-control text-fg-2 transition-colors hover:bg-subtle hover:text-fg-1 disabled:pointer-events-none disabled:opacity-45";
 
-/** 用量页表格共用的翻页条：总数、上一页、可输入的页码、下一页。 */
+/** Pagination bar shared by the tables of the usage page: total, previous page, typeable page number, next page. */
 export function TablePagination({
   page,
   totalPages,
@@ -29,7 +29,8 @@ export function TablePagination({
   );
   const [pageDraft, setPageDraft] = useState<string | null>(null);
 
-  // 页码从外部变了（翻页、筛选重置）时丢掉没提交的输入
+  // Discard uncommitted input when the page number changes from outside
+  // (paging, filter reset)
   useEffect(() => {
     setPageDraft(null);
   }, [page]);
@@ -94,9 +95,11 @@ export function TablePagination({
 export const TABLE_PAGE_SIZE = 20;
 
 /**
- * 前端分页：数据一次性拿到、在客户端切页的表格（供应商、模型、定价）用。
- * `resetKey` 变了（换时间范围 / 筛选）回到第一页；自动刷新只换数据不换 key，
- * 停在当前页，数据变少时把页码收回到最后一页。
+ * Frontend pagination: for tables (providers, models, pricing) that get all
+ * data at once and paginate on the client. When `resetKey` changes (time range
+ * / filter changed) it goes back to the first page; auto refresh only replaces
+ * data, not the key, so it stays on the current page, pulling the page number
+ * back to the last page when there is less data.
  */
 export function useClientPagination<T>(
   rows: readonly T[],

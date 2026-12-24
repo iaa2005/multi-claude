@@ -73,8 +73,9 @@ function parseModelsFromConfig(settingsConfig: string) {
       typeof env.ANTHROPIC_DEFAULT_OPUS_MODEL_NAME === "string"
         ? env.ANTHROPIC_DEFAULT_OPUS_MODEL_NAME
         : stripClaudeOneMMarker(opus);
-    // 回填链镜像运行时映射链（fable → opus → default），保证 UI 展示
-    // 与代理实际转发的模型一致。
+    // The backfill chain mirrors the runtime mapping chain (fable → opus →
+    // default), ensuring the UI shows the same model the proxy actually
+    // forwards.
     const fable =
       typeof env.ANTHROPIC_DEFAULT_FABLE_MODEL === "string"
         ? env.ANTHROPIC_DEFAULT_FABLE_MODEL
@@ -120,8 +121,8 @@ function parseModelsFromConfig(settingsConfig: string) {
 }
 
 /**
- * 管理模型选择状态
- * 支持 ANTHROPIC_MODEL 和各类型默认模型
+ * Manage the model selection state.
+ * Supports ANTHROPIC_MODEL and the default model of each type
  */
 export function useModelState({
   settingsConfig,
@@ -156,8 +157,9 @@ export function useModelState({
 
   latestConfigRef.current = settingsConfig;
 
-  // 仅在 settingsConfig 外部变化时同步（表单加载 / 切换预设）；
-  // 用户正在编辑时 (isUserEditingRef) 跳过一次以避免回填覆盖。
+  // Sync only when settingsConfig changes externally (form load / preset
+  // switch); skip once while the user is editing (isUserEditingRef) to avoid
+  // the backfill overwriting.
   useEffect(() => {
     if (lastConfigRef.current === settingsConfig) {
       return;
@@ -214,14 +216,14 @@ export function useModelState({
         if (!currentConfig.env) currentConfig.env = {};
         const env = currentConfig.env as Record<string, unknown>;
 
-        // 新键仅写入；旧键不再写入
+        // Only write new keys; old keys are no longer written
         const trimmed = value.trim();
         if (trimmed) {
           env[field] = trimmed;
         } else {
           delete env[field];
         }
-        // 删除旧键
+        // Delete the old keys
         delete env["ANTHROPIC_SMALL_FAST_MODEL"];
 
         const updatedConfig = JSON.stringify(currentConfig, null, 2);

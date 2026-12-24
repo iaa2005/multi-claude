@@ -1,35 +1,39 @@
-//! Linux 专用的主窗口恢复补丁。
+//! Linux-only main window recovery patch.
 //!
-//! 解决 Tauri 2.x 在部分 Linux 发行版（尤其是 Wayland / 某些 WebKitGTK
-//! 版本）上启动或从托盘/隐藏状态恢复后「点不到」的问题：
+//! Fixes the "cannot click" problem in Tauri 2.x on some Linux distributions (especially Wayland /
+//! certain WebKitGTK versions) after startup or after restoring from the tray / hidden state:
 //!
-//! - **失效模式 A**（Tauri #10746 / wry #637）：webview 在 `show()` 后
-//!   没有获得 keyboard focus，导致首次点击被 X11/Wayland 用作
-//!   click-to-activate 而非传给 webview。
-//! - **失效模式 B**：GTK surface 与 WebKitWebView 的 input region 尺寸
-//!   协商在 `visible:false` → `show()` 的路径上失败，整窗永远不响应
-//!   点击，只有重新 `size_allocate` 才能恢复。
-//! - **失效模式 C**（#7405 / #2736 / #7499）：Tao 0.34 的 Wayland `WlHeader`
-//!   把 `HeaderBar` 包进 `EventBox::set_above_child(true)`，EventBox 的
-//!   GdkWindow 叠在按钮上面，点击被吞掉。网页内容仍可点，原生标题栏按钮全死。
-//!   上游修复是 [tao#1218](https://github.com/tauri-apps/tao/pull/1218)
-//!   （去掉自定义 CSD，随 tao 0.36 / Tauri 2.12 发布）。在那之前，本模块
-//!   把 `above_child` 改回 `false`，让按钮重新接到指针事件。
+//! - **Failure mode A** (Tauri #10746 / wry #637): the webview does not get keyboard focus after
+//!   `show()`, so the first click is used by X11/Wayland as click-to-activate instead of being
+//!   passed to the webview.
+//! - **Failure mode B**: input region size negotiation between the GTK surface and the
+//!   WebKitWebView fails on the `visible:false` → `show()` path, the whole window never responds
+//!   to clicks, and only another `size_allocate` recovers it.
+//! - **Failure mode C** (#7405 / #2736 / #7499): Tao 0.34's Wayland `WlHeader` wraps the
+//!   `HeaderBar` in `EventBox::set_above_child(true)`, so the EventBox's GdkWindow sits on top of
+//!   the buttons and swallows clicks. Web content is still clickable, but the native title bar
+//!   buttons are all dead. The upstream fix is
+//!   [tao#1218](https://github.com/tauri-apps/tao/pull/1218) (removes the custom CSD, released
+//!   with tao 0.36 / Tauri 2.12). Until then, this module sets `above_child` back to `false` so
+//!   the buttons receive pointer events again.
 //!
-//! 本模块导出 [`nudge_main_window`]。序列是 fire-and-forget，零抽搐：
-//! 1. 激活时立即 `set_focus`；仅当前 runner 的首轮可在 realize 后重试一次，
-//!    排队请求不会延迟抢焦点；
-//! 2. 装饰对账：仅在与设置不一致时 `set_decorations`；
-//! 3. 修补 Wayland CSD `EventBox.above_child`（最大化窗口也走这条，不改几何）；
-//! 4. 非最大化窗口再用 `LogicalSize` ±1 逻辑像素刷新 WebKit input region。
-//!    最大化窗口严禁 `set_size`（合成器硬约束，会 drift / 抖动）。
+//! This module exports [`nudge_main_window`]. The sequence is fire-and-forget with zero twitching:
+//! 1. `set_focus` immediately on activation; only the current runner's first round may retry once
+//!    after realize, and queued requests never steal focus late;
+//! 2. Decoration reconciliation: `set_decorations` only when it differs from the setting;
+//! 3. Patch the Wayland CSD `EventBox.above_child` (maximized windows go through this too, without
+//!    changing geometry);
+//! 4. For non-maximized windows only, additionally refresh the WebKit input region with a ±1
+//!    logical pixel `LogicalSize` change. `set_size` is strictly forbidden on maximized windows
+//!    (hard compositor constraint, it would drift / jitter).
 //!
-//! 并发策略是 queue-latest 而不是中途取消：一旦已经 `set_size(bumped)`，
-//! 必须先 restore 再处理下一轮，避免窗口永久停在 width+1。
+//! The concurrency strategy is queue-latest rather than cancelling midway: once `set_size(bumped)`
+//! has been issued, it must be restored before handling the next round, so the window is never
+//! left permanently at width+1.
 //!
-//! 所有「让主窗口出现在用户面前」的路径（正常启动、deeplink、
-//! single_instance、托盘 show_main、lightweight 退出/重建）都应在现有
-//! `set_focus()` 之后追加一次调用。
+//! Every path that "puts the main window in front of the user" (normal startup, deeplink,
+//! single_instance, tray show_main, lightweight exit/rebuild) should append one call after the
+//! existing `set_focus()`.
 
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Mutex;
@@ -39,18 +43,20 @@ use tauri::{LogicalSize, PhysicalSize, WebviewWindow};
 
 static IS_NUDGING: AtomicBool = AtomicBool::new(false);
 
-/// 只保留最新一次 nudge 请求。轻量模式销毁重建窗口时，旧任务仍在跑，
-/// 新窗口的请求必须覆盖排队，而不是被互斥直接丢掉。
+/// Keep only the latest nudge request. When lightweight mode destroys and rebuilds the window, the
+/// old task is still running, so the new window's request must overwrite the queue instead of
+/// being dropped by the mutual exclusion.
 static PENDING_NUDGE: LatestSlot<PendingNudge> = LatestSlot::new();
 
-/// 在 webview realize 之后的延迟，等 GTK 主循环把 realize 事件处理完。
+/// Delay after webview realize, waiting for the GTK main loop to process the realize event.
 const REALIZE_WAIT: Duration = Duration::from_millis(200);
 
-/// 伪 resize 两步之间的间隔。Tao Linux 的尺寸 API 是异步的
-///（`gtk_window_resize` → 合成器 configure），太短会被 coalesce。
+/// Interval between the two steps of the fake resize. Tao's size API on Linux is asynchronous
+/// (`gtk_window_resize` → compositor configure), and too short an interval gets coalesced.
 const RESIZE_GAP: Duration = Duration::from_millis(100);
 
-/// 尺寸对账回读前的额外等待，确保合成器处理完 resize 消息队列。
+/// Extra wait before reading back for size reconciliation, to make sure the compositor has
+/// processed the resize message queue.
 const RECONCILE_WAIT: Duration = Duration::from_millis(500);
 
 struct PendingNudge {
@@ -58,7 +64,8 @@ struct PendingNudge {
     reason: &'static str,
 }
 
-/// 覆盖式槽：并发写入只保留最新值，供当前 nudge 任务结束后取出。
+/// Overwriting slot: concurrent writes keep only the latest value, to be taken after the current
+/// nudge task ends.
 struct LatestSlot<T> {
     inner: Mutex<Option<T>>,
 }
@@ -144,13 +151,15 @@ impl Drop for NudgeGuard {
     }
 }
 
-/// 对主窗口执行 Linux 专用的「focus + HeaderBar + surface 重激活」序列。
+/// Run the Linux-only "focus + HeaderBar + surface reactivation" sequence on the main window.
 ///
-/// 调用是 fire-and-forget：内部 spawn 一个异步任务并立即返回，不阻塞 UI。
-/// `reason` 标识触发来源（startup / tray-show-main 等），用于日志排障。
+/// The call is fire-and-forget: it spawns an async task internally and returns immediately without
+/// blocking the UI. `reason` identifies the trigger source (startup / tray-show-main etc.), for
+/// troubleshooting in logs.
 ///
-/// 同一时刻只跑一条序列。后续请求覆盖排队，当前序列（含任何已发出的
-/// bump→restore）结束后再对最新窗口跑一遍。
+/// Only one sequence runs at a time. Later requests overwrite the queue, and after the current
+/// sequence (including any bump→restore already issued) ends, it runs once more on the latest
+/// window.
 pub(crate) fn nudge_main_window(window: WebviewWindow, reason: &'static str) {
     let _ = window.set_focus();
     PENDING_NUDGE.store(PendingNudge { window, reason });
@@ -161,10 +170,12 @@ pub(crate) fn nudge_main_window(window: WebviewWindow, reason: &'static str) {
     }
 
     tauri::async_runtime::spawn(async move {
-        // 只有紧随本次激活启动的首个存活窗口允许在 realize 后补一次 focus。
-        // 同窗排队请求可能已等待上一轮 resize/reconcile 很久，此时用户可能已经
-        // 切到别的应用，不能再延迟抢焦点。若旧窗口被 lightweight 模式销毁，
-        // 则保留资格给排队的替代窗口，因为它的立即 focus 可能发生在 realize 前。
+        // Only the first live window following the launch of this activation is allowed one more
+        // focus after realize. A queued request for the same window may have waited a long time
+        // for the previous resize/reconcile round, and the user may have switched to another app
+        // by then, so focus must not be stolen late. If the old window was destroyed by
+        // lightweight mode, keep the eligibility for the queued replacement window, because its
+        // immediate focus may have happened before realize.
         let mut allow_delayed_focus = true;
         loop {
             {
@@ -178,8 +189,9 @@ pub(crate) fn nudge_main_window(window: WebviewWindow, reason: &'static str) {
                     );
                 }
             }
-            // Guard 已释放 IS_NUDGING。若释放窗口期内又有请求入队，重新抢执行权；
-            // 抢不到说明另一个 runner 已经接手。
+            // The Guard has released IS_NUDGING. If another request was queued during the release
+            // window, try to reacquire execution; failing to acquire means another runner has
+            // taken over.
             if !PENDING_NUDGE.has() {
                 break;
             }
@@ -207,7 +219,8 @@ async fn run_nudge_sequence(
         return false;
     }
 
-    // 用户已再次藏进托盘：不要 set_focus / 改装饰把窗口 map 回来。
+    // The user has hidden it to the tray again: do not set_focus / change decorations, which
+    // would map the window back.
     if !is_window_visible(&window) {
         log::debug!("Linux: 窗口已隐藏，跳过重激活 (reason: {reason})");
         return false;
@@ -219,17 +232,17 @@ async fn run_nudge_sequence(
 
     restore_decorations_if_needed(&window);
 
-    // 失效模式 C：Tao 0.34 WlHeader 的 EventBox 叠在 HeaderBar 按钮之上。
-    // 不能靠翻转 set_resizable：那只会把 decoration_layout 从
-    // "menu:minimize,maximize,close" 改成 "menu:minimize,close" 再改回来，
-    // 最大化按钮会闪一下，也不是重绑 subsurface 的 API。
+    // Failure mode C: the EventBox of Tao 0.34's WlHeader sits on top of the HeaderBar buttons.
+    // Toggling set_resizable does not work: that only changes decoration_layout from
+    // "menu:minimize,maximize,close" to "menu:minimize,close" and back, the maximize button
+    // flickers, and it is not an API for rebinding the subsurface either.
     patch_wayland_header_event_box(&window);
 
     let is_maximized = window.is_maximized().unwrap_or(false);
 
-    // 失效模式 B：仅非最大化窗口做 LogicalSize 微调。
-    // 最大化尺寸受合成器硬约束，set_size 无效且会引发 drift 与抖动。
-    // 一旦 bump 已经发出，后面即使窗口被隐藏也必须 restore。
+    // Failure mode B: only non-maximized windows get the LogicalSize tweak. Maximized size is a
+    // hard compositor constraint; set_size has no effect and causes drift and jitter. Once the
+    // bump has been issued, it must be restored even if the window gets hidden afterwards.
     if !is_maximized {
         pseudo_resize_logical(&window).await;
     }
@@ -260,19 +273,20 @@ fn restore_decorations_if_needed(window: &WebviewWindow) {
     }
 }
 
-/// 关掉 Tao 0.34 Wayland `WlHeader` 里 EventBox 的 `above_child`。
+/// Turn off `above_child` on the EventBox in Tao 0.34's Wayland `WlHeader`.
 ///
-/// `tao-0.34.6/src/platform_impl/linux/wayland/header.rs` 把 HeaderBar 放进
-/// `EventBox` 并 `set_above_child(true)`。GTK 文档：EventBox 的 GdkWindow
-/// 会叠在子控件之上，子控件收不到指针事件。X11 上按钮自己的 X window 仍可能
-/// 点到；Wayland 子表面堆叠则经常整组按钮假死（tauri#13440 / tao#1218）。
+/// `tao-0.34.6/src/platform_impl/linux/wayland/header.rs` puts the HeaderBar into an `EventBox`
+/// and calls `set_above_child(true)`. Per the GTK docs, the EventBox's GdkWindow is stacked above
+/// the child widget, so the child receives no pointer events. On X11 the buttons' own X window may
+/// still be clickable; on Wayland, subsurface stacking often leaves the whole button group dead
+/// (tauri#13440 / tao#1218).
 ///
-/// `connect_resizable_notify` 里的 `set_decoration_layout` 只是按是否可缩放
-/// 在 `"menu:minimize,maximize,close"` 和 `"menu:minimize,close"` 之间切换，
-/// 不是重绑输入的 API。
+/// The `set_decoration_layout` in `connect_resizable_notify` only switches between
+/// `"menu:minimize,maximize,close"` and `"menu:minimize,close"` depending on resizability; it is
+/// not an API for rebinding input.
 ///
-/// 必须在 GTK 主线程改 widget。`run_on_main_thread` + `gtk_window()` 在主线程
-/// 上会走 wry 的 inline `handle_user_message`，不会自己等自己。
+/// Widgets must be changed on the GTK main thread. `run_on_main_thread` + `gtk_window()` on the
+/// main thread goes through wry's inline `handle_user_message` and does not wait on itself.
 fn patch_wayland_header_event_box(window: &WebviewWindow) {
     let window = window.clone();
     if let Err(e) = window.clone().run_on_main_thread(move || {
@@ -304,11 +318,12 @@ fn apply_wayland_header_event_box_patch(window: &WebviewWindow) {
     }
 }
 
-/// 以 LogicalSize 做 ±1 逻辑像素伪 resize，避免 HiDPI 下 PhysicalSize +1
-/// 被逻辑换算截断成 no-op。
+/// Do a ±1 logical pixel fake resize using LogicalSize, to avoid PhysicalSize +1 being truncated
+/// into a no-op by the logical conversion on HiDPI.
 ///
-/// 一旦 `set_size(bumped)` 已经发出，本函数保证随后 `set_size(original)`，
-/// 即使窗口在 RESIZE_GAP 期间被隐藏。这是刻意不做 generation-cancel 的原因。
+/// Once `set_size(bumped)` has been issued, this function guarantees a following
+/// `set_size(original)`, even if the window is hidden during RESIZE_GAP. This is why
+/// generation-cancel is deliberately not used.
 async fn pseudo_resize_logical(window: &WebviewWindow) {
     let (physical, scale) = match (window.inner_size(), window.scale_factor()) {
         (Ok(physical), Ok(scale)) => (physical, scale),

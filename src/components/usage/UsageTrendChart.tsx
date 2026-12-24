@@ -53,9 +53,9 @@ export interface UsageTrendChartPoint {
   outputTokens: number;
   cacheCreationTokens: number;
   cacheReadTokens: number;
-  /** 请求数（「请求」指标的柱） */
+  /** Request count (bars of the "Requests" metric) */
   requests: number;
-  /** 真实消耗 Tokens = 新增输入 + 输出 + 缓存写入 + 缓存命中（和指标卡同口径） */
+  /** Real consumed Tokens = new input + output + cache writes + cache hits (the same definition as the metric cards) */
   tokens: number;
   cost: number | null;
 }
@@ -209,7 +209,8 @@ export function UsageTrendChart({
     [trends, isHourly, dateLocale, startDate, endDate],
   );
 
-  // 单指标：图只画切换选中的那一个指标，单 Y 轴，图例和 tooltip 跟着走。
+  // Single metric: the chart draws only the metric selected by the switch, with
+  // a single Y axis, and the legend and tooltip follow it.
   const metricLabel =
     metric === "requests"
       ? t("usage.trend.requestsLegend")
@@ -297,7 +298,7 @@ export function UsageTrendChart({
                 stroke="var(--chart-grid)"
                 strokeWidth={1}
               />
-              {/* 🔴 分类键必须是后端 RFC3339 桶时间戳（xKey），不能用显示文字，否则跨年错位 */}
+              {/* 🔴 The category key must be the backend's RFC3339 bucket timestamp (xKey), not the display text, otherwise positions get misaligned across years */}
               <XAxis
                 dataKey="xKey"
                 axisLine={false}

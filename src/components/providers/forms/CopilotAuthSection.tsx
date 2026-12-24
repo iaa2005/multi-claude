@@ -36,15 +36,15 @@ import { signedInDate } from "@/components/settings/auth/accountDetails";
 
 interface CopilotAuthSectionProps {
   className?: string;
-  /** select 模式只展示账号选择和管理入口；manage 模式是授权中心里的账号区 */
+  /** select mode shows only account selection and the management entry; manage mode is the account area in the auth center */
   mode?: "manage" | "select";
-  /** 当前选中的 GitHub 账号 ID */
+  /** Currently selected GitHub account ID */
   selectedAccountId?: string | null;
-  /** 账号选择回调 */
+  /** Account selection callback */
   onAccountSelect?: (accountId: string | null) => void;
-  /** 打开账号管理入口 */
+  /** Open the account management entry */
   onManageAccounts?: () => void;
-  /** 授权中心里最后一组的「?」向上弹 */
+  /** The "?" of the last group in the auth center pops upward */
   helpSide?: "top" | "bottom";
 }
 
@@ -57,10 +57,12 @@ const cleanDomain = (value: string) =>
     .replace(/\/$/, "");
 
 /**
- * Copilot OAuth 认证区块
+ * Copilot OAuth authentication section
  *
- * - select：供应商表单里选用哪个 GitHub 账号（+ 管理账号入口）。
- * - manage：授权中心里的 GitHub Copilot 账号区（v7 Auth 画板）。
+ * - select: choose which GitHub account to use in the provider form (+ manage
+ *   accounts entry).
+ * - manage: the GitHub Copilot account area in the auth center (v7 Auth
+ *   artboard).
  */
 export const CopilotAuthSection: React.FC<CopilotAuthSectionProps> = ({
   className,
@@ -74,12 +76,13 @@ export const CopilotAuthSection: React.FC<CopilotAuthSectionProps> = ({
   const [deploymentType, setDeploymentType] =
     React.useState<DeploymentType>("github.com");
   const [enterpriseDomain, setEnterpriseDomain] = React.useState("");
-  // 「添加账号」先选部署类型；企业域名没填时点登录只提示，不发起
+  // "添加账号" (Add account) first selects the deployment type; if the enterprise
+  // domain is not filled, clicking login only hints and does not start
   const [choosing, setChoosing] = React.useState(false);
   const [domainError, setDomainError] = React.useState(false);
   const domainInputRef = React.useRef<HTMLInputElement | null>(null);
 
-  // 根据部署类型计算实际的 GitHub 域名
+  // Compute the actual GitHub domain by deployment type
   const effectiveGithubDomain =
     deploymentType === "enterprise" && enterpriseDomain.trim()
       ? cleanDomain(enterpriseDomain)
@@ -112,7 +115,7 @@ export const CopilotAuthSection: React.FC<CopilotAuthSectionProps> = ({
   const [removeTarget, setRemoveTarget] =
     React.useState<ManagedAccountRemoveTarget | null>(null);
 
-  // 处理账号选择
+  // Handle account selection
   const handleAccountSelect = (value: string) => {
     onAccountSelect?.(value === "none" ? null : value);
   };
@@ -144,7 +147,7 @@ export const CopilotAuthSection: React.FC<CopilotAuthSectionProps> = ({
       return;
     }
     removeAccount(target.accountId);
-    // 如果移除的是当前选中的账号，清除选择
+    // If the removed account is the currently selected one, clear the selection
     if (selectedAccountId === target.accountId) {
       onAccountSelect?.(null);
     }
@@ -241,14 +244,15 @@ export const CopilotAuthSection: React.FC<CopilotAuthSectionProps> = ({
     );
   }
 
-  // ── 授权中心（manage） ──
+  // ── Auth center (manage) ──
 
   const openChooser = () => {
     if (choosing) {
       domainInputRef.current?.focus();
       return;
     }
-    // 正在登录时保留上次的部署类型（轮询还在用这个域名）
+    // Keep the last deployment type while logging in (polling still uses this
+    // domain)
     if (!isAddingAccount) {
       setDeploymentType("github.com");
       setEnterpriseDomain("");
@@ -287,7 +291,8 @@ export const CopilotAuthSection: React.FC<CopilotAuthSectionProps> = ({
           : null,
       ].filter(Boolean),
       isDefault: defaultAccountId === account.id,
-      // 后端从不把 Copilot 账号标成需要重新登录（reauth_required 恒 false）
+      // The backend never marks Copilot accounts as needing re-login
+      // (reauth_required is always false)
       needsReauth: false,
       users: accountUsers([account.id]),
       quota: (

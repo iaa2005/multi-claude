@@ -2,61 +2,66 @@ import type { TFunction } from "i18next";
 import type { QuotaTier, ResetCredits } from "@/types/subscription";
 
 /**
- * 额度的文字和颜色（v7 QuotaSpec）：按档的百分比默认写「剩余」，设置里可改成「已用」（见 QuotaDisplay）；
- * 余额、Credits、重置次数始终写剩下的。颜色一律按剩余算，只给数值上色（见 emphasis）：平时绿色；
- * 任一档剩余不到 20% 橙色（余额不算，见 balanceLine）；用完 / 过期 / 没查到整句红色。卡片最多两行：
- * 档数更多时，第一行固定写窗口最短的那档，其余并成一行（见 cardRows）。
+ * Quota text and colors (v7 QuotaSpec): percentage-per-tier defaults to writing
+ * "remaining", changeable to "used" in settings (see QuotaDisplay); balance,
+ * Credits and reset counts always write what is left. Colors are always
+ * computed from what remains and color only the value (see emphasis): normally
+ * green; orange when any tier has less than 20% left (balance excluded, see
+ * balanceLine); the whole sentence red when used up / expired / not found.
+ * Cards show at most two lines: with more tiers, the first line is always the
+ * tier with the shortest window and the rest are merged into one line (see
+ * cardRows).
  */
-/** 按档的百分比写剩余还是已用（设置 `quotaDisplay`，#8024） */
+/** Whether percentage-per-tier writes remaining or used (setting `quotaDisplay`, #8024) */
 export type QuotaDisplay = "left" | "used";
 
-/** plain：数值不表示额度好坏（「已用 $3.20」），不上色 */
+/** plain: the value doesn't indicate how good the quota is ("used $3.20"), no color */
 export type QuotaTone = "normal" | "warning" | "danger" | "muted" | "plain";
 
 export interface QuotaLine {
   key: string;
   text: string;
-  /** 不带档名的值（「剩余 62%」），额度条里档名单独一列 */
+  /** Value without the tier name ("remaining 62%"); in quota bars the tier name has its own column */
   value?: string;
   tone: QuotaTone;
-  /** 句子里按 tone 上色的那段数值（「62%」「¥82.10」），其余字保持灰色；没有时整句上色 */
+  /** The value part of the sentence colored by tone ("62%", "¥82.10"), with the rest staying gray; when absent, color the whole sentence */
   emphasis?: string;
-  /** 剩余百分比；余额没有总额时是 Infinity，失败 / 过期是负数（排在最前） */
+  /** Remaining percentage; a balance without a total is Infinity, failure / expired is negative (sorted first) */
   left: number;
-  /** 额度条画多长（0–100）；不给时按剩余画（见 barPercent） */
+  /** How long the quota bar is drawn (0–100); when not given, drawn by what remains (see barPercent) */
   bar?: number;
-  /** 悬停时补充的一句（套餐名、失败原因）；重置时间不写这里，见 resetsAt */
+  /** An extra sentence shown on hover (plan name, failure reason); reset time isn't written here, see resetsAt */
   detail?: string;
-  /** 档名（「5 小时」），悬停说明里接在重置倒计时前面 */
+  /** Tier name ("5 hours"), placed before the reset countdown in the hover note */
   label?: string;
-  /** 这档下次重置的时间；倒计时在渲染时按当前时间现算（resetText / lineHint） */
+  /** The time of this tier's next reset; the countdown is computed at render time from the current time (resetText / lineHint) */
   resetsAt?: string | null;
-  /** 并进卡片合并行时的写法（「每周 64%」）；只有按档的额度行才有 */
+  /** Form used when merged into a card's merged line ("Weekly 64%"); only per-tier quota lines have it */
   short?: string;
-  /** 档位窗口的长短次序，越小越短（见 TIER_WINDOW_ORDER） */
+  /** Order of tier window lengths, smaller is shorter (see TIER_WINDOW_ORDER) */
   window?: number;
-  /** 没有比例可画时，额度条的位置改写这句（重置次数写最早的到期日） */
+  /** When there is no ratio to draw, this sentence is written in the quota bar's place (reset counts write the earliest expiry date) */
   caption?: string;
-  /** 一行写不下的明细，点开额度行时逐条列出（重置次数按到期日分组） */
+  /** Details that don't fit on one line, listed one by one when the quota line is opened (reset counts grouped by expiry date) */
   breakdown?: QuotaBreakdown;
 }
 
 export interface QuotaBreakdown {
   title: string;
-  /** 点开按钮的无障碍名字 */
+  /** Accessible name of the open button */
   openLabel: string;
   items: QuotaBreakdownItem[];
-  /** 分隔线下面另列的几条（卡片上点开重置次数时，附带 Credits 余额） */
+  /** Items listed separately below the divider (when opening reset counts on a card, the Credits balance is included) */
   footer?: QuotaBreakdownItem[];
 }
 
 export interface QuotaBreakdownItem {
   key: string;
-  /** 「10月12日」/「不会过期」 */
+  /** "Oct 12" / "Won't expire" */
   label: string;
-  /** 「8d3h后」 */
+  /** "in 8d3h" */
   hint?: string;
-  /** 「2 次」 */
+  /** "2 times" */
   value: string;
   tone: QuotaTone;
 }
@@ -69,7 +74,7 @@ export function toneForLeft(left: number): QuotaTone {
   return "normal";
 }
 
-/** 中文里档名以字母数字结尾（「每周 Opus」）时，和后面的「剩余」隔一个空格 */
+/** In Chinese, when the tier name ends in a letter or digit ("每周 Opus" (Weekly Opus)), separate it from the following "剩余" (remaining) with a space */
 function labelParams(label: string) {
   return {
     label,
@@ -77,7 +82,7 @@ function labelParams(label: string) {
   };
 }
 
-/** 计算倒计时的纯时间字符串，如 "2h30m"、"3d12h" */
+/** Pure time strings for computing countdowns, such as "2h30m", "3d12h" */
 export function countdownStr(
   resetsAt: string | null | undefined,
   now = Date.now(),
@@ -92,7 +97,7 @@ export function countdownStr(
   return `${minutes}m`;
 }
 
-/** 档位窗口的长短：卡片第一行写最短的那档；不认识的档排最后 */
+/** Tier window length: the first card line writes the shortest tier; unknown tiers sort last */
 const TIER_WINDOW_ORDER: Record<string, number> = {
   five_hour: 0,
   gemini_pro: 1,
@@ -111,8 +116,10 @@ const TIER_WINDOW_ORDER: Record<string, number> = {
 const UNKNOWN_WINDOW = 9;
 
 /**
- * 一档额度 → 额度行。`short` 给了才能并进卡片的合并行（英日用短档名，放得下 136px 那一列）；
- * `display` 为 used 时数值和额度条都按已用写，颜色、挑哪几档仍按剩余
+ * One tier of quota → a quota line. Only with `short` given can it be merged
+ * into a card's merged line (English and Japanese use short tier names that fit
+ * the 136px column); when `display` is used, both the value and the bar are
+ * written as used, while color and which tiers are picked still go by remaining
  */
 export function tierLine(
   t: TFunction,
@@ -151,13 +158,13 @@ export function tierLine(
   };
 }
 
-/** 额度条的长度（0–100）：按档的行跟着显示方式，其余按剩余；没有比例的（余额无总额）画满 */
+/** Quota bar length (0–100): per-tier lines follow the display mode, others go by remaining; those without a ratio (balance without total) are drawn full */
 export function barPercent(line: Pick<QuotaLine, "bar" | "left">): number {
   const value = line.bar ?? line.left;
   return Number.isFinite(value) ? Math.max(0, Math.min(100, value)) : 100;
 }
 
-/** 「2h30m后重置」；没有重置时间或已经过了时为 null */
+/** "resets in 2h30m"; null when there is no reset time or it has passed */
 export function resetText(
   t: TFunction,
   line: Pick<QuotaLine, "resetsAt">,
@@ -167,7 +174,7 @@ export function resetText(
   return countdown ? t("subscription.resetsIn", { time: countdown }) : null;
 }
 
-/** 一行额度的悬停说明：补充说明 + 「档名 · x 后重置」；两样都没有时就是这行本身 */
+/** Hover note of a quota line: extra note + "tier name · resets in x"; when there is neither, it is the line itself */
 export function lineHint(t: TFunction, line: QuotaLine, now = Date.now()) {
   const reset = resetText(t, line, now);
   return (
@@ -177,10 +184,10 @@ export function lineHint(t: TFunction, line: QuotaLine, now = Date.now()) {
   );
 }
 
-/** 最早那次重置三天内就过期时加深提醒 */
+/** Emphasize the reminder when the earliest reset expires within three days */
 export const RESET_EXPIRING_SOON_MS = 3 * 24 * 60 * 60 * 1000;
 
-/** 排在所有档位之后：卡片合并时跟在每周那档后面（「每周 64% · 重置 1 次」） */
+/** Sorted after all tiers: in card merging it follows the weekly tier ("Weekly 64% · Reset 1 time") */
 const RESET_CREDITS_WINDOW = UNKNOWN_WINDOW + 1;
 
 function shortDate(iso: string, locale: string): string {
@@ -199,8 +206,10 @@ function shortDate(iso: string, locale: string): string {
 }
 
 /**
- * ChatGPT 订阅存下的限额重置 → 额度行；一次都没有时不显示（null）。
- * 查询之后才过期的也在这里去掉（额度会缓存一阵）。
+ * Stored limit resets of a ChatGPT subscription → a quota line; not shown when
+ * there are none (null).
+ * Ones that expired after the query are also removed here (quota is cached for
+ * a while).
  */
 export function resetCreditsLine(
   t: TFunction,
@@ -219,7 +228,7 @@ export function resetCreditsLine(
   const count = expiries.length;
   if (count === 0) return null;
 
-  // 后端已按到期先后排好，不过期的在最后
+  // The backend has already sorted by expiry, with non-expiring ones last
   const first = expiries[0];
   const firstMs = first ? Date.parse(first) : NaN;
   const date =
@@ -242,7 +251,8 @@ export function resetCreditsLine(
       ? t("quota.resetCredits.detail", { count, date })
       : t("quota.resetCredits.detailNoExpiry", { count }),
     window: RESET_CREDITS_WINDOW,
-    // 只有一次时行里已经写全了，不用再点开；除非还要附带别的（footer）
+    // With only one, the line already says everything, no need to open; unless
+    // something else is attached (footer)
     breakdown:
       count > 1 || footer?.length
         ? {
@@ -256,18 +266,22 @@ export function resetCreditsLine(
 }
 
 /**
- * Codex Credits 按 API 价计量：官方价目表每百万 token 的 Credits 数 = API 美元价 × 25
- * （GPT-6 Astra 输入 250 Credits ↔ $10，Sol、Luna 同比），即 1 Credit = $0.04。
- * 接口不给这个比例，OpenAI 改价时只改这里
+ * Codex Credits are metered at API price: the official price list's Credits per
+ * million tokens = API dollar price × 25 (GPT-6 Astra input 250 Credits ↔ $10,
+ * Sol and Luna likewise), i.e. 1 Credit = $0.04.
+ * The API doesn't provide this ratio; change it only here when OpenAI changes
+ * prices
  */
 export const CODEX_USD_PER_CREDIT = 0.04;
 
-/** 排在重置次数之后 */
+/** Sorted after reset counts */
 const CREDITS_WINDOW = RESET_CREDITS_WINDOW + 1;
 
 /**
- * ChatGPT 订阅买的 Codex Credits 余额 → 额度行；没有时不显示（null）。
- * 展开时额度条位置写 Credits 数、数值写约合美元（钱在最后）；卡片上只用美元（short / text）
+ * Codex Credits balance bought with a ChatGPT subscription → a quota line; not
+ * shown when there is none (null).
+ * When expanded, the quota bar slot shows the Credits count and the value shows
+ * the approximate dollars (money last); cards only use dollars (short / text)
  */
 export function creditsLine(
   t: TFunction,
@@ -277,7 +291,8 @@ export function creditsLine(
   if (typeof balance !== "number" || !Number.isFinite(balance) || balance <= 0)
     return null;
   const usd = Math.round(balance * CODEX_USD_PER_CREDIT);
-  // 美元取整、不加千位分隔（「约 $2500」）；不到 $1 时写「< $1」
+  // Dollars rounded to integers without thousands separators ("about $2500");
+  // write "< $1" when under $1
   const dollars = usd >= 1 ? `$${usd}` : "<$1";
   let count: string;
   try {
@@ -301,7 +316,7 @@ export function creditsLine(
   };
 }
 
-/** Credits 余额写成下拉里的一条（「Credits  62,500  约 $2500」），钱在最后 */
+/** The Credits balance written as one dropdown item ("Credits  62,500  about $2500"), money last */
 export function creditsBreakdownItem(
   t: TFunction,
   line: QuotaLine,
@@ -315,13 +330,13 @@ export function creditsBreakdownItem(
   };
 }
 
-/** 同一天到期的并成一条（「10月12日 · 8d3h后 · 2 次」），不过期的排最后 */
+/** Same-day expiries are merged into one item ("Oct 12 · in 8d3h · 2 times"), non-expiring ones last */
 function resetCreditGroups(
   t: TFunction,
   expiries: (string | null)[],
   { now, locale }: { now: number; locale: string },
 ): QuotaBreakdownItem[] {
-  // 解析不出的到期时间和后端一样当作不过期
+  // An unparseable expiry time is treated as non-expiring, same as the backend
   const groups = new Map<string, { at: string | null; count: number }>();
   for (const at of expiries) {
     const known = at && Number.isFinite(Date.parse(at)) ? at : null;
@@ -348,9 +363,11 @@ function resetCreditGroups(
 }
 
 /**
- * 余额一律灰色，只有用完才变红：不做「快用完」的加深。几张卡片的余额深浅不一，
- * 读起来像出了什么错，而不是「快用完了」（10-04 Jason 定）。left 照旧按总额算，
- * 展开时的条长、多行时挑哪几行还用它
+ * Balance is always gray and only turns red when used up: no "almost used up"
+ * emphasis. Different shades of balance on several cards read like something
+ * went wrong rather than "almost used up" (decided by Jason on 10-04). left is
+ * still computed from the total and is still used for bar length when expanded
+ * and for choosing which lines when there are many
  */
 export function balanceLine(
   t: TFunction,
@@ -397,10 +414,10 @@ export function expiredLine(
   };
 }
 
-/** 查询失败那一行的 key：额度列靠它判断这次重查有没有成功 */
+/** Key of the query-failure line: the quota column uses it to judge whether this requery succeeded */
 export const FAILED_LINE_KEY = "failed";
 
-/** 查询失败：第一行红字，第二行灰字写原因 */
+/** Query failed: the first line in red, the second in gray with the reason */
 export function failedLines(t: TFunction, reason?: string | null): QuotaLine[] {
   const lines: QuotaLine[] = [
     {
@@ -415,7 +432,7 @@ export function failedLines(t: TFunction, reason?: string | null): QuotaLine[] {
   return lines;
 }
 
-/** 卡片上最多留几行：留剩余最少的，再按原顺序排回去 */
+/** Maximum lines kept on a card: keep those with the least remaining, then restore the original order */
 export function pickLines(lines: QuotaLine[], max = 2): QuotaLine[] {
   if (lines.length <= max) return lines;
   return lines
@@ -426,13 +443,15 @@ export function pickLines(lines: QuotaLine[], max = 2): QuotaLine[] {
     .map(({ line }) => line);
 }
 
-/** 合并行最多几段，再多就放不下了 */
+/** Maximum segments in a merged line, more won't fit */
 const MERGED_MAX = 2;
 
 /**
- * 卡片上的各行，每行一段或几段。放得下就一档一行；放不下时，按档的额度第一行固定写窗口
- * 最短的那档（位置不随用量跳），其余并成一行（多于两段留剩余最少的）；其他额度行
- * （余额、失败）照旧留剩余最少的几行
+ * The lines on a card, each with one or several segments. If they fit, one tier
+ * per line; if not, for per-tier quota the first line is always the tier with
+ * the shortest window (position doesn't jump with usage), the rest are merged
+ * into one line (when more than two segments, keep the least remaining); other
+ * quota lines (balance, failure) still keep the few with the least remaining
  */
 export function cardRows(lines: QuotaLine[], max = 2): QuotaLine[][] {
   if (lines.length <= max) return lines.map((line) => [line]);
@@ -452,7 +471,7 @@ export function cardRows(lines: QuotaLine[], max = 2): QuotaLine[][] {
   return [...heads.map((line) => [line]), pickLines(rest, MERGED_MAX)];
 }
 
-/** 相对时间（「3 分钟前」） */
+/** Relative time ("3 minutes ago") */
 export function formatRelativeTime(
   timestamp: number,
   now: number,

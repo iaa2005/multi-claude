@@ -12,11 +12,11 @@ interface GeminiConfigEditorProps {
   onEnvBlur?: () => void;
   envError: string;
   configError: string;
-  /** 行里保存着、但不随切换生效的设置。 */
+  /** Settings saved in the row that don't take effect with switching. */
   inactiveFields?: ProviderEditorInactiveField[];
 }
 
-/** `.env` 文本里这个变量现在的值（最后一次定义为准）。 */
+/** The current value of this variable in the `.env` text (the last definition wins). */
 const envValueOf = (envText: string, key: string): string | undefined => {
   let value: string | undefined;
   for (const line of envText.split("\n")) {
@@ -29,7 +29,7 @@ const envValueOf = (envText: string, key: string): string | undefined => {
   return value;
 };
 
-/** 把变量写进 `.env` 文本：已有就改第一处、删掉重复的，没有就追加。 */
+/** Write the variable into the `.env` text: if it exists, change the first occurrence and delete duplicates, otherwise append it. */
 const setEnvLine = (envText: string, key: string, value: string): string => {
   const lines = envText.trim() ? envText.replace(/\n+$/, "").split("\n") : [];
   let written = false;
@@ -68,7 +68,7 @@ const GeminiConfigEditor: React.FC<GeminiConfigEditorProps> = ({
 }) => {
   const { t } = useTranslation();
 
-  // 已经加进上方编辑器（值相同）的不再列出。
+  // Ones already added to the editor above (same value) are no longer listed.
   const pendingInactiveFields = useMemo(() => {
     const config = parseConfig(configValue);
     return inactiveFields.filter((field) => {

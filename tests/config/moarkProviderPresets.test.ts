@@ -55,7 +55,8 @@ describe("MoArk (模力方舟) provider presets", () => {
     );
     const catalog = preset?.modelCatalog ?? [];
 
-    // 缺 modelCatalog 时 Codex 退回通用元数据，/model 只会列出默认模型。
+    // Without modelCatalog Codex falls back to generic metadata, and /model
+    // lists only the default model.
     expect(catalog.map((model) => model.model)).toEqual([
       DEFAULT_MODEL,
       "DeepSeek-V4-Pro",
@@ -64,7 +65,8 @@ describe("MoArk (模力方舟) provider presets", () => {
       "qwen3-coder-plus",
     ]);
 
-    // 目录首行 = 默认模型，必须与 config.toml 的 model 一致。
+    // The first line of the catalog = the default model, which must match the
+    // model in config.toml.
     expect(preset?.config).toContain(`model = "${catalog[0]?.model}"`);
 
     for (const model of catalog) {
@@ -76,7 +78,7 @@ describe("MoArk (模力方舟) provider presets", () => {
         "text",
       );
     }
-    // Kimi K2.7 Code 与 OpenClaw 预设一致地支持图像输入。
+    // Kimi K2.7 Code supports image input, consistent with the OpenClaw preset.
     expect(
       catalog.find((model) => model.model === "Kimi-K2.7-Code")
         ?.inputModalities,
@@ -109,10 +111,12 @@ describe("MoArk (模力方舟) provider presets", () => {
       (item) => item.name === "模力方舟",
     );
 
-    // moark.com 不在 CODEX_NATIVE_RESPONSES_HOSTS 兜底名单里，而这条路径是原生
-    // Responses 直连、没有代理去改写 custom→function。不显式声明 apiFormat 会让
-    // resolve_codex_catalog_tool_profile 落成 ProxyChat，即克隆 gpt-5.5 模板
-    // （GPT-5 harness + 自由格式 apply_patch），给聚合平台下发它未承诺的能力。
+    // moark.com is not in the CODEX_NATIVE_RESPONSES_HOSTS fallback list, and
+    // this path is native Responses direct, with no proxy to rewrite
+    // custom→function. Not declaring apiFormat explicitly would make
+    // resolve_codex_catalog_tool_profile settle on ProxyChat, i.e. clone the
+    // gpt-5.5 template (GPT-5 harness + freeform apply_patch), handing the
+    // aggregation platform capabilities it didn't promise.
     expect(preset?.apiFormat).toBe("openai_responses");
   });
 
@@ -127,8 +131,8 @@ describe("MoArk (模力方舟) provider presets", () => {
       ]),
     );
 
-    // 实测自 https://moark.com/v1/responses：非法 reasoning_effort 触发的 400
-    // 里厂商给出的明文枚举。
+    // Measured from https://moark.com/v1/responses: the plaintext enum the
+    // vendor gives in the 400 triggered by an invalid reasoning_effort.
     expect(levels["DeepSeek-V4-Pro"]).toEqual([
       "low",
       "medium",
@@ -152,17 +156,21 @@ describe("MoArk (模力方舟) provider presets", () => {
       "high",
       "xhigh",
     ]);
-    // MoArk 不校验该字段，退回 DeepSeek 官方目录的档位。
+    // MoArk doesn't validate the field, so fall back to the levels of
+    // DeepSeek's official catalog.
     expect(levels[DEFAULT_MODEL]).toEqual(["low", "high", "max"]);
-    // MoArk 对 qwen3-coder-plus 完全不兑现 effort（none 与 ultra 的
-    // reasoning_tokens 同为 0）。留空不等于"没有档位"：后端会把未填写理解为沿用
-    // 原生模板的 none/high 两档、默认 high，Codex 仍会给出一个不改变任何行为的
-    // 选择器，所以要显式声明单档 none。
+    // MoArk doesn't honor effort for qwen3-coder-plus at all (reasoning_tokens
+    // are 0 for both none and ultra). Leaving it empty doesn't mean "no
+    // levels": the backend would read unfilled as inheriting the native
+    // template's none/high with default high, and Codex would still offer a
+    // picker that changes no behavior, so declare the single level none
+    // explicitly.
     expect(levels["qwen3-coder-plus"]).toEqual(["none"]);
 
-    // 只有单档时 Codex 直接应用、不显示选择界面；四款支持思考的模型必须保留多档
-    // 且每档都含 high，后端才会保留模板默认 high，与 config 的
-    // model_reasoning_effort = "high" 一致。
+    // With only a single level Codex applies it directly without showing a
+    // selection UI; the four models that support thinking must keep several
+    // levels, each including high, so the backend keeps the template default
+    // high, consistent with model_reasoning_effort = "high" in the config.
     const thinkingModels = (preset?.modelCatalog ?? []).filter(
       (model) => model.model !== "qwen3-coder-plus",
     );

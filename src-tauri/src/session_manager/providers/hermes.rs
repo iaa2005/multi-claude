@@ -119,7 +119,8 @@ fn scan_sessions_sqlite_at(db_path: &Path) -> Vec<SessionMeta> {
                     meta.title = Some(truncate_summary(text, TITLE_MAX_CHARS));
                 }
             }
-            // 列表上标的是「最后：」，和其他应用一样取最后一条，而不是开头那句
+            // The list is labelled "最后：" (Last:), taking the last message as other apps do, not
+            // the opening one
             if let Some(text) = last_messages.get(&meta.session_id).or(first) {
                 meta.summary = Some(truncate_summary(text, 160));
             }
@@ -318,7 +319,7 @@ struct MessageRow {
     tool_name: Option<String>,
     active: i64,
     display_metadata: Option<String>,
-    /// 助手的推理文本（较新的 Hermes 才有该列，待核实）
+    /// The assistant's reasoning text (only newer Hermes has this column; to be verified)
     reasoning: Option<String>,
 }
 
@@ -439,9 +440,11 @@ fn load_messages_from_conn(
         let raw_content = row.content.as_deref().unwrap_or_default();
         let text = decode_content(raw_content);
         let blocks = match row.role.as_str() {
-            // 工具输出：按 tool_call_id 配对；Hermes 不记录成败 → Unknown
+            // Tool output: paired by tool_call_id; Hermes does not record success or failure →
+            // Unknown
             "tool" => {
-                // 结构化编码（`\0json:` 前缀）的内容取整列没有意义，只给预览
+                // Fetching the whole column is meaningless for structured-encoded content
+                // (`\0json:` prefix), so only give a preview
                 let plain = !raw_content.starts_with(CONTENT_JSON_PREFIX);
                 vec![tool_result_block(
                     row.tool_call_id.clone().unwrap_or_default(),
@@ -450,7 +453,7 @@ fn load_messages_from_conn(
                     || plain.then(|| messages_cell(row.id, "content", String::new())),
                 )]
             }
-            // 助手：推理 → 正文 → tool_calls（OpenAI 形状）
+            // Assistant: reasoning → body → tool_calls (OpenAI shape)
             "assistant" => {
                 let mut blocks = Vec::new();
                 if let Some(reasoning) = row.reasoning.as_deref().filter(|r| !r.trim().is_empty()) {
@@ -485,7 +488,8 @@ fn load_messages_from_conn(
     Ok(messages)
 }
 
-/// `messages` 表某行某列的引用（`content::sqlite_allowed` 白名单内的列）
+/// Reference to a column of a row in the `messages` table (columns in the
+/// `content::sqlite_allowed` allowlist)
 fn messages_cell(id: i64, column: &str, pointer: String) -> ContentRef {
     ContentRef::Sqlite {
         table: "messages".into(),
@@ -578,7 +582,8 @@ fn scan_sessions_jsonl() -> Vec<SessionMeta> {
     sessions
 }
 
-/// 一行 JSONL 里的消息角色和非空正文（扁平和 `{type:"message", message:{…}}` 两种格式）。
+/// The message role and non-empty body in one JSONL line (both the flat and the `{type:"message",
+/// message:{…}}` formats).
 fn jsonl_message(value: &Value) -> Option<(&str, String)> {
     let role = value
         .get("role")
@@ -714,7 +719,8 @@ fn parse_jsonl_session(path: &Path) -> Option<SessionMeta> {
 
 /// Load messages from a Hermes JSONL transcript file.
 ///
-/// 字段名按 SQLite 同构推断（`tool_calls` / `tool_call_id`，待核实）。
+/// Field names are inferred by analogy with the SQLite structure (`tool_calls` / `tool_call_id`;
+/// to be verified).
 pub fn load_messages(path: &Path) -> Result<Vec<SessionMessage>, String> {
     let mut messages = Vec::new();
 
@@ -839,7 +845,8 @@ mod tests {
         assert!(meta.last_active_at.is_some());
     }
 
-    /// JSONL 行和 SQLite 行并排显示：摘要同样取最后一条 user/assistant，首条只做标题回退。
+    /// JSONL rows and SQLite rows are displayed side by side: the summary likewise takes the last
+    /// user/assistant message, and the first one only serves as the title fallback.
     #[test]
     fn parse_jsonl_session_summary_is_the_last_message() {
         let dir = tempdir().expect("tempdir");
@@ -1001,7 +1008,7 @@ mod tests {
         )
         .unwrap();
 
-        // 正文与工具调用合在同一条助手消息里
+        // The body and tool calls are combined in the same assistant message
         assert_eq!(
             contents(&conn, "s1"),
             vec!["let me check\n\n[Tool: terminal]", "file1.txt"]
@@ -1155,7 +1162,8 @@ mod tests {
             .find(|s| s.session_id == "untitled")
             .unwrap();
         assert_eq!(untitled.title.as_deref(), Some("original question"));
-        // 摘要是最后一条（结构化内容解码后的文字），不是开头那句
+        // The summary is the last message (the decoded text of the structured content), not the
+        // opening one
         assert_eq!(untitled.summary.as_deref(), Some("later"));
         assert_eq!(untitled.last_active_at, Some(300_000));
     }
@@ -1173,7 +1181,7 @@ mod tests {
         .unwrap();
         insert_message(&conn, "s1", "user", "first question", 101.0);
         insert_message(&conn, "s1", "assistant", "the answer", 102.0);
-        // 工具行和被 undo 藏起来的行都不算「最后」
+        // Neither tool rows nor rows hidden by undo count as "last"
         insert_message(&conn, "s1", "tool", "tool output", 103.0);
         insert_message(&conn, "s1", "user", "rewound question", 104.0);
         conn.execute(
@@ -1195,8 +1203,9 @@ mod tests {
         }
         let dir = tempdir().expect("tempdir");
         let (_path, conn) = hermes_db(dir.path());
-        // 一千多行逐条自动提交在 Windows runner 上每次都要刷盘，要跑 150s 以上，
-        // 会撞 nextest 的 180s 上限；包进一个事务只刷一次
+        // Auto-committing a thousand-plus rows one by one flushes to disk every time on the
+        // Windows runner and takes over 150s, which would hit nextest's 180s limit; wrap them in
+        // one transaction so it flushes only once
         conn.execute_batch("BEGIN;").unwrap();
         for i in 0..=SQLITE_SCAN_LIMIT {
             let id = format!("s{i}");
@@ -1247,7 +1256,8 @@ mod tests {
             [&long],
         )
         .unwrap();
-        // 缺 tool_call_id 的旧数据：callId 为空，前端显示为通用「工具输出」
+        // Old data lacking tool_call_id: callId is empty and the frontend shows it as generic
+        // "工具输出" (tool output)
         insert_message(&conn, "s1", "tool", "orphan output", 5.0);
 
         let msgs = load_messages_from_conn(&conn, "s1").expect("load");

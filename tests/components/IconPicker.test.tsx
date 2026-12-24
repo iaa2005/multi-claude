@@ -44,7 +44,7 @@ function renderPicker(props: {
   );
 }
 
-/** 上传一个文件，返回让处理完成的函数 */
+/** Upload a file and return the function that completes processing */
 function startUpload(fileName = "logo.png"): (icon: string) => Promise<void> {
   let resolve!: (icon: string) => void;
   normalizeIconFile.mockReturnValueOnce(
@@ -108,7 +108,8 @@ describe("IconPicker my icons", () => {
 
     fireEvent.click(await screen.findByRole("button", { name: "Relay A" }));
     expect(onValueChange).toHaveBeenCalledWith(CUSTOM);
-    // 当前图标就在库里，不再单独显示「当前图标」
+    // The current icon is in the library, so "Current icon" isn't shown
+    // separately
     expect(
       screen.queryByTitle("iconPicker.currentIcon"),
     ).not.toBeInTheDocument();

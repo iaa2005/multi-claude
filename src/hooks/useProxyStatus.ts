@@ -1,5 +1,5 @@
 /**
- * 代理服务状态管理 Hook
+ * Proxy service state management Hook
  */
 
 import { useMutation, useQueryClient } from "@tanstack/react-query";
@@ -15,21 +15,21 @@ import { extractErrorMessage } from "@/utils/errorUtils";
 import { getAppLabel } from "@/config/appConfig";
 
 /**
- * 代理服务状态管理
+ * Proxy service state management
  */
 export function useProxyStatus() {
   const queryClient = useQueryClient();
   const { t } = useTranslation();
 
-  // 查询状态（自动轮询）
+  // Query status (automatic polling)
   const { data: status, isPending: isProxyStatusPending } =
     useProxyStatusQuery();
 
-  // 查询各应用接管状态
+  // Query the takeover status of each app
   const { data: takeoverStatus, isPending: isTakeoverStatusPending } =
     useProxyTakeoverStatus(false);
 
-  // 启动服务器（总开关：仅启动服务，不接管）
+  // Start the server (master switch: only starts the service, no takeover)
   const startProxyServerMutation = useMutation({
     mutationFn: () => proxyApi.startProxyServer(),
     onSuccess: (info) => {
@@ -56,7 +56,8 @@ export function useProxyStatus() {
     },
   });
 
-  // 停止服务器（仅停止服务，不改写/恢复其它应用接管状态）
+  // Stop the server (only stops the service, without rewriting / restoring
+  // other apps' takeover state)
   const stopProxyServerMutation = useMutation({
     mutationFn: () => proxyApi.stopProxyServer(),
     onSuccess: () => {
@@ -81,7 +82,8 @@ export function useProxyStatus() {
     },
   });
 
-  // 停止服务器（总开关关闭：强制恢复所有已接管的 Live 配置）
+  // Stop the server (master switch off: force restore of all taken-over Live
+  // configs)
   const stopWithRestoreMutation = useMutation({
     mutationFn: () => proxyApi.stopProxyWithRestore(),
     onSuccess: () => {
@@ -93,13 +95,17 @@ export function useProxyStatus() {
       );
       queryClient.invalidateQueries({ queryKey: proxyKeys.status });
       queryClient.invalidateQueries({ queryKey: proxyKeys.takeoverStatus });
-      // 退回直连后「当前」显示回直连供应商。
+      // After falling back to direct, "当前" (current) shows the direct provider
+      // again.
       queryClient.invalidateQueries({ queryKey: ["providers"] });
-      // 彻底删除所有供应商健康状态缓存（后端已清空数据库记录）
+      // Completely remove all provider health status caches (the backend has
+      // cleared the database records)
       queryClient.removeQueries({ queryKey: ["providerHealth"] });
-      // 彻底删除所有熔断器统计缓存（代理停止后熔断器状态已重置）
+      // Completely remove all circuit breaker statistics caches (circuit
+      // breaker state has been reset after the proxy stopped)
       queryClient.removeQueries({ queryKey: ["circuitBreakerStats"] });
-      // 注意：故障转移队列和开关状态会保留，不需要刷新
+      // Note: the failover queue and switch state are kept and don't need
+      // refreshing
     },
     onError: (error: Error) => {
       const detail =
@@ -114,7 +120,8 @@ export function useProxyStatus() {
     },
   });
 
-  // 按应用开启/关闭接管。stack 为真时进入的是 Stack 模式（和路由模式二选一）
+  // Turn takeover on / off per app. When stack is true, what is entered is
+  // Stack mode (either-or with routing mode)
   const setTakeoverForAppMutation = useMutation({
     mutationFn: ({
       appType,
@@ -144,7 +151,8 @@ export function useProxyStatus() {
       );
       queryClient.invalidateQueries({ queryKey: proxyKeys.status });
       queryClient.invalidateQueries({ queryKey: proxyKeys.takeoverStatus });
-      // 路由模式下「当前」是路由到的那家，进出路由都要刷新。
+      // In routing mode "当前" (current) is the provider routed to, so it must be
+      // refreshed on entering and leaving routing.
       queryClient.invalidateQueries({
         queryKey: ["providers", variables.appType],
       });
@@ -162,7 +170,8 @@ export function useProxyStatus() {
     },
   });
 
-  // 设置里在路由和 Stack 之间换时：处于另一种模式的 Claude Code、Codex 先退回直连
+  // When switching between routing and Stack in settings: Claude Code and Codex
+  // that are in the other mode first fall back to direct
   const exitAppsInModeMutation = useMutation({
     mutationFn: (stack: boolean) => proxyApi.exitProxyAppsInMode(stack),
     onSuccess: (apps) => {
@@ -199,16 +208,16 @@ export function useProxyStatus() {
     takeoverStatus,
     isInitialStatusPending: isProxyStatusPending || isTakeoverStatusPending,
 
-    // 启动/停止（总开关）
+    // Start / stop (master switch)
     startProxyServer: startProxyServerMutation.mutateAsync,
     stopProxyServer: stopProxyServerMutation.mutateAsync,
     stopWithRestore: stopWithRestoreMutation.mutateAsync,
 
-    // 按应用接管开关
+    // Per-app takeover switch
     setTakeoverForApp: setTakeoverForAppMutation.mutateAsync,
     exitAppsInMode: exitAppsInModeMutation.mutateAsync,
 
-    // 加载状态
+    // Loading state
     isStarting: startProxyServerMutation.isPending,
     isStoppingServer: stopProxyServerMutation.isPending,
     isPending:

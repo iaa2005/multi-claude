@@ -145,7 +145,7 @@ describe("CodexOAuthSection", () => {
     );
     render(<CodexOAuthSection />);
 
-    // 只有在用的账号才写，0 个不显示
+    // Written only for accounts in use; 0 is not shown
     expect(screen.getAllByText("2 个供应商在用")).toHaveLength(1);
   });
 
@@ -172,7 +172,7 @@ describe("CodexOAuthSection", () => {
     );
     render(<CodexOAuthSection />);
 
-    // 删除收进账号行的 ⋯
+    // Delete is tucked into the ⋯ of the account row
     await user.click(
       screen.getByRole("button", { name: "user@example.com 的更多操作" }),
     );
@@ -183,7 +183,8 @@ describe("CodexOAuthSection", () => {
 
     const dialog = await screen.findByRole("alertdialog");
     expect(dialog).toHaveTextContent("删除账号「user@example.com」？");
-    // 指定了这个账号的会坏；跟着默认账号的（还有别的账号）改用新的默认账号
+    // Ones specifying this account will break; ones following the default
+    // account (with other accounts left) switch to the new default account
     expect(dialog).toHaveTextContent(
       "这些供应商会无法使用，直到重新登录或改选别的账号：",
     );
@@ -204,7 +205,8 @@ describe("CodexOAuthSection", () => {
     const authResult = mocks.useCodexOauth();
     render(<CodexOAuthSection />);
 
-    // 「删除全部账号…」收进服务标题行的 ⋯，触发项本身不是红色实心按钮
+    // "Delete all accounts…" is tucked into the ⋯ of the service title row, and
+    // the trigger itself is not a solid red button
     expect(
       screen.queryByRole("button", { name: /注销所有账号|删除全部/ }),
     ).not.toBeInTheDocument();
@@ -239,7 +241,8 @@ describe("CodexOAuthSection", () => {
     });
 
     render(<CodexOAuthSection />);
-    // 需要重新登录的账号：徽标 + 原因写在第二行，额度不显示
+    // An account needing re-login: badge + reason on the second line, quota not
+    // shown
     expect(screen.getByText("需要重新登录")).toBeInTheDocument();
     expect(screen.getByText("id_token")).toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: "重新登录" }));
@@ -259,7 +262,7 @@ describe("CodexOAuthSection", () => {
     });
 
     render(<CodexOAuthSection />);
-    // 正常账号的「重新登录」在 ⋯ 里
+    // "Re-login" for a normal account is in the ⋯
     expect(
       screen.queryByRole("button", { name: "重新登录" }),
     ).not.toBeInTheDocument();
@@ -276,7 +279,7 @@ describe("CodexOAuthSection", () => {
     const authResult = mocks.useCodexOauth();
     render(<CodexOAuthSection />);
 
-    // 默认账号的 ⋯ 里没有「设为默认」
+    // The default account's ⋯ has no "Set as default"
     await user.click(
       screen.getByRole("button", { name: "user@example.com 的更多操作" }),
     );
@@ -314,7 +317,8 @@ describe("CodexOAuthSection", () => {
       screen.getByText("添加 ChatGPT 账号 · 等待授权中…"),
     ).toBeInTheDocument();
     expect(screen.getByText("7KQP-3XRD")).toBeInTheDocument();
-    // 同一组正在登录时，「添加账号」不能再点，原因指向等待块
+    // While one of the same group is logging in, "Add account" can't be clicked
+    // again, and the reason points to the waiting block
     const add = screen.getByRole("button", { name: "添加账号" });
     expect(add).toHaveAttribute("aria-disabled", "true");
     expect(add).toHaveAttribute("aria-describedby", "auth-pending-chatgpt");

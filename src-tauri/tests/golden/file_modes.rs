@@ -1,8 +1,9 @@
-//! ① 切换后客户端目录里有哪些文件、各自的权限位。
+//! (1) Which files are in the client directories after a switch, and the permission bits of each.
 //!
-//! 重构会换掉写 live 的代码。含凭据的文件现在走 `atomic_write_private`（Unix 下 0600），
-//! 换写法时一旦退回普通写入，Key 就对同机其他用户可读；多写或漏写文件（备份、状态文件、
-//! 模型目录）也会在这里显形。
+//! The refactor replaces the code that writes live. Files containing credentials now go through
+//! `atomic_write_private` (0600 on Unix); if a change of approach ever regresses to a plain write,
+//! the key becomes readable to other users on the same machine. Writing extra or missing files
+//! (backups, state files, model catalogs) also shows up here.
 
 #![cfg(unix)]
 
@@ -116,7 +117,8 @@ fn seed_all_providers(state: &cc_switch_lib::AppState) {
     );
 }
 
-/// 官方 Codex（带 Key，auth.json 由它整份写入），再把四个应用都切到第三方。
+/// Official Codex (with a key; auth.json is written as a whole by it), then switch all four apps
+/// to third parties.
 fn switch_everything(state: &cc_switch_lib::AppState) -> (String, String) {
     ProviderService::switch(state, AppType::Codex, "codex-official").expect("codex official");
     let after_official = inventory();
@@ -131,7 +133,8 @@ fn switch_everything(state: &cc_switch_lib::AppState) -> (String, String) {
     (after_official, inventory())
 }
 
-/// 客户端目录已存在（用户装过这些工具）、文件由 CC Switch 新建时的权限位。
+/// Permission bits when the client directory already exists (the user has installed these tools)
+/// and the files are newly created by CC Switch.
 #[test]
 fn switch_creates_expected_files_and_modes() {
     let _guard = test_mutex().lock().unwrap_or_else(|e| e.into_inner());
@@ -148,7 +151,8 @@ fn switch_creates_expected_files_and_modes() {
     assert_golden("modes/fresh-after-third-party.txt", &after_third_party);
 }
 
-/// 已有文件是 0600 时，切换后仍是 0600（替换写入不能把权限放宽）。
+/// When an existing file is 0600, it is still 0600 after switching (a replacing write must not
+/// loosen permissions).
 #[test]
 fn switch_keeps_private_modes_of_existing_files() {
     let _guard = test_mutex().lock().unwrap_or_else(|e| e.into_inner());
@@ -172,7 +176,7 @@ fn switch_keeps_private_modes_of_existing_files() {
     for inventory in [after_official, after_third_party] {
         for line in inventory.lines() {
             if line.ends_with("cc-switch-model-catalog.json 644") {
-                continue; // CC Switch 自己新建的模型目录，不是预置文件
+                continue; // A model catalog CC Switch creates itself, not a preset file
             }
             assert!(
                 line.ends_with(" 600"),

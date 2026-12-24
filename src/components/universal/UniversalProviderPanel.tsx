@@ -12,7 +12,7 @@ import { deepClone } from "@/utils/deepClone";
 export function UniversalProviderPanel() {
   const { t } = useTranslation();
 
-  // 状态
+  // State
   const [providers, setProviders] = useState<UniversalProvidersMap>({});
   const [loading, setLoading] = useState(true);
   const [isFormOpen, setIsFormOpen] = useState(false);
@@ -29,7 +29,7 @@ export function UniversalProviderPanel() {
     name: string;
   }>({ open: false, id: "", name: "" });
 
-  // 加载数据
+  // Load data
   const loadProviders = useCallback(async () => {
     try {
       setLoading(true);
@@ -51,13 +51,13 @@ export function UniversalProviderPanel() {
     loadProviders();
   }, [loadProviders]);
 
-  // 添加/编辑供应商
+  // Add/edit a provider
   const handleSave = useCallback(
     async (provider: UniversalProvider) => {
       try {
         await universalProvidersApi.upsert(provider);
 
-        // 新建模式下自动同步到各应用
+        // In create mode, sync to each app automatically
         if (!editingProvider) {
           await universalProvidersApi.sync(provider.id);
         }
@@ -85,7 +85,7 @@ export function UniversalProviderPanel() {
     [editingProvider, loadProviders, t],
   );
 
-  // 保存并同步供应商
+  // Save and sync the provider
   const handleSaveAndSync = useCallback(
     async (provider: UniversalProvider) => {
       try {
@@ -110,7 +110,7 @@ export function UniversalProviderPanel() {
     [loadProviders, t],
   );
 
-  // 删除供应商
+  // Delete a provider
   const handleDelete = useCallback(async () => {
     if (!deleteConfirm.id) return;
 
@@ -132,7 +132,7 @@ export function UniversalProviderPanel() {
     }
   }, [deleteConfirm.id, loadProviders, t]);
 
-  // 同步供应商
+  // Sync a provider
   const handleSync = useCallback(async () => {
     if (!syncConfirm.id) return;
 
@@ -153,7 +153,7 @@ export function UniversalProviderPanel() {
     }
   }, [syncConfirm.id, t]);
 
-  // 打开同步确认
+  // Open the sync confirmation
   const handleSyncClick = useCallback(
     (id: string) => {
       const provider = providers[id];
@@ -166,7 +166,7 @@ export function UniversalProviderPanel() {
     [providers],
   );
 
-  // 复制供应商
+  // Duplicate a provider
   const handleDuplicate = useCallback(
     async (provider: UniversalProvider) => {
       const duplicated: UniversalProvider = {
@@ -196,13 +196,13 @@ export function UniversalProviderPanel() {
     [loadProviders, t],
   );
 
-  // 打开编辑
+  // Open editing
   const handleEdit = useCallback((provider: UniversalProvider) => {
     setEditingProvider(provider);
     setIsFormOpen(true);
   }, []);
 
-  // 打开删除确认
+  // Open the delete confirmation
   const handleDeleteClick = useCallback(
     (id: string) => {
       const provider = providers[id];
@@ -219,7 +219,7 @@ export function UniversalProviderPanel() {
 
   return (
     <div className="space-y-4">
-      {/* 头部 */}
+      {/* Header */}
       <div className="flex items-center gap-2">
         <Layers className="h-5 w-5 text-primary" />
         <h2 className="text-lg font-semibold">
@@ -230,7 +230,7 @@ export function UniversalProviderPanel() {
         </span>
       </div>
 
-      {/* 描述 */}
+      {/* Description */}
       <p className="text-sm text-fg-2">
         {t("universalProvider.description", {
           defaultValue:
@@ -238,7 +238,7 @@ export function UniversalProviderPanel() {
         })}
       </p>
 
-      {/* 供应商列表 */}
+      {/* Provider list */}
       {loading ? (
         <div className="flex items-center justify-center py-12">
           <div className="h-6 w-6 animate-spin rounded-full border-2 border-primary border-t-transparent" />
@@ -272,7 +272,7 @@ export function UniversalProviderPanel() {
         </div>
       )}
 
-      {/* 表单模态框 */}
+      {/* Form modal */}
       <UniversalProviderFormModal
         isOpen={isFormOpen}
         onClose={() => {
@@ -284,7 +284,7 @@ export function UniversalProviderPanel() {
         editingProvider={editingProvider}
       />
 
-      {/* 删除确认对话框 */}
+      {/* Delete confirmation dialog */}
       <ConfirmDialog
         isOpen={deleteConfirm.open}
         title={t("universalProvider.deleteConfirmTitle", {
@@ -299,7 +299,7 @@ export function UniversalProviderPanel() {
         onCancel={() => setDeleteConfirm({ open: false, id: "", name: "" })}
       />
 
-      {/* 同步确认对话框 */}
+      {/* Sync confirmation dialog */}
       <ConfirmDialog
         isOpen={syncConfirm.open}
         title={t("universalProvider.syncConfirmTitle", {

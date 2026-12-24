@@ -8,7 +8,7 @@ const buttonVariants = cva(
   {
     variants: {
       variant: {
-        // 旧变体都映射到 v7 的样式（不再有蓝色 / 绿色按钮）
+        // Old variants all map to v7 styles (no more blue / green buttons)
         default:
           "border border-transparent bg-action font-semibold text-action-fg hover:bg-action-hover",
         destructive:
@@ -19,17 +19,21 @@ const buttonVariants = cva(
         ghost: "text-fg-2 hover:bg-subtle hover:text-fg-1",
         mcp: "border border-transparent bg-action font-semibold text-action-fg hover:bg-action-hover",
         link: "text-action-text underline-offset-4 hover:underline",
-        // ── v7（tokens.css 的 btn-*）：一个视图只有一个实心按钮，其余用 neutral ──
-        // 中性实心：页头主操作（操作色，以后的主题色只改这一组变量）
-        // 主题色白字对比度偏低，统一 600 字重
+        // ── v7 (btn-* in tokens.css): only one solid button per view, the rest
+        // use neutral ──
+        // Neutral solid: header primary action (action color; future theme
+        // color changes only touch this set of variables)
+        // The theme color's contrast with white text is low, so use 600 weight
+        // uniformly
         solid:
           "border border-transparent bg-action font-semibold text-action-fg hover:bg-action-hover",
-        // 中性描边：卡片上的「切换」「添加」「设为默认」等
+        // Neutral outline: "切换" (Switch), "添加" (Add), "设为默认" (Set as default),
+        // etc. on cards
         neutral:
           "border border-border-strong bg-surface text-fg-1 hover:bg-subtle disabled:opacity-100 disabled:border-border disabled:bg-transparent disabled:text-fg-3",
-        // 透明：页头里带 ⌄ / › 的次要操作
+        // Transparent: secondary actions with ⌄ / › in the header
         quiet: "border border-transparent text-fg-1 hover:bg-subtle",
-        // 模式色实心：只用于模式切换的主操作
+        // Mode color solid: only for the primary action of mode switching
         direct:
           "border border-transparent bg-direct-solid text-direct-on font-semibold hover:brightness-110",
         route:
@@ -38,15 +42,19 @@ const buttonVariants = cva(
           "border border-transparent bg-stack-solid text-stack-on font-semibold hover:brightness-110",
       },
       size: {
-        // 旧尺寸都映射到 v7 的三档（docs/design-system.html「按钮」）：
-        // default = regular（32）、sm = compact（28）、icon = 32 见方，lg 只给少数大按钮（36）
+        // Old sizes all map to the three v7 levels ("按钮" (Buttons) in
+        // docs/design-system.html): default = regular (32), sm = compact (28),
+        // icon = 32 square, lg only for a few large buttons (36)
         default:
           "h-8 px-3.5 transition-[background-color,filter,scale] active:scale-[0.96] [&[aria-haspopup]]:active:scale-100",
         sm: "h-7 px-3 transition-[background-color,filter,scale] active:scale-[0.96] [&[aria-haspopup]]:active:scale-100",
         lg: "h-9 px-4 transition-[background-color,filter,scale] active:scale-[0.96] [&[aria-haspopup]]:active:scale-100",
         icon: "h-8 w-8 p-0 transition-[background-color,color,scale] active:scale-[0.96] [&[aria-haspopup]]:active:scale-100",
-        // v7：高 28（卡片、对话框里）/ 高 32（页头、模式切换）/ 28 见方的图标按钮
-        // 按下缩一下只给「执行动作」的按钮；打开菜单 / 弹层的触发器（aria-haspopup）不缩，弹层自己有进场动画
+        // v7: height 28 (in cards and dialogs) / height 32 (header, mode
+        // switch) / 28 square icon button. The press shrink applies only to
+        // buttons that "执行动作" (perform an action); triggers opening menus /
+        // popovers (aria-haspopup) don't shrink, since the popover has its own
+        // entrance animation
         compact:
           "h-7 rounded-control px-3 text-body font-medium transition-[background-color,filter,scale] active:scale-[0.96] [&[aria-haspopup]]:active:scale-100",
         regular:

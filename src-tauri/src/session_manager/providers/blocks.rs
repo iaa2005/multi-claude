@@ -1,46 +1,50 @@
-//! 各解析器共用的 block 构造工具：工具名归一化（§3.3）、预览截断、标题提炼。
+//! Block construction helpers shared by the parsers: tool name normalization (§3.3), preview
+//! truncation, title extraction.
 //!
-//! 这里只放与具体 Agent 无关的规则；需要上下文的细化（Codex parsed_cmd、
-//! apply_patch 的增删、Claude structuredPatch 等）由各解析器在拿到
-//! [`normalize_tool`] 的结果后自行修正。
+//! Only rules independent of any specific Agent go here; refinements that need context (Codex
+//! parsed_cmd, apply_patch additions/deletions, Claude structuredPatch etc.) are corrected by each
+//! parser itself after it gets the result of [`normalize_tool`].
 
 use serde_json::Value;
 
 use crate::session_manager::model::ToolKind;
 
-/// 工具结果预览的最大行数
+/// Maximum number of lines in a tool result preview
 pub const PREVIEW_LINES: usize = 12;
-/// 工具结果预览的最大字符数
+/// Maximum number of characters in a tool result preview
 pub const PREVIEW_CHARS: usize = 1200;
-/// 工具参数预览的最大字符数（标题 / detail 已提炼出要点，参数只需看个开头；
-/// 大会话里 Bash 参数预览曾占 payload 的五分之一）
+/// Maximum number of characters in a tool argument preview (title / detail already distill the key
+/// points, so only the start of the arguments is needed; in large sessions Bash argument previews
+/// once made up a fifth of the payload)
 pub const INPUT_PREVIEW_CHARS: usize = 400;
-/// 思考正文预览的最大字符数
+/// Maximum number of characters in a thinking body preview
 pub const THINKING_PREVIEW_CHARS: usize = 400;
-/// 工具标题的最大字符数
+/// Maximum number of characters in a tool title
 pub const TITLE_CHARS: usize = 200;
-/// Text 块超过该字符数时只下发预览 + 引用（注入的 AGENTS.md / developer / task-notification 等）
+/// Text blocks over this number of characters only send a preview + reference (injected AGENTS.md
+/// / developer / task-notification etc.)
 pub const INLINE_TEXT_MAX_CHARS: usize = 8 * 1024;
-/// 压缩摘要等长事件说明的预览字符数
+/// Number of preview characters for long event descriptions such as compaction summaries
 pub const EVENT_PREVIEW_CHARS: usize = 400;
 
-/// 工具调用来自哪家 Agent；同名工具在不同 Agent 下归类可能不同。
+/// Which Agent the tool call comes from; tools of the same name may be classified differently
+/// under different Agents.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ToolSource {
     Claude,
     Codex,
     Gemini,
     OpenCode,
-    /// Pi 与 OpenClaw（同构）
+    /// Pi and OpenClaw (same structure)
     Pi,
-    /// Hermes / Grok Build 等：按名称关键字推断
+    /// Hermes / Grok Build etc.: inferred from keywords in the name
     Generic,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct NormalizedTool {
     pub kind: ToolKind,
-    /// MCP 服务器名（kind = Mcp 时）
+    /// MCP server name (when kind = Mcp)
     pub server: Option<String>,
 }
 
@@ -57,15 +61,15 @@ impl NormalizedTool {
     }
 }
 
-/// 按 §3.3 的映射表把原始工具名归一化为 [`ToolKind`]。
+/// Normalize the raw tool name into [`ToolKind`] by the mapping table of §3.3.
 ///
-/// `namespace` 只有 Codex `function_call.namespace` 会传（如 `mcp__cua_repl`）。
+/// `namespace` is only passed by Codex `function_call.namespace` (such as `mcp__cua_repl`).
 pub fn normalize_tool(
     source: ToolSource,
     raw_name: &str,
     namespace: Option<&str>,
 ) -> NormalizedTool {
-    // MCP：Codex 看 namespace，其余看 `mcp__<server>__<tool>` 名称
+    // MCP: Codex looks at namespace, the others at the `mcp__<server>__<tool>` name
     if let Some(server) = namespace.and_then(|ns| ns.strip_prefix("mcp__")) {
         return NormalizedTool::mcp(server.trim_end_matches('_'));
     }
@@ -91,7 +95,8 @@ pub fn normalize_tool(
             "exec" | "exec_command" | "shell" | "local_shell" | "write_stdin"
             | "CommandExecution" => Shell,
             "read_file" => Read,
-            // apply_patch / FileChange 默认按 Edit；全是新增文件时由解析器改为 Write
+            // apply_patch / FileChange default to Edit; when all files are new, the parser
+            // changes it to Write
             "apply_patch" | "FileChange" => Edit,
             "write_file" => Write,
             "web_search" | "web_search_call" | "open_page" | "WebSearch" => Web,
@@ -112,7 +117,7 @@ pub fn normalize_tool(
             "web_fetch" | "google_web_search" => Web,
             "ask_user" => Ask,
             "write_todos" => Todo,
-            // 待核实：Gemini CLI 的 MCP 工具名形如 `server/tool`
+            // To be verified: Gemini CLI MCP tool names look like `server/tool`
             name if name.contains('/') => {
                 let server = name.split('/').next().unwrap_or_default();
                 return NormalizedTool::mcp(server);
@@ -130,7 +135,8 @@ pub fn normalize_tool(
             "question" => Ask,
             "todowrite" | "todoread" => Todo,
             "invalid" => Other,
-            // 待核实：OpenCode 的 MCP 工具名形如 `server_tool`（内置表之外含 `_` 的名字）
+            // To be verified: OpenCode MCP tool names look like `server_tool` (names containing
+            // `_` outside the built-in table)
             name if name.contains('_') => {
                 let server = name.split('_').next().unwrap_or_default();
                 return NormalizedTool::mcp(server);
@@ -151,7 +157,7 @@ pub fn normalize_tool(
     NormalizedTool::of(kind)
 }
 
-/// Hermes / Grok Build：没有固定工具表，按名称关键字推断。
+/// Hermes / Grok Build: no fixed tool table, inferred from keywords in the name.
 fn generic_kind(raw_name: &str) -> ToolKind {
     let name = raw_name.to_ascii_lowercase();
     let has = |keys: &[&str]| keys.iter().any(|k| name.contains(k));
@@ -172,14 +178,15 @@ fn generic_kind(raw_name: &str) -> ToolKind {
     }
 }
 
-/// 拆 `mcp__<server>__<tool>`；不是这种形式返回 `None`。
+/// Split `mcp__<server>__<tool>`; returns `None` if not of this form.
 pub fn split_mcp_name(raw_name: &str) -> Option<(&str, &str)> {
     let rest = raw_name.strip_prefix("mcp__")?;
     let (server, tool) = rest.split_once("__")?;
     (!server.is_empty() && !tool.is_empty()).then_some((server, tool))
 }
 
-/// Shell 命令按首个程序名细化：`rg`/`grep`/`fd`/`find`/`ls` 开头算搜索，其余仍是 Shell。
+/// Refine shell commands by the first program name: those starting with
+/// `rg`/`grep`/`fd`/`find`/`ls` count as search, the rest remain Shell.
 pub fn refine_shell_kind(command: &str) -> ToolKind {
     let program = command
         .split_whitespace()
@@ -192,7 +199,7 @@ pub fn refine_shell_kind(command: &str) -> ToolKind {
     }
 }
 
-/// Codex `CommandExecution.parsed_cmd[].type` → kind（`unknown` 返回 `None`，保持 Shell）
+/// Codex `CommandExecution.parsed_cmd[].type` → kind (`unknown` returns `None`, stays Shell)
 pub fn kind_from_codex_parsed_cmd(parsed_type: &str) -> Option<ToolKind> {
     match parsed_type {
         "read" => Some(ToolKind::Read),
@@ -201,26 +208,28 @@ pub fn kind_from_codex_parsed_cmd(parsed_type: &str) -> Option<ToolKind> {
     }
 }
 
-// ─── 预览 ────────────────────────────────────────────────────────────────
+// ─── Preview ────────────────────────────────────────────────────────────────
 
-/// 截断后的预览与全文统计（长度均按字符计）。
+/// Truncated preview and full text statistics (lengths all counted in characters).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Preview {
     pub text: String,
-    /// 全文字符数
+    /// Number of characters of the full text
     pub total_len: u32,
-    /// 全文行数（空文本为 0；末尾换行不额外计一行）
+    /// Number of lines of the full text (0 for empty text; a trailing newline does not count as an
+    /// extra line)
     pub line_count: u32,
-    /// 预览是否短于全文（忽略末尾换行）
+    /// Whether the preview is shorter than the full text (ignoring trailing newlines)
     pub truncated: bool,
 }
 
-/// 工具结果预览：前 [`PREVIEW_LINES`] 行且不超过 [`PREVIEW_CHARS`] 字符。
+/// Tool result preview: the first [`PREVIEW_LINES`] lines and no more than [`PREVIEW_CHARS`]
+/// characters.
 pub fn preview(text: &str) -> Preview {
     preview_with(text, PREVIEW_LINES, PREVIEW_CHARS)
 }
 
-/// 只按字符截断（参数、思考正文）。
+/// Truncate by characters only (arguments, thinking body).
 pub fn preview_chars(text: &str, max_chars: usize) -> Preview {
     preview_with(text, usize::MAX, max_chars)
 }
@@ -255,14 +264,16 @@ pub(super) fn saturating_u32(n: usize) -> u32 {
     u32::try_from(n).unwrap_or(u32::MAX)
 }
 
-/// base64 长度 → 解码后字节数估算（`ImageRef.size`）
+/// base64 length → estimated decoded bytes (`ImageRef.size`)
 pub fn estimate_base64_size(base64_len: usize) -> u32 {
     saturating_u32(base64_len / 4 * 3)
 }
 
-// ─── 标题提炼（§3.3）：输出 ≤ TITLE_CHARS，多行取首行并加 `…` ─────────────────
+// ─── Title extraction (§3.3): output ≤ TITLE_CHARS, multiline takes the first line and appends
+// `…` ─────────────────
 
-/// 截成单行标题：取首个非空行，超过 [`TITLE_CHARS`] 或有后续行时加 `…`。
+/// Cut into a single-line title: take the first non-empty line, appending `…` when over
+/// [`TITLE_CHARS`] or when more lines follow.
 pub fn one_line_title(text: &str) -> String {
     let trimmed = text.trim();
     let mut lines = trimmed.lines();
@@ -275,12 +286,14 @@ pub fn one_line_title(text: &str) -> String {
     title
 }
 
-/// shell：命令文本首行。Codex 的 shell 包装去除、exec JS 中取 cmd 等由 P1b 补充。
+/// shell: first line of the command text. Removing Codex's shell wrapper, extracting cmd from exec
+/// JS etc. are added by P1b.
 pub fn title_shell(command: &str) -> String {
     one_line_title(command)
 }
 
-/// read：标题为路径；`detail` 为行范围 `:start-end`（offset 从 1 起算，limit 为行数）。
+/// read: the title is the path; `detail` is the line range `:start-end` (offset counted from 1,
+/// limit is the number of lines).
 pub fn title_read(path: &str, offset: Option<u64>, limit: Option<u64>) -> (String, Option<String>) {
     let detail = match (offset, limit) {
         (Some(start), Some(limit)) if limit > 0 => Some(format!(":{start}-{}", start + limit - 1)),
@@ -291,7 +304,7 @@ pub fn title_read(path: &str, offset: Option<u64>, limit: Option<u64>) -> (Strin
     (one_line_title(path), detail)
 }
 
-/// search：`pattern in path`（没有 path 时只给 pattern）。
+/// search: `pattern in path` (only the pattern when there is no path).
 pub fn title_search(pattern: &str, path: Option<&str>) -> String {
     match path.filter(|p| !p.is_empty()) {
         Some(path) => one_line_title(&format!("{pattern} in {path}")),
@@ -299,12 +312,12 @@ pub fn title_search(pattern: &str, path: Option<&str>) -> String {
     }
 }
 
-/// edit / write：路径。
+/// edit / write: the path.
 pub fn title_path(path: &str) -> String {
     one_line_title(path)
 }
 
-/// web：URL 或 query；多个用 `, ` 连接。
+/// web: URL or query; multiple ones joined by `, `.
 pub fn title_web(items: &[&str]) -> String {
     one_line_title(&items.join(", "))
 }
@@ -319,22 +332,22 @@ pub fn title_agent(description: &str) -> String {
     one_line_title(description)
 }
 
-/// ask：首个问题文本。
+/// ask: the first question text.
 pub fn title_ask(question: &str) -> String {
     one_line_title(question)
 }
 
-/// todo：条目数。
+/// todo: number of items.
 pub fn title_todo(count: usize) -> String {
     format!("{count} 项")
 }
 
-/// other：原名。
+/// other: the original name.
 pub fn title_other(raw_name: &str) -> String {
     one_line_title(raw_name)
 }
 
-/// 参数里第一个非空字符串字段（mcp / other 的 `detail`）。
+/// The first non-empty string field in the arguments (`detail` of mcp / other).
 pub fn first_string_field(input: &Value) -> Option<String> {
     input
         .as_object()?
@@ -343,20 +356,22 @@ pub fn first_string_field(input: &Value) -> Option<String> {
         .map(one_line_title)
 }
 
-// ─── 由 JSON 参数构造 block（Gemini / OpenCode / Pi / OpenClaw / Hermes / Grok 共用）────
+// ─── Building blocks from JSON arguments (shared by Gemini / OpenCode / Pi / OpenClaw / Hermes /
+// Grok) ────
 
 use crate::session_manager::model::{
     ContentRef, DiffFile, DiffOp, DiffSummary, EventKind, SessionBlock, SessionMessage, ToolStatus,
 };
 
-/// 参数里第一个存在的非空字符串字段。
+/// The first existing non-empty string field in the arguments.
 pub fn str_field<'a>(input: &'a Value, keys: &[&str]) -> Option<&'a str> {
     keys.iter()
         .find_map(|key| input.get(*key).and_then(Value::as_str))
         .filter(|s| !s.trim().is_empty())
 }
 
-/// 参数里第一个存在的非负整数字段（兼容写成字符串的数字）。
+/// The first existing non-negative integer field in the arguments (also accepts numbers written as
+/// strings).
 fn u64_field(input: &Value, keys: &[&str]) -> Option<u64> {
     keys.iter().find_map(|key| {
         let value = input.get(*key)?;
@@ -366,7 +381,8 @@ fn u64_field(input: &Value, keys: &[&str]) -> Option<u64> {
     })
 }
 
-/// OpenAI 形状的 `arguments` 是 JSON 字符串：能解析成对象/数组就解析，否则保持原样。
+/// The OpenAI-shaped `arguments` is a JSON string: parse it if it parses into an object/array,
+/// otherwise keep it as is.
 pub fn parse_arguments(raw: &Value) -> Value {
     match raw {
         Value::String(text) => match serde_json::from_str::<Value>(text) {
@@ -377,7 +393,8 @@ pub fn parse_arguments(raw: &Value) -> Value {
     }
 }
 
-/// 工具参数预览：字符串原样，其余序列化为紧凑 JSON；空参数为空串。
+/// Tool argument preview: strings as is, the rest serialized as compact JSON; empty arguments give
+/// an empty string.
 pub fn input_preview(input: &Value) -> Preview {
     match input {
         Value::Null => preview_chars("", INPUT_PREVIEW_CHARS),
@@ -396,8 +413,8 @@ const PATH_KEYS: &[&str] = &[
     "dir_path",
 ];
 
-/// 按 kind 从参数里提炼 `(title, detail)`（§3.3）。找不到对应字段时 title 为空，
-/// 投影退化为 `[Tool: name]`。
+/// Extract `(title, detail)` from the arguments by kind (§3.3). When the corresponding field is
+/// not found, title is empty and the projection degrades to `[Tool: name]`.
 pub fn title_from_input(
     kind: ToolKind,
     raw_name: &str,
@@ -494,12 +511,13 @@ pub fn title_from_input(
     }
 }
 
-/// 文本行数（空文本为 0）。
+/// Number of lines of text (0 for empty text).
 fn text_lines(text: &str) -> u32 {
     saturating_u32(text.lines().count())
 }
 
-/// 统计 unified diff（或带行号的 `+12 xxx` 形式）里的增删行数，跳过 `+++`/`---` 文件头。
+/// Count added and deleted lines in a unified diff (or the line-numbered `+12 xxx` form), skipping
+/// the `+++`/`---` file headers.
 pub fn count_diff_lines(diff: &str) -> (u32, u32) {
     let (mut added, mut removed) = (0u32, 0u32);
     for line in diff.lines() {
@@ -515,7 +533,7 @@ pub fn count_diff_lines(diff: &str) -> (u32, u32) {
     (added, removed)
 }
 
-/// 单文件改动摘要。
+/// Change summary of a single file.
 pub fn single_file_diff(path: &str, op: DiffOp, added: u32, removed: u32) -> DiffSummary {
     DiffSummary {
         files: vec![DiffFile {
@@ -530,8 +548,9 @@ pub fn single_file_diff(path: &str, op: DiffOp, added: u32, removed: u32) -> Dif
     }
 }
 
-/// 只凭参数估算 Edit/Write 的改动（`old/new` 字符串按行数计、`edits[]` 求和、`content` 视为新增）。
-/// 拿到工具自己给的 diff 时应以那个为准。
+/// Estimate Edit/Write changes from the arguments alone (`old/new` strings counted by lines,
+/// `edits[]` summed, `content` treated as added). When the tool's own diff is available, that one
+/// should take precedence.
 pub fn diff_from_input(kind: ToolKind, input: &Value) -> Option<DiffSummary> {
     let path = str_field(input, PATH_KEYS)?;
     let pair = |item: &Value| -> Option<(u32, u32)> {
@@ -567,9 +586,10 @@ fn str_field_allow_empty<'a>(input: &'a Value, keys: &[&str]) -> Option<&'a str>
         .find_map(|key| input.get(*key).and_then(Value::as_str))
 }
 
-/// OpenAI 形状的 `tool_calls[]`（`{id, function{name, arguments}}`，也兼容扁平 `{id, name, arguments}`）
-/// → ToolCall。`arguments_ref(pointer)` 为参数全文生成引用，`pointer` 是参数在 `tool_calls`
-/// 数组内的 JSON Pointer（`/{i}/function/arguments` 或扁平形状的 `/{i}/arguments`）。
+/// OpenAI-shaped `tool_calls[]` (`{id, function{name, arguments}}`, also accepts the flat `{id,
+/// name, arguments}`) → ToolCall. `arguments_ref(pointer)` generates a reference to the full
+/// arguments; `pointer` is the JSON Pointer of the arguments inside the `tool_calls` array
+/// (`/{i}/function/arguments`, or `/{i}/arguments` for the flat shape).
 pub(super) fn openai_tool_calls(
     calls: Option<&Value>,
     arguments_ref: impl Fn(String) -> Option<ContentRef>,
@@ -598,8 +618,9 @@ pub(super) fn openai_tool_calls(
         .collect()
 }
 
-/// 由参数构造 `ToolCall`：归一化 kind、提炼标题、参数预览；参数超长时调用 `input_full` 生成引用。
-/// Edit/Write 先按参数估算 diff，解析器拿到更准的数据再覆盖。
+/// Build a `ToolCall` from arguments: normalize kind, extract title, preview arguments; call
+/// `input_full` to generate a reference when the arguments are too long. Edit/Write first estimate
+/// the diff from the arguments, and the parser overrides it when it has more accurate data.
 pub fn tool_call_block(
     source: ToolSource,
     id: impl Into<String>,
@@ -629,8 +650,9 @@ pub fn tool_call_block(
     }
 }
 
-/// 构造 `ToolResult`：预览 12 行 / 1200 字，超出时调用 `full` 生成引用。
-/// `exit_code` / `duration_ms` / `images` / `saved_path` 由解析器按需补上。
+/// Build a `ToolResult`: preview of 12 lines / 1200 characters, calling `full` to generate a
+/// reference when exceeded. `exit_code` / `duration_ms` / `images` / `saved_path` are filled in by
+/// the parser as needed.
 pub fn tool_result_block(
     call_id: impl Into<String>,
     status: ToolStatus,
@@ -653,8 +675,8 @@ pub fn tool_result_block(
     }
 }
 
-/// 构造 `Thinking`：正文按 [`THINKING_PREVIEW_CHARS`] 截断，超出时调用 `full` 生成引用；
-/// 正文为空视为不可见（redacted）。
+/// Build `Thinking`: the body is truncated by [`THINKING_PREVIEW_CHARS`], calling `full` to
+/// generate a reference when exceeded; an empty body is treated as invisible (redacted).
 pub fn thinking_block(
     text: &str,
     summary: Option<String>,
@@ -671,8 +693,10 @@ pub fn thinking_block(
     }
 }
 
-/// 构造 `Text`：超过 [`INLINE_TEXT_MAX_CHARS`] 且能给出引用时只放预览（12 行 / 1200 字）+ `full`。
-/// 只用于默认折叠的内容（注入文本）；真人提问与最终回复要完整渲染 Markdown，不走这里。
+/// Build `Text`: when over [`INLINE_TEXT_MAX_CHARS`] and a reference can be given, put only the
+/// preview (12 lines / 1200 characters) + `full`. Only used for content collapsed by default
+/// (injected text); real user questions and final replies need full Markdown rendering and do not
+/// go through here.
 pub fn large_text_block(
     text: impl Into<String>,
     full: impl FnOnce() -> Option<ContentRef>,
@@ -690,8 +714,10 @@ pub fn large_text_block(
     }
 }
 
-/// 构造带长说明的 `Event`（压缩摘要）：超过 [`EVENT_PREVIEW_CHARS`] 且能给出引用时只放预览 + `full`；
-/// 拿不到引用时退回带 `…` 的预览，避免把整段摘要塞进 payload。
+/// Build an `Event` with a long description (compaction summary): when over
+/// [`EVENT_PREVIEW_CHARS`] and a reference can be given, put only the preview + `full`; without a
+/// reference fall back to a preview with `…`, to avoid stuffing the whole summary into the
+/// payload.
 pub fn summary_event_block(
     kind: EventKind,
     text: &str,
@@ -713,9 +739,11 @@ pub fn summary_event_block(
     }
 }
 
-/// 这条消息是否开启新一轮：非注入的 user 消息，且带真人输入——非空文本、图片或斜杠命令。
-/// 只有中断事件、用户自己跑的命令（Claude `!cmd`、Pi bashExecution）或工具结果的
-/// user 消息不开新轮，归入当前轮。旧格式消息（无 blocks）看 `content` 是否非空。
+/// Whether this message starts a new turn: a non-injected user message with real human input,
+/// meaning non-empty text, an image or a slash command. User messages with only interrupt events,
+/// commands the user ran themselves (Claude `!cmd`, Pi bashExecution) or tool results do not start
+/// a new turn and belong to the current one. Old-format messages (no blocks) check whether
+/// `content` is non-empty.
 pub fn starts_turn(message: &SessionMessage) -> bool {
     if message.role != "user" || message.injected {
         return false;
@@ -731,8 +759,9 @@ pub fn starts_turn(message: &SessionMessage) -> bool {
     })
 }
 
-/// 没有原生轮次概念的解析器共用（§4）：按 [`starts_turn`] 递增生成 `t{n}`，
-/// 首条提问之前的内容归 `t0`。已有 `turn_id` 的消息保持不变。
+/// Shared by parsers with no native turn concept (§4): generate incrementing `t{n}` by
+/// [`starts_turn`], with content before the first question going to `t0`. Messages that already
+/// have a `turn_id` stay unchanged.
 pub fn assign_turn_ids(messages: &mut [SessionMessage]) {
     let mut turn = 0u32;
     for message in messages {
@@ -745,10 +774,12 @@ pub fn assign_turn_ids(messages: &mut [SessionMessage]) {
     }
 }
 
-// ─── diff 统计 ───────────────────────────────────────────────────────────
+// ─── diff statistics ───────────────────────────────────────────────────────────
 
-/// 由替换前后的文本估算 `(+added, -removed)` 行数：去掉首尾相同的行后，
-/// 剩余的旧行算删除、新行算新增。没有结构化 patch 时（如 Claude Edit 的参数）用。
+/// Estimate the `(+added, -removed)` line counts from the text before and after replacement: after
+/// removing the identical leading and trailing lines, the remaining old lines count as deleted and
+/// the new lines as added. Used when there is no structured patch (such as the arguments of Claude
+/// Edit).
 pub fn line_change_counts(old: &str, new: &str) -> (u32, u32) {
     let old_lines: Vec<&str> = old.lines().collect();
     let new_lines: Vec<&str> = new.lines().collect();
@@ -837,12 +868,12 @@ mod tests {
         ] {
             assert_eq!(kind(ToolSource::Codex, name), expected, "{name}");
         }
-        // namespace 以 mcp__ 开头 → MCP，server 去前缀
+        // namespace starting with mcp__ → MCP, server with the prefix removed
         assert_eq!(
             normalize_tool(ToolSource::Codex, "js", Some("mcp__cua_repl")),
             NormalizedTool::mcp("cua_repl")
         );
-        // 非 MCP namespace 不影响
+        // A non-MCP namespace has no effect
         assert_eq!(kind(ToolSource::Codex, "sleep"), Other);
         assert_eq!(
             normalize_tool(ToolSource::Codex, "send_message", Some("collaboration")).kind,
@@ -1101,7 +1132,7 @@ mod tests {
             msg("user", false, q()),
             msg("assistant", false, q()),
             msg("user", true, q()),
-            // 中断、用户自己跑的命令不开新轮
+            // Interrupts and commands the user ran themselves do not start a new turn
             msg(
                 "user",
                 false,

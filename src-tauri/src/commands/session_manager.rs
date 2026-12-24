@@ -16,7 +16,8 @@ pub async fn list_sessions() -> Result<Vec<session_manager::SessionMeta>, String
     Ok(sessions)
 }
 
-/// 一次性返回全部消息（兼容旧前端；「复制整段」等一次性场景也用它）。走解析缓存。
+/// Return all messages at once (compatible with the old frontend; one-off scenarios such as "copy
+/// the whole thing" also use it). Goes through the parse cache.
 #[tauri::command]
 pub async fn get_session_messages(
     providerId: String,
@@ -30,9 +31,11 @@ pub async fn get_session_messages(
     .map_err(|e| format!("Failed to load session messages: {e}"))?
 }
 
-/// 分块流式读取会话（§5.1，决策 D1）：依次发送 `Header` → 若干 `Messages` → `Done`。
+/// Stream a session in chunks (§5.1, decision D1): sends `Header` → several `Messages` → `Done` in
+/// order.
 ///
-/// 读取失败时先发一个 `Error` 包，再以同样的文案返回 `Err`，前端任选一处处理。
+/// On a read failure, first send an `Error` packet, then return `Err` with the same message; the
+/// frontend handles either one.
 #[tauri::command]
 pub async fn stream_session_messages(
     providerId: String,
@@ -76,7 +79,8 @@ pub async fn stream_session_messages(
     .map_err(|e| format!("Failed to stream session messages: {e}"))?
 }
 
-/// 按 [`ContentRef`] 取工具输出 / 参数 / 思考 / diff 全文，按字符分页（默认且最多 512K 字符一页）。
+/// Get the full text of tool output / arguments / thinking / diff by [`ContentRef`], paged by
+/// characters (default and maximum 512K characters per page).
 #[tauri::command]
 pub async fn get_session_block_content(
     providerId: String,
@@ -94,7 +98,8 @@ pub async fn get_session_block_content(
     .map_err(|e| format!("Failed to load block content: {e}"))?
 }
 
-/// 读取会话图片的原始字节（决策 D2）；前端按 `ImageRef.mediaType` 生成 Blob URL。
+/// Read the raw bytes of a session image (decision D2); the frontend creates a Blob URL according
+/// to `ImageRef.mediaType`.
 #[tauri::command]
 pub async fn get_session_image(
     providerId: String,
@@ -109,7 +114,8 @@ pub async fn get_session_image(
     .map_err(|e| format!("Failed to load session image: {e}"))?
 }
 
-/// 在文件管理器中显示某个已存在的文件或目录（决策 D3）；不提供「用默认程序打开」。
+/// Show an existing file or directory in the file manager (decision D3); "open with the default
+/// program" is not offered.
 #[tauri::command]
 pub async fn reveal_session_path(path: String) -> Result<bool, String> {
     tauri::async_runtime::spawn_blocking(move || {
@@ -122,40 +128,44 @@ pub async fn reveal_session_path(path: String) -> Result<bool, String> {
     .map_err(|e| format!("Failed to reveal path: {e}"))?
 }
 
-/// 在用户选定的终端里恢复一个会话。
+/// Resume a session in the terminal the user chose.
 ///
-/// # 安全边界：`command` 是刻意不加校验的
+/// # Security boundary: `command` is deliberately not validated
 ///
-/// 本命令接受 renderer 传来的任意字符串并最终交给 shell。多份外部审计把这一点
-/// 报成"IPC 任意命令执行"，这里明确记录为**已知并接受的风险**，而不是待修缺陷。
+/// This command accepts any string from the renderer and ultimately hands it to a shell. Several
+/// external audits reported this as "arbitrary command execution over IPC"; it is explicitly
+/// recorded here as a **known and accepted risk**, not a defect to be fixed.
 ///
-/// 依据是本应用把 renderer 当作可信边界。支撑这一判断的是以下事实，全部逐条
-/// 核实过（2026-07）：
+/// The basis is that this application treats the renderer as a trusted boundary. The following
+/// facts support this judgment, each verified one by one (2026-07):
 ///
-/// 1. 全库仅一处 `dangerouslySetInnerHTML`（`ProviderIcon.tsx`），其入参是图标
-///    **名字**，经 `hasIcon()` 把关后从手工维护的构建期注册表取 SVG——用户与
-///    深链接都只能给名字，给不了标记内容
-/// 2. 前端无 `eval` / `new Function`
-/// 3. `tauri.conf.json` 的 `frontendDist` 指向打包产物，webview 不加载任何远程
-///    源；界面里也没有 `<iframe>` / `<webview>`
-/// 4. CSP 为 `script-src 'self'`——既不允许内联脚本，也不允许外部脚本
+/// 1. There is only one `dangerouslySetInnerHTML` in the whole codebase (`ProviderIcon.tsx`); its
+///    input is an icon **name**, and after being gated by `hasIcon()` the SVG is taken from a
+///    hand-maintained build-time registry. Users and deep links can only supply a name, not markup
+///    content
+/// 2. The frontend has no `eval` / `new Function`
+/// 3. `frontendDist` in `tauri.conf.json` points to the bundled output, and the webview loads no
+///    remote origin; there is no `<iframe>` / `<webview>` in the UI either
+/// 4. The CSP is `script-src 'self'`: neither inline scripts nor external scripts are allowed
 ///
-/// 因此"攻击者能调用本 IPC"这一前提，成立时已意味着他能以当前用户身份执行代码；
-/// 那种情况下绕道本命令并不会让他多拿到任何东西。
+/// So the premise "an attacker can call this IPC", when it holds, already means they can execute
+/// code as the current user; in that case going through this command gains them nothing more.
 ///
-/// # 什么会推翻这个结论
+/// # What would overturn this conclusion
 ///
-/// 上面四条任意一条不再成立，本命令就必须改成**只接收 session / provider 标识、
-/// 由后端从会话记录重建命令**。具体触发条件：
+/// If any of the four points above stops holding, this command must be changed to **accept only
+/// session / provider identifiers and have the backend rebuild the command from the session
+/// record**. Specific triggers:
 ///
-/// - 渲染任何来自网络或配置文件的富文本 / HTML / SVG 内容
-/// - 引入 `<iframe>`、`<webview>`，或让 webview 导航到远程 origin
-/// - 放宽 CSP 的 `script-src`（例如为了加载第三方脚本或统计 SDK）
-/// - 引入任何在 renderer 内执行外部代码的机制
+/// - Rendering any rich text / HTML / SVG content that comes from the network or config files
+/// - Introducing `<iframe>` or `<webview>`, or letting the webview navigate to a remote origin
+/// - Loosening the CSP's `script-src` (for example to load third-party scripts or an analytics
+///   SDK)
+/// - Introducing any mechanism that executes external code inside the renderer
 ///
-/// 相比之下 `cwd` 的处理**不属于**这条豁免：它是磁盘上扫来的项目路径，正常使用
-/// 就可能含 `$(...)`，与 renderer 是否可信无关，因此在
-/// `session_manager::terminal::shell_escape` 里做了完整的单引号转义。
+/// By contrast, the handling of `cwd` is **not** covered by this exemption: it is a project path
+/// scanned from disk, which may contain `$(...)` in normal use regardless of whether the renderer
+/// is trusted, so it is fully single-quote escaped in `session_manager::terminal::shell_escape`.
 #[tauri::command]
 pub async fn launch_session_terminal(
     command: String,
@@ -216,8 +226,9 @@ pub async fn delete_sessions(
         .map_err(|e| format!("Failed to delete sessions: {e}"))
 }
 
-/// 把会话导出为 Markdown 文件：由后端弹出保存对话框并写入。写入路径只能是用户在
-/// 对话框里选的位置，前端不能指定任意路径。用户取消时返回 `None`，否则返回保存路径。
+/// Export a session as a Markdown file: the backend opens the save dialog and writes it. The write
+/// path can only be the location the user picked in the dialog; the frontend cannot specify an
+/// arbitrary path. Returns `None` if the user cancels, otherwise the save path.
 #[tauri::command]
 pub async fn export_session_markdown<R: tauri::Runtime>(
     app: tauri::AppHandle<R>,

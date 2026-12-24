@@ -26,11 +26,11 @@ interface DatabaseUpgradeProps {
   };
 }
 
-// checking: 启动时检查是否有可用更新
-// upgradable: 有可用更新，升级应用即可解决
-// incompatible: 已是最新版本但数据库仍过新（可能来自第三方客户端），升级无法解决
-// updating: 正在下载/安装更新
-// error: 升级过程出错
+// checking: check for available updates at startup
+// upgradable: an update is available; upgrading the app solves it incompatible:
+// already on the latest version but the database is still too new (possibly
+// from a third-party client); upgrading can't solve it updating: downloading /
+// installing the update error: something went wrong during the upgrade
 type Phase = "checking" | "upgradable" | "incompatible" | "updating" | "error";
 
 interface DownloadProgress {
@@ -39,12 +39,16 @@ interface DownloadProgress {
 }
 
 /**
- * 数据库版本过新（应用过旧）时的应用内恢复界面。
+ * In-app recovery screen for when the database version is too new (app too
+ * old).
  *
- * 启动时先检查是否有可用更新：
- * - 有 → 提供「升级应用」一键下载+安装+重启，并展示下载进度条。
- * - 无 → 说明当前已是最新版本但数据库仍不兼容（通常由第三方客户端或更高版本创建），
- *   升级无法解决，及时提醒用户备份后改用兼容客户端或等待官方支持。
+ * First check for an available update at startup:
+ * - There is one → offer "升级应用" (upgrade app) to download + install + restart
+ *   in one click, showing a download progress bar.
+ * - There is none → explain that the current version is the latest but the
+ *   database is still incompatible (usually created by a third-party client or
+ *   a higher version), upgrading can't solve it, and remind the user promptly
+ *   to back up and then use a compatible client or wait for official support.
  */
 export function DatabaseUpgrade({ payload }: DatabaseUpgradeProps) {
   const { t } = useTranslation();
@@ -57,7 +61,8 @@ export function DatabaseUpgrade({ payload }: DatabaseUpgradeProps) {
   const dbVersion = payload.db_version;
   const supportedVersion = payload.supported_version;
 
-  // 启动时检查可用更新，决定 upgradable / incompatible
+  // Check for available updates at startup to decide between upgradable /
+  // incompatible
   useEffect(() => {
     let cancelled = false;
     (async () => {
@@ -73,7 +78,8 @@ export function DatabaseUpgrade({ payload }: DatabaseUpgradeProps) {
           setPhase("incompatible");
         }
       } catch {
-        // 检查失败（如离线）：仍允许尝试升级，避免完全卡死
+        // Check failed (such as offline): still allow trying to upgrade, to
+        // avoid being completely stuck
         if (!cancelled) setPhase("upgradable");
       }
     })();
@@ -98,15 +104,18 @@ export function DatabaseUpgrade({ payload }: DatabaseUpgradeProps) {
         "update-download-progress",
         (e) => setProgress(e.payload),
       );
-      // 成功时后端会下载+安装+重启，不会返回；返回 false 表示无可用更新。
+      // On success the backend downloads + installs + restarts and never
+      // returns; returning false means no update is available.
       const updating = await invoke<boolean>("install_update_and_restart");
       unlistenRef.current?.();
       unlistenRef.current = null;
       if (!updating) {
-        // 竞态：检查时有更新、安装时已无 → 按不兼容处理
+        // Race: an update existed at check time but not at install time →
+        // handle as incompatible
         setPhase("incompatible");
       }
-      // updating === true：应用即将重启，保持 updating 态直到进程退出。
+      // updating === true: the app is about to restart; stay in the updating
+      // state until the process exits.
     } catch (e) {
       unlistenRef.current?.();
       unlistenRef.current = null;
@@ -164,7 +173,7 @@ export function DatabaseUpgrade({ payload }: DatabaseUpgradeProps) {
           </div>
         </div>
 
-        {/* 错误详情 / 数据库路径 */}
+        {/* Error details / database path */}
         <div className="space-y-1 rounded-lg border border-border/50 bg-subtle p-3 text-xs text-fg-2">
           {payload.error && (
             <p className="break-words font-mono">{payload.error}</p>

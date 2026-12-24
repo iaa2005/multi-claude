@@ -1,12 +1,14 @@
 import { useTranslation } from "react-i18next";
 
 /**
- * 应用实际在直连时，这张卡和直连的关系：`inUse` 是正在直连用的那张（保存即写进客户端），
- * `switch` 是别的卡或新卡（切换时会被要求先开路由）。不在直连时不传。
+ * When the app is actually direct, this card's relation to direct mode: `inUse`
+ * is the card currently used directly (saving writes it into the client),
+ * `switch` is another card or a new card (switching will require turning on
+ * routing first). Not passed when not direct.
  */
 export type DirectModeFormatNotice = "inUse" | "switch";
 
-/** 上游格式要靠路由转换、应用却在直连时，格式下面的后果提示（Claude Code、Codex 共用）。 */
+/** Consequence hint under the format when the upstream format needs routing to convert while the app is direct (shared by Claude Code and Codex). */
 export function DirectModeFormatWarning({
   notice,
 }: {

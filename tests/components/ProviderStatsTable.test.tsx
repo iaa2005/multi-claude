@@ -32,7 +32,7 @@ const stat = (overrides: Partial<ProviderStats>): ProviderStats => ({
   ...overrides,
 });
 
-// 列顺序：…成功率、速度、首字
+// Column order: …success rate, speed, first token
 const speedCell = (row: HTMLElement) => row.children[row.children.length - 2];
 const firstTokenCell = (row: HTMLElement) => row.lastElementChild;
 
@@ -46,7 +46,7 @@ describe("ProviderStatsTable", () => {
     expect(
       getStatsSpeed(stat({ speedOutputTokens: 0, speedGenerationMs: 0 })),
     ).toBeNull();
-    // 老后端没有这两个字段
+    // Old backends don't have these two fields
     expect(getStatsSpeed(stat({}))).toBeNull();
   });
 
@@ -68,7 +68,7 @@ describe("ProviderStatsTable", () => {
           estSpeedOutputTokens: 2_500,
           estSpeedDurationMs: 25_000,
         }),
-        // 两种都有时用精确的，不带 ≈
+        // When both exist use the exact one, without ≈
         stat({
           providerId: "mixed",
           providerName: "Mixed",
@@ -131,16 +131,16 @@ describe("ProviderStatsTable", () => {
       data: [
         stat({ providerId: "a", requestCount: 5, firstTokenMedianMs: 2_640 }),
         stat({ providerId: "b", requestCount: 3, firstTokenMedianMs: null }),
-        // 老后端没有这个字段
+        // Old backends don't have this field
         stat({ providerId: "c", requestCount: 1 }),
-        // 只有会话日志推出来的首字：带 ≈
+        // First token derived only from session logs: with ≈
         stat({
           providerId: "d",
           requestCount: 0,
           firstTokenMedianMs: null,
           estFirstTokenMedianMs: 3_300,
         }),
-        // 两种都有时用精确的
+        // When both exist use the exact one
         stat({
           providerId: "e",
           requestCount: 0,

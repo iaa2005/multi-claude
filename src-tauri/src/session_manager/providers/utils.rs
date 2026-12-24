@@ -14,13 +14,15 @@ use crate::session_manager::SessionMeta;
 /// Maximum number of characters for session titles (shared across providers).
 pub const TITLE_MAX_CHARS: usize = 80;
 
-/// 会话文件解析结果的缓存：按文件的修改时间和大小判断有没有变，没变就复用上次
-/// 解析出的 [`SessionMeta`]，只重新解析新增或改过的文件。
+/// Cache of parsed session files: whether a file changed is judged by its modification time and
+/// size; if unchanged, the previously parsed [`SessionMeta`] is reused, and only new or modified
+/// files are parsed again.
 ///
-/// 只存摘要（标题、路径、时间等），不存会话正文；每次扫描都会用本轮看到的文件
-/// 重建整张表，已删除文件的条目随之丢弃，内存占用和会话数量成正比（约每千个
-/// 会话 1 MB）。解析结果必须只取决于文件本身——依赖外部数据的部分（如 Codex 的
-/// 线程标题）要在拿到缓存结果后再叠加。
+/// Only summaries (title, path, time, etc.) are stored, not session bodies; every scan rebuilds
+/// the whole table from the files seen in that round, so entries of deleted files are discarded,
+/// and memory usage is proportional to the number of sessions (about 1 MB per thousand sessions).
+/// The parse result must depend only on the file itself; parts that depend on external data (such
+/// as Codex's thread titles) must be layered on after getting the cached result.
 pub struct FileParseCache {
     entries: Mutex<HashMap<PathBuf, CachedParse>>,
 }
@@ -38,12 +40,14 @@ impl FileParseCache {
         }
     }
 
-    /// 按顺序解析 `files`，没变过的文件直接用缓存。返回能解析出会话的那些。
+    /// Parse `files` in order, using the cache directly for unchanged files. Returns those from
+    /// which a session could be parsed.
     pub fn scan<F>(&self, files: Vec<PathBuf>, parse: F) -> Vec<SessionMeta>
     where
         F: Fn(&Path) -> io::Result<Option<SessionMeta>>,
     {
-        // 锁中毒（上次扫描 panic）时丢掉旧缓存重来，不影响本次结果
+        // When the lock is poisoned (the last scan panicked), discard the old cache and start
+        // over, without affecting this result
         let mut previous = match self.entries.lock() {
             Ok(mut guard) => std::mem::take(&mut *guard),
             Err(poisoned) => {
@@ -64,8 +68,9 @@ impl FileParseCache {
                 Some(entry) if entry.modified == modified && entry.len == len => entry.meta,
                 _ => match parse(&path) {
                     Ok(meta) => meta,
-                    // 读不了（权限、被占用等）不缓存：否则恢复读取后文件没变，
-                    // 会一直命中「没有会话」，直到文件改动或重启
+                    // Don't cache unreadable files (permissions, in use, etc.): otherwise, after
+                    // reading recovers, the unchanged file would keep hitting "no session" until
+                    // the file changes or a restart
                     Err(err) => {
                         log::debug!("会话文件暂时读取失败，下轮重试 {}: {err}", path.display());
                         continue;
@@ -231,17 +236,19 @@ pub fn truncate_summary(text: &str, max_chars: usize) -> String {
     result
 }
 
-/// 一行 JSONL 在文件里的字节区间（含行尾 `\n`），生成 [`ContentRef::Jsonl`] 用。
+/// The byte range of one JSONL line in the file (including the trailing `\n`), used to generate
+/// [`ContentRef::Jsonl`].
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct JsonlSpan {
-    /// 行首的字节偏移
+    /// Byte offset of the start of the line
     pub offset: u64,
-    /// 整行字节数，含行尾 `\n`（文件最后一行可能没有）
+    /// Byte count of the whole line, including the trailing `\n` (the last line of the file may
+    /// lack it)
     pub len: u32,
 }
 
 impl JsonlSpan {
-    /// 指向本行内 `pointer`（RFC 6901）处内容的引用
+    /// Reference to the content at `pointer` (RFC 6901) within this line
     pub fn content_ref(&self, pointer: impl Into<String>) -> ContentRef {
         ContentRef::Jsonl {
             offset: self.offset,
@@ -251,18 +258,19 @@ impl JsonlSpan {
     }
 }
 
-/// JSONL 的一行及其字节区间。
+/// One line of JSONL and its byte range.
 pub struct LineSpan<'a> {
     pub span: JsonlSpan,
-    /// 行内容，已去掉行尾 `\r\n` / `\n`
+    /// Line content, with the trailing `\r\n` / `\n` removed
     pub bytes: &'a [u8],
 }
 
-/// 用 `read_until(b'\n')` 逐行读取并累计字节偏移，供需要回溯原文的解析器使用
-/// （所有 JSONL 解析器共用这一份，`ContentRef::Jsonl` 的区间口径因此一致）。
+/// Reads line by line with `read_until(b'\n')` while accumulating byte offsets, for parsers that
+/// need to go back to the original text (all JSONL parsers share this one, so the range definition
+/// of `ContentRef::Jsonl` is consistent).
 ///
-/// 复用同一块缓冲区，不做 UTF-8 校验（交给 `serde_json::from_slice`），
-/// 所以比 `BufRead::lines()` 少一次分配和一次校验。
+/// Reuses the same buffer and does no UTF-8 validation (left to `serde_json::from_slice`), so it
+/// saves one allocation and one validation compared with `BufRead::lines()`.
 pub struct LineSpans<R> {
     reader: R,
     buf: Vec<u8>,
@@ -278,7 +286,7 @@ impl<R: BufRead> LineSpans<R> {
         }
     }
 
-    /// 读取下一行；到文件末尾返回 `Ok(None)`。
+    /// Read the next line; returns `Ok(None)` at end of file.
     pub fn next_line(&mut self) -> io::Result<Option<LineSpan<'_>>> {
         self.buf.clear();
         let read = self.reader.read_until(b'\n', &mut self.buf)?;
@@ -305,8 +313,8 @@ impl<R: BufRead> LineSpans<R> {
     }
 }
 
-/// 逐行读取 JSONL，跳过空行和无法解析的行，回调拿到 (字节区间, JSON)。
-/// 回调返回 `Err` 时立即停止并向上传递。
+/// Read JSONL line by line, skipping empty and unparseable lines; the callback receives (byte
+/// range, JSON). When the callback returns `Err`, stop immediately and propagate it.
 pub fn for_each_jsonl_value(
     path: &Path,
     mut f: impl FnMut(JsonlSpan, Value) -> Result<(), String>,
@@ -365,7 +373,8 @@ mod tests {
         })
     }
 
-    /// 读取失败不能缓存成「没有会话」：恢复读取后，文件没变也要重新解析出来
+    /// A read failure must not be cached as "no session": after reading recovers, it must be
+    /// parsed again even if the file did not change
     #[test]
     fn file_parse_cache_retries_files_that_failed_to_read() {
         use std::cell::Cell;
@@ -396,7 +405,7 @@ mod tests {
         assert_eq!(sessions[0].session_id, "alpha");
         assert_eq!(calls.get(), 3);
 
-        // 成功后才进缓存：再扫不重新解析
+        // Enter the cache only after success: a rescan does not reparse
         assert_eq!(cache.scan(vec![a], parse).len(), 1);
         assert_eq!(calls.get(), 3);
     }
@@ -423,21 +432,23 @@ mod tests {
             sessions.into_iter().map(|m| m.session_id).collect()
         };
 
-        // 第一次全部解析；解析不出会话的文件也记下来，下次不重复解析
+        // The first pass parses everything; files from which no session can be parsed are
+        // recorded too, so they aren't parsed again next time
         let files = vec![a.clone(), b.clone(), c.clone()];
         assert_eq!(ids(cache.scan(files.clone(), parse)), ["alpha", "beta"]);
         assert_eq!(calls.get(), 3);
 
-        // 没有改动：一个都不重新解析
+        // No changes: nothing is reparsed
         assert_eq!(ids(cache.scan(files.clone(), parse)), ["alpha", "beta"]);
         assert_eq!(calls.get(), 3);
 
-        // 改了内容（长度变了）：只重新解析这一个
+        // Content changed (length changed): only this one is reparsed
         std::fs::write(&b, "beta-2").unwrap();
         assert_eq!(ids(cache.scan(files.clone(), parse)), ["alpha", "beta-2"]);
         assert_eq!(calls.get(), 4);
 
-        // 文件删掉：不再出现，条目也被丢弃；重新出现时要重新解析
+        // File deleted: it no longer appears and the entry is discarded; when it reappears it
+        // must be reparsed
         std::fs::remove_file(&a).unwrap();
         assert_eq!(ids(cache.scan(files.clone(), parse)), ["beta-2"]);
         assert_eq!(calls.get(), 4);
@@ -483,7 +494,7 @@ mod tests {
                 (22, 7, "{\"c\":3}".to_string()),
             ]
         );
-        // 偏移 + 长度能切回原行
+        // Offset + length can slice back the original line
         assert_eq!(&data.as_bytes()[10..10 + 12], "{\"b\":\"字\"}\n".as_bytes());
     }
 
@@ -500,7 +511,7 @@ mod tests {
         .unwrap();
         assert_eq!(seen.len(), 2);
         assert_eq!(seen[0].0, JsonlSpan { offset: 0, len: 8 });
-        // 第二条：前面有 8 + 1 + 5 字节，末行无换行
+        // Second line: 8 + 1 + 5 bytes precede it, and the last line has no newline
         assert_eq!(
             seen[1].0,
             JsonlSpan {

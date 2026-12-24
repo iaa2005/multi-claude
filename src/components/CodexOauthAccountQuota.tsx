@@ -8,17 +8,20 @@ import {
 import { useQuotaDisplay } from "@/components/quota/useQuotaDisplay";
 
 interface CodexOauthAccountQuotaProps {
-  /** cc-switch 自管的 ChatGPT 账号 ID */
+  /** ChatGPT account ID managed by cc-switch itself */
   accountId: string;
-  /** 账号名，拼进刷新按钮的无障碍名字 */
+  /** Account name, spliced into the accessible name of the refresh button */
   login?: string;
 }
 
 /**
- * 授权中心里单个 ChatGPT (Codex OAuth) 账号的额度：账号行右侧的额度条 + 「x 分钟前 ↻」。
+ * Quota of a single ChatGPT (Codex OAuth) account in the auth center: a quota
+ * bar on the right of the account row + "x minutes ago ↻".
  *
- * 按 accountId 查 cc-switch 自管 OAuth token 的订阅额度（和绑定同一账号的供应商卡片共用缓存），
- * 打开页面时查一次，不轮询；点 ↻ 手动重查。
+ * Looks up the subscription quota of the OAuth token managed by cc-switch by
+ * accountId (shared cache with the provider card bound to the same account);
+ * queried once when the page opens, no polling; click ↻ to query again
+ * manually.
  */
 const CodexOauthAccountQuota: React.FC<CodexOauthAccountQuotaProps> = ({
   accountId,

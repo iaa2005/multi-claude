@@ -1,14 +1,19 @@
-//! 原生 Responses 透传（官方以外的上游）：补齐迟到的函数调用参数。
+//! Native Responses passthrough (upstreams other than the official one): fill in late-arriving
+//! function call arguments.
 //!
-//! MiniMax 的 `/v1/responses` 在长历史下（整段参数一次吐出时）会乱序：先发
-//! `function_call_arguments.done` 和 `output_item.done`，`arguments` 都是空串，再发唯一一个
-//! 带完整参数的 `function_call_arguments.delta`，最后 `response.completed` 里的参数是对的
-//! （实测 2026-10-03）。Codex 在 `output_item.done` 就定下调用，拿到空串，工具全部报
-//! `failed to parse function arguments`。
+//! MiniMax's `/v1/responses` emits events out of order with a long history (when the whole
+//! arguments are output at once): first `function_call_arguments.done` and `output_item.done`,
+//! both with `arguments` as an empty string, then the only `function_call_arguments.delta`
+//! carrying the full arguments, and finally the arguments in `response.completed` are correct
+//! (measured 2026-10-03). Codex settles the call at `output_item.done`, gets an empty string, and
+//! every tool reports `failed to parse function arguments`.
 //!
-//! 这里只动响应：参数为空的那两个结束事件先扣住，等之后第一个不是参数增量的事件到来时，
-//! 用累积的增量（或 `response.completed` 里的同 id 条目）补上参数再发。顺序正常的流
-//! 里结束事件本来就带参数，原样放行；真没有参数的调用，扣住的事件原样补发。请求一个字节不改。
+//! Only the response is touched here: the two end events with empty arguments are held back first,
+//! and when the first later event that is not an argument delta arrives, the arguments are filled
+//! in from the accumulated deltas (or the entry with the same id in `response.completed`) and then
+//! sent. In streams with the normal order the end events already carry arguments and are passed
+//! through as is; for calls that really have no arguments, the held events are re-sent as is. Not
+//! one byte of the request is changed.
 
 use std::collections::HashMap;
 
@@ -18,7 +23,7 @@ use serde_json::Value;
 
 use crate::proxy::sse::{append_utf8_safe, strip_sse_field, take_sse_block};
 
-/// 一个 SSE 块，解析出的事件（不是 JSON 的块为 None）。
+/// One SSE block and the event parsed from it (None for blocks that are not JSON).
 struct Block {
     raw: String,
     event_name: Option<String>,
@@ -51,7 +56,7 @@ impl Block {
         self.event.as_ref()?.get("type")?.as_str()
     }
 
-    /// 参数为空的函数调用结束事件，返回条目 id。
+    /// A function call end event with empty arguments; returns the item id.
     fn empty_function_call_end(&self) -> Option<String> {
         let event = self.event.as_ref()?;
         let (item_id, arguments) = match self.event_type()? {
@@ -86,7 +91,7 @@ impl Block {
         ))
     }
 
-    /// 把参数写进结束事件，重新序列化。
+    /// Write the arguments into the end event and reserialize it.
     fn with_arguments(mut self, arguments: &str) -> Bytes {
         let Some(event) = self.event.as_mut() else {
             return self.into_bytes();
@@ -123,9 +128,9 @@ impl Block {
 
 #[derive(Default)]
 struct Repair {
-    /// 每个条目累积的参数增量。
+    /// Argument deltas accumulated per item.
     arguments: HashMap<String, String>,
-    /// 扣住的结束事件，保持原来的顺序。
+    /// Held end events, keeping their original order.
     held: Vec<(String, Block)>,
 }
 
@@ -139,8 +144,11 @@ impl Repair {
                 .entry(item_id.clone())
                 .or_default()
                 .push_str(delta);
-            // 增量一律照发，不触发放行：并行调用时几个条目的结束事件可能都先到，各自的增量
-            // （乃至别的调用的增量）随后交错着来，见到任何增量就放行会让还没等到参数的条目空着发出。
+            // Deltas are always forwarded immediately and do not trigger a release: with parallel
+            // calls, the end events of several items may all arrive first, with their respective
+            // deltas (and even deltas of other calls) interleaved afterwards, and releasing on
+            // seeing any delta would send out items that have not received their arguments yet as
+            // empty.
             out.push(block.into_bytes());
             return out;
         }
@@ -178,7 +186,7 @@ impl Repair {
     }
 }
 
-/// `response.completed` 里同 id 函数调用的参数。
+/// The arguments of the function call with the same id in `response.completed`.
 fn completed_arguments(completed: &Value, item_id: &str) -> Option<String> {
     completed
         .pointer("/response/output")?
@@ -191,7 +199,7 @@ fn completed_arguments(completed: &Value, item_id: &str) -> Option<String> {
         .map(str::to_string)
 }
 
-/// 包一层原生 Responses SSE 流，补齐迟到的函数调用参数。
+/// Wrap a native Responses SSE stream and fill in late-arriving function call arguments.
 pub(crate) fn create_late_arguments_repair_stream<E>(
     stream: impl Stream<Item = Result<Bytes, E>> + Send + 'static,
 ) -> impl Stream<Item = Result<Bytes, std::io::Error>> + Send
@@ -284,7 +292,8 @@ mod tests {
                 "name": "exec_command", "arguments": arguments })
     }
 
-    /// 实测的 MiniMax 乱序：结束事件先到、参数为空，唯一的增量排在后面。
+    /// The measured MiniMax misordering: the end events arrive first with empty arguments, and the
+    /// only delta comes after them.
     #[test]
     fn fills_arguments_that_arrive_after_the_end_events() {
         let events = run(vec![
@@ -310,7 +319,8 @@ mod tests {
         assert_eq!(events[3]["item"]["arguments"], "{\"cmd\":\"ls\"}");
     }
 
-    /// 并行调用：两个条目的结束事件都先到，各自的增量随后才来，两个都要补上。
+    /// Parallel calls: the end events of both items arrive first and their deltas come later; both
+    /// have to be filled in.
     #[test]
     fn fills_parallel_calls_whose_arguments_arrive_after_all_end_events() {
         let item = |id: &str, arguments: &str| {
@@ -340,7 +350,8 @@ mod tests {
         assert_eq!(events[3]["item"]["arguments"], "{\"cmd\":\"pwd\"}");
     }
 
-    /// 别的调用的增量插在中间（A → C → B）：扣住的 A、B 不能被 C 的增量提前放走。
+    /// Deltas of another call are inserted in between (A → C → B): the held A and B must not be
+    /// released early by C's delta.
     #[test]
     fn unrelated_deltas_do_not_release_held_calls() {
         let item = |id: &str| {
@@ -372,7 +383,8 @@ mod tests {
         );
     }
 
-    /// 没有增量时，从 `response.completed` 里同 id 的条目取参数。
+    /// When there are no deltas, take the arguments from the item with the same id in
+    /// `response.completed`.
     #[test]
     fn falls_back_to_the_completed_output() {
         let events = run(vec![
@@ -383,7 +395,7 @@ mod tests {
         assert_eq!(events[1]["type"], "response.completed");
     }
 
-    /// 顺序正常的流原样放行，字节不变。
+    /// Streams with the normal order are passed through unchanged, byte for byte.
     #[test]
     fn leaves_well_ordered_streams_untouched() {
         let blocks = vec![
@@ -402,7 +414,8 @@ mod tests {
         }
     }
 
-    /// 真没有参数的调用：扣住的事件在下一个事件前原样补发，不丢。
+    /// Calls that really have no arguments: the held events are re-sent as is before the next
+    /// event and are not lost.
     #[test]
     fn releases_held_events_without_arguments_unchanged() {
         let events = run(vec![
@@ -416,7 +429,7 @@ mod tests {
         );
         assert_eq!(events[0]["item"]["arguments"], "");
 
-        // 流在扣住时结束，也照样补发。
+        // If the stream ends while events are held, they are re-sent as well.
         let events = run(vec![
             json!({ "type": "response.output_item.done", "item": call_item("") }),
         ]);

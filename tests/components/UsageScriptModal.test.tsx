@@ -86,7 +86,8 @@ describe("UsageScriptModal Sub2API template", () => {
     ).value;
     expect(code).toContain('+ "/v1/usage"');
     expect(code).toContain("Bearer {{apiKey}}");
-    // 与通用模板一样只用 API Key 和地址，不显示访问令牌、用户 ID
+    // Like the general template, only uses the API Key and address, and doesn't
+    // show access token or user ID
     expect(screen.getByLabelText(/API Key/)).toBeInTheDocument();
     expect(
       screen.queryByLabelText("usageScript.accessToken"),

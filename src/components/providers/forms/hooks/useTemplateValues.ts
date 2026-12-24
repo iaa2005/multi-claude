@@ -23,7 +23,7 @@ interface UseTemplateValuesProps {
 }
 
 /**
- * 收集配置中包含模板占位符的路径
+ * Collect the paths in the config that contain template placeholders
  */
 const collectTemplatePaths = (
   source: unknown,
@@ -58,7 +58,7 @@ const collectTemplatePaths = (
 };
 
 /**
- * 根据路径获取值
+ * Get the value by path
  */
 const getValueAtPath = (source: any, path: TemplatePath) => {
   return path.reduce<any>((acc, key) => {
@@ -70,7 +70,7 @@ const getValueAtPath = (source: any, path: TemplatePath) => {
 };
 
 /**
- * 根据路径设置值
+ * Set the value by path
  */
 const setValueAtPath = (
   target: any,
@@ -111,7 +111,8 @@ const setValueAtPath = (
 };
 
 /**
- * 应用模板值到配置字符串（只更新模板占位符所在的字段）
+ * Apply template values to the config string (only updating the fields where
+ * template placeholders are)
  */
 const applyTemplateValuesToConfigString = (
   presetConfig: any,
@@ -161,7 +162,7 @@ const applyTemplateValuesToConfigString = (
 };
 
 /**
- * 管理模板变量的状态和逻辑
+ * State and logic for managing template variables
  */
 export function useTemplateValues({
   selectedPresetId,
@@ -171,20 +172,20 @@ export function useTemplateValues({
 }: UseTemplateValuesProps) {
   const [templateValues, setTemplateValues] = useState<TemplateValueMap>({});
 
-  // 获取当前选中的预设
+  // Get the currently selected preset
   const selectedPreset = useMemo(() => {
     if (!selectedPresetId || selectedPresetId === "custom") {
       return null;
     }
     const entry = presetEntries.find((item) => item.id === selectedPresetId);
-    // 只处理 ProviderPreset (Claude 预设)
+    // Only handle ProviderPreset (Claude presets)
     if (entry && "settingsConfig" in entry.preset) {
       return entry.preset as ProviderPreset;
     }
     return null;
   }, [selectedPresetId, presetEntries]);
 
-  // 获取模板变量条目
+  // Get the template variable entries
   const templateValueEntries = useMemo(() => {
     if (!selectedPreset?.templateValues) {
       return [];
@@ -194,7 +195,7 @@ export function useTemplateValues({
     >;
   }, [selectedPreset]);
 
-  // 当选择预设时，初始化模板值
+  // Initialize template values when a preset is selected
   useEffect(() => {
     if (selectedPreset?.templateValues) {
       const initialValues = Object.fromEntries(
@@ -212,7 +213,7 @@ export function useTemplateValues({
     }
   }, [selectedPreset]);
 
-  // 处理模板值变化
+  // Handle template value changes
   const handleTemplateValueChange = useCallback(
     (key: string, value: string) => {
       if (!selectedPreset?.templateValues) {
@@ -236,7 +237,7 @@ export function useTemplateValues({
           [key]: nextEntry,
         };
 
-        // 应用模板值到配置
+        // Apply template values to the config
         try {
           const configString = applyTemplateValuesToConfigString(
             selectedPreset.settingsConfig,
@@ -254,7 +255,7 @@ export function useTemplateValues({
     [selectedPreset, settingsConfig, onConfigChange],
   );
 
-  // 验证所有模板值是否已填写
+  // Verify that all template values are filled in
   const validateTemplateValues = useCallback((): {
     isValid: boolean;
     missingField?: { key: string; label: string };

@@ -1,8 +1,9 @@
 import { invoke } from "@tauri-apps/api/core";
 import type { AppId } from "./types";
 
-// ===== 连通性检查类型 =====
-// 注意：本检查只探测 base_url 是否可达，不发真实大模型请求，也不触碰故障转移熔断器。
+// ===== Connectivity check types =====
+// Note: this check only probes whether base_url is reachable; it sends no real
+// LLM request and doesn't touch the failover circuit breaker.
 
 export type HealthStatus = "operational" | "degraded" | "failed";
 
@@ -16,10 +17,10 @@ export interface StreamCheckResult {
   retryCount: number;
 }
 
-// ===== 连通性检查 API =====
+// ===== Connectivity check API =====
 
 /**
- * 连通性检查（单个供应商）
+ * Connectivity check (single provider)
  */
 export async function streamCheckProvider(
   appType: AppId,

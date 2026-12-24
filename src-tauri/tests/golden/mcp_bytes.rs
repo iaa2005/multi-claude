@@ -1,8 +1,9 @@
-//! ① MCP 投影的字节。
+//! (1) Bytes of the MCP projection.
 //!
-//! MCP 和供应商配置住在同一个文件里（Codex 的 config.toml、Gemini 的 settings.json），
-//! Claude Code 的在 `~/.claude.json`。重构只改供应商那部分的写法，MCP 这一段的字节
-//! 必须不变：投影本身的输出、以及切换供应商前后这一段都锁住。
+//! MCP and provider config live in the same file (Codex's config.toml, Gemini's settings.json),
+//! and Claude Code's is in `~/.claude.json`. The refactor only changes how the provider part is
+//! written, and the bytes of the MCP section must not change: both the output of the projection
+//! itself and this section before and after switching providers are locked.
 
 use serde_json::json;
 
@@ -170,7 +171,8 @@ fn codex_third_party(id: &str, base_url: &str, key: &str) -> cc_switch_lib::Prov
     )
 }
 
-/// 切换供应商前后，config.toml 里 `[mcp_servers.*]` 这一段逐字节不变。
+/// The `[mcp_servers.*]` section of config.toml is byte-for-byte unchanged before and after
+/// switching providers.
 #[test]
 fn codex_switch_keeps_mcp_section_bytes() {
     let _guard = test_mutex().lock().unwrap_or_else(|e| e.into_inner());
@@ -203,7 +205,8 @@ fn codex_switch_keeps_mcp_section_bytes() {
     );
 }
 
-/// 切换供应商前后，Gemini settings.json 的 `mcpServers` 不变（条目顺序除外，见 `sort_objects`）。
+/// `mcpServers` of Gemini settings.json is unchanged before and after switching providers (except
+/// entry order, see `sort_objects`).
 #[test]
 fn gemini_switch_keeps_mcp_servers() {
     let _guard = test_mutex().lock().unwrap_or_else(|e| e.into_inner());
@@ -251,7 +254,8 @@ fn gemini_switch_keeps_mcp_servers() {
     assert_eq!(before, on_a, "switching back must not change mcpServers");
 }
 
-/// Claude Code 切换供应商不改 `~/.claude.json`（`mcpServers` 的顺序除外，见 `sort_objects`）。
+/// Switching providers in Claude Code doesn't change `~/.claude.json` (except the order of
+/// `mcpServers`, see `sort_objects`).
 #[test]
 fn claude_switch_keeps_claude_json_bytes() {
     let _guard = test_mutex().lock().unwrap_or_else(|e| e.into_inner());

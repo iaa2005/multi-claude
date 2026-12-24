@@ -146,7 +146,9 @@ const fetchMockFor = (kind: ProviderKind) =>
       ? vi.mocked(fetchXaiOauthModels)
       : vi.mocked(fetchModelsForConfig);
 
-// 拉到列表后按钮改叫「选择模型」并自动打开选择弹窗（弹窗外的元素被设为 aria-hidden）。
+// After the list is fetched the button is renamed "Select models" and the
+// selection dialog opens automatically (elements outside the dialog are set
+// aria-hidden).
 const fetchButton = () =>
   screen.getAllByRole("button", {
     name: /^providerForm\.(fetchModels|modelPicker\.title)$/,
@@ -253,7 +255,8 @@ describe("Codex model-fetch lifecycle", () => {
       await act(async () => pending.resolve([advertisedModel()]));
       await waitFor(() => expect(fetchButton()).toBeEnabled());
       expect(screen.getByTestId("model-options")).toHaveTextContent("model-1");
-      // 列表上的按钮拉取成功后直接打开选择弹窗，不再弹成功提示
+      // The button on the list opens the selection dialog directly after a
+      // successful fetch, with no success toast
       expect(await screen.findByRole("dialog")).toBeInTheDocument();
       expect(toast.success).not.toHaveBeenCalled();
       expect(showFetchModelsError).not.toHaveBeenCalled();

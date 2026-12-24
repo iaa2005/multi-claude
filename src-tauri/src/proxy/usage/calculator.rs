@@ -1,12 +1,12 @@
-//! Cost Calculator - 计算 API 请求成本
+//! Cost Calculator - computes the cost of API requests
 //!
-//! 使用高精度 Decimal 类型避免浮点数精度问题
+//! Uses the high-precision Decimal type to avoid floating-point precision problems
 
 use super::parser::TokenUsage;
 use rust_decimal::Decimal;
 use std::str::FromStr;
 
-/// 成本明细
+/// Cost breakdown
 #[derive(Debug, Clone)]
 pub struct CostBreakdown {
     pub input_cost: Decimal,
@@ -16,7 +16,7 @@ pub struct CostBreakdown {
     pub total_cost: Decimal,
 }
 
-/// 模型定价信息
+/// Model pricing information
 #[derive(Debug, Clone)]
 pub struct ModelPricing {
     pub input_cost_per_million: Decimal,
@@ -25,22 +25,23 @@ pub struct ModelPricing {
     pub cache_creation_cost_per_million: Decimal,
 }
 
-/// 成本计算器
+/// Cost calculator
 pub struct CostCalculator;
 
 impl CostCalculator {
-    /// 计算请求成本
+    /// Compute the cost of a request
     ///
-    /// # 参数
-    /// - `usage`: Token 使用量
-    /// - `pricing`: 模型定价
-    /// - `cost_multiplier`: 成本倍数 (provider 自定义)
+    /// # Parameters
+    /// - `usage`: token usage
+    /// - `pricing`: model pricing
+    /// - `cost_multiplier`: cost multiplier (provider-specific)
     ///
-    /// # 计算逻辑
-    /// - input_cost: input_tokens × 输入价格
-    /// - cache_read_cost: cache_read_tokens × 缓存读取价格
-    /// - Claude/Anthropic 的 input_tokens 已经不包含 cache_read_tokens
-    /// - total_cost: 各项成本之和 × 倍率（倍率只作用于最终总价）
+    /// # Calculation logic
+    /// - input_cost: input_tokens × input price
+    /// - cache_read_cost: cache_read_tokens × cache read price
+    /// - Claude/Anthropic input_tokens already excludes cache_read_tokens
+    /// - total_cost: sum of all costs × multiplier (the multiplier applies only to the final
+    ///   total)
     pub fn calculate(
         usage: &TokenUsage,
         pricing: &ModelPricing,
@@ -49,10 +50,10 @@ impl CostCalculator {
         Self::calculate_with_cache_semantics(usage, pricing, cost_multiplier, false)
     }
 
-    /// 按 app_type 选择输入 token 语义后计算成本。
+    /// Compute the cost after choosing the input token semantics by app_type.
     ///
-    /// Codex/OpenAI Responses 与 Gemini 的输入 token 字段包含 cache read 部分；
-    /// Claude/Anthropic 的 input_tokens 已经是 fresh input。
+    /// The input token field of Codex/OpenAI Responses and Gemini includes the cache read part;
+    /// Claude/Anthropic's input_tokens is already fresh input.
     pub fn calculate_for_app(
         app_type: &str,
         usage: &TokenUsage,
@@ -77,8 +78,9 @@ impl CostCalculator {
     ) -> CostBreakdown {
         let million = Decimal::from(1_000_000);
 
-        // OpenAI/Gemini 风格的 input_tokens 包含缓存读取和写入，需要扣除后再按输入价计费；
-        // Claude/Anthropic 风格的 input_tokens 已经是 fresh input，不能再次扣减。
+        // OpenAI/Gemini style input_tokens includes cache reads and writes, which must be
+        // subtracted before billing at the input price; Claude/Anthropic style input_tokens is
+        // already fresh input and must not be subtracted again.
         let billable_input_tokens = if input_includes_cache_read {
             usage
                 .input_tokens
@@ -88,15 +90,16 @@ impl CostCalculator {
             usage.input_tokens
         };
 
-        // 各项基础成本（不含倍率）
+        // Base costs of each item (without multiplier)
         let input_cost =
             Decimal::from(billable_input_tokens) * pricing.input_cost_per_million / million;
         let output_cost =
             Decimal::from(usage.output_tokens) * pricing.output_cost_per_million / million;
         let cache_read_cost =
             Decimal::from(usage.cache_read_tokens) * pricing.cache_read_cost_per_million / million;
-        // Anthropic 5 分钟缓存写入为输入价 1.25 倍、1 小时写入为 2 倍；定价表的
-        // cache_creation 单价对应 5 分钟写入，1 小时写入按其 1.6 倍计。
+        // Anthropic's 5-minute cache write is 1.25 times the input price and the 1-hour write is
+        // 2 times; the cache_creation unit price in the pricing table corresponds to the 5-minute
+        // write, and 1-hour writes are counted at 1.6 times it.
         let cache_creation_1h_tokens = usage
             .cache_creation_1h_tokens
             .min(usage.cache_creation_tokens);
@@ -106,7 +109,7 @@ impl CostCalculator {
                 * pricing.cache_creation_cost_per_million
                 / million;
 
-        // 总成本 = 各项基础成本之和 × 倍率
+        // Total cost = sum of the base costs × multiplier
         let base_total = input_cost + output_cost + cache_read_cost + cache_creation_cost;
         let total_cost = base_total * cost_multiplier;
 
@@ -130,7 +133,7 @@ impl CostCalculator {
 }
 
 impl ModelPricing {
-    /// 从字符串创建定价信息
+    /// Create pricing information from strings
     pub fn from_strings(
         input: &str,
         output: &str,
@@ -167,8 +170,8 @@ mod tests {
 
         let cost = CostCalculator::calculate(&usage, &pricing, multiplier);
 
-        // Claude/Anthropic 语义：input_tokens 已经不含 cache_read_tokens
-        // input: 1000 * 3.0 / 1M = 0.003
+        // Claude/Anthropic semantics: input_tokens already excludes cache_read_tokens input: 1000
+        // * 3.0 / 1M = 0.003
         assert_eq!(cost.input_cost, Decimal::from_str("0.003").unwrap());
         // output: 500 * 15.0 / 1M = 0.0075
         assert_eq!(cost.output_cost, Decimal::from_str("0.0075").unwrap());
@@ -185,7 +188,7 @@ mod tests {
 
     #[test]
     fn test_claude_1h_cache_writes_billed_at_1h_rate() {
-        // Claude Opus 4.8：5m 缓存写入 $6.25/M，1h 缓存写入 $10/M（输入价的 2 倍）
+        // Claude Opus 4.8: 5m cache write $6.25/M, 1h cache write $10/M (2 times the input price)
         let pricing = ModelPricing::from_strings("5", "25", "0.50", "6.25").unwrap();
         let usage = serde_json::json!({
             "input_tokens": 2,
@@ -236,7 +239,8 @@ mod tests {
 
         let cost = CostCalculator::calculate_for_app("codex", &usage, &pricing, multiplier);
 
-        // Codex/OpenAI 语义：input_tokens 包含 cache read/write，两桶都需扣除。
+        // Codex/OpenAI semantics: input_tokens includes cache read/write, and both buckets must
+        // be subtracted.
         assert_eq!(cost.input_cost, Decimal::from_str("0.0021").unwrap());
         assert_eq!(cost.output_cost, Decimal::from_str("0.0075").unwrap());
         assert_eq!(cost.cache_read_cost, Decimal::from_str("0.00006").unwrap());
@@ -284,9 +288,9 @@ mod tests {
 
         let cost = CostCalculator::calculate(&usage, &pricing, multiplier);
 
-        // input_cost: 基础价格（不含倍率）= 1000 * 3.0 / 1M = 0.003
+        // input_cost: base price (without multiplier) = 1000 * 3.0 / 1M = 0.003
         assert_eq!(cost.input_cost, Decimal::from_str("0.003").unwrap());
-        // total_cost: 基础价格 × 倍率 = 0.003 * 1.5 = 0.0045
+        // total_cost: base price × multiplier = 0.003 * 1.5 = 0.0045
         assert_eq!(cost.total_cost, Decimal::from_str("0.0045").unwrap());
     }
 
@@ -307,8 +311,8 @@ mod tests {
 
         let cost = CostCalculator::calculate(&usage, &pricing, multiplier);
 
-        // 验证高精度计算
+        // Verify high-precision calculation
         assert!(cost.total_cost > Decimal::ZERO);
-        assert!(cost.total_cost.to_string().len() > 2); // 确保保留了小数位
+        assert!(cost.total_cost.to_string().len() > 2); // Make sure the decimal places are kept
     }
 }

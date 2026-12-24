@@ -1,4 +1,4 @@
-//! Usage Logger - 记录 API 请求使用情况
+//! Usage Logger - records API request usage
 
 use super::calculator::{CostBreakdown, CostCalculator, ModelPricing};
 use super::parser::TokenUsage;
@@ -58,7 +58,7 @@ impl UsageSemantic {
     }
 }
 
-/// 请求日志
+/// Request log
 #[derive(Debug, Clone)]
 pub struct RequestLog {
     pub request_id: String,
@@ -66,10 +66,11 @@ pub struct RequestLog {
     pub app_type: String,
     pub model: String,
     pub request_model: String,
-    /// 写入时实际用于计价的模型名（pricing_model_source 解析后的结果）。
-    /// 落库供回填使用：缺价行补价后必须按写入时的基准重算，而不是
-    /// 用 model/request_model 猜——路由接管下三者可能各不相同。
-    /// 错误行（未计价）为空字符串。
+    /// The model name actually used for pricing at write time (the result of resolving
+    /// pricing_model_source). Saved to the database for backfill: after prices are added for rows
+    /// that lacked them, they must be recomputed on the basis used at write time rather than
+    /// guessed from model/request_model, since under route takeover the three may all differ.
+    /// Empty string for error rows (not priced).
     pub pricing_model: String,
     pub usage: TokenUsage,
     pub cost: Option<CostBreakdown>,
@@ -78,15 +79,15 @@ pub struct RequestLog {
     pub status_code: u16,
     pub error_message: Option<String>,
     pub session_id: Option<String>,
-    /// 供应商类型 (claude, claude_auth, codex, gemini, gemini_cli, openrouter)
+    /// Provider type (claude, claude_auth, codex, gemini, gemini_cli, openrouter)
     pub provider_type: Option<String>,
-    /// 是否为流式请求
+    /// Whether it is a streaming request
     pub is_streaming: bool,
-    /// 成本倍数
+    /// Cost multiplier
     pub cost_multiplier: String,
 }
 
-/// 使用量记录器
+/// Usage logger
 pub struct UsageLogger<'a> {
     db: &'a Database,
 }
@@ -96,7 +97,7 @@ impl<'a> UsageLogger<'a> {
         Self { db }
     }
 
-    /// 记录成功的请求
+    /// Record a successful request
     pub fn log_request(&self, log: &RequestLog) -> Result<(), AppError> {
         let conn = crate::database::lock_conn!(self.db.conn);
 
@@ -252,9 +253,9 @@ impl<'a> UsageLogger<'a> {
         .map_err(|error| AppError::Database(format!("查询 usage request_id 失败: {error}")))
     }
 
-    /// 记录失败的请求
+    /// Record a failed request
     ///
-    /// 用于记录无法从上游获取 usage 信息的失败请求
+    /// Used to record failed requests whose usage information cannot be obtained from the upstream
     #[allow(dead_code, clippy::too_many_arguments)]
     pub fn log_error(
         &self,
@@ -273,7 +274,8 @@ impl<'a> UsageLogger<'a> {
             app_type,
             model,
             request_model,
-            // 错误行未经过计价，留空（回填的 has_usage 闸门也不会碰全 0 行）
+            // Error rows are not priced, so leave it empty (the backfill's has_usage gate also
+            // never touches all-zero rows)
             pricing_model: String::new(),
             usage: TokenUsage::default(),
             cost: None,
@@ -290,9 +292,10 @@ impl<'a> UsageLogger<'a> {
         self.log_request(&log)
     }
 
-    /// 记录失败的请求（带更多上下文信息）
+    /// Record a failed request (with more context)
     ///
-    /// 相比 log_error，这个方法接受更多参数以提供完整的请求上下文
+    /// Compared with log_error, this method accepts more parameters to provide full request
+    /// context
     #[allow(clippy::too_many_arguments)]
     pub fn log_error_with_context(
         &self,
@@ -314,7 +317,8 @@ impl<'a> UsageLogger<'a> {
             app_type,
             model,
             request_model,
-            // 错误行未经过计价，留空（回填的 has_usage 闸门也不会碰全 0 行）
+            // Error rows are not priced, so leave it empty (the backfill's has_usage gate also
+            // never touches all-zero rows)
             pricing_model: String::new(),
             usage: TokenUsage::default(),
             cost: None,
@@ -331,7 +335,7 @@ impl<'a> UsageLogger<'a> {
         self.log_request(&log)
     }
 
-    /// 获取模型定价
+    /// Get model pricing
     pub fn get_model_pricing(&self, model_id: &str) -> Result<Option<ModelPricing>, AppError> {
         let conn = crate::database::lock_conn!(self.db.conn);
         let row = find_model_pricing_row(&conn, model_id)?;
@@ -345,10 +349,11 @@ impl<'a> UsageLogger<'a> {
         }
     }
 
-    /// 获取计费模式来源（按请求模型 / 按返回模型），只读应用级全局配置
+    /// Get the pricing mode source (by requested model / by returned model); reads only the
+    /// app-level global configuration
     pub async fn resolve_pricing_model_source(&self, app_type: &str) -> String {
-        // Claude Desktop 网关没有独立的全局计费配置（proxy_config 的 CHECK 不含
-        // claude-desktop），继承 claude 的设置。
+        // The Claude Desktop gateway has no global billing configuration of its own (the CHECK on
+        // proxy_config does not include claude-desktop), so it inherits claude's settings.
         let default_app_type = if matches!(app_type, "claude-desktop" | "claude-science") {
             "claude"
         } else {
@@ -369,7 +374,7 @@ impl<'a> UsageLogger<'a> {
         }
     }
 
-    /// 计算并记录请求
+    /// Compute and record the request
     #[allow(clippy::too_many_arguments)]
     pub fn log_with_calculation(
         &self,
@@ -465,7 +470,7 @@ mod tests {
     fn test_log_request() -> Result<(), AppError> {
         let db = Database::memory()?;
 
-        // 插入测试定价
+        // Insert test pricing
         {
             let conn = crate::database::lock_conn!(db.conn);
             conn.execute(
@@ -504,7 +509,7 @@ mod tests {
             false,
         )?;
 
-        // 验证记录已插入
+        // Verify the record was inserted
         let conn = crate::database::lock_conn!(db.conn);
         let (count, request_model): (i64, String) = conn
             .query_row(
@@ -682,7 +687,7 @@ mod tests {
             50,
         )?;
 
-        // 验证错误记录已插入
+        // Verify the error record was inserted
         let conn = crate::database::lock_conn!(db.conn);
         let (status, error): (i64, Option<String>) = conn
             .query_row(

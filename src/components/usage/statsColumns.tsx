@@ -8,7 +8,7 @@ import {
 } from "./format";
 import { usageTable } from "./usageTable";
 
-/** 供应商 / 模型统计行共有的速度分子分母与首字中位数（后端只统计满足条件的明细请求）。 */
+/** Speed numerator and denominator and median first token time shared by provider / model statistics rows (the backend only counts detail requests meeting the conditions). */
 export interface SpeedTotals {
   speedOutputTokens?: number;
   speedGenerationMs?: number;
@@ -18,7 +18,7 @@ export interface SpeedTotals {
   estFirstTokenMedianMs?: number | null;
 }
 
-/** 一行的汇总速度：Σ输出 ÷ Σ生成时间。 */
+/** Aggregate speed of a row: Σoutput ÷ Σgeneration time. */
 export function getStatsSpeed(stat: SpeedTotals): string | null {
   return formatTokensPerSecond(
     getAggregateTokensPerSecond(stat.speedOutputTokens, stat.speedGenerationMs),
@@ -26,8 +26,9 @@ export function getStatsSpeed(stat: SpeedTotals): string | null {
 }
 
 /**
- * 会话日志导入的请求的汇总估算速度：Σ输出 ÷ Σ估算耗时（含首字等待）。
- * 没有精确速度时才拿它顶上，显示时前面带 ≈。
+ * Aggregate estimated speed of requests imported from session logs: Σoutput ÷
+ * Σestimated duration (including the wait for the first token). Used in place
+ * only when there is no precise speed, and displayed with a ≈ prefix.
  */
 export function getStatsEstimatedSpeed(stat: SpeedTotals): string | null {
   return formatTokensPerSecond(
@@ -38,7 +39,7 @@ export function getStatsEstimatedSpeed(stat: SpeedTotals): string | null {
   );
 }
 
-/** 「成功率」「速度」「首字」三列的表头，供应商和模型统计共用。 */
+/** Headers of the three columns 「成功率」 (Success rate), 「速度」 (Speed) and 「首字」 (First token), shared by provider and model statistics. */
 export function PerformanceHeaders() {
   const { t } = useTranslation();
   return (
@@ -64,7 +65,7 @@ export function PerformanceHeaders() {
   );
 }
 
-/** 「成功率」「速度」「首字」三列的单元格；精确值缺失时用会话日志的估算值，带 ≈。 */
+/** Cells of the three columns 「成功率」 (Success rate), 「速度」 (Speed) and 「首字」 (First token); when the precise value is missing, the estimate from session logs is used, marked with ≈. */
 export function PerformanceCells({
   stat,
 }: {

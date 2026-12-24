@@ -79,18 +79,21 @@ describe("ProviderForm Codex catalog helpers", () => {
   });
 
   it("round-trips reasoning levels through load and save without loss", () => {
-    // load→save 回环：加载映射（mapCodexCatalogModelForForm）与保存归一化
-    // （normalizeCodexCatalogModelsForSave）各锁半边时，回环丢字段两边都测不出——
-    // 而编辑保存丢表会让依赖逐模型档位的功能（zen 钳制）静默失效且 UI 无可察觉。
+    // load→save round trip: when the load mapping (mapCodexCatalogModelForForm)
+    // and the save normalization (normalizeCodexCatalogModelsForSave) each lock
+    // one half, neither side can detect a field lost in the round trip: and
+    // losing the table on edit-save would silently disable features relying on
+    // per-model tiers (zen clamping) with no sign in the UI.
     const stored = [
       {
         model: "glm-5.2",
         displayName: "GLM 5.2",
         reasoningLevels: ["high", "max"],
       },
-      // 手写/旧数据可能是 snake_case，加载侧兼容后保存侧同样要留住
+      // Hand-written/old data may be snake_case; after the loading side accepts
+      // it, the saving side must keep it too
       { model: "deepseek-v4-flash", reasoning_levels: ["low", "high", "max"] },
-      { model: "glm-5.1" }, // toggle 型：无表，全程不得凭空造表
+      { model: "glm-5.1" }, // toggle type: no table, and none must be created out of nothing at any point
     ];
 
     const roundTripped = normalizeCodexCatalogModelsForSave(
@@ -109,7 +112,8 @@ describe("ProviderForm Codex catalog helpers", () => {
   });
 
   it("trims reasoning level values on save", () => {
-    // 手编 JSON 里的 " high " 不得原样落库/发给上游。
+    // The " high " in hand-edited JSON must not be saved to the database / sent
+    // upstream as is.
     expect(
       normalizeCodexCatalogModelsForSave([
         { model: "glm-5.2", reasoningLevels: [" high ", "max"] },

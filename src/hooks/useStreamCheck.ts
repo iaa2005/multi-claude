@@ -8,11 +8,15 @@ import {
 import type { AppId } from "@/lib/api";
 
 /**
- * 供应商连通性检查。
+ * Provider connectivity check.
  *
- * 只探测 base_url 是否可达（任何 HTTP 响应都算可达），不发真实大模型请求。
- * 刻意 **不** 重置故障转移熔断器——可达 ≠ 配置正确，一个端口通但鉴权废的供应商
- * 不应被误判为"健康"而切回线上。熔断器只由真实转发流量驱动（见 proxy/forwarder.rs）。
+ * Only probes whether base_url is reachable (any HTTP response counts as
+ * reachable), without sending a real LLM request.
+ * It deliberately does **not** reset the failover circuit breaker: reachable ≠
+ * correctly configured, and a provider whose port is open but whose
+ * authentication is broken should not be misjudged as "healthy" and switched
+ * back online. The circuit breaker is driven only by real forwarded traffic
+ * (see proxy/forwarder.rs).
  */
 export function useStreamCheck(appId: AppId) {
   const { t } = useTranslation();
@@ -46,7 +50,8 @@ export function useStreamCheck(appId: AppId) {
             }),
           );
         } else {
-          // 仅当无法建立连接（DNS / 连接被拒 / TLS / 超时）才会到这里
+          // Only reached when a connection can't be established (DNS /
+          // connection refused / TLS / timeout)
           toast.error(
             t("streamCheck.unreachable", {
               providerName: providerName,

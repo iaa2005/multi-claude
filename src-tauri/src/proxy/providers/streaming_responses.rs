@@ -1,12 +1,13 @@
-//! OpenAI Responses API 流式转换模块
+//! OpenAI Responses API streaming conversion module
 //!
-//! 实现 Responses API SSE → Anthropic SSE 格式转换。
+//! Implements the Responses API SSE → Anthropic SSE format conversion.
 //!
-//! Responses API 使用命名事件 (named events) 的生命周期模型：
+//! The Responses API uses a lifecycle model of named events:
 //! response.created → output_item.added → content_part.added →
 //! output_text.delta → content_part.done → output_item.done → response.completed
 //!
-//! 与 Chat Completions 的 delta chunk 模型完全不同，需要独立的状态机处理。
+//! It is completely different from the delta chunk model of Chat Completions and needs its own
+//! state machine.
 
 use super::reasoning_bridge::{encode_openai_reasoning_item, reasoning_summary_text};
 use super::transform_responses::{
@@ -2364,10 +2365,11 @@ fn order_anthropic_web_search_result_stream(
     }
 }
 
-/// 创建从 Responses API SSE 到 Anthropic SSE 的转换流
+/// Create the conversion stream from Responses API SSE to Anthropic SSE
 ///
-/// 状态机跟踪: message_id, current_model, has_sent_message_start, item/content index map
-/// SSE 解析支持 named events (event: + data: 行)
+/// The state machine tracks: message_id, current_model, has_sent_message_start, item/content index
+/// map
+/// SSE parsing supports named events (event: + data: lines)
 pub fn create_anthropic_sse_stream_from_responses<E: std::error::Error + Send + 'static>(
     stream: impl Stream<Item = Result<Bytes, E>> + Send + 'static,
 ) -> impl Stream<Item = Result<Bytes, std::io::Error>> + Send {
@@ -2497,13 +2499,13 @@ fn create_anthropic_sse_stream_from_responses_raw<E: std::error::Error + Send + 
                         buffer.push_str("\n\n");
                     }
 
-                    // SSE 事件由 \n\n 分隔
+                    // SSE events are separated by \n\n
                     while let Some(block) = take_sse_block(&mut buffer) {
                         if block.trim().is_empty() {
                             continue;
                         }
 
-                        // 解析 SSE 块：提取 event: 和 data: 行
+                        // Parse an SSE block: extract the event: and data: lines
                         let mut event_type: Option<String> = None;
                         let mut data_parts: Vec<String> = Vec::new();
 
@@ -2521,7 +2523,7 @@ fn create_anthropic_sse_stream_from_responses_raw<E: std::error::Error + Send + 
 
                         let data_str = data_parts.join("\n");
 
-                        // 解析 JSON 数据
+                        // Parse the JSON data
                         let data: Value = match serde_json::from_str(&data_str) {
                             Ok(v) => v,
                             Err(_) => continue,
@@ -2618,7 +2620,7 @@ fn create_anthropic_sse_stream_from_responses_raw<E: std::error::Error + Send + 
                             // response.content_part.added → content_block_start (text)
                             // ================================================
                             "response.content_part.added" => {
-                                // 确保 message_start 已发送
+                                // Make sure message_start has been sent
                                 if !has_sent_message_start {
                                     let start_event = json!({
                                         "type": "message_start",
@@ -2893,7 +2895,7 @@ fn create_anthropic_sse_stream_from_responses_raw<E: std::error::Error + Send + 
                                                 fallback_open_index = None;
                                             }
                                         }
-                                        // 确保 message_start 已发送
+                                        // Make sure message_start has been sent
                                         if !has_sent_message_start {
                                             let start_event = json!({
                                                 "type": "message_start",
@@ -7315,9 +7317,9 @@ mod tests {
         );
         let bytes = full.as_bytes();
 
-        // Find "你" and split inside it
+        // Find "你" (you) and split inside it
         let ni_start = bytes.windows(3).position(|w| w == "你".as_bytes()).unwrap();
-        let split_point = ni_start + 2; // split after second byte of "你"
+        let split_point = ni_start + 2; // split after second byte of "你" (you)
 
         let chunk1 = Bytes::from(bytes[..split_point].to_vec());
         let chunk2 = Bytes::from(bytes[split_point..].to_vec());

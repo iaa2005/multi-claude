@@ -1,7 +1,8 @@
-//! Live 配置的读取、首次导入和按模式分发的写入。
+//! Reading the live config, first import, and writes dispatched by mode.
 //!
-//! 切换式应用（Claude Code、Codex、Gemini CLI、Grok Build）的客户端文件只经写入引擎写
-//! （`*_direct.rs`），这里只负责分发；Claude Desktop 和累加式应用仍在这里写。
+//! The client files of switching apps (Claude Code, Codex, Gemini CLI, Grok Build) are written
+//! only through the write engine (`*_direct.rs`); this module only dispatches. Claude Desktop and
+//! additive apps are still written here.
 
 use std::sync::Arc;
 
@@ -381,8 +382,9 @@ pub(crate) fn remove_common_config_from_settings(
     }
 }
 
-/// 把 `provider` 写进 live（live 当前对应的就是它：同步、退出代理写回）。切换式应用只
-/// 替换关键字段；通用配置片段冻结在库里只给旧版读，这里不再合并。
+/// Write `provider` into live (it is the one live currently corresponds to: sync, write-back on
+/// leaving the proxy). Switching apps only replace the key fields; the common config snippet is
+/// frozen in the database for old versions to read and is no longer merged here.
 pub(crate) fn write_live_for_state(
     state: &AppState,
     app_type: &AppType,
@@ -390,13 +392,16 @@ pub(crate) fn write_live_for_state(
 ) -> Result<(), AppError> {
     let db = state.db.as_ref();
     if matches!(app_type, AppType::Claude) {
-        // Claude 不再整份写，也不合并片段：只替换关键字段和独有字段。live 当前对应的
-        // 就是这个供应商（同步、退出代理写回），它带进来的独有字段按同一行比对。
+        // Claude is no longer written as a whole, nor are snippets merged: only key fields and
+        // exclusive fields are replaced. Live currently corresponds to this provider (sync,
+        // write-back on leaving the proxy), and the exclusive fields it brought in are compared
+        // against the same row.
         super::claude_direct::reapply(db, Some(provider), provider)?;
         return Ok(());
     }
     if matches!(app_type, AppType::Codex) {
-        // Codex 同理：只替换关键字段和独有字段，不合并片段、不补回 MCP。
+        // Codex likewise: only replace key fields and exclusive fields, without merging snippets
+        // or restoring MCP.
         super::codex_direct::write_direct(
             db,
             &state.codex_oauth_manager,
@@ -408,7 +413,8 @@ pub(crate) fn write_live_for_state(
         return Ok(());
     }
     if matches!(app_type, AppType::Gemini) {
-        // Gemini、Grok Build 同理：只替换关键字段，不合并片段、不补回 MCP。
+        // Gemini and Grok Build likewise: only replace key fields, without merging snippets or
+        // restoring MCP.
         super::gemini_direct::reapply(db, provider)?;
         return Ok(());
     }
@@ -435,16 +441,18 @@ pub(crate) fn write_live_for_state(
     write_live_snapshot(app_type, provider)
 }
 
-/// 构建写入托管 Codex `auth.json` 的完整可刷新 auth（含 refresh_token + last_refresh）。
+/// Build the complete refreshable auth (including refresh_token + last_refresh) written into the
+/// managed Codex `auth.json`.
 ///
-/// 步骤：
-/// 1. **读回**：若 Codex CLI 已自行刷新并轮换 refresh_token，先采纳盘上最新值，避免
-///    用陈腐 refresh_token 覆盖 CLI 的有效登录（反复切换场景）。
-/// 2. 取有效 token 束（必要时刷新 access_token）。
-/// 3. 按原生浏览器登录形状生成完整 auth。
+/// Steps:
+/// 1. **Read back**: if the Codex CLI has refreshed by itself and rotated the refresh_token, adopt
+///    the latest value on disk first, to avoid overwriting the CLI's valid login with a stale
+///    refresh_token (repeated switching scenario).
+/// 2. Get a valid token bundle (refreshing the access_token if necessary).
+/// 3. Generate the complete auth in the shape of a native browser login.
 ///
-/// 不再持有外层锁：manager 内部按账号加锁刷新，网络阻塞不会波及其他账号操作或
-/// token 读取。
+/// No outer lock is held any more: the manager locks per account internally when refreshing, so
+/// network blocking doesn't affect other account operations or token reads.
 pub(crate) fn get_codex_managed_oauth_live_auth_value(
     manager: Arc<CodexOAuthManager>,
     account_id: String,
@@ -514,9 +522,10 @@ pub(crate) fn codex_managed_oauth_live_auth(
     refresh_token: &str,
     last_refresh: &str,
 ) -> Value {
-    // 与原生 Codex 浏览器登录的形状对齐：tokens 字段顺序 id_token、access_token、
-    // refresh_token、account_id，并带顶层 last_refresh。**必须**包含 refresh_token，
-    // 否则 Codex CLI 在 access_token 过期后无法自刷新（“裸跑 codex” 会静默失效）。
+    // Matches the shape of a native Codex browser login: the tokens field order is id_token,
+    // access_token, refresh_token, account_id, with a top-level last_refresh. It **must** contain
+    // refresh_token, otherwise the Codex CLI can't self-refresh after the access_token expires
+    // ("running bare codex" would silently stop working).
     crate::codex_config::codex_managed_oauth_auth_value(
         chatgpt_account_id,
         access_token,
@@ -745,16 +754,17 @@ fn sync_all_providers_to_live(state: &AppState, app_type: &AppType) -> Result<()
     Ok(())
 }
 
-/// 把累加式应用的全部供应商同步到 live，再重投影它的 MCP。
+/// Sync all providers of additive apps to live, then reproject their MCP.
 pub(crate) fn sync_additive_app_to_live(
     state: &AppState,
     app_type: &AppType,
 ) -> Result<(), AppError> {
     sync_all_providers_to_live(state, app_type)?;
 
-    // 本函数语义是"把这个应用同步到 live"，MCP 重投影也只针对该应用；
-    // 全量 sync_all_enabled 会把无关应用的 live 损坏牵连进来。投影失败
-    // 上抛（不降级）：这里没有已变更的 DB 状态需要保护，调用方重试即可。
+    // The semantics of this function are "sync this app to live", and MCP reprojection is also
+    // only for this app; a full sync_all_enabled would drag in live corruption of unrelated apps.
+    // Projection failures are propagated (not downgraded): there is no already changed DB state
+    // to protect here, the caller can just retry.
     McpService::sync_enabled_for_app(state, app_type)?;
 
     Ok(())
@@ -762,22 +772,25 @@ pub(crate) fn sync_additive_app_to_live(
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum LiveSyncOutcome {
-    /// 按直连投影写了 live。
+    /// Live was written according to the direct projection.
     WroteLive,
-    /// 应用在代理模式：live 是代理契约，没有按直连写。
+    /// The app is in proxy mode: live is the proxy contract and was not written as direct.
     ProxyMode,
 }
 
-/// 把 `provider` 同步到 live，按应用的模式处理：
-/// - 直连模式：按直连投影写 live；
-/// - 代理模式：live 是代理契约。`provider` 是代理路由的那家、或在 Stack 名单里时按新契约
-///   重写（契约没变就不动）；其余供应商（包括直连指针那家）只在退出代理时写回，这里不碰
-///   live。
+/// Sync `provider` to live, handled according to the app's mode:
+/// - Direct mode: write live using the direct projection;
+/// - Proxy mode: live is the proxy contract. It is rewritten with the new contract when `provider`
+///   is the one the proxy routes to, or is in the Stack member list (untouched if the contract
+///   didn't change); other providers (including the one at the direct pointer) are only written
+///   back on leaving the proxy, and live isn't touched here.
 ///
-/// `prev` 是 live 现在对应的那一版供应商行（编辑前的行），Claude 按它删上一版带进来的
-/// 独有字段；`None` 表示 live 对应的就是 `provider` 自己。调用方持有这个应用的代理切换锁
-/// （`controller::lock_settled_blocking`），并且在拿锁之后才读谁是当前供应商：不拿锁的
-/// 话，读完模式到写完 live 之间进入代理，直连的关键字段会盖掉刚写的代理契约。
+/// `prev` is the version of the provider row that live currently corresponds to (the row before
+/// editing), and Claude uses it to delete the exclusive fields brought in by the previous version;
+/// `None` means live corresponds to `provider` itself. The caller holds this app's proxy switch
+/// lock (`controller::lock_settled_blocking`) and reads who the current provider is only after
+/// taking the lock: without it, entering the proxy between reading the mode and finishing the live
+/// write would let the direct key fields overwrite the proxy contract just written.
 pub(crate) fn sync_live_for_provider_respecting_mode(
     state: &AppState,
     app_type: &AppType,
@@ -794,7 +807,9 @@ pub(crate) fn sync_live_for_provider_respecting_mode(
     if matches!(app_type, AppType::Claude) {
         super::claude_direct::reapply(state.db.as_ref(), prev.or(Some(provider)), provider)?;
     } else if matches!(app_type, AppType::GrokBuild) {
-        // 编辑前的行用来推断旧版写的表（还没有写入记录时），改了表名也能删掉旧表。
+        // The row before editing is used to infer the tables written by old versions (when there
+        // is no write record yet), so the old table can be deleted even if the table name
+        // changed.
         super::grok_direct::reapply(state.db.as_ref(), prev.or(Some(provider)), provider)?;
     } else {
         write_live_for_state(state, app_type, provider)?;
@@ -802,8 +817,9 @@ pub(crate) fn sync_live_for_provider_respecting_mode(
     Ok(LiveSyncOutcome::WroteLive)
 }
 
-/// 把正在用的那家（代理模式下是代理路由）同步到 live；没有正在用的那家时返回 `None`。
-/// 返回时已经放开切换锁。
+/// Sync the provider in use (the proxy route in proxy mode) to live; return `None` when there is
+/// none in use.
+/// The switch lock has been released on return.
 pub(crate) fn sync_current_provider_for_app_respecting_mode(
     state: &AppState,
     app_type: &AppType,
@@ -828,9 +844,10 @@ pub(crate) fn sync_current_provider_for_app_respecting_mode(
 
 /// Sync current provider to live configuration
 ///
-/// 使用有效的当前供应商 ID（验证过存在性）。
-/// 优先从本地 settings 读取，验证后 fallback 到数据库的 is_current 字段。
-/// 这确保了配置导入后无效 ID 会自动 fallback 到数据库。
+/// Uses the effective current provider ID (existence verified).
+/// Reads from local settings first and, after verification, falls back to the database is_current
+/// field.
+/// This ensures that an invalid ID after a config import falls back to the database automatically.
 ///
 /// For additive mode apps (OpenCode), all providers are synced instead of just the current one.
 pub fn sync_current_to_live(state: &AppState) -> Result<(), AppError> {
@@ -1016,18 +1033,22 @@ pub fn import_default_config(state: &AppState, app_type: AppType) -> Result<bool
         return Ok(false);
     }
 
-    // 允许 "只有官方 seed 预设" 的情况下继续导入 live：
-    // - 启动编排顺序是先 import 后 seed，新用户启动时 providers 为空，导入照常
-    // - 老用户已有非 seed provider，跳过导入（正确）
-    // - 用户手动点 ProviderEmptyState 的导入按钮时，与官方 seed 共存而不被阻塞
+    // Allow continuing to import live when there are "only official seed presets":
+    // - The startup order is import first, then seed, so providers is empty when a new user
+    //   starts and the import proceeds as usual
+    // - Existing users already have non-seed providers, so the import is skipped (correct)
+    // - When the user clicks the import button of ProviderEmptyState manually, it coexists with
+    //   the official seed without being blocked
     if state.db.has_non_official_seed_provider(app_type.as_str())? {
         return Ok(false);
     }
 
-    // 拒绝把"代理模式下的 Live"导入为供应商：代理模式下 Live 里只有
-    // PROXY_MANAGED 占位符和本地代理地址，不是用户的真实配置。一旦导入，
-    // 它会成为直连指针（SSOT），退出代理时会把占位符当真实配置写回 Live。
-    // 典型触发场景：代理模式下切换 app_config_dir 并重启，新数据库首启导入。
+    // Refuse to import "live under proxy mode" as a provider: in proxy mode live only contains
+    // the PROXY_MANAGED placeholder and the local proxy address, not the user's real config. Once
+    // imported it would become the direct pointer (SSOT), and on leaving the proxy the
+    // placeholder would be written back to live as if it were the real config.
+    // Typical trigger: changing app_config_dir while in proxy mode and restarting, with the
+    // first-start import into a new database.
     if state.proxy_service.live_has_proxy_placeholder(&app_type) {
         return Err(AppError::localized(
             "provider.import.live_taken_over",
@@ -1044,11 +1065,13 @@ pub fn import_default_config(state: &AppState, app_type: AppType) -> Result<bool
                 .get("config")
                 .and_then(Value::as_str)
                 .unwrap_or_default();
-            // 官方登录态（无自定义模型表）在这里必须报错：本函数也被启动
-            // 自动导入调用，而全项目惯例是"启动自动导入只产出 default，
-            // 从不产出官方条目"——否则删掉的官方条目每次重启都会复活。
-            // 官方态的成功导入（补官方条目并激活）只挂在手动导入的命令层
-            // （`import_default_config_internal`）。
+            // The official login state (no custom model table) must error here: this function is
+            // also called by the startup auto-import, and the project-wide convention is "startup
+            // auto-import only produces default, never official entries", otherwise deleted
+            // official entries would come back on every restart.
+            // Successful import of the official state (adding the official entry and activating
+            // it) is only hooked into the manual import command layer
+            // (`import_default_config_internal`).
             crate::grok_config::validate_config_toml(config)?;
             crate::grok_config::strip_grok_mcp_servers_from_settings(&mut settings)?;
             settings
@@ -1158,11 +1181,13 @@ pub fn import_default_config(state: &AppState, app_type: AppType) -> Result<bool
         .set_current_provider(app_type.as_str(), &provider.id)?;
     crate::settings::set_current_provider(&app_type, Some(provider.id.as_str()))?;
 
-    // 初次导入已有配置时随手补出官方入口，对齐其它应用"首启动 = 导入 default
-    // + 播种官方条目"的观感。grokbuild 种子晚于 `official_providers_seeded`
-    // flag 引入，存量库的主播种不会再跑，只能挂在导入动作上补。
-    // 只在导入成功时执行；live 完全不可导入（文件缺失/语法错误/残缺配置）
-    // 不会到达这里。失败只 warn。
+    // While first importing an existing config, add the official entry along the way, matching
+    // the other apps' feel of "first start = import default + seed official entries". The
+    // grokbuild seed was introduced after the `official_providers_seeded` flag, so the main
+    // seeding won't run again for existing databases and it can only be added with the import
+    // action.
+    // Only runs when the import succeeds; a live that can't be imported at all (missing file /
+    // syntax error / incomplete config) never gets here. Failures only warn.
     if matches!(app_type, AppType::GrokBuild) {
         if let Err(e) = state.db.ensure_official_seed_by_id(
             crate::database::GROKBUILD_OFFICIAL_PROVIDER_ID,
@@ -1172,7 +1197,7 @@ pub fn import_default_config(state: &AppState, app_type: AppType) -> Result<bool
         }
     }
 
-    Ok(true) // 真正导入了
+    Ok(true) // Actually imported
 }
 
 /// Decide whether startup should auto-import the current live config as `default`.
@@ -1519,7 +1544,8 @@ mod tests {
   }
 }"#;
 
-        // 旧版切换时把片段深合并进行里的样子。
+        // What the row looks like when the old version deep-merged the snippet into it on
+        // switching.
         let applied = json!({
             "env": {
                 "ANTHROPIC_API_KEY": "sk-test",
@@ -1543,7 +1569,7 @@ mod tests {
         });
         let snippet = "[shared]\nreasoning = \"medium\"\n";
 
-        // 旧版切换时把片段合并进行里的样子。
+        // What the row looks like when the old version merged the snippet into it on switching.
         let applied = json!({
             "auth": {
                 "OPENAI_API_KEY": "sk-test"

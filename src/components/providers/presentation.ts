@@ -10,8 +10,10 @@ import {
 } from "@/utils/providerCapabilities";
 
 /**
- * 供应商卡片怎么画（v7）：当前那张的模式色、状态文字或按钮、徽标。由列表按应用和正在查看的
- * 模式算好交给卡片，卡片本身不再判断模式。
+ * How provider cards are drawn (v7): the mode color of the current one, status
+ * text or button, badges. The list computes this from the app and the mode
+ * being viewed and hands it to the card; the card itself no longer judges
+ * modes.
  */
 export type CardTone = "direct" | "route" | "stack" | "neutral";
 
@@ -38,11 +40,11 @@ export interface CardMenuOption {
   onSelect: () => void;
 }
 
-/** 「更多」菜单里跟当前模式有关的一项。 */
+/** An item in the "More" menu related to the current mode. */
 export interface CardMenuItem {
   key: string;
   label: string;
-  /** 不能点的原因：照常列出来，原因写在名字下面 */
+  /** Reason it can't be clicked: still listed, with the reason written below the name */
   disabledReason?: string;
   onSelect: () => void;
 }
@@ -51,28 +53,28 @@ export interface CardButton {
   key: string;
   label: string;
   onClick: () => void;
-  /** 不能点的原因：按钮照常画出来，原因挂在按钮的说明卡上 */
+  /** Reason it can't be clicked: the button is still drawn, with the reason on the button's info card */
   disabledReason?: string;
-  /** 点开选一项（OpenClaw 的「设为默认 ▾」选默认模型） */
+  /** Click to pick one (OpenClaw's "Set as default ▾" picks the default model) */
   menu?: { title: string; options: CardMenuOption[] };
 }
 
 export interface CardPresentation {
-  /** 当前那张：模式色边框 + 淡底；neutral（灰底）只给共存式应用的默认那家（OpenClaw 默认、Hermes 当前） */
+  /** The current one: mode-colored border + light background; neutral (gray background) only for the default of coexisting apps (OpenClaw default, Hermes current) */
   tone?: CardTone;
-  /** 主操作位换成状态文字（使用中 / 路由中 / 当前默认 / 已添加…） */
+  /** The primary action slot becomes status text (In use / Routing / Current default / Added…) */
   status?: { label: string; dot: CardTone | "muted" };
   buttons: CardButton[];
-  /** 「更多」菜单最前面、跟当前模式有关的操作（聚合页的「设为默认」） */
+  /** Action at the top of the "More" menu related to the current mode ("Set as default" on the aggregation page) */
   menuItems?: CardMenuItem[];
   chips: CardChip[];
-  /** 整卡淡一些（不能用于当前模式的官方订阅、Hermes 托管） */
+  /** Fade the whole card a little (official subscriptions that can't be used in the current mode, Hermes managed) */
   dim?: boolean;
-  /** 故障转移队列里的上移 / 下移（键盘也能排序） */
+  /** Move up / down in the failover queue (sorting by keyboard too) */
   move?: { onUp?: () => void; onDown?: () => void };
-  /** 在队列里且路由服务在跑时显示健康状态 */
+  /** Show health status when in the queue and the routing service is running */
   showHealth?: boolean;
-  /** 编辑 / 删除不可用的原因（当前那家不能删、Hermes 托管只能在 Web UI 改…） */
+  /** Reason edit / delete is unavailable (the current one can't be deleted, Hermes managed ones can only be changed in the Web UI…) */
   editDisabledReason?: string;
   deleteDisabledReason?: string;
 }
@@ -85,7 +87,7 @@ export interface ProviderSection {
   items: { provider: Provider; presentation: CardPresentation }[];
 }
 
-/** 走路由时不能用的官方订阅（Codex 官方账号可以，靠客户端自己的登录）。 */
+/** Official subscriptions that can't be used with routing (Codex official accounts can, relying on the client's own login). */
 export function blockedFromRouting(app: AppId, provider: Provider): boolean {
   return (
     isOfficialAccount(app, provider) &&
@@ -93,7 +95,8 @@ export function blockedFromRouting(app: AppId, provider: Provider): boolean {
   );
 }
 
-// ─── 切换式应用（Claude Code / Codex / Gemini CLI / Grok Build）──────────────
+// ─── Switching apps (Claude Code / Codex / Gemini CLI / Grok Build)
+// ──────────────
 
 export interface SwitchModeInput {
   app: AppId;
@@ -104,11 +107,11 @@ export interface SwitchModeInput {
   directId: string | null;
   routeId: string | null;
   failoverOn: boolean;
-  /** 队列里的 id，按优先级 */
+  /** ids in the queue, by priority */
   queue: string[];
-  /** 聚合名单（含默认那家）：id → 发布的模型数 */
+  /** Aggregation member list (including the default): id → number of published models */
   stackMembers: Map<string, number>;
-  /** 需要路由的原因（悬停「需要路由」时的说明） */
+  /** Reason routing is required (the note when hovering "Routing required") */
   routingReason: (provider: Provider) => string;
   serviceRunning: boolean;
   actions: {
@@ -127,8 +130,10 @@ export interface SwitchModeInput {
 
 export function buildSwitchSections(input: SwitchModeInput): ProviderSection[] {
   const { t, active, directId, routeId } = input;
-  // 后端 is_referenced：直连指针指着的、路由 / 聚合模式下正在路由的，都删不掉。
-  // 不管当前看的是哪个视图都要标出来，否则确认后后端拒绝、确认框还卡在原地
+  // Backend is_referenced: the one the direct pointer points at, and the one
+  // being routed in routing / aggregation mode, can't be deleted.
+  // It must be marked whatever view is being looked at, otherwise the backend
+  // rejects after confirmation and the confirmation dialog stays stuck
   const inUse = (id: string) =>
     id === directId || (active !== "direct" && id === routeId);
   const inUseReason = t("providerCard.reason.inUseCannotDelete");
@@ -162,7 +167,8 @@ function buildSwitchSectionsByView(input: SwitchModeInput): ProviderSection[] {
     stackMembers,
     actions,
   } = input;
-  // 早期绑定托管账号的 Codex 官方卡没有 category，按身份认
+  // Codex official cards bound to a managed account in early versions have no
+  // category, recognize them by identity
   const official = (p: Provider) => isOfficialAccount(app, p);
 
   const chip = {
@@ -177,8 +183,11 @@ function buildSwitchSectionsByView(input: SwitchModeInput): ProviderSection[] {
       tone: "outline",
       title: input.routingReason(p),
     }),
-    // 只在直连页上标：那里的「回到直连」一步生效、不写名字，要靠它看出会落到哪家。
-    // 路由页上没有跟直连那家有关的操作，不标
+    // Only marked on the direct page: "Back to direct" there takes effect in
+    // one step without naming anyone, so this is needed to see which provider
+    // it lands on.
+    // The routing page has no operation related to the direct one, so it isn't
+    // marked
     directWhenDirect: (): CardChip => ({
       key: "direct",
       label: t("providerCard.chip.directWhenDirect"),
@@ -247,7 +256,7 @@ function buildSwitchSectionsByView(input: SwitchModeInput): ProviderSection[] {
               },
             };
           }
-          // 实际在路由 / 聚合，正在查看直连
+          // Actually routing / aggregating, viewing direct
           if (p.id === directId) chips.push(chip.directWhenDirect());
           return {
             provider: p,
@@ -315,9 +324,11 @@ function buildSwitchSectionsByView(input: SwitchModeInput): ProviderSection[] {
     }
 
     if (active === "route") {
-      // 故障转移开着：队列 + 不在队列。P 序号和上下移按完整队列算，`providers`
-      // 可能被搜索过滤过、只决定画哪些卡；「路由中」是后端记下的那家（转移成功后
-      // 会换），不一定是队首
+      // Failover is on: in queue + not in queue. P numbers and up/down moves
+      // are computed on the full queue; `providers` may have been filtered by
+      // search and only decides which cards to draw; "Routing" is the one
+      // recorded by the backend (changes after a successful failover), not
+      // necessarily the head of the queue
       const byId = new Map(providers.map((p) => [p.id, p]));
       const routing =
         routeId !== null && queue.includes(routeId) ? routeId : queue[0];
@@ -367,7 +378,9 @@ function buildSwitchSectionsByView(input: SwitchModeInput): ProviderSection[] {
         .map((p) => {
           if (blockedFromRouting(app, p))
             return blocked(p, t("providerCard.action.addToQueue"), noRoute);
-          // Codex 官方账号卡能路由，但后端不让它进队列（靠客户端自己的登录，不能和别家轮换）
+          // The Codex official account card can route, but the backend doesn't
+          // let it into the queue (relies on the client's own login and can't
+          // rotate with others)
           if (!supportsFailover(app, p))
             return blocked(
               p,
@@ -407,9 +420,12 @@ function buildSwitchSectionsByView(input: SwitchModeInput): ProviderSection[] {
       ];
     }
 
-    // 实际在直连 / 聚合，正在查看路由：行上没有主操作，要生效只有通知条的「开始路由」，
-    // 路由到哪家在确认框里选（预选上次那家，框里看得到，卡上不再标）。不能路由的官方订阅
-    // 没有按钮可挂原因，原因挂在「官方」徽标上
+    // Actually direct / aggregating, viewing routing: rows have no primary
+    // action; only the notice bar's "Start routing" takes effect, and which
+    // provider to route to is chosen in the confirmation dialog (preselecting
+    // the last one, visible in the dialog, no longer marked on the card).
+    // Official subscriptions that can't route have no button to hang the reason
+    // on, so it hangs on the "Official" badge
     return [
       {
         key: "all",
@@ -443,9 +459,12 @@ function buildSwitchSectionsByView(input: SwitchModeInput): ProviderSection[] {
     return p && !blockedFromRouting(app, p) ? p.id : null;
   })();
   const defaultProvider = providers.find((p) => p.id === defaultId);
-  // 行上的主操作只有名单的添加 / 移除；「设为默认」在「更多」菜单里：进了聚合当场生效，
-  // 在直连时只记下选择（切换时的确认框里还能改）。正在路由时不能点：默认和路由目标是同一个
-  // 指针，改了就是当场换路由
+  // The primary action on a row is only adding / removing from the member list;
+  // "Set as default" is in the "More" menu: once in aggregation it takes effect
+  // immediately, and when direct it only records the choice (still changeable
+  // in the switch confirmation dialog). Not clickable while routing: the
+  // default and the routing target are the same pointer, so changing it would
+  // change the route immediately
   const setDefaultItems = (p: Provider): CardMenuItem[] => [
     {
       key: "setDefault",
@@ -461,7 +480,8 @@ function buildSwitchSectionsByView(input: SwitchModeInput): ProviderSection[] {
     .filter((p) => p.id !== defaultId && stackMembers.has(p.id))
     .map((p) => p.id);
   const modelsChip = (p: Provider): CardChip => {
-    // Science 的官方卡没有自己的模型表：模型是 Anthropic 按订阅下发的
+    // Science's official card has no model table of its own: models are
+    // delivered by Anthropic according to the subscription
     if (app === "claude-science" && p.id === "claude-science-official") {
       return {
         key: "models",
@@ -566,7 +586,8 @@ function buildSwitchSectionsByView(input: SwitchModeInput): ProviderSection[] {
         provider: p,
         presentation: {
           chips: providerNeedsRouting(app, p) ? [chip.needsRoute(p)] : [],
-          // 还没添加的也能直接设为默认：后端会把默认那家一起加进名单
+          // Ones not yet added can be set as default directly too: the backend
+          // adds the default one to the member list along with it
           menuItems: setDefaultItems(p),
           buttons: [
             {
@@ -679,24 +700,25 @@ export function buildDesktopSections({
   ];
 }
 
-// ─── 共存式应用（OpenCode / OpenClaw / Hermes / Pi / MiniMax Code）───────────
+// ─── Coexisting apps (OpenCode / OpenClaw / Hermes / Pi / MiniMax Code)
+// ───────────
 
 export interface AdditiveInput {
   app: AppId;
   t: TFunction;
   providers: Provider[];
   isInConfig: (provider: Provider) => boolean;
-  /** OpenCode：当前启用的 OMO / OMO Slim */
+  /** OpenCode: the currently enabled OMO / OMO Slim */
   currentOmoId?: string | null;
   currentOmoSlimId?: string | null;
-  /** OpenClaw：默认模型属于哪家、它的模型名 */
+  /** OpenClaw: which provider the default model belongs to, and its model name */
   openclawDefault?: { providerId: string; model: string } | null;
-  /** OpenClaw：每家可选的模型 */
+  /** OpenClaw: the selectable models of each provider */
   openclawModels?: (provider: Provider) => { id: string; name?: string }[];
-  /** Hermes：model.provider 指向的那家 */
+  /** Hermes: the provider model.provider points to */
   hermesCurrentId?: string | null;
   isHermesManaged?: (provider: Provider) => boolean;
-  /** Pi：读不到当前配置时一律不能改 */
+  /** Pi: nothing can be changed when the current config can't be read */
   piStateUnavailable?: boolean;
   actions: {
     add: (provider: Provider) => void;
@@ -722,13 +744,14 @@ export function buildAdditiveSections(input: AdditiveInput): ProviderSection[] {
     if (isOmo) chips.push({ key: "omo", label: "OMO", tone: "outline" });
     if (isOmoSlim) chips.push({ key: "slim", label: "Slim", tone: "outline" });
 
-    // OMO / Slim：插件配置，同一时间只启用一个
+    // OMO / Slim: plugin configs, only one enabled at a time
     if (isOmo || isOmoSlim) {
       const enabled = isOmo
         ? p.id === input.currentOmoId
         : p.id === input.currentOmoSlimId;
       if (enabled) {
-        // 分组标题已经写了「已添加」，按钮是「停用」，卡上不再重复写状态
+        // The group title already says "Added" and the button is "Disable", so
+        // the card doesn't repeat the status
         added.push({
           provider: p,
           presentation: {
@@ -797,7 +820,8 @@ export function buildAdditiveSections(input: AdditiveInput): ProviderSection[] {
       continue;
     }
 
-    // 已添加：白底、不写「● 已添加」（分组标题和「移除」已经说清楚）；灰底只给默认那一家
+    // Added: white background, no "● Added" (the group title and "Remove"
+    // already make it clear); gray background only for the default one
     const buttons: CardButton[] = [];
     let status: CardPresentation["status"];
     let isDefault = false;

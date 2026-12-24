@@ -5,8 +5,9 @@ import type { ToolCallBlock } from "@/types";
 import { highlightText } from "../utils";
 
 /**
- * 改动渲染：unified diff / apply_patch 文本 →
- * 行号 + `+` success-soft / `-` danger-soft，hunk 之间用 `⋮` 隔开，多文件各有小标题。
+ * Change rendering: unified diff / apply_patch text →
+ * line numbers + `+` success-soft / `-` danger-soft, hunks separated by `⋮`,
+ * each of multiple files with its own subheading.
  */
 
 export type DiffLine =
@@ -22,7 +23,7 @@ export type DiffLine =
 const HUNK_HEADER = /^@@ -(\d+)(?:,\d+)? \+(\d+)(?:,\d+)? @@/;
 const PATCH_FILE = /^\*\*\* (?:Add|Update|Delete) File: (.+)$/;
 
-/** 解析 unified diff（git diff、Codex FileChange）与 Codex apply_patch 文本 */
+/** Parse unified diff (git diff, Codex FileChange) and Codex apply_patch text */
 export const parseDiff = (text: string): DiffLine[] => {
   const lines: DiffLine[] = [];
   let oldNo: number | undefined;
@@ -39,7 +40,9 @@ export const parseDiff = (text: string): DiffLine[] => {
     .replace(/\r\n/g, "\n")
     .split("\n")
     .forEach((raw, index, all) => {
-      // `--- a` / `+++ b` 只在成对出现时算文件头，否则是内容以 `--`、`++` 开头的改动行
+      // `--- a` / `+++ b` count as a file header only when they appear as a
+      // pair, otherwise they are changed lines whose content starts with `--`
+      // or `++`
       const fileHeaderOld =
         raw.startsWith("--- ") && all[index + 1]?.startsWith("+++ ");
       const fileHeaderNew =
@@ -102,7 +105,7 @@ export const parseDiff = (text: string): DiffLine[] => {
       if (newNo !== undefined) newNo += 1;
     });
 
-  // 末尾的空上下文行（文本以换行结尾）不显示
+  // The trailing empty context line (text ending with a newline) isn't shown
   while (lines.length > 0) {
     const last = lines[lines.length - 1];
     if (last.type === "context" && last.text === "") lines.pop();
@@ -123,8 +126,9 @@ const splitLines = (text: string) =>
   text === "" ? [] : text.replace(/\r\n/g, "\n").replace(/\n$/, "").split("\n");
 
 /**
- * 没有 unified diff 全文时，从调用参数还原改动：Edit 类的 old/new 字符串、Write 类的 content。
- * 参数预览被截断（JSON 不完整）时返回 null。
+ * Without the full unified diff, reconstruct the change from the call
+ * arguments: old/new strings for Edit-like calls, content for Write-like calls.
+ * Returns null when the argument preview is truncated (incomplete JSON).
  */
 export const buildInputDiff = (call: ToolCallBlock): string | null => {
   if (call.kind !== "edit" && call.kind !== "write") return null;
@@ -183,15 +187,15 @@ const ROW_TONE = {
 const SIGN = { add: "+", del: "−", context: " " } as const;
 
 export interface SessionDiffProps {
-  /** unified diff / apply_patch 文本 */
+  /** unified diff / apply_patch text */
   text: string;
   searchQuery?: string;
-  /** 文件小标题显示用（相对路径） */
+  /** Used for the file subheading (relative path) */
   formatPath?: (path: string) => string;
   className?: string;
 }
 
-/** unified diff 渲染：只读、横向滚动、最高 480px */
+/** unified diff rendering: read-only, horizontal scrolling, max 480px high */
 export const SessionDiff = memo(function SessionDiff({
   text,
   searchQuery,

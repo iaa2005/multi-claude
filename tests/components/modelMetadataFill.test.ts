@@ -254,7 +254,8 @@ describe("piPresetThinkingFor", () => {
   });
 
   it("checks the behavior a preset relies on through Pi's own detection", () => {
-    // OpenCode Go 的预设没写 compat，靠 Pi 按地址探测出会发 reasoning_effort。
+    // The OpenCode Go preset writes no compat and relies on Pi detecting by
+    // address that it sends reasoning_effort.
     const relying = {
       thinkingLevelMap: { high: "high", max: "max" },
       api: "openai-completions",

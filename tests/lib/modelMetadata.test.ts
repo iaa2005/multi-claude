@@ -84,7 +84,8 @@ const modelsDev: ModelsDevResponse = {
       "MiniMax-M9": { id: "MiniMax-M9", limit: { context: 204800 } },
     },
   },
-  // 本身是原厂（有条目指向它），也托管别家的模型，且这些条目不指向原厂。
+  // Is itself the original vendor (some entry points to it) and also hosts
+  // others' models, and those entries don't point to an original vendor.
   nvidia: {
     id: "nvidia",
     models: {

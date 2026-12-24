@@ -35,10 +35,12 @@ pub fn import_skill_from_deeplink(
     let name = parts[1].to_string();
     let branch = request.branch.unwrap_or_else(|| "main".to_string());
 
-    // deeplink 是不可信输入，且 branch 会被拼进归档下载 URL：URL 解析会消解点段，
-    // `../../../releases/download/v1/evil` 之类会把落点改写成攻击者可上传的
-    // release asset。主防线在 SkillService::download_repo，这里是入库前的纵深拦截，
-    // 让用户当场看到错误而不是让脏数据沉淀进 skill_repos 表。
+    // A deeplink is untrusted input, and branch is spliced into the archive download URL: URL
+    // parsing resolves dot segments, so something like `../../../releases/download/v1/evil`
+    // rewrites the destination to a release asset that the attacker can upload. The main line of
+    // defense is in SkillService::download_repo; this is a defense-in-depth block before saving
+    // to the database, so that the user sees the error right away instead of bad data settling
+    // into the skill_repos table.
     crate::services::skill::SkillService::validate_repo_ref(&owner, &name, &branch).map_err(
         |_| {
             AppError::InvalidInput(format!(

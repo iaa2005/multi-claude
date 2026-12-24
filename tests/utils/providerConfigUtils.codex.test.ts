@@ -327,7 +327,8 @@ describe("Codex TOML utils", () => {
     expect(removed).toContain("[model_providers.custom]");
   });
 
-  // P3 回归: 不能在 config 没用 bearer token 模式时, 误为它新增一行
+  // P3 regression: when the config doesn't use bearer token mode, don't wrongly
+  // add a new line for it
   it("updateCodexExperimentalBearerToken leaves config without the token alone", () => {
     const input = [
       'model_provider = "openai"',
@@ -339,7 +340,8 @@ describe("Codex TOML utils", () => {
     expect(updateCodexExperimentalBearerToken(input, "")).toBe(input);
   });
 
-  // P3 回归: bearer 模式下清空 API key 必须真正擦掉 token, 让 pickCodexApiKey 的 fallback 找不到
+  // P3 regression: clearing the API key in bearer mode must really erase the
+  // token, so pickCodexApiKey's fallback can't find it
   it("updateCodexExperimentalBearerToken removes the token line when set to empty", () => {
     const input = [
       'model_provider = "thirdparty"',

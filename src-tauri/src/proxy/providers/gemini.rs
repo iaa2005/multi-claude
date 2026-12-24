@@ -1,19 +1,19 @@
 //! Gemini (Google) Provider Adapter
 //!
-//! 支持 API Key 和 OAuth 两种认证方式
+//! Supports both API Key and OAuth authentication
 //!
-//! ## 认证模式
-//! - **Gemini**: API Key 认证 (x-goog-api-key)
-//! - **GeminiCli**: OAuth Bearer 认证 (用于 Gemini CLI)
+//! ## Authentication modes
+//! - **Gemini**: API Key authentication (x-goog-api-key)
+//! - **GeminiCli**: OAuth Bearer authentication (used for Gemini CLI)
 
 use super::{AuthInfo, AuthStrategy, ProviderAdapter, ProviderType};
 use crate::provider::Provider;
 use crate::proxy::error::ProxyError;
 
-/// Gemini 适配器
+/// Gemini adapter
 pub struct GeminiAdapter;
 
-/// OAuth 凭证结构
+/// OAuth credential structure
 #[derive(Debug, Clone)]
 #[allow(dead_code)]
 pub struct OAuthCredentials {
@@ -25,12 +25,13 @@ pub struct OAuthCredentials {
 
 #[allow(dead_code)]
 impl OAuthCredentials {
-    /// 检查是否需要刷新 token（有 refresh_token 但没有有效的 access_token）
+    /// Check whether the token needs refreshing (there is a refresh_token but no valid
+    /// access_token)
     pub fn needs_refresh(&self) -> bool {
         self.refresh_token.is_some() && self.access_token.is_empty()
     }
 
-    /// 检查是否可以刷新 token
+    /// Check whether the token can be refreshed
     pub fn can_refresh(&self) -> bool {
         self.refresh_token.is_some() && self.client_id.is_some() && self.client_secret.is_some()
     }
@@ -41,18 +42,18 @@ impl GeminiAdapter {
         Self
     }
 
-    /// 获取供应商类型
+    /// Get the provider type
     ///
-    /// 根据 API Key 格式检测：
-    /// - GeminiCli: access_token (ya29. 开头) 或 JSON 格式凭证
-    /// - Gemini: 普通 API Key
+    /// Detected from the API Key format:
+    /// - GeminiCli: access_token (starting with ya29.) or JSON-format credentials
+    /// - Gemini: ordinary API Key
     pub fn provider_type(&self, provider: &Provider) -> ProviderType {
         if let Some(key) = self.extract_key_raw(provider) {
-            // OAuth access_token 以 ya29. 开头
+            // OAuth access_token starts with ya29.
             if key.starts_with("ya29.") {
                 return ProviderType::GeminiCli;
             }
-            // JSON 格式的 OAuth 凭证
+            // OAuth credentials in JSON format
             if key.starts_with('{') {
                 return ProviderType::GeminiCli;
             }
@@ -60,7 +61,7 @@ impl GeminiAdapter {
         ProviderType::Gemini
     }
 
-    /// 检测认证类型
+    /// Detect the authentication type
     pub fn detect_auth_type(&self, provider: &Provider) -> AuthStrategy {
         match self.provider_type(provider) {
             ProviderType::GeminiCli => AuthStrategy::GoogleOAuth,
@@ -68,14 +69,14 @@ impl GeminiAdapter {
         }
     }
 
-    /// 解析 OAuth 凭证
+    /// Parse OAuth credentials
     pub fn parse_oauth_credentials(&self, key: &str) -> Option<OAuthCredentials> {
-        // 防御性 trim:前端在 input 事件中会 trim,但 JSON 编辑器 / deeplink
-        // 导入 / live 回填等路径会绕过。带前导换行的 oauth_creds.json 粘贴
-        // 是常见场景,此处统一兜底。
+        // Defensive trim: the frontend trims on the input event, but paths such as the JSON
+        // editor / deeplink import / live backfill bypass it. Pasting an oauth_creds.json with a
+        // leading newline is a common case, so it is handled here for all paths.
         let key = key.trim();
 
-        // 直接是 access_token
+        // Directly an access_token
         if key.starts_with("ya29.") {
             return Some(OAuthCredentials {
                 access_token: key.to_string(),
@@ -85,7 +86,7 @@ impl GeminiAdapter {
             });
         }
 
-        // JSON 格式
+        // JSON format
         if key.starts_with('{') {
             if let Ok(json) = serde_json::from_str::<serde_json::Value>(key) {
                 let access_token = json
@@ -106,7 +107,7 @@ impl GeminiAdapter {
                     .and_then(|v| v.as_str())
                     .map(|s| s.to_string());
 
-                // 如果有 access_token 或 refresh_token，返回凭证
+                // If there is an access_token or refresh_token, return the credentials
                 if !access_token.is_empty() || refresh_token.is_some() {
                     return Some(OAuthCredentials {
                         access_token,
@@ -121,10 +122,10 @@ impl GeminiAdapter {
         None
     }
 
-    /// 从 Provider 配置中提取原始 API Key
+    /// Extract the raw API Key from the Provider config
     fn extract_key_raw(&self, provider: &Provider) -> Option<String> {
         if let Some(env) = provider.settings_config.get("env") {
-            // 使用 GEMINI_API_KEY
+            // Use GEMINI_API_KEY
             if let Some(key) = env
                 .get("GEMINI_API_KEY")
                 .and_then(|v| v.as_str())
@@ -135,7 +136,7 @@ impl GeminiAdapter {
             }
         }
 
-        // 尝试直接获取
+        // Try to get it directly
         if let Some(key) = provider
             .settings_config
             .get("apiKey")
@@ -163,14 +164,14 @@ impl ProviderAdapter for GeminiAdapter {
     }
 
     fn extract_base_url(&self, provider: &Provider) -> Result<String, ProxyError> {
-        // 从 env 中获取
+        // Get it from env
         if let Some(env) = provider.settings_config.get("env") {
             if let Some(url) = env.get("GOOGLE_GEMINI_BASE_URL").and_then(|v| v.as_str()) {
                 return Ok(url.trim_end_matches('/').to_string());
             }
         }
 
-        // 尝试直接获取
+        // Try to get it directly
         if let Some(url) = provider
             .settings_config
             .get("base_url")
@@ -198,11 +199,11 @@ impl ProviderAdapter for GeminiAdapter {
 
         match strategy {
             AuthStrategy::GoogleOAuth => {
-                // 解析 OAuth 凭证
+                // Parse OAuth credentials
                 if let Some(creds) = self.parse_oauth_credentials(&key) {
                     Some(AuthInfo::with_access_token(key, creds.access_token))
                 } else {
-                    // 回退到普通 API Key
+                    // Fall back to an ordinary API Key
                     Some(AuthInfo::new(key, AuthStrategy::Google))
                 }
             }
@@ -216,7 +217,7 @@ impl ProviderAdapter for GeminiAdapter {
 
         let mut url = format!("{base_trimmed}/{endpoint_trimmed}");
 
-        // 处理 /v1beta 路径去重
+        // Handle /v1beta path deduplication
         let version_patterns = ["/v1beta", "/v1"];
         for pattern in &version_patterns {
             let duplicate = format!("{pattern}{pattern}");
@@ -391,7 +392,7 @@ mod tests {
     #[test]
     fn test_build_url_dedup() {
         let adapter = GeminiAdapter::new();
-        // 模拟 base_url 已包含 /v1beta，endpoint 也包含 /v1beta
+        // Simulate base_url already containing /v1beta while endpoint also contains /v1beta
         let url = adapter.build_url(
             "https://generativelanguage.googleapis.com/v1beta",
             "/v1beta/models/gemini-pro:generateContent",

@@ -1,15 +1,17 @@
-//! Chat 兼容上游把思考内容内联进 content 时的剥离逻辑。
+//! Stripping logic for when a Chat-compatible upstream inlines thinking content into content.
 //!
-//! Claude 路径（Chat → Anthropic）与 Codex 路径（Chat → Responses）共用：
-//! 流式走 [`InlineThinkSplitter`]，非流式走 [`split_leading_think_block`]。
-//! 只识别正文开头的块。
+//! Shared by the Claude path (Chat → Anthropic) and the Codex path (Chat → Responses): streaming
+//! goes through [`InlineThinkSplitter`], non-streaming through [`split_leading_think_block`].
+//! Only a block at the start of the body text is recognized.
 
-/// 内联思考标签：`<think>`（MiniMax M3 等）与 `<thinking>`（DeepSeek 系等）。
+/// Inline thinking tags: `<think>` (MiniMax M3 and others) and `<thinking>` (DeepSeek family and
+/// others).
 const INLINE_THINK_TAG_PAIRS: [(&str, &str); 2] =
     [("<think>", "</think>"), ("<thinking>", "</thinking>")];
 
-/// 标签与内容之间的分隔符（开标签之后、闭合标签前后）。
-/// 只认换行：空格、制表符可能是正文的缩进。
+/// Separators between a tag and its content (after the opening tag, before and after the closing
+/// tag).
+/// Only newlines count: spaces and tabs may be indentation of the body text.
 const THINK_SEPARATORS: [char; 2] = ['\r', '\n'];
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -27,7 +29,7 @@ enum ThinkPrefixDecision {
     Text,
 }
 
-/// 判断缓冲区开头是否最终会构成某个 think 开标签。
+/// Decide whether the start of the buffer will eventually form one of the think opening tags.
 fn leading_think_prefix_decision(buffer: &str) -> ThinkPrefixDecision {
     let trimmed = buffer.trim_start();
     if trimmed.is_empty() {
@@ -51,7 +53,8 @@ fn leading_think_prefix_decision(buffer: &str) -> ThinkPrefixDecision {
     ThinkPrefixDecision::Text
 }
 
-/// 剥掉开头的空白与开标签，返回标签之后的内容；开头不是开标签时返回 None。
+/// Strip the leading whitespace and the opening tag and return the content after the tag; return
+/// None when the start is not an opening tag.
 fn strip_leading_think_open_tag(text: &str) -> Option<&str> {
     let after_ws = text.trim_start();
     INLINE_THINK_TAG_PAIRS
@@ -59,8 +62,9 @@ fn strip_leading_think_open_tag(text: &str) -> Option<&str> {
         .find_map(|(open_tag, _)| after_ws.strip_prefix(open_tag))
 }
 
-/// 在文本里找最早出现的闭合标签。容忍开闭不配对（如 `<think>` 开、`</thinking>` 闭）：
-/// 只认配对闭合会让整段连正文一起被当成推理吞掉。
+/// Find the earliest closing tag in the text. Unpaired open and close tags are tolerated (such as
+/// opened with `<think>`, closed with `</thinking>`): accepting only the matching closer would
+/// swallow the whole thing, body text included, as reasoning.
 fn find_think_close_tag(text: &str) -> Option<(usize, &'static str)> {
     INLINE_THINK_TAG_PAIRS
         .iter()
@@ -68,8 +72,10 @@ fn find_think_close_tag(text: &str) -> Option<(usize, &'static str)> {
         .min_by_key(|(index, _)| *index)
 }
 
-/// Reasoning 态下需扣住不下发的尾部长度：末尾可能是某个闭合标签真前缀的
-/// 最长后缀，连同它前面的换行（闭合标签到了就是分隔符，没到再补发）。
+/// Length of the tail that must be held back and not emitted in the Reasoning state: the longest
+/// suffix of the end that could be a proper prefix of some closing tag, together with the newlines
+/// before it (they are separators if the closing tag arrives, and are emitted later if it does
+/// not).
 fn reasoning_holdback_len(buffer: &str) -> usize {
     let partial_close_tag = INLINE_THINK_TAG_PAIRS
         .iter()
@@ -92,7 +98,8 @@ fn non_empty(text: &str) -> Option<String> {
     }
 }
 
-/// 非流式：把开头的 think 块拆成 (思考, 正文)。开头不是 think 块或块未闭合时返回 None。
+/// Non-streaming: split a leading think block into (thinking, body). Returns None when the start
+/// is not a think block or the block is not closed.
 pub(crate) fn split_leading_think_block(text: &str) -> Option<(String, String)> {
     let body = strip_leading_think_open_tag(text)?;
     let (close_start, close_tag) = find_think_close_tag(body)?;
@@ -103,24 +110,27 @@ pub(crate) fn split_leading_think_block(text: &str) -> Option<(String, String)> 
     Some((thinking.to_string(), answer.to_string()))
 }
 
-/// 流式：跨 chunk 剥离正文开头的 think 块。
+/// Streaming: strip the think block at the start of the body across chunks.
 ///
-/// Detecting 扣住可能构成开标签的前缀；Reasoning 即时下发思考内容、只扣住
-/// 可能是闭合标签前缀的短尾；Text 透传正文。紧挨标签的换行是分隔符，不下发。
-/// 思考内容不能整段缓冲到闭合标签才下发：外层的静默超时量的是转换后的流，
-/// 长思考期间没有输出会被判成上游卡死。
+/// Detecting holds back a prefix that could form an opening tag; Reasoning emits the thinking
+/// content immediately and holds back only a short tail that could be a closing tag prefix; Text
+/// passes the body through. Newlines right next to a tag are separators and are not emitted.
+/// Thinking content must not be buffered in full until the closing tag before being emitted: the
+/// outer silence timeout measures the converted stream, and no output during a long thinking phase
+/// would be judged as a stalled upstream.
 #[derive(Debug, Default)]
 pub(crate) struct InlineThinkSplitter {
     mode: InlineThinkMode,
-    /// Detecting: 流首前缀缓冲；Reasoning: 扣住的短尾。
+    /// Detecting: prefix buffer at the start of the stream; Reasoning: the held-back short tail.
     buffer: String,
-    /// 标签刚结束，后续增量开头的换行仍是分隔符。
-    /// 跨增量保持，保证同一响应不随 SSE 分块方式产生不同输出。
+    /// A tag has just ended, so newlines at the start of later deltas are still separators.
+    /// Kept across deltas, so that the same response does not produce different output depending
+    /// on how SSE chunks it.
     strip_separator: bool,
 }
 
 impl InlineThinkSplitter {
-    /// 喂入一个 content 增量，返回 (thinking 增量, 正文增量)。
+    /// Feed in one content delta and return (thinking delta, body delta).
     pub(crate) fn push(&mut self, delta: &str) -> (Option<String>, Option<String>) {
         match self.mode {
             InlineThinkMode::Text => (None, self.push_text(delta)),
@@ -157,15 +167,16 @@ impl InlineThinkSplitter {
         }
         let rest = delta.trim_start_matches(THINK_SEPARATORS);
         if rest.is_empty() {
-            // 整个增量都是分隔符，正文还没开始
+            // The whole delta is separators and the body has not started yet
             return None;
         }
         self.strip_separator = false;
         Some(rest.to_string())
     }
 
-    /// Reasoning 态推进：闭合标签完整出现 → 立即拆块转 Text；
-    /// 否则除扣住的短尾外，思考内容全部即时下发。
+    /// Advance the Reasoning state: the closing tag appears in full → split the block immediately
+    /// and switch to Text; otherwise emit all thinking content right away except the held-back
+    /// short tail.
     fn drain_reasoning(&mut self) -> (Option<String>, Option<String>) {
         if self.strip_separator {
             let separators =
@@ -192,23 +203,24 @@ impl InlineThinkSplitter {
         }
     }
 
-    /// 边界（工具调用 / finish_reason / [DONE] / 截断 EOF / 错误）冲刷残留，幂等：
-    /// 未闭合的 think 块按思考内容原样下发（保住已收到的载荷），
-    /// Detecting 缓冲按正文下发。
+    /// Flush the leftovers at a boundary (tool call / finish_reason / [DONE] / truncated EOF /
+    /// error), idempotently: an unclosed think block is emitted as is as thinking content (keeping
+    /// the payload already received), and the Detecting buffer is emitted as body text.
     pub(crate) fn flush(&mut self) -> (Option<String>, Option<String>) {
         let buffered = std::mem::take(&mut self.buffer);
         let was_reasoning = self.mode == InlineThinkMode::Reasoning;
         self.mode = InlineThinkMode::Text;
         self.strip_separator = false;
         if was_reasoning {
-            // push 已即时拆块，此处残留不含完整闭合标签
+            // push has already split the block immediately, so the leftover here contains no
+            // complete closing tag
             (non_empty(&buffered), None)
         } else {
             (None, non_empty(&buffered))
         }
     }
 
-    /// 是否还扣着未下发的非空白内容。
+    /// Whether non-whitespace content that has not been emitted is still being held.
     pub(crate) fn has_pending_content(&self) -> bool {
         !self.buffer.trim().is_empty()
     }
@@ -218,7 +230,7 @@ impl InlineThinkSplitter {
 mod tests {
     use super::*;
 
-    /// 把一组增量喂完并冲刷，返回拼接后的 (思考, 正文)。
+    /// Feed in a group of deltas and flush, returning the concatenated (thinking, body).
     fn run(deltas: &[&str]) -> (String, String) {
         let mut splitter = InlineThinkSplitter::default();
         let mut thinking = String::new();
@@ -259,7 +271,7 @@ mod tests {
         let mut splitter = InlineThinkSplitter::default();
         assert_eq!(splitter.push("<think>"), (None, None));
         assert_eq!(splitter.push("step one"), (Some("step one".into()), None));
-        // 末尾可能是闭合标签的开头，先扣住
+        // The end may be the start of a closing tag, so hold it back first
         assert_eq!(splitter.push(" two</th"), (Some(" two".into()), None));
         assert_eq!(splitter.push("ink>done"), (None, Some("done".into())));
     }
@@ -274,7 +286,8 @@ mod tests {
 
     #[test]
     fn output_does_not_depend_on_how_the_stream_is_chunked() {
-        // 紧挨标签的换行不下发，思考内部的换行和正文的缩进原样保留
+        // Newlines right next to a tag are not emitted; newlines inside the thinking and
+        // indentation of the body are kept as is
         let response = "  \n<think>\r\nrea\nson\n</think>\r\n\n    return 42\n";
         let expected = ("rea\nson".to_string(), "    return 42\n".to_string());
 
@@ -309,9 +322,9 @@ mod tests {
 
     #[test]
     fn flush_releases_whatever_is_held_back() {
-        // 半截开标签按正文
+        // A half opening tag is treated as body text
         assert_eq!(run(&["<thi"]), (String::new(), "<thi".to_string()));
-        // 未闭合的块按思考，连同扣住的短尾
+        // An unclosed block is treated as thinking, including the held-back short tail
         assert_eq!(
             run(&["<think>partial</th"]),
             ("partial</th".to_string(), String::new())

@@ -79,7 +79,7 @@ export interface TerminalSettingsProps {
   onChange: (value: string) => void;
 }
 
-/** 首选终端的下拉框（设置 → 通用 → 窗口与终端那一行的控件）。 */
+/** Preferred terminal dropdown (the control in the Settings → General → window and terminal row). */
 export function TerminalSelect({
   value,
   onChange,

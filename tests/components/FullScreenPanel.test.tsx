@@ -96,7 +96,8 @@ describe("FullScreenPanel header", () => {
       </FullScreenPanel>,
     );
     const heading = screen.getByRole("heading", { name: "Edit MCP" });
-    // Tauri 只认按下的元素自身带属性：标题和铺满页头的标题区都得带
+    // Tauri only recognizes the attribute on the pressed element itself: both
+    // the title and the title area filling the header must have it
     for (const element of [heading, heading.parentElement!]) {
       expect(element.hasAttribute("data-tauri-drag-region")).toBe(
         DRAG_REGION_ENABLED,

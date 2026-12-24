@@ -28,10 +28,12 @@ interface AboutSectionProps {
   isPortable: boolean;
 }
 
-// 应用自身版本（getVersion，本地毫秒级、无网络）也缓存一份，纯为重挂时免去 loading 闪烁。
+// Also cache the app's own version (getVersion, local, millisecond-level, no
+// network), purely to avoid a loading flash on remount.
 let appVersionCache: string | null = null;
 
-// 邀 Star 条关掉后记在本机（纯界面偏好，不进库、不随云同步）
+// Once the star invitation bar is dismissed, remember it locally (a pure UI
+// preference; not stored in the database, not synced with the cloud)
 const STAR_PROMPT_DISMISSED_KEY = "ccswitch:about:starPromptDismissed";
 
 function readStarPromptDismissed(): boolean {
@@ -43,13 +45,15 @@ function readStarPromptDismissed(): boolean {
 }
 
 /**
- * 设置 → 关于：版本、便携模式、检查更新 / 安装并重启、项目链接。
- * 命令行应用的安装与升级在侧栏「应用」页。
+ * Settings → About: version, portable mode, check for updates / install and
+ * restart, project links. Installing and upgrading command-line apps is on the
+ * "应用" (Apps) page in the sidebar.
  */
 export function AboutSection({ isPortable }: AboutSectionProps) {
   const { t } = useTranslation();
-  // 惰性初始化自模块缓存：重挂时首帧即渲染上次的值，避免 loading 闪烁；首次挂载缓存
-  // 为空则回退到原始初值（null / loading）。
+  // Lazily initialized from the module cache: on remount the first frame
+  // renders the last value, avoiding a loading flash; when the cache is empty
+  // on first mount, fall back to the original initial value (null / loading).
   const [version, setVersion] = useState<string | null>(() => appVersionCache);
   const [isLoadingVersion, setIsLoadingVersion] = useState(
     () => appVersionCache === null,
@@ -113,7 +117,7 @@ export function AboutSection({ isPortable }: AboutSectionProps) {
     try {
       localStorage.setItem(STAR_PROMPT_DISMISSED_KEY, "1");
     } catch {
-      // 存不下就只在本次会话里隐藏
+      // If it can't be saved, only hide it for this session
     }
   }, []);
 
@@ -283,8 +287,12 @@ export function AboutSection({ isPortable }: AboutSectionProps) {
         )}
       </div>
 
-      {/* 下载与更新都走 ccswitch.io，用户不再经过仓库页，邀 Star 单独占一行；按钮即 GitHub 入口。
-          关掉后链接行补回 GitHub 按钮 */}
+      {/*
+       * Downloads and updates go through ccswitch.io and users no longer pass
+       * through the repo page, so the star invitation gets its own line; the
+       * button is the GitHub entry. After dismissing it, the GitHub button is
+       * added back to the links row
+       */}
       {!starPromptDismissed && (
         <div className="flex flex-wrap items-center gap-x-4 gap-y-3 bg-action-soft py-3.5 ps-5 pe-3">
           <div className="flex min-w-0 flex-1 items-center gap-3">

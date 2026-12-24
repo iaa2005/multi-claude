@@ -3,9 +3,10 @@ import { cn } from "@/lib/utils";
 import { TabUnderline, useSlidingIndicator } from "./sliding-indicator";
 
 /**
- * 下划线页签：页面级导航（换的是整块内容，例如用量页的「请求日志 / 供应商 / …」、
- * OpenClaw 的「供应商 / 工作区 / 配置」）。
- * 分段控件只留给模式和页内筛选，两者别混用。
+ * Underline tabs: page-level navigation (swaps the whole content block, e.g.
+ * the "请求日志 / 供应商 / …" (Request log / Providers / …) of the usage page, the
+ * "供应商 / 工作区 / 配置" (Providers / Workspace / Config) of OpenClaw). Segmented
+ * controls are reserved for modes and in-page filters; don't mix the two.
  */
 export interface PageTabItem<T extends string> {
   value: T;
@@ -18,15 +19,17 @@ export interface PageTabsProps<T extends string> {
   value: T;
   onValueChange: (value: T) => void;
   "aria-label": string;
-  /** 页签行右侧的附加内容（筛选、操作按钮） */
+  /** Extra content on the right of the tab row (filters, action buttons) */
   trailing?: React.ReactNode;
-  /** 给 tab 按钮生成 id，方便 tabpanel 用 aria-labelledby 指回来 */
+  /** Generate ids for tab buttons so the tabpanel can point back with aria-labelledby */
   idPrefix?: string;
-  /** 与 tabpanel 关联时传入 */
+  /** Pass when associating with a tabpanel */
   controls?: string;
   /**
-   * default：一级页签（36 高、13px）；sm：一级页签下面的二级页签（32 高、12px、
-   * 不画整行底线，只在选中项下面画线），两层叠在一起时层级才分得清。
+   * default: first-level tabs (36 high, 13px); sm: second-level tabs under
+   * first-level ones (32 high, 12px, no full-row baseline, a line only under
+   * the selected item), so the hierarchy is clear when the two layers are
+   * stacked.
    */
   size?: "default" | "sm";
   className?: string;
@@ -84,7 +87,7 @@ export function PageTabs<T extends string>({
           small ? "gap-3" : "gap-4",
         )}
       >
-        {/* 下划线单独一条，切换时滑过去；一级页签压住整行底线 */}
+        {/* The underline is a separate element that slides on switching; first-level tabs overlap the full-row baseline */}
         <TabUnderline
           rect={indicator.rect}
           animate={indicator.animate}

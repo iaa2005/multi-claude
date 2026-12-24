@@ -17,7 +17,8 @@ const SelectTrigger = React.forwardRef<
   <SelectPrimitive.Trigger
     ref={ref}
     className={cn(
-      // 和 Input 同一套外观（fieldClass）；展开时也保持聚焦态
+      // Same look as Input (fieldClass); the focused state is also kept while
+      // expanded
       fieldClass,
       "flex h-8 items-center justify-between whitespace-nowrap text-start data-[placeholder]:text-fg-3 data-[state=open]:border-ring data-[state=open]:ring-[3px] data-[state=open]:ring-ring/20 [&>span]:truncate",
       className,

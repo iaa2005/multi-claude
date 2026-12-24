@@ -70,7 +70,8 @@ describe("HermesFormFields", () => {
     const onModelsChange = vi.fn();
     const { props } = renderHermesForm({ onModelsChange });
 
-    // 拉模型列表时就开始预取 models.dev，选中时一次提交就带上参数。
+    // Prefetching models.dev starts when the model list is fetched, so one
+    // commit on selection carries the parameters.
     await user.click(
       screen.getByRole("button", { name: "providerForm.fetchModels" }),
     );
@@ -139,7 +140,8 @@ describe("HermesFormFields", () => {
     };
     render(<Stateful />);
 
-    // 给第二行选模型，models.dev 还没返回时删掉第一行，第二行挪到最上面。
+    // Pick a model for the second row, and delete the first row before
+    // models.dev returns, so the second moves to the top.
     await user.click(
       screen.getByRole("button", { name: "providerForm.fetchModels" }),
     );

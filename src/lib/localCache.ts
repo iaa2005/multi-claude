@@ -1,6 +1,8 @@
 /**
- * 页面数据的本地缓存（localStorage）：下次打开先显示上次的结果，后台再刷新。
- * 只是加速首屏的「旧数据」，读写失败（隐私模式、配额满、数据损坏）一律当作没有缓存。
+ * Local cache of page data (localStorage): show the last results first at the
+ * next open, then refresh in the background. It is only "old data" to speed up
+ * the first screen; read/write failures (private mode, quota full, corrupt
+ * data) are all treated as no cache.
  */
 const PREFIX = "cc-switch-cache:";
 
@@ -17,6 +19,6 @@ export function writeLocalCache(key: string, value: unknown): void {
   try {
     localStorage.setItem(PREFIX + key, JSON.stringify(value));
   } catch {
-    // 写不进去就算了，下次照常从头加载
+    // If it cannot be written, so be it; next time load from scratch as usual
   }
 }

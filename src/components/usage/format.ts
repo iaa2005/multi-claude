@@ -31,7 +31,7 @@ export function fmtUsd(
   return `$${num.toFixed(digits)}`;
 }
 
-/** 输出少于这个数的请求（工具调用这类）不算速度：0.1 秒回 15 个 token 会算出离谱的数。 */
+/** Requests with fewer output tokens than this (tool calls and the like) get no speed: returning 15 tokens in 0.1 seconds would compute an absurd number. */
 export const SPEED_MIN_OUTPUT_TOKENS = 100;
 
 interface OutputTokensPerSecondInput {
@@ -42,9 +42,13 @@ interface OutputTokensPerSecondInput {
 }
 
 /**
- * 一条请求的生成时间（毫秒）= 耗时 − 首字。缺耗时或首字、或差值不大于 0 时返回 null。
- * 只算路由服务记的请求：会话日志的耗时和首字都是按时间戳估的，不算精确速度
- * （会话日志另有估算，见 [getEstimatedTokensPerSecond]）；非流式请求没有首字。
+ * Generation time of a request (milliseconds) = duration − first token time.
+ * Returns null when the duration or first token time is missing, or the
+ * difference is not greater than 0. Only counts requests recorded by the
+ * routing service: the duration and first token time of session logs are
+ * estimated from timestamps and do not count as precise speed (session logs
+ * have a separate estimate, see [getEstimatedTokensPerSecond]); non-streaming
+ * requests have no first token.
  */
 export function getGenerationMs(
   log: OutputTokensPerSecondInput,
@@ -57,11 +61,14 @@ export function getGenerationMs(
   return generationMs > 0 ? generationMs : null;
 }
 
-// 生成窗口短于此值时不算速度：中转站缓冲后一次性吐出、或短回复整段落在
-// 同一个网络包里，窗口只剩几毫秒，算出来的是传输突发而不是生成速度。
+// No speed is computed when the generation window is shorter than this: when a
+// relay buffers and spits everything out at once, or a short reply falls
+// entirely in the same network packet, the window is only a few milliseconds,
+// and what would be computed is the transfer burst rather than the generation
+// speed.
 export const SPEED_MIN_GENERATION_MS = 100;
 
-/** 这条请求能不能算速度：输出不少于 100 token，且生成时间不短于 100 毫秒。 */
+/** Whether a speed can be computed for this request: output of at least 100 tokens, and a generation time of at least 100 milliseconds. */
 export function isSpeedEligible(log: OutputTokensPerSecondInput): boolean {
   const outputTokens = parseFiniteNumber(log.outputTokens);
   const generationMs = getGenerationMs(log);
@@ -73,7 +80,7 @@ export function isSpeedEligible(log: OutputTokensPerSecondInput): boolean {
   );
 }
 
-/** 单条速度（tok/s）= 输出 token ÷ ((耗时 − 首字) / 1000)；不满足条件返回 null。 */
+/** Speed of a single request (tok/s) = output tokens ÷ ((duration − first token time) / 1000); returns null when the conditions are not met. */
 export function getOutputTokensPerSecond(
   log: OutputTokensPerSecondInput,
 ): number | null {
@@ -85,15 +92,18 @@ export function getOutputTokensPerSecond(
 }
 
 /**
- * 估算速度的输出门槛。会话日志导入的请求没有首字计时，耗时是按日志时间戳估的、
- * 含首字等待；输出越少首字占比越大、算出来越偏低，所以门槛比精确口径高。
+ * Output threshold for estimated speed. Requests imported from session logs
+ * have no first token timing; the duration is estimated from log timestamps and
+ * includes the wait for the first token; the less output, the larger the share
+ * of that wait and the lower the result, so the threshold is higher than for
+ * the precise definition.
  */
 export const SPEED_ESTIMATE_MIN_OUTPUT_TOKENS = 200;
 
-/** 估算耗时短于此值时不估速度：输出 200 token 以上却不到 1 秒，多半是起点取晚了。 */
+/** No speed is estimated when the estimated duration is shorter than this: 200 or more output tokens in under 1 second most likely means the start point was taken too late. */
 export const SPEED_ESTIMATE_MIN_DURATION_MS = 1000;
 
-/** 这条请求是不是从会话日志导入的（不是路由服务记的）。 */
+/** Whether this request was imported from a session log (not recorded by the routing service). */
 export function isSessionLogRequest(log: { dataSource?: unknown }): boolean {
   return (
     typeof log.dataSource === "string" &&
@@ -103,8 +113,11 @@ export function isSessionLogRequest(log: { dataSource?: unknown }): boolean {
 }
 
 /**
- * 这条请求能不能估速度（和后端 `speed_estimate_eligible_sql` 同口径）：会话日志导入、
- * 输出不少于 200 token、估算耗时不短于 1 秒。推出了首字的也照样按整段耗时算。
+ * Whether a speed can be estimated for this request (the same definition as the
+ * backend's `speed_estimate_eligible_sql`): imported from a session log, at
+ * least 200 output tokens, and an estimated duration of at least 1 second.
+ * Those with a derived first token time are still computed over the whole
+ * duration.
  */
 export function isSpeedEstimateEligible(
   log: OutputTokensPerSecondInput,
@@ -120,7 +133,7 @@ export function isSpeedEstimateEligible(
   );
 }
 
-/** 单条估算速度（tok/s）= 输出 token ÷ (估算耗时 / 1000)，含首字等待；不满足条件返回 null。 */
+/** Estimated speed of a single request (tok/s) = output tokens ÷ (estimated duration / 1000), including the wait for the first token; returns null when the conditions are not met. */
 export function getEstimatedTokensPerSecond(
   log: OutputTokensPerSecondInput,
 ): number | null {
@@ -132,8 +145,10 @@ export function getEstimatedTokensPerSecond(
 }
 
 /**
- * 汇总速度 = Σ输出 ÷ Σ生成时间（只算满足条件的请求），不是逐条平均——
- * 逐条平均会被短请求带歪。分子分母都来自后端汇总（或 [sumSpeedTotals]）。
+ * Aggregate speed = Σoutput ÷ Σgeneration time (only requests meeting the
+ * conditions), not a per-request average: a per-request average would be skewed
+ * by short requests. Both numerator and denominator come from the backend
+ * aggregation (or [sumSpeedTotals]).
  */
 export function getAggregateTokensPerSecond(
   outputTokens: unknown,
@@ -146,7 +161,7 @@ export function getAggregateTokensPerSecond(
   return Number.isFinite(tps) && tps > 0 ? tps : null;
 }
 
-/** 前端已有明细时的汇总：只累加满足条件的请求。 */
+/** Aggregation when the frontend already has the details: only requests meeting the conditions are accumulated. */
 export function sumSpeedTotals(logs: readonly OutputTokensPerSecondInput[]): {
   outputTokens: number;
   generationMs: number;
@@ -161,13 +176,13 @@ export function sumSpeedTotals(logs: readonly OutputTokensPerSecondInput[]): {
   return { outputTokens, generationMs };
 }
 
-/** tok/s 的显示：≥ 1 取整，否则一位小数；null 原样返回（界面显示「—」）。 */
+/** Display of tok/s: rounded to an integer when ≥ 1, otherwise one decimal; null is returned as is (the UI shows "—"). */
 export function formatTokensPerSecond(tps: number | null): string | null {
   if (tps == null) return null;
   return tps >= 1 ? Math.round(tps).toString() : tps.toFixed(1);
 }
 
-/** 首字时间的显示：毫秒换成秒、一位小数；没有值返回 null（界面显示「—」）。 */
+/** Display of first token time: milliseconds converted to seconds, one decimal; returns null when there is no value (the UI shows "—"). */
 export function formatFirstTokenSeconds(ms: unknown): string | null {
   const value = parseFiniteNumber(ms);
   if (value == null || value < 0) return null;
@@ -187,8 +202,10 @@ export function formatEstimatedTokensPerSecond(
 }
 
 /**
- * 表格和指标卡里的 Token 数：1 万以下写全（带千分位），以上压成最多 3 位有效数字
- * （48.2K、189K、18.2M），精确值放进 title。四种语言都用 K/M/B，和画板一致。
+ * Token counts in tables and metric cards: written in full below 10,000 (with
+ * thousands separators), compressed to at most 3 significant digits above that
+ * (48.2K, 189K, 18.2M), with the exact value in title. All four languages use
+ * K/M/B, consistent with the design board.
  */
 export function formatTokensCompact(value: unknown, locale?: string): string {
   const num = parseFiniteNumber(value);
@@ -206,7 +223,7 @@ export function formatTokensCompact(value: unknown, locale?: string): string {
     const [size, suffix] = units[i];
     if (abs >= size) {
       const scaled = Number((num / size).toPrecision(3));
-      // 999.95K 进位成 1000K 时改用上一级单位
+      // When 999.95K rounds up to 1000K, switch to the next larger unit
       if (Math.abs(scaled) >= 1000 && i > 0) {
         const [biggerSize, biggerSuffix] = units[i - 1];
         return `${Number((num / biggerSize).toPrecision(3))}${biggerSuffix}`;
@@ -258,22 +275,24 @@ function isCjkLanguage(lang: string): boolean {
   return normalized.startsWith("zh") || normalized.startsWith("ja");
 }
 
-/** 并列的名字：中日文用「、」，其他语言用逗号。 */
+/** Names in a list: Chinese and Japanese use `、` (the ideographic comma), other languages use a comma. */
 export function joinNames(items: readonly string[], lang: string): string {
   return items.join(isCjkLanguage(lang) ? "、" : ", ");
 }
 
-/** 并列的分句：中日文用「；」，其他语言用分号。 */
+/** Clauses in a list: Chinese and Japanese use the full-width semicolon, other languages use a semicolon. */
 export function joinClauses(items: readonly string[], lang: string): string {
   return items.join(isCjkLanguage(lang) ? "；" : "; ");
 }
 
 /**
- * Token 数量的紧凑显示。
+ * Compact display of Token counts.
  *
- * Why: 中日文用户期待 "亿/万" 量纲；英文用户期待 K/M/B。共用同一份格式化
- * 逻辑避免 Hero 卡和分应用卡显示不一致。`compactDecimals=2` 用于 Hero
- * 大数副标（更精确），默认 1 位用于卡片副字段。
+ * Why: Chinese and Japanese users expect the `亿/万` (hundred million / ten
+ * thousand) scale; English users expect K/M/B. Sharing the same formatting
+ * logic avoids the Hero card and the per-app cards displaying inconsistently.
+ * `compactDecimals=2` is used for the subtitle of the Hero large number (more
+ * precise), and the default of 1 decimal for card secondary fields.
  */
 export function formatTokensShort(
   value: number,
@@ -299,7 +318,7 @@ export function formatTokensShort(
   return value.toLocaleString();
 }
 
-/** 「刚刚」「N 分钟前」「N 小时前」「N 天前」 */
+/** 「刚刚」 (just now), 「N 分钟前」 (N minutes ago), 「N 小时前」 (N hours ago), 「N 天前」 (N days ago) */
 export function formatRelativeTime(
   timestampMs: number,
   t: (key: string, options?: { count?: number }) => string,

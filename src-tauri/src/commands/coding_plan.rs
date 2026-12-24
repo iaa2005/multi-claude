@@ -4,10 +4,12 @@ use crate::services::subscription::SubscriptionQuota;
 pub async fn get_coding_plan_quota(
     base_url: String,
     api_key: String,
-    // 火山方舟用控制面 AK/SK 签名查询用量；其他供应商不传，沿用 api_key。
+    // Volcengine Ark queries usage with control plane AK/SK signatures; other providers do not
+    // pass these and keep using api_key.
     access_key_id: Option<String>,
     secret_access_key: Option<String>,
-    // 智谱团队版（zhipu_team）靠显式标识路由（base_url 与个人版相同无法区分）。
+    // Zhipu team plan (zhipu_team) is routed by an explicit identifier (its base_url is the same
+    // as the personal plan, so it cannot be distinguished).
     coding_plan_provider: Option<String>,
     team_organization_id: Option<String>,
     team_project_id: Option<String>,

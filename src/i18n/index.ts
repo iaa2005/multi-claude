@@ -71,7 +71,9 @@ const getInitialLanguage = (): Language => {
     return "en";
   }
 
-  // 认得出系统语言、但界面没有这种语言（德、法、韩…）时用英文：英文大多数人能读，简中几乎不能
+  // Use English when the system language is recognized but the UI doesn't have
+  // it (German, French, Korean, ...): most people can read English, hardly any
+  // Simplified Chinese
   return navigatorLang ? "en" : DEFAULT_LANGUAGE;
 };
 
@@ -94,23 +96,27 @@ const resources = {
 
 i18n.use(initReactI18next).init({
   resources,
-  lng: getInitialLanguage(), // 根据本地存储或系统语言选择默认语言
-  fallbackLng: "en", // 如果缺少中文翻译则退回英文
+  lng: getInitialLanguage(), // Choose the default language from local storage or the system language
+  fallbackLng: "en", // Fall back to English when a Chinese translation is missing
 
   interpolation: {
-    escapeValue: false, // React 已经默认转义
+    escapeValue: false, // React already escapes by default
   },
 
-  // 开发模式下显示调试信息
+  // Show debug info in development mode
   debug: false,
 });
 
 /**
- * 用后端 settings.json 里保存的语言校正界面语言。
+ * Correct the UI language with the language saved in the backend's
+ * settings.json.
  *
- * 首屏语言取自 localStorage（同步可读），但它只是缓存：开发版与正式版的
- * WebView 来源不同、WebView 数据被清空时都会读不到或读到旧值，界面就落到
- * 系统语言。启动后拿到后端设置再对一次，不一致时切换并回写缓存。
+ * The first-screen language comes from localStorage (synchronously readable),
+ * but it is only a cache: the development and release builds have different
+ * WebView origins, and when WebView data is cleared it reads nothing or an old
+ * value, so the UI lands on the system language. After startup, compare once
+ * more with the backend settings, and switch and write back the cache if they
+ * differ.
  */
 export const syncLanguageFromSettings = (language?: string | null): void => {
   if (!isLanguage(language)) return;

@@ -1,11 +1,13 @@
 import type { InstalledSkill } from "@/lib/api/skills";
 
 /**
- * 合并本次导入结果到已安装缓存，按 id 去重。
+ * Merge the results of this import into the installed cache, deduplicated by
+ * id.
  *
- * 同一技能重复出现时以新记录为准，避免 mutation 被重复触发时
- * 在 installed 列表中看到重复条目。imported 为空时返回原引用，
- * 让 React Query 跳过无谓的订阅者通知。
+ * When the same skill appears twice the new record wins, so duplicate entries
+ * don't show in the installed list when the mutation is triggered repeatedly.
+ * When imported is empty, return the original reference so React Query skips
+ * needless subscriber notifications.
  */
 export function mergeImportedSkills(
   existing: InstalledSkill[] | undefined,

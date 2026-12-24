@@ -11,31 +11,31 @@ use crate::claude_mcp;
 use crate::services::McpService;
 use crate::store::AppState;
 
-/// 获取 Claude MCP 状态
+/// Get Claude MCP status
 #[tauri::command]
 pub async fn get_claude_mcp_status() -> Result<claude_mcp::McpStatus, String> {
     claude_mcp::get_mcp_status().map_err(|e| e.to_string())
 }
 
-/// 读取 mcp.json 文本内容
+/// Read the text content of mcp.json
 #[tauri::command]
 pub async fn read_claude_mcp_config() -> Result<Option<String>, String> {
     claude_mcp::read_mcp_json().map_err(|e| e.to_string())
 }
 
-/// 新增或更新一个 MCP 服务器条目
+/// Add or update one MCP server entry
 #[tauri::command]
 pub async fn upsert_claude_mcp_server(id: String, spec: serde_json::Value) -> Result<bool, String> {
     claude_mcp::upsert_mcp_server(&id, spec).map_err(|e| e.to_string())
 }
 
-/// 删除一个 MCP 服务器条目
+/// Delete one MCP server entry
 #[tauri::command]
 pub async fn delete_claude_mcp_server(id: String) -> Result<bool, String> {
     claude_mcp::delete_mcp_server(&id).map_err(|e| e.to_string())
 }
 
-/// 校验命令是否在 PATH 中可用（不执行）
+/// Check whether a command is available in PATH (without executing it)
 #[tauri::command]
 pub async fn validate_mcp_command(cmd: String) -> Result<bool, String> {
     claude_mcp::validate_command_in_path(&cmd).map_err(|e| e.to_string())
@@ -47,11 +47,11 @@ pub struct McpConfigResponse {
     pub servers: HashMap<String, serde_json::Value>,
 }
 
-/// 获取 MCP 配置（来自 ~/.cc-switch/config.json）
+/// Get the MCP config (from ~/.cc-switch/config.json)
 use std::str::FromStr;
 
 #[tauri::command]
-#[allow(deprecated)] // 兼容层命令，内部调用已废弃的 Service 方法
+#[allow(deprecated)] // Compatibility-layer command; internally calls a deprecated Service method
 pub async fn get_mcp_config(
     state: State<'_, AppState>,
     app: String,
@@ -67,8 +67,8 @@ pub async fn get_mcp_config(
     })
 }
 
-/// 在 config.json 中新增或更新一个 MCP 服务器定义
-/// [已废弃] 该命令仍然使用旧的分应用API，会转换为统一结构
+/// Add or update one MCP server definition in config.json [Deprecated] This command still uses the
+/// old per-app API and converts to the unified structure
 #[tauri::command]
 pub async fn upsert_mcp_server_in_config(
     state: State<'_, AppState>,
@@ -81,24 +81,24 @@ pub async fn upsert_mcp_server_in_config(
 
     let app_ty = AppType::from_str(&app).map_err(|e| e.to_string())?;
 
-    // 读取现有的服务器（如果存在）
+    // Read the existing server (if it exists)
     let existing_server = {
         let servers = state.db.get_all_mcp_servers().map_err(|e| e.to_string())?;
         servers.get(&id).cloned()
     };
 
-    // 构建新的统一服务器结构
+    // Build the new unified server structure
     let mut new_server = if let Some(mut existing) = existing_server {
-        // 更新现有服务器
+        // Update the existing server
         existing.server = spec.clone();
         existing.apps.set_enabled_for(&app_ty, true);
         existing
     } else {
-        // 创建新服务器
+        // Create a new server
         let mut apps = crate::app_config::McpApps::default();
         apps.set_enabled_for(&app_ty, true);
 
-        // 尝试从 spec 中提取 name，否则使用 id
+        // Try to extract name from the spec, otherwise use the id
         let name = spec
             .get("name")
             .and_then(|v| v.as_str())
@@ -117,7 +117,7 @@ pub async fn upsert_mcp_server_in_config(
         }
     };
 
-    // 如果 sync_other_side 为 true，也启用其他应用
+    // If sync_other_side is true, also enable the other apps
     if sync_other_side.unwrap_or(false) {
         new_server.apps.claude = true;
         new_server.apps.codex = true;
@@ -130,19 +130,19 @@ pub async fn upsert_mcp_server_in_config(
         .map_err(|e| e.to_string())
 }
 
-/// 在 config.json 中删除一个 MCP 服务器定义
+/// Delete one MCP server definition in config.json
 #[tauri::command]
 pub async fn delete_mcp_server_in_config(
     state: State<'_, AppState>,
-    _app: String, // 参数保留用于向后兼容，但在统一结构中不再需要
+    _app: String, // The parameter is kept for backward compatibility, but is no longer needed in the unified structure
     id: String,
 ) -> Result<bool, String> {
     McpService::delete_server(&state, &id).map_err(|e| e.to_string())
 }
 
-/// 设置启用状态并同步到客户端配置
+/// Set the enabled state and sync to the client config
 #[tauri::command]
-#[allow(deprecated)] // 兼容层命令，内部调用已废弃的 Service 方法
+#[allow(deprecated)] // Compatibility-layer command; internally calls a deprecated Service method
 pub async fn set_mcp_enabled(
     state: State<'_, AppState>,
     app: String,
@@ -154,12 +154,12 @@ pub async fn set_mcp_enabled(
 }
 
 // ============================================================================
-// v3.7.0 新增：统一 MCP 管理命令
+// New in v3.7.0: unified MCP management commands
 // ============================================================================
 
 use crate::app_config::McpServer;
 
-/// 获取所有 MCP 服务器（统一结构）
+/// Get all MCP servers (unified structure)
 #[tauri::command]
 pub async fn get_mcp_servers(
     state: State<'_, AppState>,
@@ -167,7 +167,7 @@ pub async fn get_mcp_servers(
     McpService::get_all_servers(&state).map_err(|e| e.to_string())
 }
 
-/// 添加或更新 MCP 服务器
+/// Add or update an MCP server
 #[tauri::command]
 pub async fn upsert_mcp_server(
     state: State<'_, AppState>,
@@ -176,13 +176,13 @@ pub async fn upsert_mcp_server(
     McpService::upsert_server(&state, server).map_err(|e| e.to_string())
 }
 
-/// 删除 MCP 服务器
+/// Delete an MCP server
 #[tauri::command]
 pub async fn delete_mcp_server(state: State<'_, AppState>, id: String) -> Result<bool, String> {
     McpService::delete_server(&state, &id).map_err(|e| e.to_string())
 }
 
-/// 切换 MCP 服务器在指定应用的启用状态
+/// Toggle whether an MCP server is enabled for the given app
 #[tauri::command]
 pub async fn toggle_mcp_app(
     state: State<'_, AppState>,
@@ -194,16 +194,18 @@ pub async fn toggle_mcp_app(
     McpService::toggle_app(&state, &server_id, app_ty, enabled).map_err(|e| e.to_string())
 }
 
-/// 从所有应用导入 MCP 服务器（复用已有的导入逻辑）
+/// Import MCP servers from all apps (reuses the existing import logic)
 #[tauri::command]
 pub async fn import_mcp_from_apps(state: State<'_, AppState>) -> Result<usize, String> {
     McpService::import_from_all_apps(&state).map_err(|e| e.to_string())
 }
 
-/// 按数据库里的开关把 MCP 重新写进各应用的 live 配置，逐应用返回结果。
+/// Rewrites MCP into each app's live config according to the switches in the database, returning a
+/// result per app.
 ///
-/// `apps` 缺省或为空时同步全部受管应用。每个应用先拿它的切换锁再写，
-/// 和切换供应商互斥；单个应用失败（如配置文件解析失败）不影响其余应用。
+/// When `apps` is omitted or empty, all managed apps are synced. Each app takes its switch lock
+/// before writing, mutually exclusive with provider switching; a failure in one app (e.g. its
+/// config file fails to parse) does not affect the others.
 #[tauri::command]
 pub async fn resync_mcp_to_apps(
     state: State<'_, AppState>,

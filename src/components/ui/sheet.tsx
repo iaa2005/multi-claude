@@ -8,8 +8,9 @@ import { useUnsavedChangesTracker } from "@/lib/unsavedChanges";
 import { cn } from "@/lib/utils";
 
 /**
- * 右侧抽屉（v7：圆角 14、大阴影，宽度按内容 420 / 560）。基于 Radix Dialog：
- * Escape 关闭、打开时背景不可操作、关闭后焦点回到触发按钮。
+ * Right-side drawer (v7: radius 14, large shadow, width 420 / 560 by content).
+ * Based on Radix Dialog: Escape closes it, the background cannot be operated
+ * while it is open, and focus returns to the trigger button after closing.
  */
 const Sheet = DialogPrimitive.Root;
 const SheetTrigger = DialogPrimitive.Trigger;
@@ -18,11 +19,14 @@ const SheetClose = DialogPrimitive.Close;
 interface SheetContentProps
   extends React.ComponentPropsWithoutRef<typeof DialogPrimitive.Content> {
   width?: number;
-  /** 右上角关闭按钮的无障碍名字 */
+  /** Accessible name of the close button in the top right */
   closeLabel: string;
   /**
-   * 点遮罩就关。默认不关、和 DialogContent 一致：抽屉大多是表单，遮罩占了窗口大半，
-   * 误点一下就把草稿丢掉。只给没有草稿可丢的抽屉（只读详情、即点即存的开关）打开。
+   * Clicking the overlay closes it. Off by default, consistent with
+   * DialogContent: drawers are mostly forms, the overlay takes up most of the
+   * window, and one stray click would throw away the draft. Turn it on only for
+   * drawers with no draft to lose (read-only details, switches that save on
+   * click).
    */
   dismissOnOutsideClick?: boolean;
 }
@@ -72,7 +76,7 @@ const SheetContent = React.forwardRef<
 );
 SheetContent.displayName = "SheetContent";
 
-/** 登记整页编辑器里的改动；`display: contents` 不影响布局 */
+/** Registers changes made in a full-page editor; `display: contents` does not affect layout */
 function UnsavedChangesScope({ children }: { children: React.ReactNode }) {
   return (
     <div className="contents" {...useUnsavedChangesTracker()}>
@@ -82,8 +86,10 @@ function UnsavedChangesScope({ children }: { children: React.ReactNode }) {
 }
 
 /**
- * 整页版的 SheetContent：盖住内容区，页头带返回按钮（同 FullScreenPanel），内容随窗口铺满。
- * 配合 `<Sheet modal={false}>` 使用：侧栏和窗口拖动区照常可用；点外面不关。
+ * Full-page version of SheetContent: covers the content area, the header has a
+ * back button (same as FullScreenPanel), and the content fills the window. Use
+ * it with `<Sheet modal={false}>`: the sidebar and the window drag region stay
+ * usable; clicking outside does not close it.
  */
 const SheetPageContent = React.forwardRef<
   React.ElementRef<typeof DialogPrimitive.Content>,
@@ -92,7 +98,7 @@ const SheetPageContent = React.forwardRef<
     "title"
   > & {
     title: React.ReactNode;
-    /** 返回按钮的无障碍名字 */
+    /** Accessible name of the back button */
     closeLabel: string;
   }
 >(({ title, closeLabel, children, ...props }, ref) => (

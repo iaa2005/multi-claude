@@ -1,8 +1,9 @@
-//! 会话解析结果缓存 `TranscriptCache`。
+//! Session parse result cache `TranscriptCache`.
 //!
-//! 打开同一个会话（切换回来、流式读取后再取全文、复制整段）时不必重新解析。
-//! 命中条件与 `FileParseCache` 一致：源的 `(mtime, len)` 没变；容量按 LRU 控制在
-//! 8 个会话、合计约 96MB（以序列化长度估算）以内。
+//! Opening the same session again (switching back, fetching the full text after a streamed read,
+//! copying a whole section) does not need to reparse. The hit condition matches `FileParseCache`:
+//! the source's `(mtime, len)` has not changed; capacity is controlled by LRU within 8 sessions
+//! and about 96MB in total (estimated by serialized length).
 
 use std::collections::VecDeque;
 use std::fs;
@@ -14,21 +15,23 @@ use std::time::SystemTime;
 use super::content::{SourceLocation, ValidatedSource, GROK_CHAT_HISTORY};
 use super::model::{EventKind, SessionBlock, SessionMessage, ToolStatus, TurnIndex};
 
-/// 最多缓存的会话数
+/// Maximum number of sessions cached
 pub const MAX_ENTRIES: usize = 8;
-/// 缓存内所有会话序列化后的合计字节上限
+/// Upper limit on the total serialized bytes of all sessions in the cache
 pub const MAX_TOTAL_BYTES: usize = 96 * 1024 * 1024;
-/// 提问目录预览的最大字符数
+/// Maximum number of characters in a question outline preview
 const QUESTION_PREVIEW_CHARS: usize = 80;
 
-/// 一次完整解析的结果。
+/// Result of one full parse.
 #[derive(Debug, Default)]
 pub struct Transcript {
     pub messages: Vec<SessionMessage>,
     pub turns: Vec<TurnIndex>,
-    /// 全部消息序列化后的字节数（缓存容量估算与 `Done.payload_bytes` 用）
+    /// Total serialized bytes of all messages (used for cache capacity estimation and
+    /// `Done.payload_bytes`)
     pub approx_bytes: usize,
-    /// 每条消息序列化后的字节数，流式分块时按它切包，避免重复序列化
+    /// Serialized bytes of each message; streaming chunking splits packets by it, avoiding
+    /// repeated serialization
     pub message_bytes: Vec<usize>,
 }
 
@@ -49,7 +52,8 @@ impl Transcript {
     }
 }
 
-/// 源的指纹：修改时间 + 长度。目录 / SQLite 源取多个文件的合成值。
+/// Source fingerprint: modification time + length. Directory / SQLite sources use a value combined
+/// from multiple files.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Fingerprint {
     pub modified: Option<SystemTime>,
@@ -64,7 +68,7 @@ impl Fingerprint {
         }
     }
 
-    /// 合并另一个文件：取较新的 mtime，长度累加
+    /// Merge another file: take the newer mtime and add up the lengths
     fn merge(&mut self, other: Fingerprint) {
         self.modified = match (self.modified, other.modified) {
             (Some(a), Some(b)) => Some(a.max(b)),
@@ -74,11 +78,13 @@ impl Fingerprint {
     }
 }
 
-/// 计算源的指纹。
+/// Compute the source fingerprint.
 ///
-/// - 普通文件：自身的 mtime / len
-/// - 目录（OpenCode 旧版消息目录）：目录本身 + 一级子项；子项增删或改写都会改变指纹
-/// - SQLite：数据库文件 + `-wal` 文件（WAL 模式下新写入先落在 wal 里，主库 mtime 不变）
+/// - Ordinary file: its own mtime / len
+/// - Directory (old OpenCode message directory): the directory itself + its first-level entries;
+///   adding, deleting or rewriting an entry changes the fingerprint
+/// - SQLite: database file + `-wal` file (in WAL mode new writes land in the wal first and the
+///   main database mtime does not change)
 pub fn fingerprint(location: &SourceLocation) -> io::Result<Fingerprint> {
     match location {
         SourceLocation::Path { path, .. } => {
@@ -88,7 +94,8 @@ pub fn fingerprint(location: &SourceLocation) -> io::Result<Fingerprint> {
                 for entry in fs::read_dir(path)?.flatten() {
                     if let Ok(child) = entry.metadata() {
                         fp.merge(Fingerprint::of_metadata(&child));
-                        // 子项个数也计入，避免「删一个、加一个同样大小」时指纹不变
+                        // The number of entries also counts, so that "delete one, add one of the
+                        // same size" does not leave the fingerprint unchanged
                         fp.len = fp.len.wrapping_add(1);
                     }
                 }
@@ -107,12 +114,15 @@ pub fn fingerprint(location: &SourceLocation) -> io::Result<Fingerprint> {
     }
 }
 
-/// 会话源的指纹：在 [`fingerprint`] 的基础上补上「正文不在 sourcePath 里」的情况。
+/// Fingerprint of a session source: on top of [`fingerprint`], covers the case where "the body is
+/// not in sourcePath".
 ///
-/// - Grok Build 的 sourcePath 是 `summary.json`，正文在同目录的 `chat_history.jsonl`，
-///   而 `summary.json` 只在一轮结束时改写——只看它的话，一轮进行中刷新会命中旧缓存。
-/// - OpenCode 旧版 storage 的 sourcePath 是 `storage/message/{sessionID}/`，正文在
-///   `storage/part/{messageID}/` 下，流式输出时只改写 part 文件，消息文件不动。
+/// - Grok Build's sourcePath is `summary.json`, and the body is in `chat_history.jsonl` in the
+///   same directory, while `summary.json` is rewritten only at the end of a turn; looking only at
+///   it, a refresh during a turn would hit the old cache.
+/// - OpenCode's old storage has sourcePath `storage/message/{sessionID}/`, with the body under
+///   `storage/part/{messageID}/`; streaming output rewrites only part files and message files do
+///   not change.
 pub fn source_fingerprint(source: &ValidatedSource) -> io::Result<Fingerprint> {
     let mut fp = fingerprint(&source.location)?;
     let SourceLocation::Path { path, .. } = &source.location else {
@@ -131,8 +141,9 @@ pub fn source_fingerprint(source: &ValidatedSource) -> io::Result<Fingerprint> {
     Ok(fp)
 }
 
-/// 把 `storage/part/{messageID}/` 目录及其中的 part 文件并入指纹。
-/// 消息文件名就是 `{messageID}.json`；按文件名找目录，不必为算指纹读出 JSON。
+/// Merge the `storage/part/{messageID}/` directories and the part files in them into the
+/// fingerprint. The message file name is just `{messageID}.json`; find the directory by file name,
+/// no need to read the JSON just to compute the fingerprint.
 fn merge_opencode_parts(message_dir: &Path, fp: &mut Fingerprint) {
     let Some(part_root) = message_dir
         .parent()
@@ -174,7 +185,8 @@ fn sqlite_wal_path(db: &Path) -> Option<std::path::PathBuf> {
     Some(db.with_file_name(format!("{name}-wal")))
 }
 
-/// 缓存键：(provider_id, sourcePath)。sourcePath 用前端传来的原值，与删除时一致。
+/// Cache key: (provider_id, sourcePath). sourcePath uses the original value passed by the
+/// frontend, consistent with deletion.
 pub type CacheKey = (String, String);
 
 struct Entry {
@@ -183,7 +195,7 @@ struct Entry {
     transcript: Arc<Transcript>,
 }
 
-/// 按 `(mtime, len)` 判定新鲜度的 LRU 缓存；队尾为最近使用。
+/// LRU cache that judges freshness by `(mtime, len)`; the tail is the most recently used.
 pub struct TranscriptCache {
     entries: Mutex<VecDeque<Entry>>,
     max_entries: usize,
@@ -200,7 +212,8 @@ impl TranscriptCache {
     }
 
     fn lock(&self) -> MutexGuard<'_, VecDeque<Entry>> {
-        // 锁中毒（上次持锁时 panic）时丢掉旧缓存重来
+        // When the lock is poisoned (panic while held last time), discard the old cache and start
+        // over
         self.entries.lock().unwrap_or_else(|poisoned| {
             let mut guard = poisoned.into_inner();
             guard.clear();
@@ -208,7 +221,8 @@ impl TranscriptCache {
         })
     }
 
-    /// 指纹一致时返回缓存并把它移到队尾；指纹不一致时顺手移除过期项。
+    /// When the fingerprint matches, return the cache and move it to the tail; when it does not,
+    /// remove the stale entry along the way.
     pub fn get(&self, key: &CacheKey, fingerprint: Fingerprint) -> Option<Arc<Transcript>> {
         let mut entries = self.lock();
         let index = entries.iter().position(|entry| &entry.key == key)?;
@@ -221,8 +235,8 @@ impl TranscriptCache {
         Some(transcript)
     }
 
-    /// 写入（覆盖同键旧值），再按条数与字节上限从队头淘汰。
-    /// 单个会话本身就超过字节上限时不缓存。
+    /// Insert (overwriting the old value of the same key), then evict from the head by count and
+    /// byte limits. A single session that itself exceeds the byte limit is not cached.
     pub fn insert(&self, key: CacheKey, fingerprint: Fingerprint, transcript: Arc<Transcript>) {
         let mut entries = self.lock();
         entries.retain(|entry| entry.key != key);
@@ -243,8 +257,9 @@ impl TranscriptCache {
         }
     }
 
-    /// 命中返回 `(缓存, true)`；否则调用 `load` 解析并写入，返回 `(新值, false)`。
-    /// 解析在锁外进行，同一会话并发打开时可能重复解析一次，但不会互相阻塞。
+    /// On a hit return `(cache, true)`; otherwise call `load` to parse and insert, returning `(new
+    /// value, false)`. Parsing happens outside the lock, so concurrent opens of the same session
+    /// may parse twice, but do not block each other.
     pub fn get_or_load<F>(
         &self,
         key: CacheKey,
@@ -276,19 +291,20 @@ impl TranscriptCache {
 static GLOBAL: LazyLock<TranscriptCache> =
     LazyLock::new(|| TranscriptCache::new(MAX_ENTRIES, MAX_TOTAL_BYTES));
 
-/// 进程级共享缓存
+/// Process-wide shared cache
 pub fn global() -> &'static TranscriptCache {
     &GLOBAL
 }
 
-// ── 流式分块（§5.1）──
+// ── Streaming chunking (§5.1) ──
 
-/// 单个 `Messages` 包的序列化字节上限
+/// Upper limit on serialized bytes of a single `Messages` packet
 pub const CHUNK_MAX_BYTES: usize = 256 * 1024;
-/// 单个 `Messages` 包的消息条数上限
+/// Upper limit on the number of messages in a single `Messages` packet
 pub const CHUNK_MAX_MESSAGES: usize = 150;
 
-/// 按 ≤ 256KB 或 ≤ 150 条切包，返回每包的 `[start, end)`。单条超过字节上限时独占一包。
+/// Split into packets of ≤ 256KB or ≤ 150 messages, returning `[start, end)` of each. A single
+/// message over the byte limit gets a packet of its own.
 pub fn chunk_ranges(message_bytes: &[usize]) -> Vec<(usize, usize)> {
     let mut ranges = Vec::new();
     let mut start = 0;
@@ -308,12 +324,14 @@ pub fn chunk_ranges(message_bytes: &[usize]) -> Vec<(usize, usize)> {
     ranges
 }
 
-/// 由消息列表生成提问目录（§3.4 / §6.2）。
+/// Generate the question outline from the message list (§3.4 / §6.2).
 ///
-/// - 轮次键：消息自带 `turn_id` 时直接用；否则每条非注入、有内容的 user 消息开启新一轮
-///   `t{n}`，首条提问之前的内容归 `t0`
-/// - `question_preview`：本轮第一条非注入 user 消息，空白折叠后 ≤ 80 字符
-/// - 只含注入内容的轮次不进目录
+/// - Turn key: use the message's own `turn_id` when present; otherwise each non-injected user
+///   message with content starts a new turn `t{n}`, and content before the first question goes to
+///   `t0`
+/// - `question_preview`: the first non-injected user message of the turn, ≤ 80 characters after
+///   collapsing whitespace
+/// - Turns containing only injected content are not listed
 pub fn build_turns(messages: &[SessionMessage]) -> Vec<TurnIndex> {
     struct Building {
         index: TurnIndex,
@@ -388,7 +406,7 @@ pub fn build_turns(messages: &[SessionMessage]) -> Vec<TurnIndex> {
                 _ => {}
             }
         }
-        // 旧解析器（无 blocks）：assistant 的非工具文本视为回复
+        // Old parser (no blocks): the assistant's non-tool text counts as the reply
         if message.blocks.is_empty() && message.role == "assistant" {
             let content = message.content.trim();
             if content.starts_with("[Tool:") {
@@ -467,10 +485,10 @@ mod tests {
         assert_eq!(ranges, vec![(0, 1), (1, 2), (2, 4), (4, 6)]);
     }
 
-    /// 审查 #7825：Grok 一轮进行中只往 chat_history.jsonl 追加，summary.json 不变，
-    /// 指纹也必须变；其它 provider 不受影响
-    /// OpenCode 旧版 storage：流式输出只改写 `part/{messageID}/` 下的文件，
-    /// 消息目录不变，指纹也必须变
+    /// Review #7825: during a Grok turn only chat_history.jsonl is appended to and summary.json
+    /// does not change, yet the fingerprint must change; other providers are unaffected. OpenCode
+    /// old storage: streaming output rewrites only files under `part/{messageID}/`, the message
+    /// directory does not change, yet the fingerprint must change
     #[test]
     fn opencode_legacy_fingerprint_follows_part_files() {
         let dir = tempdir().unwrap();
@@ -498,12 +516,12 @@ mod tests {
             "part 应计入指纹"
         );
 
-        // 同一个 part 文件变长
+        // The same part file gets longer
         std::fs::write(&part, "{\"text\":\"ab\"}").unwrap();
         let grown = source_fingerprint(&source).unwrap();
         assert_ne!(grown, before);
 
-        // 新增 part 文件
+        // Add a part file
         std::fs::write(part_dir.join("prt_2.json"), "{}").unwrap();
         assert_ne!(source_fingerprint(&source).unwrap(), grown);
     }
@@ -571,7 +589,7 @@ mod tests {
             .unwrap();
         assert!(cached, "未变化的文件应命中缓存");
 
-        // 长度不变、只改 mtime 也要失效
+        // Changing only mtime with the same length must also invalidate
         let file = std::fs::File::options().write(true).open(&path).unwrap();
         file.set_modified(SystemTime::now() + Duration::from_secs(60))
             .unwrap();
@@ -603,7 +621,7 @@ mod tests {
         let cache = TranscriptCache::new(2, MAX_TOTAL_BYTES);
         cache.insert(key("a"), fp(1), Arc::new(transcript_of_bytes(1)));
         cache.insert(key("b"), fp(1), Arc::new(transcript_of_bytes(1)));
-        // 访问 a，使 b 成为最久未用
+        // Access a, making b the least recently used
         assert!(cache.get(&key("a"), fp(1)).is_some());
         cache.insert(key("c"), fp(1), Arc::new(transcript_of_bytes(1)));
         assert_eq!(cache.keys(), vec!["a", "c"]);
@@ -699,7 +717,7 @@ mod tests {
         ];
 
         let turns = build_turns(&messages);
-        // 只有注入内容的 t0 不进目录
+        // A t0 with only injected content is not listed
         assert_eq!(turns.len(), 2);
         assert_eq!(turns[0].turn_id, "t1");
         assert_eq!(turns[0].question_preview, "first question");

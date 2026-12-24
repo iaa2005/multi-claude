@@ -24,10 +24,10 @@ use std::os::windows::process::CommandExt;
 #[cfg(target_os = "windows")]
 const CREATE_NO_WINDOW: u32 = 0x08000000;
 
-/// 打开外部链接
-/// 外部链接白名单：只允许 `http:` / `https:` / `mailto:`。
-/// 不带协议的裸域名（如 `example.com/docs`）按旧行为补 `https://`；
-/// `javascript:`、`file:`、`data:` 及其他自定义协议一律拒绝（前端已过滤，这里是第二道）。
+/// Opens an external link. External link allowlist: only `http:` / `https:` / `mailto:`. A bare
+/// domain without a protocol (e.g. `example.com/docs`) gets `https://` added as before;
+/// `javascript:`, `file:`, `data:` and other custom protocols are always rejected (the frontend
+/// already filters; this is the second line of defense).
 fn validate_external_url(raw: &str) -> Result<String, String> {
     let raw = raw.trim();
     let parsed = match url::Url::parse(raw) {
@@ -72,7 +72,7 @@ pub async fn copy_text_to_clipboard(text: String) -> Result<bool, String> {
     .map_err(|e| format!("剪贴板任务执行失败: {e}"))?
 }
 
-/// 检查更新
+/// Check for updates
 #[tauri::command]
 pub async fn check_for_updates(handle: AppHandle) -> Result<bool, String> {
     handle
@@ -86,7 +86,7 @@ pub async fn check_for_updates(handle: AppHandle) -> Result<bool, String> {
     Ok(true)
 }
 
-/// 判断是否为便携版（绿色版）运行
+/// Determines whether running as the portable build
 #[tauri::command]
 pub async fn is_portable_mode() -> Result<bool, String> {
     let exe_path = std::env::current_exe().map_err(|e| format!("获取可执行路径失败: {e}"))?;
@@ -97,22 +97,22 @@ pub async fn is_portable_mode() -> Result<bool, String> {
     }
 }
 
-/// 获取应用启动阶段的初始化错误（若有）。
-/// 用于前端在早期主动拉取，避免事件订阅竞态导致的提示缺失。
+/// Gets the initialization error from app startup (if any). Lets the frontend pull it actively
+/// early on, avoiding a missed notice caused by an event subscription race.
 #[tauri::command]
 pub async fn get_init_error() -> Result<Option<InitErrorPayload>, String> {
     Ok(crate::init_status::get_init_error())
 }
 
-/// 获取 JSON→SQLite 迁移结果（若有）。
-/// 只返回一次 true，之后返回 false，用于前端显示一次性 Toast 通知。
+/// Gets the JSON→SQLite migration result (if any). Returns true only once and false afterwards, so
+/// the frontend can show a one-time Toast notification.
 #[tauri::command]
 pub async fn get_migration_result() -> Result<bool, String> {
     Ok(crate::init_status::take_migration_success())
 }
 
-/// 获取 Skills 自动导入（SSOT）迁移结果（若有）。
-/// 只返回一次 Some({count})，之后返回 None，用于前端显示一次性 Toast 通知。
+/// Gets the Skills auto-import (SSOT) migration result (if any). Returns Some({count}) only once
+/// and None afterwards, so the frontend can show a one-time Toast notification.
 #[tauri::command]
 pub async fn get_skills_migration_result() -> Result<Option<SkillsMigrationPayload>, String> {
     Ok(crate::init_status::take_skills_migration_result())
@@ -122,16 +122,19 @@ pub async fn get_skills_migration_result() -> Result<Option<SkillsMigrationPaylo
 pub struct ToolVersion {
     name: String,
     version: Option<String>,
-    latest_version: Option<String>, // 新增字段：最新版本
+    latest_version: Option<String>, // New field: latest version
     error: Option<String>,
-    /// 已定位到可执行文件、但 `--version` 报错退出（装了却跑不起来，如 Node 版本不达标）。
-    /// 供前端区分"未安装"与"已安装·无法运行"，无需匹配 error 文案反推语义。
+    /// The executable was located, but `--version` exited with an error (installed but cannot run,
+    /// e.g. the Node version is too old). Lets the frontend distinguish "not installed" from
+    /// "installed, cannot run" without inferring the meaning from the error text.
     installed_but_broken: bool,
-    /// 工具运行环境: "windows", "wsl", "macos", "linux", "unknown"
+    /// Tool runtime environment: "windows", "wsl", "macos", "linux", "unknown"
     env_type: String,
-    /// 当 env_type 为 "wsl" 时，返回该工具绑定的 WSL distro（用于按 distro 探测 shells）
+    /// When env_type is "wsl", returns the WSL distro the tool is bound to (used to probe shells
+    /// per distro)
     wsl_distro: Option<String>,
-    /// 有新版本、但新版本要求的 Node 比这处安装用的新：前端不给升级按钮，提示先升级 Node。
+    /// A new version exists, but the Node it requires is newer than the one this install uses: the
+    /// frontend shows no upgrade button and asks to upgrade Node first.
     update_blocked_by_node: Option<tool_node_requirement::NodeRequirementGap>,
 }
 
@@ -201,8 +204,9 @@ pub async fn get_tool_versions(
     Ok(results)
 }
 
-// 不同工具仍可能共用 pnpm/npm 的全局目录。先保守地串行化所有安装写入，
-// 并在排队前锁定工具，防止页面重挂或另一 IPC 调用重复提交同一工具。
+// Different tools may still share the pnpm/npm global directory. Conservatively serialize all
+// install writes for now, and lock the tool before queuing, so a page remount or another IPC call
+// cannot submit the same tool twice.
 struct ToolLifecycleCoordinator {
     tools: HashMap<&'static str, Arc<tokio::sync::Mutex<()>>>,
     execution: Arc<tokio::sync::Mutex<()>>,
@@ -233,14 +237,16 @@ impl ToolLifecycleCoordinator {
                     .ok_or_else(|| format!("Unsupported tool action target: {tool}"))?
                     .clone()
                     .try_lock_owned()
-                    // 稳定错误码供前端区分后台任务仍在进行与真正的执行失败。
+                    // Stable error codes let the frontend distinguish a background task still
+                    // running from a real execution failure.
                     .map_err(|_| "TOOL_ACTION_IN_PROGRESS".to_string())
             })
             .collect::<Result<Vec<_>, _>>()?;
         let execution_guard = self.execution.clone().lock_owned().await;
 
-        // 必须把锁移进 blocking 任务：即使等待它的 IPC future 被取消，
-        // 子进程仍会继续运行，直到它真正退出前都不能允许下一次写入。
+        // The lock must be moved into the blocking task: even if the IPC future waiting on it is
+        // cancelled, the child process keeps running, and the next write must not be allowed
+        // until it has really exited.
         tokio::task::spawn_blocking(move || {
             let _tool_guards = tool_guards;
             let _execution_guard = execution_guard;
@@ -335,7 +341,8 @@ pub async fn run_tool_lifecycle_action(
         ToolLifecycleAction::Update => "tool_update",
     };
 
-    // 排队结束后再探测安装目标，与执行一起持锁，避免读到另一升级的中间状态。
+    // Probe the install target only after queuing ends, holding the lock together with execution,
+    // to avoid reading the intermediate state of another upgrade.
     TOOL_LIFECYCLE
         .run(requested, move |tools| {
             let command_line =
@@ -345,20 +352,23 @@ pub async fn run_tool_lifecycle_action(
         .await
 }
 
-/// 静默执行工具安装/更新脚本：直接捕获子进程输出并阻塞到命令真正结束，
-/// 不再弹出可见终端窗口（与 `launch_terminal_running` 的"开窗即返回"形成对比，
-/// 后者仍保留给 provider 切换等需要交互式终端的场景）。
-/// 失败时回传 stderr/stdout 末尾若干行，供前端 toast 提示。
+/// Silently runs a tool install/upgrade script: captures the child process output directly and
+/// blocks until the command really ends, without popping up a visible terminal window (in contrast
+/// to the "return as soon as the window opens" behavior of `launch_terminal_running`, which is
+/// still kept for scenarios like provider switching that need an interactive terminal). On
+/// failure, returns the last few lines of stderr/stdout for the frontend toast.
 #[cfg(not(target_os = "windows"))]
 fn run_tool_lifecycle_silently(command_line: &str, _label: &str) -> Result<(), String> {
     use std::process::Command;
-    // command_line 是 bash 风格脚本（含 `set -e` 与多行命令）；强制用 bash 执行，
-    // 避免用户默认 shell 为 fish/zsh 时 `set -e` 等语义不一致。
+    // command_line is a bash-style script (with `set -e` and multi-line commands); force bash to
+    // execute it, so semantics such as `set -e` do not differ when the user's default shell is
+    // fish/zsh.
     let mut cmd = Command::new("bash");
     cmd.arg("-c").arg(command_line);
-    // GUI App 继承的是 launchd 的窄 PATH，而锚定探测用的是登录 shell —— 见
-    // `login_shell_path` doc。命令自身用绝对路径不受影响，但工具**内部** spawn 的
-    // npm/node 等子进程、以及 install 链里裸的 npm fallback 都需要真实 PATH。
+    // A GUI App inherits launchd's narrow PATH, while anchoring probes use a login shell; see the
+    // `login_shell_path` doc. The command itself uses absolute paths and is unaffected, but
+    // npm/node and other child processes spawned **inside** the tool, as well as the bare npm
+    // fallback in the install chain, need the real PATH.
     if let Some(login_path) = login_shell_path() {
         let inherited = std::env::var("PATH").unwrap_or_default();
         cmd.env("PATH", merge_path_segments(&login_path, &inherited));
@@ -367,11 +377,13 @@ fn run_tool_lifecycle_silently(command_line: &str, _label: &str) -> Result<(), S
     finish_lifecycle_output(&output)
 }
 
-/// Windows 静默执行：command_line 是 .bat 内容（chcp 65001 + @echo off + call/wsl 行，CRLF 分隔），
-/// 写临时 .bat 后用 `cmd /C` 执行，`CREATE_NO_WINDOW` 抑制 console 窗口。
+/// Silent execution on Windows: command_line is .bat content (chcp 65001 + @echo off + call/wsl
+/// lines, CRLF separated), written to a temporary .bat and run with `cmd /C`, with
+/// `CREATE_NO_WINDOW` suppressing the console window.
 #[cfg(target_os = "windows")]
 fn run_tool_lifecycle_silently(command_line: &str, label: &str) -> Result<(), String> {
-    // 每次调用使用独立目录，避免同进程并发升级时覆盖或删除另一工具的脚本。
+    // Each call uses its own directory, so concurrent upgrades in the same process do not
+    // overwrite or delete another tool's script.
     let script_dir = tempfile::Builder::new()
         .prefix("cc_switch_lifecycle_")
         .tempdir()
@@ -390,15 +402,17 @@ fn windows_lifecycle_command(bat_file: &Path, effective_path: &str) -> std::proc
     command
         .arg("/C")
         .arg(bat_file)
-        // MSI 自动重启可能丢失用户 PATH（#8171）。执行与探测共用补全后的 PATH，
-        // 让裸 npm 兜底及工具内部启动的 node/npm 都能找到；仅设置子进程环境。
+        // MSI auto-restart may lose the user PATH (#8171). Execution and probing share the
+        // completed PATH, so both the bare npm fallback and node/npm started inside tools can be
+        // found; only the child process environment is set.
         .env("PATH", effective_path)
         .creation_flags(CREATE_NO_WINDOW);
     command
 }
 
-/// 把子进程退出结果转成 `Result`：成功返回 `Ok`；失败提取 stderr（空则回退 stdout）
-/// 的末尾若干行作为错误详情，避免把整段安装日志塞进 toast。
+/// Turns the child process exit result into a `Result`: returns `Ok` on success; on failure
+/// extracts the last few lines of stderr (falling back to stdout when empty) as error details, to
+/// avoid stuffing the whole install log into the toast.
 fn finish_lifecycle_output(output: &std::process::Output) -> Result<(), String> {
     if output.status.success() {
         return Ok(());
@@ -418,7 +432,8 @@ fn finish_lifecycle_output(output: &std::process::Output) -> Result<(), String> 
     })
 }
 
-/// 取文本末尾最多 `n` 行（npm / pip 的关键错误通常出现在输出尾部）。
+/// Takes at most `n` lines from the end of the text (the key errors of npm / pip usually appear at
+/// the end of the output).
 fn last_lines(text: &str, n: usize) -> String {
     let lines: Vec<&str> = text.lines().collect();
     let start = lines.len().saturating_sub(n);
@@ -536,17 +551,19 @@ fn build_tool_lifecycle_command(
 
     #[cfg(not(target_os = "windows"))]
     {
-        // set -e 让任一步失败即中止;set -o pipefail 保留为管道命令的兜底防线。
-        // 当前官方 installer 路径已避免 `curl | bash`,但未来若新增管道命令,
-        // 仍应让管道前段失败参与整条脚本判定。
+        // set -e aborts on any failed step; set -o pipefail is kept as a safety net for piped
+        // commands. The current official installer path already avoids `curl | bash`, but if a
+        // piped command is added later, a failure in the earlier part of the pipe should still
+        // count toward the whole script's result.
         lines.push("set -e".to_string());
         lines.push("set -o pipefail".to_string());
     }
 
-    // .bat 以 UTF-8 写入，cmd 却按控制台代码页（中文系统 936、西文 437/850）解析，
-    // 用户名含非 ASCII 字符时锚定的 npm.cmd 路径会乱码（#8034）。首行是纯 ASCII，
-    // 任何代码页都能正确解析；chcp 之后的行按 UTF-8 读。CREATE_NO_WINDOW 下这是
-    // 独立的隐藏控制台，不影响用户终端。
+    // The .bat is written as UTF-8, but cmd parses it with the console code page (936 on Chinese
+    // systems, 437/850 on Western ones), so the anchored npm.cmd path gets garbled when the user
+    // name contains non-ASCII characters (#8034). The first line is pure ASCII and parses
+    // correctly under any code page; lines after chcp are read as UTF-8. Under CREATE_NO_WINDOW
+    // this is a separate hidden console and does not affect the user's terminal.
     #[cfg(target_os = "windows")]
     {
         lines.push("@chcp 65001>nul".to_string());
@@ -595,34 +612,39 @@ fn tool_display_name(tool: &str) -> &'static str {
     }
 }
 
-/// 官方 shell installer 都不用 `curl | bash` 这种 pipe 形式（仍然用 curl 下载，
-/// 只是先落到临时文件再交给 bash 执行）:WSL 分支会在
-/// `wsl.exe ... -- sh -c "<cmd>"` 子 shell 里执行命令,外层脚本的 `set -o pipefail`
-/// 不会继承进去;而 WSL 默认 shell 可能是 dash/ash,也不能假设支持 `set -o pipefail`。
-/// 先下载到 mktemp 文件再交给 bash,能让 curl 失败稳定变成整条命令失败。
+/// None of the official shell installers use the `curl | bash` pipe form (they still download with
+/// curl, just into a temp file that is then handed to bash): the WSL branch runs commands in a
+/// `wsl.exe ... -- sh -c "<cmd>"` subshell, which does not inherit the outer script's `set -o
+/// pipefail`; and the default WSL shell may be dash/ash, so support for `set -o pipefail` cannot
+/// be assumed either. Downloading to a mktemp file first and then handing it to bash makes a curl
+/// failure reliably become a failure of the whole command.
 const CLAUDE_INSTALL_UNIX: &str =
     "bash -c 'tmp=$(mktemp) && curl -fsSL https://claude.ai/install.sh -o $tmp && bash $tmp; status=$?; rm -f $tmp; exit $status'";
 const OPENCODE_INSTALL_UNIX: &str =
     "bash -c 'tmp=$(mktemp) && curl -fsSL https://opencode.ai/install -o $tmp && bash $tmp; status=$?; rm -f $tmp; exit $status'";
 const GROK_INSTALL_UNIX: &str =
     "bash -c 'tmp=$(mktemp) && curl -fsSL https://x.ai/cli/install.sh -o $tmp && bash $tmp; status=$?; rm -f $tmp; exit $status'";
-/// MiniMax Code 官方 installer：用 npm `--prefix` 装进 `~/.minimax-code`（`MCODE_INSTALL_DIR`
-/// 可改），系统 Node 不达标时自带隔离 Node；重跑即升级（已是最新则跳过），全程无交互提示。
+/// MiniMax Code official installer: installs into `~/.minimax-code` with npm `--prefix`
+/// (changeable via `MCODE_INSTALL_DIR`), bundles an isolated Node when the system Node is too old;
+/// rerunning upgrades (skipped if already latest), with no interactive prompts at all.
 const MCODE_INSTALL_UNIX: &str =
     "bash -c 'tmp=$(mktemp) && curl -fsSL https://filecdn.minimax.chat/public/install.sh -o $tmp && bash $tmp; status=$?; rm -f $tmp; exit $status'";
-/// Codex 官方独立安装器（POSIX sh 脚本）。独立安装版的 `codex update` 内部跑的正是
-/// `curl ... | sh` 且没开 pipefail——实测断网时 curl 失败、sh 读到空脚本 exit 0，
-/// `codex update` 仍打印 "Update ran successfully" 并 exit 0。所以不走 `codex update`，
-/// 由这里下载到临时文件再执行，curl 失败会如实变成整条命令失败。
-/// 只用于锚定升级（Windows 用 `CODEX_INSTALL_WINDOWS_SCRIPT`；WSL 不锚定），故按平台 gate。
+/// The official Codex standalone installer (a POSIX sh script). Inside a standalone install,
+/// `codex update` runs exactly `curl ... | sh` without pipefail: in practice, when offline, curl
+/// fails, sh reads an empty script and exits 0, and `codex update` still prints "Update ran
+/// successfully" and exits 0. So instead of `codex update`, download to a temp file here and then
+/// execute it; a curl failure then truthfully becomes a failure of the whole command. Only used
+/// for anchored upgrades (Windows uses `CODEX_INSTALL_WINDOWS_SCRIPT`; WSL is not anchored), hence
+/// gated by platform.
 #[cfg(not(target_os = "windows"))]
 const CODEX_INSTALL_UNIX: &str =
     "bash -c 'tmp=$(mktemp) && curl -fsSL https://chatgpt.com/codex/install.sh -o $tmp && sh $tmp; status=$?; rm -f $tmp; exit $status'";
 
-/// Hermes 官方安装器会自带/选择合适的 Python 运行时。不要再用
-/// `python3 -m pip ... || python -m pip ...`:Hermes PyPI 包要求 Python >=3.11,
-/// 但 macOS 系统 `python3` 常是 3.9,而 pyenv 下 `python` shim 还可能不存在,会把
-/// 真正的 Python 版本问题盖成 "python command exists in these Python versions"。
+/// The official Hermes installer bundles/selects a suitable Python runtime. Do not go back to
+/// `python3 -m pip ... || python -m pip ...`: the Hermes PyPI package requires Python >=3.11, but
+/// the macOS system `python3` is often 3.9, and the `python` shim under pyenv may not even exist,
+/// which would mask the real Python version problem as "python command exists in these Python
+/// versions".
 const HERMES_INSTALL_UNIX: &str =
     "bash -c 'tmp=$(mktemp) && curl -fsSL https://raw.githubusercontent.com/NousResearch/hermes-agent/main/scripts/install.sh -o $tmp && bash $tmp; status=$?; rm -f $tmp; exit $status'";
 const HERMES_UPDATE_UNIX: &str =
@@ -674,8 +696,9 @@ fn mcode_install_windows_command() -> String {
     )
 }
 
-/// 重跑官方 installer 升级「脚本安装」那一处。显式传 `MCODE_INSTALL_DIR`，保证写回
-/// 探测到的那个目录，而不是 installer 的默认目录。
+/// Rerun the official installer to upgrade the "script install" location. Pass `MCODE_INSTALL_DIR`
+/// explicitly to make sure it writes back to the probed directory, not the installer's default
+/// directory.
 #[cfg(not(target_os = "windows"))]
 fn mcode_installer_update_command(install_root: &str) -> String {
     format!(
@@ -686,7 +709,8 @@ fn mcode_installer_update_command(install_root: &str) -> String {
 
 #[cfg(target_os = "windows")]
 fn mcode_installer_update_command(install_root: &str) -> String {
-    // PowerShell 单引号字面量里 `'` 写作 `''`；整段经 EncodedCommand 传入，不经 cmd 解析。
+    // In a PowerShell single-quoted literal, `'` is written as `''`; the whole thing is passed
+    // via EncodedCommand and is not parsed by cmd.
     let script = format!(
         "$env:MCODE_INSTALL_DIR = '{}'; {MCODE_INSTALL_WINDOWS_SCRIPT}",
         install_root.replace('\'', "''")
@@ -697,24 +721,28 @@ fn mcode_installer_update_command(install_root: &str) -> String {
     )
 }
 
-/// Codex 官方独立安装器（`install.sh` / `install.ps1`）装出的一处安装。
+/// One install produced by the official Codex standalone installer (`install.sh` / `install.ps1`).
 ///
-/// 布局（2026-09 实测 install.sh、读 install.ps1）：发布包在
-/// `<CODEX_HOME>/packages/standalone/releases/<ver>-<target>/`，`current` 指向当前版本；
-/// PATH 上的入口放在 `CODEX_INSTALL_DIR`（POSIX 默认 `~/.local/bin` 下的软链，Windows 默认
-/// `%LOCALAPPDATA%\Programs\OpenAI\Codex\bin` 这个 junction），真身都解析到发布包里。
-/// 它既不归 npm 管，也不在 `prefers_official_update` 里，此前锚定落空、退回裸
-/// `npm i -g` 另装一份 npm 版（#7650）。
+/// Layout (measured install.sh and read install.ps1, 2026-09): the release package is in
+/// `<CODEX_HOME>/packages/standalone/releases/<ver>-<target>/`, and `current` points to the
+/// current version; the PATH entry is placed in `CODEX_INSTALL_DIR` (a symlink under
+/// `~/.local/bin` by default on POSIX, the junction `%LOCALAPPDATA%\Programs\OpenAI\Codex\bin` by
+/// default on Windows), and the real file always resolves into the release package. It is neither
+/// managed by npm nor listed in `prefers_official_update`; previously anchoring missed it and fell
+/// back to a bare `npm i -g`, installing a second npm copy (#7650).
 #[derive(Debug, PartialEq, Eq)]
 struct CodexStandaloneInstall {
-    /// 入口所在目录，重跑 installer 时作为 `CODEX_INSTALL_DIR` 写回同一处。
+    /// The directory containing the entry; written back to the same place as `CODEX_INSTALL_DIR`
+    /// when rerunning the installer.
     install_dir: String,
-    /// 从真身路径截出的 `CODEX_HOME`；GUI 进程拿不到用户 shell 里设的 `CODEX_HOME`，
-    /// 不显式传会装进默认的 `~/.codex`，入口指向的那份原地不动。
+    /// `CODEX_HOME` cut out of the real file path; a GUI process cannot see the `CODEX_HOME` set
+    /// in the user's shell, and without passing it explicitly the install would go into the
+    /// default `~/.codex`, leaving the copy the entry points to unchanged.
     codex_home: Option<String>,
 }
 
-/// 纯字符串判定、不碰 fs，POSIX / Windows 路径都能在任一平台单测。
+/// Pure string check that does not touch the fs, so both POSIX and Windows paths can be unit
+/// tested on either platform.
 fn codex_standalone_install(bin_path: &str, real_target: &str) -> Option<CodexStandaloneInstall> {
     let install_dir = parent_dir(bin_path);
     if install_dir.is_empty() {
@@ -722,8 +750,9 @@ fn codex_standalone_install(bin_path: &str, real_target: &str) -> Option<CodexSt
     }
     let normalized_real = real_target.replace('\\', "/").to_ascii_lowercase();
     if let Some(idx) = normalized_real.find("/packages/standalone/") {
-        // `replace` 与 `to_ascii_lowercase` 都不改字节长度，下标可直接用于原串。
-        // Windows 的 real 是 canonicalize 出的 `\\?\` verbatim 路径，交给 installer 前还原。
+        // Neither `replace` nor `to_ascii_lowercase` changes byte length, so the index can be
+        // used directly on the original string. On Windows, real is the `\\?\` verbatim path
+        // produced by canonicalize; restore it before handing it to the installer.
         let home = &real_target[..idx];
         let home = match home.strip_prefix(r"\\?\UNC\") {
             Some(unc) => format!(r"\\{unc}"),
@@ -736,8 +765,9 @@ fn codex_standalone_install(bin_path: &str, real_target: &str) -> Option<CodexSt
             });
         }
     }
-    // canonicalize 失败时 real 就是入口本身；Windows 默认入口目录仍能认出来，
-    // 只是拿不到 CODEX_HOME，交给 installer 用默认值。
+    // When canonicalize fails, real is the entry itself; the default entry directory on Windows
+    // can still be recognized, only CODEX_HOME is unavailable, so leave it to the installer's
+    // default.
     let normalized_bin = bin_path.replace('\\', "/").to_ascii_lowercase();
     normalized_bin
         .contains("/programs/openai/codex/bin/")
@@ -747,9 +777,11 @@ fn codex_standalone_install(bin_path: &str, real_target: &str) -> Option<CodexSt
         })
 }
 
-/// 重跑官方 installer 升级独立安装那一处。显式传 `CODEX_INSTALL_DIR` / `CODEX_HOME`
-/// 写回探测到的位置（实测自定义目录时会原地升级、不在默认目录多装一份）；
-/// `CODEX_NON_INTERACTIVE=1` 与 `codex update` 自己重跑 installer 时的做法一致。
+/// Rerun the official installer to upgrade the standalone install location. Pass
+/// `CODEX_INSTALL_DIR` / `CODEX_HOME` explicitly to write back to the probed location (measured:
+/// with a custom directory it upgrades in place and does not install an extra copy in the default
+/// directory); `CODEX_NON_INTERACTIVE=1` matches what `codex update` does when it reruns the
+/// installer itself.
 #[cfg(not(target_os = "windows"))]
 fn codex_installer_update_command(install: &CodexStandaloneInstall) -> String {
     let mut env = format!(
@@ -764,7 +796,8 @@ fn codex_installer_update_command(install: &CodexStandaloneInstall) -> String {
 
 #[cfg(target_os = "windows")]
 fn codex_installer_update_command(install: &CodexStandaloneInstall) -> String {
-    // PowerShell 单引号字面量里 `'` 写作 `''`；整段经 EncodedCommand 传入，不经 cmd 解析。
+    // In a PowerShell single-quoted literal, `'` is written as `''`; the whole thing is passed
+    // via EncodedCommand and is not parsed by cmd.
     let quote = |value: &str| value.replace('\'', "''");
     let mut script = format!(
         "$env:CODEX_NON_INTERACTIVE = '1'; $env:CODEX_INSTALL_DIR = '{}'; ",
@@ -782,8 +815,9 @@ fn codex_installer_update_command(install: &CodexStandaloneInstall) -> String {
 
 #[cfg(target_os = "windows")]
 fn hermes_update_windows_command() -> String {
-    // fallback 是 powershell.exe，不是 .cmd/.bat；这里不需要 `call`。PowerShell 的
-    // `irm | iex` 已被 EncodedCommand 收进单一参数,避免 `cmd.exe` 解析管道符。
+    // The fallback is powershell.exe, not .cmd/.bat, so no `call` is needed here. PowerShell's
+    // `irm | iex` has been folded into a single argument by EncodedCommand, keeping `cmd.exe`
+    // from parsing the pipe symbol.
     format!("hermes update || {}", hermes_install_windows_command())
 }
 
@@ -812,16 +846,20 @@ fn npm_install_command_for(tool: &str) -> Option<&'static str> {
     }
 }
 
-/// `npm i -g` 时须追加的参数（前导空格已含），与 `npm_install_command_for` 的静态命令
-/// 保持一致，供锚定到某处 npm 的升级命令复用。
+/// Arguments that must be appended to `npm i -g` (leading space included), kept consistent with
+/// the static command of `npm_install_command_for`, for reuse by upgrade commands anchored to a
+/// particular npm.
 ///
-/// Claude Code 的 postinstall 把平台 optional dependency 中的原生程序放到 bin/claude.exe。
-/// npm 12 拦截该脚本时会留下文本占位文件，Windows 执行后报“与 Windows 版本不兼容”。
-/// MiniMax Code 依赖 better-sqlite3 的安装脚本：npm 12 默认拦截依赖的 install 脚本，
-/// 只放行 `--allow-scripts` 列出的包（按注册表包名匹配），被拦后 SQLite 不可用；
-/// `--ignore-scripts=false` / `--include=optional` 抵消用户 npmrc 里的相反设置。
-/// npm 10/11 上这串参数无副作用（实测 exit 0、脚本照常执行）。整段 `--allow-scripts=…`
-/// 加双引号：逗号在 PowerShell 里会被当成数组分隔符，bash/cmd 都会剥掉这层引号。
+/// Claude Code's postinstall puts the native program from the platform optional dependency into
+/// bin/claude.exe. When npm 12 blocks that script, a text placeholder file is left behind, and
+/// running it on Windows reports "not compatible with your version of Windows". MiniMax Code
+/// relies on better-sqlite3's install script: npm 12 blocks dependency install scripts by default
+/// and only allows packages listed in `--allow-scripts` (matched by registry package name); once
+/// blocked, SQLite is unusable. `--ignore-scripts=false` / `--include=optional` counteract
+/// opposite settings in the user's npmrc. These arguments have no side effects on npm 10/11
+/// (measured: exit 0, scripts run as usual). The whole `--allow-scripts=…` is wrapped in double
+/// quotes: a comma is treated as an array separator in PowerShell, and bash/cmd both strip this
+/// layer of quotes.
 fn npm_install_extra_args(tool: &str) -> &'static str {
     match tool {
         "claude" => {
@@ -834,9 +872,10 @@ fn npm_install_extra_args(tool: &str) -> &'static str {
     }
 }
 
-// MiniMax Code 虽有 `mcode update`，却刻意不列在这里：它在 stdin/stdout 非 TTY 时只打印
-// "No interactive confirmation is available" 就 exit 0、并不安装。静默 lifecycle 的
-// `cmd.output()` 正是非 TTY，放进来会让 `mcode update || <fallback>` 的兜底永不触发。
+// Although MiniMax Code has `mcode update`, it is deliberately not listed here: when stdin/stdout
+// are not a TTY it only prints "No interactive confirmation is available", exits 0 and does not
+// install. The silent lifecycle's `cmd.output()` is exactly non-TTY, so including it would mean
+// the fallback in `mcode update || <fallback>` never fires.
 fn official_update_args(tool: &str) -> Option<&'static str> {
     match tool {
         "claude" | "codex" | "grok" | "hermes" => Some("update"),
@@ -860,8 +899,9 @@ fn chain_update_commands(
     }
     match shell {
         LifecycleCommandShell::Posix => format!("{primary} || {fallback}"),
-        // 这段最终会被外层再包成 `call <command>`。fallback 若是 npm.cmd/pnpm.cmd,
-        // `||` 右侧也必须显式 `call`,否则批处理会转移控制权并跳过后续工具。
+        // This part is eventually wrapped by the outer layer as `call <command>`. If the fallback
+        // is npm.cmd/pnpm.cmd, the right side of `||` must also use `call` explicitly, otherwise
+        // the batch transfers control and skips the following tools.
         LifecycleCommandShell::WindowsBatch => format!("{primary} || call {fallback}"),
     }
 }
@@ -933,10 +973,10 @@ fn tool_action_shell_command(tool: &str, action: ToolLifecycleAction) -> Option<
     tool_action_shell_command_for_shell(tool, action, shell)
 }
 
-/// Windows host 上的 WSL 分支专用:`tool_action_shell_command` 在 Windows target 编译
-/// 出的版本会包含 Windows batch 语义(例如 `|| call npm ...`)且 hermes 会返回
-/// Windows PowerShell installer,但跨 `wsl.exe` 边界后跑的是 Linux。这个 wrapper
-/// 强制生成 POSIX 版命令。
+/// Only for the WSL branch on a Windows host: the version of `tool_action_shell_command` compiled
+/// for a Windows target includes Windows batch semantics (e.g. `|| call npm ...`) and returns the
+/// Windows PowerShell installer for hermes, but across the `wsl.exe` boundary what runs is Linux.
+/// This wrapper forces generation of the POSIX version of the command.
 #[cfg(target_os = "windows")]
 fn wsl_tool_action_shell_command(tool: &str, action: ToolLifecycleAction) -> Option<String> {
     match action {
@@ -962,23 +1002,27 @@ fn build_tool_action_line(
 ) -> Result<String, String> {
     #[cfg(target_os = "windows")]
     {
-        // ① WSL 工具(override 是 UNC `\\wsl$\<distro>\...`):锚定的绝对路径是 Windows
-        //    主机路径,跨 wsl.exe 进入 distro 文件系统后无效;且 enumerate 不参与 WSL。
-        //    install 走 POSIX 安装优先级,update 走 POSIX 静态/官方 update 命令,
-        //    再通过 wsl.exe -d distro -- sh 包一层。
-        //    **必须用 wsl_tool_action_shell_command 而非 tool_action_shell_command**:
-        //    后者在 Windows target 给 hermes 返回 PowerShell installer,且 Windows batch
-        //    语义也不适合跨 wsl.exe;这里统一替换为 POSIX 版安装/更新命令。
+        // (1) WSL tool (override is a UNC `\\wsl$\<distro>\...`): the anchored absolute path is a
+        // Windows host path and is invalid once inside the distro filesystem through wsl.exe; and
+        // enumerate does not take part in WSL. install follows the POSIX install priority, update
+        // follows the POSIX static/official update command, then wrapped once more with wsl.exe
+        // -d distro -- sh.
+        //    **Must use wsl_tool_action_shell_command, not tool_action_shell_command**: on a
+        //     Windows target the latter returns the PowerShell installer for hermes, and Windows
+        //     batch semantics are also unsuitable across wsl.exe; here everything is replaced
+        //     with the POSIX install/update commands.
         if let Some(distro) = wsl_distro_for_tool(tool) {
             let command = wsl_tool_action_shell_command(tool, action)
                 .ok_or_else(|| format!("Unsupported tool action target: {tool}"))?;
             return build_wsl_tool_action_line(&distro, &command, wsl_shell, wsl_shell_flag);
         }
-        // ② Windows 原生 update 锚定;install 走静态(install.sh 是 bash 脚本,Windows
-        //    无意义)。**`enumerate_tool_installations` 在这里 per-tool 重做、与前端
-        //    probe 阶段算过的结果不共享是 by design**:run_tool_lifecycle_action 是
-        //    独立 IPC 调用,不信任前端回传的命令字符串(避免命令注入面扩大);前端是
-        //    逐工具触发 lifecycle,batch 化会破坏"逐工具独立成败"的 UX。
+        // (2) Native Windows update is anchored; install goes static (install.sh is a bash
+        // script, meaningless on Windows). **Redoing `enumerate_tool_installations` per tool
+        // here, not sharing the results computed during the frontend probe phase, is by design**:
+        // run_tool_lifecycle_action is a separate IPC call and does not trust command strings
+        // sent back by the frontend (to avoid widening the command injection surface); the
+        // frontend triggers lifecycle tool by tool, and batching would break the "each tool
+        // succeeds or fails independently" UX.
         let command = match action {
             ToolLifecycleAction::Update => {
                 let installs = enumerate_tool_installations(tool);
@@ -996,20 +1040,24 @@ fn build_tool_action_line(
         if command.is_empty() {
             return Err(format!("Unsupported tool action target: {tool}"));
         }
-        // .bat 调用 .cmd/.bat 必须用 `call` 否则当前脚本被替换、后续 `if errorlevel`
-        // 行被跳过;对 .exe 加 call 无害(等同直接调用)。锚定命令头部可能是 .cmd
-        // (npm/pnpm)或 .exe(volta),静态命令头部是 `npm`(也是 .cmd)、`py` 等——
-        // 全部加 `call ` 前缀,风格统一且语义正确。含空格的头部已被 `win_quote_path_for_batch`
-        // 加上双引号,call 对带引号的路径解析正常。
+        // A .bat calling a .cmd/.bat must use `call`, otherwise the current script is replaced
+        // and the following `if errorlevel` lines are skipped; adding call to an .exe is harmless
+        // (same as calling it directly). The head of an anchored command may be a .cmd (npm/pnpm)
+        // or .exe (volta), and the head of a static command is `npm` (also .cmd), `py`, etc., so
+        // prefix all of them with `call `, which is uniform in style and semantically correct.
+        // Heads containing spaces have already been double-quoted by `win_quote_path_for_batch`,
+        // and call parses quoted paths fine.
         Ok(format!("call {command}"))
     }
 
     #[cfg(not(target_os = "windows"))]
     {
         let _ = (wsl_shell, wsl_shell_flag);
-        // update 锚定到命令行实际命中的那处（写回同一个 node / brew / 原生安装器），
-        // 而非裸 `npm` 落到 PATH 第一个 npm；install 走「上游推荐 || npm 兜底」短路链
-        // （有 native installer 的工具如 claude/opencode/hermes），其余仍裸 npm。
+        // update is anchored to the location actually hit by the command line (writing back to
+        // the same node / brew / native installer), instead of a bare `npm` landing on the first
+        // npm in PATH; install uses the short-circuit chain "upstream recommended || npm
+        // fallback" (for tools with a native installer such as claude/opencode/hermes), the rest
+        // still use bare npm.
         let command = match action {
             ToolLifecycleAction::Update => {
                 let installs = enumerate_tool_installations(tool);
@@ -1062,11 +1110,12 @@ fn build_wsl_tool_action_line(
     ))
 }
 
-/// Windows 双引号包裹基础原语:无条件加引号 + 内部 `"` 转义为 `\"`。
-/// `windows_cmd_double_quote_arg`(给 wsl.exe 传 bash 命令字符串用)与
-/// `win_quote_path_for_batch`(给锚定路径用)都基于它,避免两份 quoter 各自演化、
-/// 未来对同一路径产生不一致引用形态。镜像 POSIX 侧 `shell_single_quote` 与
-/// `quote_path_if_spaced` 的"重量基础 + 轻量条件包装"两层结构。
+/// Basic primitive for Windows double quoting: always add quotes + escape inner `"` as `\"`. Both
+/// `windows_cmd_double_quote_arg` (for passing bash command strings to wsl.exe) and
+/// `win_quote_path_for_batch` (for anchored paths) are built on it, so two quoters do not evolve
+/// separately and later produce inconsistent quoting for the same path. Mirrors the two-layer
+/// "heavy base + light conditional wrapper" structure of `shell_single_quote` and
+/// `quote_path_if_spaced` on the POSIX side.
 #[cfg(target_os = "windows")]
 fn win_double_quote(value: &str) -> String {
     format!("\"{}\"", value.replace('"', "\\\""))
@@ -1077,8 +1126,8 @@ fn windows_cmd_double_quote_arg(value: &str) -> String {
     win_double_quote(value)
 }
 
-/// 获取单个工具的版本信息（内部实现）
-/// 本机工具的版本（只探测本地，不联网）。
+/// Gets the version info of a single tool (internal implementation). Version of the tool on this
+/// machine (local probe only, no network).
 fn probe_local_version(
     tool: &str,
     wsl_distro: Option<&str>,
@@ -1110,7 +1159,8 @@ fn probe_local_version(
 
         #[cfg(not(target_os = "windows"))]
         {
-            // PATH 第一个命令优先；只有它确实没装(NotFound)才去常见目录兜底扫描。
+            // The first command in PATH takes priority; only if it really is not installed
+            // (NotFound) do we fall back to scanning common directories.
             match try_get_version(tool) {
                 ShellProbe::NotFound(_) => scan_cli_version(tool),
                 found => found,
@@ -1119,7 +1169,8 @@ fn probe_local_version(
     }
 }
 
-/// 本机实际安装的工具版本（和「关于」页探测的是同一个）；拿不到为 `None`。
+/// The version of the tool actually installed on this machine (the same one probed by the "About"
+/// page); `None` when unavailable.
 pub(crate) fn local_tool_version(tool: &str) -> Option<String> {
     let (_, wsl_distro) = tool_env_type_and_wsl_distro(tool);
     match probe_local_version(tool, wsl_distro.as_deref(), None, None) {
@@ -1138,13 +1189,13 @@ async fn get_single_tool_version_impl(
         "unexpected tool name in get_single_tool_version_impl: {tool}"
     );
 
-    // 判断该工具的运行环境 & WSL distro（如有）
+    // Determine the tool's runtime environment & WSL distro (if any)
     let (env_type, wsl_distro) = tool_env_type_and_wsl_distro(tool);
 
-    // 使用全局 HTTP 客户端（已包含代理配置）
+    // Use the global HTTP client (already includes the proxy config)
     let client = crate::proxy::http_client::get();
 
-    // 1. 获取本地版本
+    // 1. Get the local version
     let probe = probe_local_version(tool, wsl_distro.as_deref(), wsl_shell, wsl_shell_flag);
     let (local_version, local_error, installed_but_broken) = match probe {
         ShellProbe::Found(v) => (Some(v), None, false),
@@ -1152,8 +1203,9 @@ async fn get_single_tool_version_impl(
         ShellProbe::NotFound(e) => (None, Some(e), false),
     };
 
-    // 2. 获取远程最新版本（npm 工具在本地领先 latest 时会按预发布通道补查，见
-    //    fetch_npm_latest_for_tool / npm_prerelease_tags）
+    // 2. Get the latest remote version (for npm tools whose local version is ahead of latest, the
+    //    prerelease channels are also checked, see fetch_npm_latest_for_tool /
+    //    npm_prerelease_tags)
     let local = local_version.as_deref();
     let latest_version = match tool {
         "claude" => {
@@ -1180,7 +1232,8 @@ async fn get_single_tool_version_impl(
         _ => None,
     };
 
-    // 3. 有新版本时，看新版本要求的 Node 与这处安装用的对不对得上
+    // 3. When there is a new version, check whether the Node it requires matches the one this
+    //    install uses
     let update_blocked_by_node = match (local, latest_version.as_deref()) {
         (Some(local), Some(latest))
             if compare_semver(local, latest) == Some(std::cmp::Ordering::Less) =>
@@ -1202,16 +1255,18 @@ async fn get_single_tool_version_impl(
     }
 }
 
-/// 该工具在 npm 上的预发布通道 tag(靠前者优先)。仅当本地版本已**严格领先**
-/// `latest` 时才会被补查 —— 让主动在抢先通道的用户(如走 Claude Code 的 `next`)
-/// 看到与所在通道对齐的"最新版本",同时绝不把稳定通道用户暴露给预发布版。
-/// 返回空切片表示该工具只看 `latest`、不补查。
+/// The tool's prerelease channel tags on npm (earlier ones take priority). Checked only when the
+/// local version is already **strictly ahead** of `latest`, so that users who opted into an early
+/// channel (e.g. Claude Code's `next`) see a "latest version" matching their channel, while stable
+/// channel users are never exposed to prereleases. An empty slice means the tool looks only at
+/// `latest`, with no extra check.
 ///
-/// 为何不通用覆盖所有工具:各家预发布 tag 命名互不统一(codex=alpha/beta/native、
-/// gemini=nightly/preview、openclaw=alpha/beta),且 codex 的 beta/native 是
-/// `0.1.x` 时间戳式版本、gemini 有误发的 `false` tag —— 这些脏值虽会被
-/// `pick_latest_version` 的版本比较挡掉,但维护成本与误报风险不值当,故暂只为
-/// Claude Code 启用。
+/// Why not cover all tools generically: prerelease tag naming is not uniform across vendors
+/// (codex=alpha/beta/native, gemini=nightly/preview, openclaw=alpha/beta), and codex's beta/native
+/// are `0.1.x` timestamp-style versions while gemini has a mistakenly published `false` tag.
+/// Although the version comparison in `pick_latest_version` would block these dirty values, the
+/// maintenance cost and false positive risk are not worth it, so for now it is enabled only for
+/// Claude Code.
 fn npm_prerelease_tags(tool: &str) -> &'static [&'static str] {
     match tool {
         "claude" => &["next"],
@@ -1219,11 +1274,12 @@ fn npm_prerelease_tags(tool: &str) -> &'static [&'static str] {
     }
 }
 
-/// 解析 "2.1.156" / "2.1.156-beta.1" → (主版本三段, 预发布段)。无法解析返回 None。
-/// 与前端 `src/lib/version.ts` 的 parseVersion 语义对称(跨语言各实现一份)。
-/// patch 用 u64 以容纳 codex 的 `0.1.2505172116` 时间戳式版本而不溢出。
+/// Parses "2.1.156" / "2.1.156-beta.1" → (three main version segments, prerelease segment).
+/// Returns None if it cannot be parsed. Semantically symmetric with parseVersion in the frontend
+/// `src/lib/version.ts` (implemented once per language). patch uses u64 to hold codex's
+/// timestamp-style versions like `0.1.2505172116` without overflow.
 fn parse_semver(v: &str) -> Option<([u64; 3], Vec<String>)> {
-    // 忽略 `+build` 元数据,再以首个 `-` 切出预发布段。
+    // Ignore `+build` metadata, then split off the prerelease segment at the first `-`.
     let core_and_pre = v.trim().split('+').next().unwrap_or("");
     let (core, pre) = match core_and_pre.split_once('-') {
         Some((c, p)) => (c, Some(p)),
@@ -1234,7 +1290,7 @@ fn parse_semver(v: &str) -> Option<([u64; 3], Vec<String>)> {
     let minor = parts.next()?.parse::<u64>().ok()?;
     let patch = parts.next()?.parse::<u64>().ok()?;
     if parts.next().is_some() {
-        return None; // 多于三段,非法
+        return None; // More than three segments, invalid
     }
     let pre_segments = pre
         .map(|p| p.split('.').map(|s| s.to_string()).collect())
@@ -1242,9 +1298,11 @@ fn parse_semver(v: &str) -> Option<([u64; 3], Vec<String>)> {
     Some(([major, minor, patch], pre_segments))
 }
 
-/// 比较两个版本号(遵循 semver:主版本三段优先;core 相等时有预发布 < 无预发布;
-/// 预发布段逐段比 —— 数字段按数值、数字段 < 非数字段、非数字段按 ASCII、前缀相同
-/// 则段更多者更大)。任一无法解析返回 None,调用方据此保守处理。
+/// Compares two version numbers (following semver: the three main segments first; with equal core,
+/// having a prerelease < having none; prerelease segments are compared one by one: numeric
+/// segments by value, numeric < non-numeric, non-numeric by ASCII, and with the same prefix more
+/// segments is greater). Returns None if either cannot be parsed, and the caller handles that
+/// conservatively.
 fn compare_semver(a: &str, b: &str) -> Option<std::cmp::Ordering> {
     use std::cmp::Ordering;
     let (ac, ap) = parse_semver(a)?;
@@ -1264,7 +1322,7 @@ fn compare_semver(a: &str, b: &str) -> Option<std::cmp::Ordering> {
     for (x, y) in ap.iter().zip(bp.iter()) {
         let ord = match (x.parse::<u64>(), y.parse::<u64>()) {
             (Ok(xv), Ok(yv)) => xv.cmp(&yv),
-            (Ok(_), Err(_)) => Ordering::Less, // 数字段 < 非数字段
+            (Ok(_), Err(_)) => Ordering::Less, // Numeric segment < non-numeric segment
             (Err(_), Ok(_)) => Ordering::Greater,
             (Err(_), Err(_)) => x.as_str().cmp(y.as_str()),
         };
@@ -1275,11 +1333,12 @@ fn compare_semver(a: &str, b: &str) -> Option<std::cmp::Ordering> {
     Some(ap.len().cmp(&bp.len()))
 }
 
-/// 从一次 registry 请求得到的完整 dist-tags 出发,挑选要展示的"最新版本"。
+/// Picks the "latest version" to display from the full dist-tags obtained in one registry request.
 ///
-/// 规则:默认就是 `latest`;仅当本地版本已**严格领先** `latest`(说明用户主动在
-/// 抢先通道)时,才把 `prerelease_tags` 指向的版本纳入比较,取其中能被解析、且
-/// 高于 `latest` 的最高者。无法解析或不高于 latest 的脏 tag 一律落选。
+/// Rule: by default it is `latest`; only when the local version is already **strictly ahead** of
+/// `latest` (meaning the user deliberately is on an early channel) are the versions pointed to by
+/// `prerelease_tags` included in the comparison, taking the highest one that can be parsed and is
+/// above `latest`. Dirty tags that cannot be parsed or are not above latest are all rejected.
 fn pick_latest_version(
     dist_tags: &serde_json::Map<String, serde_json::Value>,
     prerelease_tags: &[&str],
@@ -1288,7 +1347,8 @@ fn pick_latest_version(
     use std::cmp::Ordering;
     let latest = dist_tags.get("latest").and_then(|v| v.as_str())?;
 
-    // 本地是否严格领先 latest;任一无法解析则按"未领先"保守处理(只看 latest)。
+    // Whether local is strictly ahead of latest; if either cannot be parsed, conservatively treat
+    // it as "not ahead" (look only at latest).
     let local_ahead = local_version
         .and_then(|local| compare_semver(local, latest))
         .map(|ord| ord == Ordering::Greater)
@@ -1308,12 +1368,13 @@ fn pick_latest_version(
     Some(best)
 }
 
-/// npm 包 dist-tags 专用端点的 URL。
+/// URL of the dedicated dist-tags endpoint for npm packages.
 ///
-/// 该端点的响应体就是 dist-tags 对象本身(几十到几千字节);而 `/{package}` 返回的是
-/// 含每个历史版本元数据的完整 packument,codex / opencode / openclaw 这类高频发版的包
-/// 已有十几到二十几 MB,一次刷新要下几十 MB(#7339)。scoped 包名的 `/` 按 registry
-/// 约定转义成 `%2f`。
+/// The response body of this endpoint is the dist-tags object itself (tens to thousands of bytes);
+/// whereas `/{package}` returns the full packument with metadata of every historical version,
+/// which for frequently released packages like codex / opencode / openclaw is already ten to
+/// twenty-odd MB, so one refresh would download tens of MB (#7339). The `/` of a scoped package
+/// name is escaped as `%2f` per registry convention.
 fn npm_dist_tags_url(package: &str) -> String {
     format!(
         "https://registry.npmjs.org/-/package/{}/dist-tags",
@@ -1321,11 +1382,12 @@ fn npm_dist_tags_url(package: &str) -> String {
     )
 }
 
-/// 拉取 npm 包的完整 dist-tags(单次请求即含 latest/next/beta/...)。
+/// Fetches the full dist-tags of an npm package (a single request contains latest/next/beta/...).
 ///
-/// 与 GitHub / PyPI 两条来源一样套 `LATEST_PROBE_TIMEOUT`:取不到就返回 None,由调用方
-/// 显示「未知」,而不是沿用全局客户端的 600s 总超时让卡片一直「加载中」。包不存在时
-/// 端点返回 404 与一个 JSON 字符串体,解析成 Map 失败,同样落到 None。
+/// Applies `LATEST_PROBE_TIMEOUT` just like the GitHub / PyPI sources: returns None when
+/// unavailable and the caller shows "unknown", instead of using the global client's 600s total
+/// timeout and leaving the card stuck on "loading". When the package does not exist, the endpoint
+/// returns 404 with a JSON string body, which fails to parse as a Map and also ends up as None.
 async fn fetch_npm_dist_tags(
     client: &reqwest::Client,
     package: &str,
@@ -1341,8 +1403,9 @@ async fn fetch_npm_dist_tags(
         .ok()
 }
 
-/// 查询某 npm 工具要展示的"最新版本":取 `latest`,并在本地版本领先时按工具的
-/// 预发布通道(见 `npm_prerelease_tags`)补查 —— 复用同一次 registry 响应,无额外请求。
+/// Queries the "latest version" to display for an npm tool: takes `latest`, and when the local
+/// version is ahead, additionally checks the tool's prerelease channels (see
+/// `npm_prerelease_tags`), reusing the same registry response with no extra request.
 async fn fetch_npm_latest_for_tool(
     client: &reqwest::Client,
     package: &str,
@@ -1353,9 +1416,11 @@ async fn fetch_npm_latest_for_tool(
     pick_latest_version(&dist_tags, npm_prerelease_tags(tool), local_version)
 }
 
-/// 版本探测请求的请求级超时。全局客户端是给代理转发用的（总超时 600s / 连接 30s），
-/// 探测 latest 若沿用它，api.github.com / pypi.org 被阻断或握手后挂起时，Hermes 卡片
-/// 与「刷新 / 全部升级」按钮会一直等；探测拿不到就退到下一来源或显示未知即可。
+/// Request-level timeout for version probe requests. The global client is meant for proxy
+/// forwarding (600s total / 30s connect); if probing latest used it, the Hermes card and the
+/// "refresh / upgrade all" button would wait forever when api.github.com / pypi.org are blocked or
+/// hang after the handshake; if a probe gets nothing, just move to the next source or show
+/// unknown.
 const LATEST_PROBE_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(15);
 
 /// Helper function to fetch latest version from GitHub releases
@@ -1373,14 +1438,17 @@ async fn fetch_github_latest_version(client: &reqwest::Client, repo: &str) -> Op
     github_release_version_from_json(&json)
 }
 
-/// 从 GitHub latest release 的 JSON 中提取展示用版本号。
+/// Extracts the display version number from the JSON of the GitHub latest release.
 ///
-/// 优先取 release `name` 里能解析为语义版本的数字，其次才是 `tag_name`（去 `v` 前缀）：
-/// Hermes 的 tag 是日历式（`v2026.8.31`），CLI 自报的语义版本 `0.21.0` 只出现在
-/// name（"Hermes Agent v0.21.0 (v2026.8.31)"）里。两条路都经 `release_display_version`
-/// 过滤——日历式数字若被当成版本号，前端三段解析会成功（2026 > 0）并永久判定
-/// "有可用更新"，点升级后版本不变又触发"版本未变"误报；拿不到语义版本宁可返回
-/// None，让调用方退到别的来源。限流（403 JSON 只有 message）同样落到 None。
+/// Prefer the number in the release `name` that parses as a semantic version, and only then
+/// `tag_name` (with the `v` prefix removed): Hermes tags are calendar style (`v2026.8.31`), and
+/// the semantic version `0.21.0` reported by the CLI itself appears only in the name ("Hermes
+/// Agent v0.21.0 (v2026.8.31)"). Both paths are filtered by `release_display_version`: if a
+/// calendar-style number were taken as a version, the frontend's three-segment parsing would
+/// succeed (2026 > 0) and permanently report "update available", and after clicking upgrade the
+/// unchanged version would trigger a false "version unchanged" report; if no semantic version is
+/// available, rather return None so the caller falls back to another source. Rate limiting (403
+/// JSON with only message) also ends up as None.
 fn github_release_version_from_json(json: &serde_json::Value) -> Option<String> {
     let from_name = json
         .get("name")
@@ -1393,7 +1461,8 @@ fn github_release_version_from_json(json: &serde_json::Value) -> Option<String> 
     })
 }
 
-/// 只接受能按语义版本解析、且首段不像年份（< 1000）的字符串作展示版本。
+/// Only accept strings that parse as a semantic version and whose first segment does not look like
+/// a year (< 1000) as the display version.
 fn release_display_version(candidate: &str) -> Option<String> {
     match parse_semver(candidate) {
         Some(([major, ..], _)) if major < 1000 => Some(candidate.to_string()),
@@ -1401,9 +1470,10 @@ fn release_display_version(candidate: &str) -> Option<String> {
     }
 }
 
-/// 兜底来源给出的 latest 若已被本地版本严格超过，则不展示（返回 None）——
-/// 展示一个比当前还旧的"最新版本"只会复现用户报告的"最新 < 当前"矛盾。
-/// 任一侧无法解析时按"未领先"保守处理，照常展示。
+/// If the latest given by a fallback source is already strictly exceeded by the local version, do
+/// not show it (return None): showing a "latest version" older than the current one would only
+/// reproduce the "latest < current" contradiction users reported. If either side cannot be parsed,
+/// conservatively treat it as "not ahead" and show it as usual.
 fn drop_latest_behind_local(latest: Option<String>, local_version: Option<&str>) -> Option<String> {
     let latest = latest?;
     let local_leads = local_version
@@ -1412,13 +1482,15 @@ fn drop_latest_behind_local(latest: Option<String>, local_version: Option<&str>)
     (!local_leads).then_some(latest)
 }
 
-/// Hermes 的「最新版本」：GitHub Releases 为主，PyPI 兜底。
+/// Hermes "latest version": GitHub Releases primary, PyPI as fallback.
 ///
-/// cc-switch 安装/升级 Hermes 走的是官方 install.sh（`git clone` main 分支）与
-/// `hermes update`（`git pull`），整条链路与 PyPI 无关；而 PyPI 的 `hermes-agent`
-/// 自 0.19.0（2026-07-20）起停更，上游只在 GitHub Releases 发版
-/// （#6475 / #6618 / #7033：「最新版本」长期停在 0.19.0、比当前还旧、升级按钮不出现）。
-/// 仅当 GitHub 不可达或被限流时才退到 PyPI，且该值已被本地超过时不展示，宁可显示未知。
+/// cc-switch installs/upgrades Hermes through the official install.sh (`git clone` of the main
+/// branch) and `hermes update` (`git pull`), and none of this chain involves PyPI; meanwhile
+/// `hermes-agent` on PyPI has not been updated since 0.19.0 (2026-07-20), and upstream releases
+/// only on GitHub Releases (#6475 / #6618 / #7033: "latest version" stayed at 0.19.0 for a long
+/// time, older than the current one, and the upgrade button did not appear). Fall back to PyPI
+/// only when GitHub is unreachable or rate limited, and do not show that value if local has
+/// already exceeded it; better to show unknown.
 async fn fetch_hermes_latest_version(
     client: &reqwest::Client,
     local_version: Option<&str>,
@@ -1448,30 +1520,32 @@ async fn fetch_pypi_latest_version(client: &reqwest::Client, package: &str) -> O
     }
 }
 
-/// 预编译的版本号正则表达式
+/// Precompiled version number regular expression
 static VERSION_RE: Lazy<Regex> =
     Lazy::new(|| Regex::new(r"\d+\.\d+\.\d+(-[\w.]+)?").expect("Invalid version regex"));
 
-/// WSL 版本探测载荷先打印的哨兵。用户 shell 的启动文件（Ubuntu 的 update-motd、
-/// `/etc/bash.bashrc` 的 sudo 提示、nvm 的 `Using Node vX.Y.Z` 等）输出都在它前面，
-/// 解析时只看它之后的内容（#7347）。
+/// Sentinel printed first by the WSL version probe payload. Output from the user's shell startup
+/// files (Ubuntu's update-motd, the sudo hint in `/etc/bash.bashrc`, nvm's `Using Node vX.Y.Z`,
+/// etc.) all comes before it, so parsing only looks at what follows it (#7347).
 #[cfg_attr(not(windows), allow(dead_code))]
 const VERSION_PROBE_SENTINEL: &str = "__CCSWITCH_VERSION__";
 
-/// 版本探测交给用户 shell 执行的命令：先打哨兵，再跑 `--version`。
-/// 不含单引号，可以直接嵌进外层 `'...'`。
+/// Command handed to the user's shell for version probing: print the sentinel first, then run
+/// `--version`. Contains no single quotes, so it can be embedded directly in an outer `'...'`.
 #[cfg_attr(not(windows), allow(dead_code))]
 fn version_probe_payload(tool: &str) -> String {
     format!("echo {VERSION_PROBE_SENTINEL}; {tool} --version")
 }
 
-/// WSL 未指定 shell 时依次尝试的 flag：交互式初始化（nvm 等写在 rc 里）优先。
-/// 卸载探测（`tool_uninstall`）按同一顺序选 flag，否则两边可能命中不同的安装。
+/// Flags tried in order when no shell is specified for WSL: interactive initialization (nvm etc.
+/// written in rc) first. The uninstall probe (`tool_uninstall`) picks flags in the same order,
+/// otherwise the two sides may hit different installs.
 #[cfg(any(target_os = "windows", test))]
 const WSL_AUTO_SHELL_FLAGS: [&str; 3] = ["-lic", "-lc", "-c"];
 
-/// WSL 未指定 shell 时的版本检测命令（由外层 `sh -c` 执行）：在 `$SHELL` 里按
-/// `WSL_AUTO_SHELL_FLAGS` 依次重试，或只用调用方已校验过的 `flag`。
+/// Version detection command when no shell is specified for WSL (executed by the outer `sh -c`):
+/// retries in `$SHELL` in the order of `WSL_AUTO_SHELL_FLAGS`, or uses only the `flag` already
+/// validated by the caller.
 #[cfg(any(target_os = "windows", test))]
 fn wsl_auto_shell_command(payload: &str, flag: Option<&str>) -> String {
     let flags = flag.map_or(WSL_AUTO_SHELL_FLAGS.to_vec(), |flag| vec![flag]);
@@ -1480,7 +1554,7 @@ fn wsl_auto_shell_command(payload: &str, flag: Option<&str>) -> String {
         .iter()
         .enumerate()
         .map(|(i, flag)| {
-            // 只有最后一次尝试保留 stderr，供报错展示
+            // Only the last attempt keeps stderr, for showing in the error
             let quiet = if i < last { " 2>/dev/null" } else { "" };
             format!("\"${{SHELL:-sh}}\" {flag} '{payload}'{quiet}")
         })
@@ -1488,11 +1562,13 @@ fn wsl_auto_shell_command(payload: &str, flag: Option<&str>) -> String {
         .join(" || ")
 }
 
-/// 取哨兵**最后一次**出现之后的输出。
+/// Takes the output after the **last** occurrence of the sentinel.
 ///
-/// 取最后一次：兜底链 `-lic || -lc || -c` 失败重试时会多次打印哨兵。
-/// 按子串而非整行查找：OSC 序列可能没有换行、直接粘在哨兵前面。
-/// 找不到哨兵（shell 在执行载荷之前就失败）时原样返回，保持原有行为。
+/// The last one: the fallback chain `-lic || -lc || -c` prints the sentinel several times when
+/// retrying after failures. Search by substring rather than whole line: an OSC sequence may have
+/// no newline and stick directly in front of the sentinel. If the sentinel is not found (the shell
+/// failed before executing the payload), return the input unchanged, keeping the previous
+/// behavior.
 #[cfg_attr(not(windows), allow(dead_code))]
 fn after_version_sentinel(output: &str) -> &str {
     match output.rfind(VERSION_PROBE_SENTINEL) {
@@ -1501,7 +1577,7 @@ fn after_version_sentinel(output: &str) -> &str {
     }
 }
 
-/// 从版本输出中提取纯版本号
+/// Extract the bare version number from the version output
 fn extract_version(raw: &str) -> String {
     VERSION_RE
         .find(raw)
@@ -1509,30 +1585,35 @@ fn extract_version(raw: &str) -> String {
         .unwrap_or_else(|| raw.to_string())
 }
 
-/// 工具未安装时的统一错误文案；WSL 路径会再拼上 `[WSL:{distro}] ` 前缀。
+/// Unified error text when a tool is not installed; the WSL path additionally prefixes
+/// `[WSL:{distro}] `.
 const NOT_INSTALLED: &str = "not installed or not executable";
 
-/// CLI 版本探测的三态结果，跨平台统一各 probe（`try_get_version` /
-/// `try_get_version_wsl` / `scan_cli_version`）的返回，进而在 `ToolVersion` 上给出
-/// 结构化的 `installed_but_broken` 信号——避免前端靠匹配错误文案反推语义。
+/// Three-state result of CLI version probing, unifying the returns of the probes across platforms
+/// (`try_get_version` / `try_get_version_wsl` / `scan_cli_version`), and thereby providing a
+/// structured `installed_but_broken` signal on `ToolVersion`, so the frontend does not have to
+/// infer meaning by matching error text.
 ///
-/// 关键区分"没装"与"装了但 `--version` 自身报错退出"（如工具要求更高的 Node 版本）：
-/// 后者必须如实上报、不去别处捞旧版掩盖，否则"升级到新版却跑不起来"会被旧版盖住，
-/// 表现为"升级成功但版本号不变"。
+/// The key is distinguishing "not installed" from "installed but `--version` itself exits with an
+/// error" (e.g. the tool requires a newer Node version): the latter must be reported truthfully
+/// and not covered up by digging out an old version elsewhere, otherwise "upgraded to the new
+/// version but it cannot run" would be masked by the old one, appearing as "upgrade succeeded but
+/// the version number did not change".
 enum ShellProbe {
-    /// 成功拿到版本号
+    /// Version number obtained successfully
     Found(String),
-    /// 可执行存在、但 `--version` 非零退出（携带诊断信息，如 stderr 末尾若干行）
+    /// The executable exists, but `--version` exited non-zero (carries diagnostics, such as the
+    /// last few lines of stderr)
     FoundButFailed(String),
-    /// 没找到该命令（携带描述性消息，供 UI 展示）
+    /// The command was not found (carries a descriptive message for the UI)
     NotFound(String),
 }
 
-/// 在非 Windows 平台用用户 shell 执行 `{tool} --version` 探测版本。
+/// On non-Windows platforms, probe the version by running `{tool} --version` in the user's shell.
 ///
-/// Windows 不走此路径：`cmd /C {tool}` 可能误触发 App Execution Alias /
-/// 协议处理器（曾导致 Windows 版整体被禁用），那里改由 `scan_cli_version`
-/// 只执行已定位到的真实可执行文件。
+/// Windows does not take this path: `cmd /C {tool}` may accidentally trigger App Execution Alias /
+/// protocol handlers (this once caused the whole Windows version to be disabled); there,
+/// `scan_cli_version` instead executes only real executables that have been located.
 #[cfg(not(target_os = "windows"))]
 fn try_get_version(tool: &str) -> ShellProbe {
     use std::process::Command;
@@ -1561,8 +1642,9 @@ fn try_get_version(tool: &str) -> ShellProbe {
                     ShellProbe::Found(extract_version(raw))
                 }
             } else {
-                // exit 127 = shell 找不到命令（可放心 fallback 到搜索路径）；其它非零码
-                // = 命令存在但 --version 自身报错退出，须如实上报、不 fallback 掩盖。
+                // exit 127 = the shell cannot find the command (safe to fall back to the search
+                // paths); other non-zero codes = the command exists but --version itself exited
+                // with an error, which must be reported truthfully, not covered up by fallback.
                 let err = if stderr.is_empty() { stdout } else { stderr };
                 if out.status.code() == Some(127) || err.is_empty() {
                     ShellProbe::NotFound(NOT_INSTALLED.to_string())
@@ -1575,8 +1657,8 @@ fn try_get_version(tool: &str) -> ShellProbe {
     }
 }
 
-/// 校验 WSL 发行版名称是否合法
-/// WSL 发行版名称只允许字母、数字、连字符和下划线
+/// Validate whether the WSL distro name is legal. WSL distro names only allow letters, digits,
+/// hyphens and underscores
 #[cfg(target_os = "windows")]
 fn is_valid_wsl_distro_name(name: &str) -> bool {
     !name.is_empty()
@@ -1609,7 +1691,8 @@ fn default_flag_for_shell(shell: &str) -> &'static str {
     }
 }
 
-// 以下 shell 解析辅助函数仅被 macOS/Linux 的终端启动逻辑使用；Windows 非 test 编译下为死代码。
+// The following shell resolution helpers are only used by the macOS/Linux terminal launch logic;
+// they are dead code in non-test builds on Windows.
 #[cfg_attr(windows, allow(dead_code))]
 fn fallback_user_shell() -> &'static str {
     if cfg!(target_os = "macos") {
@@ -1648,7 +1731,8 @@ fn is_executable_file(path: &std::path::Path) -> bool {
     path.is_file()
 }
 
-/// 获取用户默认 shell 的完整路径；异常或被污染的 SHELL 回退到平台默认值。
+/// Get the full path of the user's default shell; an abnormal or polluted SHELL falls back to the
+/// platform default.
 #[cfg_attr(windows, allow(dead_code))]
 fn get_user_shell() -> String {
     std::env::var("SHELL")
@@ -1657,7 +1741,8 @@ fn get_user_shell() -> String {
         .unwrap_or_else(|| fallback_user_shell().to_string())
 }
 
-/// 构建 exec 行：引号保护 shell 路径，交还用户 shell 让其按默认规则加载 rc 配置。
+/// Build the exec line: quotes protect the shell path, and control is handed back to the user's
+/// shell so it loads rc config by its default rules.
 #[cfg_attr(windows, allow(dead_code))]
 fn build_exec_line(shell: &str, cwd: Option<&Path>) -> String {
     let quoted_shell = shell_single_quote(shell);
@@ -1677,7 +1762,8 @@ fn build_exec_line(shell: &str, cwd: Option<&Path>) -> String {
     }
 }
 
-/// 构建 provider 命令行：通过用户 shell 的交互模式执行，确保 GUI 启动的终端也加载用户 PATH。
+/// Build the provider command line: run through the user shell's interactive mode, ensuring
+/// terminals started by the GUI also load the user PATH.
 #[cfg_attr(windows, allow(dead_code))]
 fn build_provider_command_line(shell: &str, config_path: &str, cwd: Option<&Path>) -> String {
     let claude_command = format!("claude --settings {}", shell_single_quote(config_path));
@@ -1732,15 +1818,15 @@ fn try_get_version_wsl(
 ) -> ShellProbe {
     use std::process::Command;
 
-    // 防御性断言：tool 只能是预定义的值
+    // Defensive assertion: tool can only be a predefined value
     debug_assert!(VALID_TOOLS.contains(&tool), "unexpected tool name: {tool}");
 
-    // 校验 distro 名称，防止命令注入
+    // Validate the distro name to prevent command injection
     if !is_valid_wsl_distro_name(distro) {
         return ShellProbe::NotFound(format!("[WSL:{distro}] invalid distro name"));
     }
 
-    // 构建 Shell 脚本检测逻辑
+    // Build the shell script detection logic
     let (shell, flag, cmd) = if let Some(shell) = force_shell {
         // Defensive validation: never allow an arbitrary executable name here.
         if !is_valid_shell(shell) {
@@ -1777,7 +1863,7 @@ fn try_get_version_wsl(
         Ok(out) => {
             let stdout = decode_command_output(&out.stdout).trim().to_string();
             let stderr = decode_command_output(&out.stderr).trim().to_string();
-            // 启动文件的输出都在哨兵之前，只看它之后（#7347）
+            // Startup file output all comes before the sentinel; only look after it (#7347)
             let payload_out = after_version_sentinel(&stdout).to_string();
             if out.status.success() {
                 let raw = if payload_out.is_empty() {
@@ -1796,8 +1882,9 @@ fn try_get_version_wsl(
                 } else {
                     stderr
                 };
-                // wsl.exe 透传的退出码不总可靠，故同时用 exit 127 与 "command not found"
-                // 文本兜底判别"没装"；其余非零退出视作"装了但 --version 报错"。
+                // The exit code passed through by wsl.exe is not always reliable, so use both
+                // exit 127 and a "command not found" text fallback to determine "not installed";
+                // other non-zero exits are treated as "installed but --version errors".
                 let not_found = err.is_empty()
                     || out.status.code() == Some(127)
                     || err.contains("command not found")
@@ -1816,9 +1903,9 @@ fn try_get_version_wsl(
     }
 }
 
-/// 非 Windows 平台的 WSL 版本检测存根
-/// 注意：此函数实际上不会被调用，因为 `wsl_distro_from_path` 在非 Windows 平台总是返回 None。
-/// 保留此函数是为了保持 API 一致性，防止未来重构时遗漏。
+/// WSL version detection stub for non-Windows platforms. Note: this function is never actually
+/// called, because `wsl_distro_from_path` always returns None on non-Windows platforms. It is kept
+/// for API consistency, so it is not missed in future refactoring.
 #[cfg(not(target_os = "windows"))]
 fn try_get_version_wsl(
     _tool: &str,
@@ -1969,10 +2056,10 @@ fn extend_windows_cli_manager_search_paths(paths: &mut Vec<std::path::PathBuf>, 
     push_unique_path(paths, program_data.join("scoop").join("shims"));
 }
 
-/// OpenCode install.sh 路径优先级（见 https://github.com/anomalyco/opencode README）:
+/// OpenCode install.sh path priority (see the https://github.com/anomalyco/opencode README):
 ///   $OPENCODE_INSTALL_DIR > $XDG_BIN_DIR > $HOME/bin > $HOME/.opencode/bin
-/// 额外扫描 Bun 默认全局安装路径（~/.bun/bin）
-/// 和 Go 安装路径（~/go/bin、$GOPATH/*/bin）。
+/// Additionally scan the default Bun global install path (~/.bun/bin) and the Go install paths
+/// (~/go/bin, $GOPATH/*/bin).
 fn opencode_extra_search_paths(
     home: &Path,
     opencode_install_dir: Option<std::ffi::OsString>,
@@ -2012,10 +2099,11 @@ fn grok_extra_search_paths(
     paths
 }
 
-/// MiniMax Code 官方 installer 的入口：POSIX 在 `<root>/bin/mcode`，Windows 的
-/// `mcode.cmd` / `mcode.ps1` 直接放在 `<root>` 下（不在 `bin`）。root 默认
-/// `~/.minimax-code`，可由 `MCODE_INSTALL_DIR` 改。installer 只改 shell rc / 用户 PATH，
-/// GUI 进程继承的旧 PATH 看不到，所以同 Grok 一样显式排在通用 npm/Node 目录前面。
+/// Entry of the MiniMax Code official installer: on POSIX it is `<root>/bin/mcode`, while on
+/// Windows `mcode.cmd` / `mcode.ps1` are placed directly under `<root>` (not in `bin`). root
+/// defaults to `~/.minimax-code` and can be changed with `MCODE_INSTALL_DIR`. The installer only
+/// modifies shell rc / user PATH, which the old PATH inherited by a GUI process cannot see, so
+/// like Grok it is listed explicitly ahead of the generic npm/Node directories.
 fn mcode_extra_search_paths(
     home: &Path,
     mcode_install_dir: Option<std::ffi::OsString>,
@@ -2252,13 +2340,13 @@ fn merge_path_segments_win(parts: &[&str]) -> String {
     merged.join(";")
 }
 
-/// 构建某工具的候选搜索目录（原生安装优先，PATH 兜底）。
-/// 单探兜底 (`scan_cli_version`) 与全量枚举 (`enumerate_tool_installations`) 共用，
-/// 确保两条路径看到的是同一组安装位置。
+/// Builds the candidate search directories of a tool (native installs first, PATH as fallback).
+/// Shared by the single-probe fallback (`scan_cli_version`) and the full enumeration
+/// (`enumerate_tool_installations`), ensuring both paths see the same set of install locations.
 fn build_tool_search_paths(tool: &str) -> Vec<std::path::PathBuf> {
     let home = dirs::home_dir().unwrap_or_default();
 
-    // 常见的安装路径（原生安装优先）
+    // Common install paths (native installs first)
     let mut search_paths: Vec<std::path::PathBuf> = Vec::new();
     if tool == "grok" {
         let extra_paths = grok_extra_search_paths(&home, std::env::var_os("GROK_BIN_DIR"));
@@ -2568,7 +2656,7 @@ fn probe_path_default_version(tool: &str) -> ShellProbe {
     }
 }
 
-/// 扫描常见路径查找 CLI（PATH 主命令未命中时的兜底单探）。
+/// Scan common paths to find the CLI (fallback single probe when the main PATH command misses).
 fn scan_cli_version(tool: &str) -> ShellProbe {
     #[cfg(not(target_os = "windows"))]
     use std::process::Command;
@@ -2579,9 +2667,10 @@ fn scan_cli_version(tool: &str) -> ShellProbe {
     #[cfg(not(target_os = "windows"))]
     let current_path = effective_path_os().unwrap_or_default();
 
-    // 记录"可执行文件存在、但 `--version` 非零退出"时的首个诊断信息。
-    // 典型场景：工具已安装但当前环境跑不起来（如 openclaw 要求 Node v22.19+）。
-    // 这类信息比笼统的 "not installed" 有用得多，循环结束未探到版本时回传。
+    // Records the first diagnostic when "the executable exists but `--version` exits non-zero".
+    // Typical scenario: the tool is installed but cannot run in the current environment (e.g.
+    // openclaw requires Node v22.19+). This information is far more useful than a vague "not
+    // installed", and is returned when the loop ends without finding a version.
     let mut exec_diagnostic: Option<String> = None;
 
     for path in &search_paths {
@@ -2626,41 +2715,47 @@ fn scan_cli_version(tool: &str) -> ShellProbe {
         }
     }
 
-    // 有诊断 = 找到了可执行文件但 --version 报错（装了跑不起来）；否则视作未安装。
+    // Having diagnostics = an executable was found but --version errors (installed but cannot
+    // run); otherwise treat as not installed.
     match exec_diagnostic {
         Some(detail) => ShellProbe::FoundButFailed(detail),
         None => ShellProbe::NotFound(NOT_INSTALLED.to_string()),
     }
 }
 
-/// 单个工具在系统中的一处安装，用于"多处安装互相打架"的冲突诊断。
-/// 字段保持 snake_case（与 `ToolVersion` 一致），前端按同名字段读取。
+/// One install of a single tool on the system, used for diagnosing conflicts where "multiple
+/// installs fight each other". Fields stay snake_case (consistent with `ToolVersion`), and the
+/// frontend reads them under the same names.
 #[derive(Debug, serde::Serialize)]
 pub struct ToolInstallation {
-    /// 候选入口路径（用户实际在 PATH 里看到/输入的那个，未解析软链）。
+    /// Candidate entry path (the one the user actually sees/types in PATH, symlinks unresolved).
     path: String,
-    /// `--version` 成功时解析出的版本号。
+    /// Version number parsed when `--version` succeeds.
     version: Option<String>,
-    /// `--version` 是否 exit 0（装了且能在当前环境跑起来）。
+    /// Whether `--version` exited 0 (installed and able to run in the current environment).
     runnable: bool,
-    /// 跑不起来时的诊断信息末尾若干行。
+    /// Last few lines of diagnostics when it cannot run.
     error: Option<String>,
-    /// 由路径前缀推断的安装来源（nvm/homebrew/...），驱动 UI 徽章。
+    /// Install source inferred from the path prefix (nvm/homebrew/...), drives the UI badge.
     source: String,
-    /// 是否为 PATH 解析到的那处（= 命令行默认，也是升级会作用的目标）。
+    /// Whether this is the one PATH resolves to (= the command line default, and also the target
+    /// an upgrade acts on).
     is_path_default: bool,
-    /// canonicalize 解析后的真身路径(brew 形如 `Cellar/<formula>/...`、claude 原生形如
-    /// `~/.local/share/claude/versions/...`),用于 `anchored_command_from_paths` 的真身
-    /// 判定。`enumerate_tool_installations` 已经为去重算过一次,这里复用避免上游
-    /// `installs_anchored_command` 再 canonicalize 一遍——消除冗余 syscall + 闭合
-    /// "enumerate 与 anchor 看到同一真身"的一致性边界(否则两次 canonicalize 之间
-    /// symlink 被换会让锚定指向不同真身)。`#[serde(skip)]` 不外露给前端。
+    /// Real path after canonicalize resolution (brew looks like `Cellar/<formula>/...`, native
+    /// claude like `~/.local/share/claude/versions/...`), used for the real-path check in
+    /// `anchored_command_from_paths`. `enumerate_tool_installations` already computed it once for
+    /// deduplication; reusing it here saves the upstream `installs_anchored_command` from
+    /// canonicalizing again, which removes a redundant syscall and closes the consistency boundary
+    /// "enumerate and anchor see the same real file" (otherwise a symlink swapped between two
+    /// canonicalize calls would anchor to a different real file). `#[serde(skip)]` keeps it from
+    /// being exposed to the frontend.
     #[serde(skip)]
     real: std::path::PathBuf,
 }
 
-/// 由可执行文件路径前缀推断安装来源。纯字符串匹配、无副作用。
-/// 顺序敏感：Homebrew 的 Cellar / Caskroom 真身要先于通用规则命中。
+/// Infers the install source from the executable path prefix. Pure string matching, no side
+/// effects. Order sensitive: real Homebrew Cellar / Caskroom paths must match before the generic
+/// rules.
 fn infer_install_source(path: &Path) -> &'static str {
     let s = path
         .to_string_lossy()
@@ -2670,8 +2765,8 @@ fn infer_install_source(path: &Path) -> &'static str {
         "nvm"
     } else if s.contains("/homebrew/") || s.contains("/cellar/") || s.contains("/caskroom/") {
         "homebrew"
-    // `.volta` 是 macOS/Linux 默认安装(`~/.volta/bin`),`/volta/` 兜底覆盖
-    // Windows 的 `%LOCALAPPDATA%\Volta\bin` / `%VOLTA_HOME%\bin`(无前导点)。
+    // `.volta` is the default install on macOS/Linux (`~/.volta/bin`); `/volta/` as a fallback
+    // covers `%LOCALAPPDATA%\Volta\bin` / `%VOLTA_HOME%\bin` on Windows (no leading dot).
     } else if s.contains("/.volta/") || s.contains("/volta/") {
         "volta"
     } else if s.contains("fnm_multishells") {
@@ -2680,8 +2775,8 @@ fn infer_install_source(path: &Path) -> &'static str {
         "mise"
     } else if s.contains("/.bun/") {
         "bun"
-    // pnpm 全局包目录: macOS 一般 `~/.local/share/pnpm`(已 normalize 到 `/pnpm/`)
-    // 与 Windows `%LOCALAPPDATA%\pnpm` / `%PNPM_HOME%` 都命中 `/pnpm/`。
+    // pnpm global package directory: usually `~/.local/share/pnpm` on macOS (already normalized
+    // to `/pnpm/`), and Windows `%LOCALAPPDATA%\pnpm` / `%PNPM_HOME%` both match `/pnpm/`.
     } else if s.contains("/pnpm/") {
         "pnpm"
     } else if s.contains("/scoop/") {
@@ -2696,11 +2791,13 @@ fn infer_install_source(path: &Path) -> &'static str {
     }
 }
 
-/// 安装来源：Homebrew 看 canonicalize 真身，node 管理器仍看 launcher。
+/// Install source: Homebrew is judged by the canonicalized real path, node managers are still
+/// judged by the launcher.
 ///
-/// Intel Cask 入口是 `/usr/local/bin/codex`，不含 `/homebrew/` / `/caskroom/`，
-/// 真身才在 `/usr/local/Caskroom/...`。只看 launcher 会把徽章标成 `system`。
-/// nvm/volta/fnm 的分类在 shim 路径上，必须继续用未解析的入口。
+/// The Intel Cask entry is `/usr/local/bin/codex`, which contains neither `/homebrew/` nor
+/// `/caskroom/`; only the real file is in `/usr/local/Caskroom/...`. Looking only at the launcher
+/// would label the badge `system`. The nvm/volta/fnm classification is on the shim path, so the
+/// unresolved entry must still be used.
 fn infer_install_source_for_install(launcher: &Path, real: &Path) -> &'static str {
     let real_s = real
         .to_string_lossy()
@@ -2713,16 +2810,18 @@ fn infer_install_source_for_install(launcher: &Path, real: &Path) -> &'static st
     }
 }
 
-/// 从 shell 输出里挑出第一个绝对路径行（trim 后以 `/` 开头），跳过交互式登录 shell
-/// （`-lic`）里 .zshrc 打印的欢迎语/提示符等噪音。canonicalize 由调用方做（碰 FS）。
+/// Picks the first absolute-path line (starting with `/` after trim) from the shell output,
+/// skipping noise such as greetings/prompts printed by .zshrc in an interactive login shell
+/// (`-lic`). canonicalize is done by the caller (it touches the FS).
 #[cfg(not(target_os = "windows"))]
 fn first_abs_path_line(raw: &str) -> Option<&str> {
     raw.lines().map(str::trim).find(|l| l.starts_with('/'))
 }
 
-/// 从 `env` 输出里取 `PATH=` 那行的值。要求值以 `/` 开头——PATH 首段必是绝对路径，
-/// 这条约束顺带跳过"某个多行值的环境变量恰好有一行以 `PATH=` 开头"的污染，
-/// 与 `first_abs_path_line` 对交互式 shell 噪音的容错同理。
+/// Takes the value of the `PATH=` line from `env` output. The value is required to start with `/`:
+/// the first PATH segment must be an absolute path, and this constraint also skips the pollution
+/// where "a multi-line environment variable value happens to have a line starting with `PATH=`",
+/// the same idea as the tolerance of `first_abs_path_line` for interactive shell noise.
 #[cfg(not(target_os = "windows"))]
 fn path_line_from_env_output(raw: &str) -> Option<&str> {
     raw.lines()
@@ -2730,8 +2829,9 @@ fn path_line_from_env_output(raw: &str) -> Option<&str> {
         .find(|value| value.starts_with('/'))
 }
 
-/// 合并两段 PATH：`primary` 全部保留在前，`extra` 中未出现过的段按序追加。
-/// 空段直接丢弃（`a::b` 里的空段在 POSIX 下语义是"当前目录"，注入时不该带上）。
+/// Merges two PATHs: all of `primary` is kept in front, and segments from `extra` not already
+/// present are appended in order. Empty segments are dropped (the empty segment in `a::b` means
+/// "current directory" under POSIX and should not be carried in on injection).
 #[cfg(not(target_os = "windows"))]
 fn merge_path_segments(primary: &str, extra: &str) -> String {
     let mut seen = std::collections::HashSet::new();
@@ -2745,28 +2845,31 @@ fn merge_path_segments(primary: &str, extra: &str) -> String {
     merged.join(":")
 }
 
-/// 用与 `resolve_path_default` 相同的登录 shell 解析用户的真实 PATH，
-/// 供 `run_tool_lifecycle_silently` 注入给安装/升级脚本。
+/// Resolves the user's real PATH with the same login shell as `resolve_path_default`, for
+/// `run_tool_lifecycle_silently` to inject into install/upgrade scripts.
 ///
-/// **要解决的不对称**：探测阶段（`try_get_version` / `resolve_path_default`）跑的是
-/// `$SHELL -lic`，会读 `.zshrc`/`.zprofile`，看得到 nvm / homebrew / volta；而执行阶段
-/// 是非登录 `bash -c`，继承的是 launchd 给 GUI App 的 PATH，通常只有
-/// `/usr/bin:/bin:/usr/sbin:/sbin`。锚定命令自己用绝对路径调用执行体，本不受这条影响
-/// ——但有两类漏网：
-/// 1. **执行体在内部再 spawn 第三方 CLI**：`grok update` 靠 `npm view` 查最新版本
-///    （见 `grok_native_update_command`），npm 又是 `#!/usr/bin/env node` 脚本；
-///    未来任何 self-update 内部调 node/git/python 同理。
-/// 2. **install 分支的 `<官方 installer> || npm i -g <pkg>@latest`**：`||` 右侧是裸命令，
-///    窄 PATH 下必然 exit 127，等于没有兜底。
+/// **The asymmetry to solve**: the probe phase (`try_get_version` / `resolve_path_default`) runs
+///  `$SHELL -lic`, which reads `.zshrc`/`.zprofile` and can see nvm / homebrew / volta; the
+///  execution phase is a non-login `bash -c`, which inherits the PATH launchd gives a GUI App,
+///  usually only `/usr/bin:/bin:/usr/sbin:/sbin`. Anchored commands call their executables by
+///  absolute path and are not affected by this, but two kinds slip through:
+/// 1. **The executable spawns a third-party CLI internally**: `grok update` relies on `npm view`
+///    to check the latest version (see `grok_native_update_command`), and npm is a `#!/usr/bin/env
+///    node` script; the same applies to any future self-update that calls node/git/python
+///    internally.
+/// 2. **The `<official installer> || npm i -g <pkg>@latest` of the install branch**: the right
+///    side of `||` is a bare command, which is bound to exit 127 under the narrow PATH, meaning
+///    there is effectively no fallback.
 ///
-/// 把执行阶段的 PATH 拉平到探测阶段的水平，一次消除这两类。
+/// Bringing the execution phase PATH up to the level of the probe phase eliminates both at once.
 ///
-/// **用 `/usr/bin/env` 而不是 `echo $PATH`**：`$PATH` 在 fish 里是 list 类型，
-/// `"$PATH"` 展开成空格分隔而非冒号分隔；`env` 打印的则是子进程的真实环境，
-/// 任何 shell 下格式都正确。写绝对路径又绕过了 alias / function / PATH 三重不确定性
-/// （交互式 shell 会加载用户 alias）。
+/// **Use `/usr/bin/env` rather than `echo $PATH`**: `$PATH` is a list type in fish, and `"$PATH"`
+///  expands space separated rather than colon separated; `env` prints the real environment of the
+///  child process, correctly formatted under any shell. Writing the absolute path also sidesteps
+///  the triple uncertainty of alias / function / PATH (an interactive shell loads user aliases).
 ///
-/// 解析不到时返回 `None`，调用方保持原有行为（不注入），不引入新的失败模式。
+/// Returns `None` when it cannot be resolved, and the caller keeps the original behavior (no
+/// injection), introducing no new failure mode.
 #[cfg(not(target_os = "windows"))]
 fn login_shell_path() -> Option<String> {
     use std::process::Command;
@@ -2787,8 +2890,9 @@ fn login_shell_path() -> Option<String> {
     Some(path_line_from_env_output(&raw)?.to_string())
 }
 
-/// 用与 `try_get_version` 相同的登录 shell 解析 PATH 默认命中的可执行文件路径，
-/// canonicalize 后作为"命令行默认 / 升级目标"的锚点（与升级会作用的那处对齐）。
+/// Resolves the executable path that PATH hits by default using the same login shell as
+/// `try_get_version`, canonicalized and used as the anchor for "command line default / upgrade
+/// target" (matching the location an upgrade would act on).
 #[cfg(not(target_os = "windows"))]
 fn resolve_path_default(
     tool: &str,
@@ -2804,8 +2908,9 @@ fn resolve_path_default(
     let mut cmd = Command::new(shell);
     cmd.arg(flag)
         .arg(format!("command -v {tool}"))
-        // 改 spawn 后 stdin 不再像 output() 那样默认置 null，须显式关闭：
-        // 继承来的 stdin 可能是终端/管道，交互式 rc 里的读操作会永久阻塞。
+        // After switching to spawn, stdin is no longer null by default as with output(), so it
+        // must be closed explicitly: the inherited stdin may be a terminal/pipe, and a read in an
+        // interactive rc would block forever.
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
@@ -2818,8 +2923,9 @@ fn resolve_path_default(
         return Ok(None);
     }
     let raw = decode_command_output(&out.stdout);
-    // 不能死取第一行：交互式 .zshrc 可能先打印欢迎语（如 "🚀 Welcome back"），
-    // command -v 的真实路径在其后；取第一个 `/` 开头的行才稳。
+    // Cannot just take the first line: an interactive .zshrc may print a greeting first (e.g. "🚀
+    // Welcome back"), with the real path from command -v after it; taking the first line starting
+    // with `/` is the reliable way.
     let Some(first) = first_abs_path_line(&raw) else {
         return Ok(None);
     };
@@ -2893,15 +2999,18 @@ fn resolve_path_default(
     Ok(std::fs::canonicalize(preferred).ok())
 }
 
-/// 升级预检/冲突诊断的单条子进程探测预算。枚举会对每个工具开一次登录 shell、对每处
-/// 安装跑一次 `--version`，任何一条挂死（.zshrc 阻塞、nvm shim 指向已删除的 node 等）
-/// 都会卡住整个"全部升级"预检——到点整组击杀，该条按探测失败降级，预检继续。
+/// Per-subprocess probe budget for upgrade preflight / conflict diagnosis. Enumeration opens a
+/// login shell per tool and runs `--version` once per install; any one hanging (.zshrc blocking,
+/// an nvm shim pointing to a deleted node, etc.) would stall the whole "upgrade all" preflight.
+/// When time is up the whole group is killed, that entry is degraded as a probe failure, and
+/// preflight continues.
 const INSTALL_PROBE_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(10);
 
-/// 带超时的 `--version` 探测（非 Windows）。与 `scan_cli_version` 的裸 `output()`
-/// 不同：stdin 显式置 null、经 `isolate_child_process_group` 进独立会话，超时可整组击杀。
-/// `new_path` 取 `&OsStr` 而非 `&str`：与 `prepend_search_dir_to_path` 同一约定，
-/// 非 UTF-8 的 PATH 段不能在传递途中被有损转换丢弃。
+/// `--version` probe with a timeout (non-Windows). Unlike the bare `output()` of
+/// `scan_cli_version`: stdin is explicitly null, and it goes into its own session via
+/// `isolate_child_process_group`, so the whole group can be killed on timeout. `new_path` takes
+/// `&OsStr` rather than `&str`: same convention as `prepend_search_dir_to_path`, non-UTF-8 PATH
+/// segments must not be lossily converted and dropped along the way.
 #[cfg(not(target_os = "windows"))]
 fn run_probe_version_command(
     tool_path: &Path,
@@ -2923,10 +3032,11 @@ fn run_probe_version_command(
     )
 }
 
-/// 带超时的 `--version` 探测（Windows）。命令构造与 `run_windows_tool_version_command`
-/// 完全一致（.cmd/.bat 经 `cmd /C call`、其余直连），但改 spawn + `wait_child_output`：
-/// 挂死的 .cmd shim / CLI 到点由 `terminate_child_tree`（taskkill /T /F）整树击杀，
-/// 预检不再被单个候选卡死。scan 路径保持原 helper 不受影响。
+/// `--version` probe with a timeout (Windows). Command construction is exactly the same as
+/// `run_windows_tool_version_command` (.cmd/.bat via `cmd /C call`, others run directly), but it
+/// uses spawn + `wait_child_output`: a hung .cmd shim / CLI is killed as a whole tree by
+/// `terminate_child_tree` (taskkill /T /F) when time is up, so preflight is no longer stuck on a
+/// single candidate. The scan path keeps the original helper and is unaffected.
 #[cfg(target_os = "windows")]
 fn run_probe_version_command(
     tool_path: &Path,
@@ -2945,18 +3055,20 @@ fn run_probe_version_command(
     )
 }
 
-/// 枚举工具在系统中的所有安装（不短路）。与 `scan_cli_version` 共用
-/// `build_tool_search_paths`，但不在首个命中处停止——而是对每个去重后的真实
-/// 可执行文件都跑一次 `--version`，从而能发现"升级写入 A 处、PATH 实际用 B 处"。
+/// Enumerates all installs of a tool on the system (no short circuit). Shares
+/// `build_tool_search_paths` with `scan_cli_version`, but does not stop at the first hit: it runs
+/// `--version` once on every deduplicated real executable, so it can detect "upgrade writes to A,
+/// PATH actually uses B".
 fn enumerate_tool_installations(tool: &str) -> Vec<ToolInstallation> {
     let search_paths = build_tool_search_paths(tool);
     #[cfg(target_os = "windows")]
     let current_path = effective_path_string();
     #[cfg(not(target_os = "windows"))]
     let current_path = effective_path_os().unwrap_or_default();
-    // 必须带超时：deadline 传 None 时 wait_child_output 无限等，登录 shell 一挂
-    // 整个预检就永久卡死（且前端此阶段无任何反馈）。定位失败仅丢失 is_path_default
-    // 标记，非致命。
+    // Must have a timeout: with deadline None, wait_child_output waits forever, and once the
+    // login shell hangs the whole preflight is stuck permanently (and the frontend gives no
+    // feedback at this stage). A failed lookup only loses the is_path_default mark, which is not
+    // fatal.
     let path_default = resolve_path_default(
         tool,
         CommandDeadline::from_timeout(Some(INSTALL_PROBE_TIMEOUT)),
@@ -2977,8 +3089,9 @@ fn enumerate_tool_installations(tool: &str) -> Vec<ToolInstallation> {
             if !tool_path.exists() {
                 continue;
             }
-            // canonicalize 解析软链后去重：/opt/homebrew/bin/x → Cellar/...、nvm shim 等
-            // 多个入口可能指向同一真实文件，只算一处安装。
+            // Deduplicate after canonicalize resolves symlinks: multiple entries such as
+            // /opt/homebrew/bin/x → Cellar/... and nvm shims may point to the same real file and
+            // count as only one install.
             let real = std::fs::canonicalize(&tool_path).unwrap_or_else(|_| tool_path.clone());
             if !seen.insert(real.clone()) {
                 continue;
@@ -3019,20 +3132,23 @@ fn enumerate_tool_installations(tool: &str) -> Vec<ToolInstallation> {
                 error,
                 source: source.to_string(),
                 is_path_default,
-                // 复用上面 line ~1357 已 canonicalize 的真身,避免下游
-                // installs_anchored_command 再 canonicalize 一遍同一文件。
+                // Reuse the real path already canonicalized at line ~1357 above, so the
+                // downstream installs_anchored_command does not canonicalize the same file again.
                 real: real.clone(),
             });
         }
     }
 
-    // PATH 默认那处排最前，UI 一眼看到"命令行默认用的是哪处"。
+    // Put the PATH default one first, so the UI shows at a glance "which one the command line
+    // uses by default".
     installs.sort_by_key(|i| std::cmp::Reverse(i.is_path_default));
     installs
 }
 
-/// 工具对应的 npm 包名（hermes 走自己的 CLI/installer，不在此表）。锚定升级据此拼 `npm i -g`。
-/// 全平台共用一张表——Windows 锚定层(`anchored_command_from_paths` 的 windows 版)也读这里。
+/// npm package name of each tool (hermes goes through its own CLI/installer and is not in this
+/// table). Anchored upgrades build `npm i -g` from it. One table shared by all platforms; the
+/// Windows anchoring layer (the windows version of `anchored_command_from_paths`) also reads it
+/// here.
 fn npm_package_for(tool: &str) -> Option<&'static str> {
     match tool {
         "claude" => Some("@anthropic-ai/claude-code"),
@@ -3047,15 +3163,18 @@ fn npm_package_for(tool: &str) -> Option<&'static str> {
     }
 }
 
-/// 取路径的父目录(纯字符串截断,不碰 fs):`/a/b/npm` → `/a/b`、`C:\a\b\npm.cmd`
-/// → `C:\a\b`、混合分隔符 `C:\a/b\npm` → `C:\a/b`。无父目录返回空串。
+/// Take the parent directory of a path (pure string truncation, no fs access): `/a/b/npm` →
+/// `/a/b`, `C:\a\b\npm.cmd` → `C:\a\b`, mixed separators `C:\a/b\npm` → `C:\a/b`. Returns an empty
+/// string when there is no parent directory.
 ///
-/// 平台无关:`\` 和 `/` 都识别,取两者最右出现位置。`Option<usize>` 的 Ord 让
-/// `None < Some(_)`,所以 `rfind('\\').max(rfind('/'))` 自动取存在的那个、两者都
-/// 存在时取靠右的——比 `or_else` 优先取一种正确(混合分隔符不会拿错父目录)。
-/// 跨平台 fs separator 在两侧均接受,使 macOS/Linux 上的 cargo test 也能跑 Windows
-/// 路径用例(`parent_dir_cases::mixed_separators_takes_rightmost`)。空串语义由上游
-/// `sibling_bin` 的 `is_empty()` 检查转成 None → 锚定整体退化到静态兜底。
+/// Platform independent: both `\` and `/` are recognized, taking whichever occurs rightmost. The
+/// Ord of `Option<usize>` gives `None < Some(_)`, so `rfind('\\').max(rfind('/'))` automatically
+/// picks whichever exists, and the right-hand one when both do, which is more correct than
+/// preferring one via `or_else` (mixed separators won't yield the wrong parent). Both
+/// cross-platform fs separators are accepted on either side, so cargo test on macOS/Linux can also
+/// run the Windows path cases (`parent_dir_cases::mixed_separators_takes_rightmost`). The
+/// empty-string meaning is turned into None by the `is_empty()` check in the upstream
+/// `sibling_bin` → anchoring as a whole degrades to the static fallback.
 fn parent_dir(p: &str) -> String {
     match p.rfind('\\').max(p.rfind('/')) {
         Some(i) if i > 0 => p[..i].to_string(),
@@ -3063,28 +3182,31 @@ fn parent_dir(p: &str) -> String {
     }
 }
 
-/// 从 canonicalize 后的真身路径提取 Homebrew formula 名：
-/// `/opt/homebrew/Cellar/gemini-cli/0.13.0/...` → `Some("gemini-cli")`。
-/// 非 Cellar 路径（= 不是 formula，可能是 Homebrew 的 node 装的 npm 全局包）返回 None。
-/// 关键区分：formula 即便内部用 node，真身也落在 `Cellar/<formula>/` 下；而 Homebrew
-/// npm 全局包落在 `/opt/homebrew/lib/node_modules`（不含 Cellar）。两者升级命令不同。
+/// Extract the Homebrew formula name from the canonicalized real path:
+/// `/opt/homebrew/Cellar/gemini-cli/0.13.0/...` → `Some("gemini-cli")`.
+/// A non-Cellar path (= not a formula, possibly an npm global package installed by Homebrew's
+/// node) returns None.
+/// Key distinction: a formula lands under `Cellar/<formula>/` even if it uses node internally,
+/// whereas Homebrew npm global packages land in `/opt/homebrew/lib/node_modules` (no Cellar). The
+/// two have different upgrade commands.
 #[cfg(not(target_os = "windows"))]
 fn brew_formula_from_path(real: &str) -> Option<String> {
     brew_token_from_path(real, "Cellar")
 }
 
-/// 从 canonicalize 后的真身路径提取 Homebrew cask token：
-/// `/opt/homebrew/Caskroom/codex/0.146.0/bin/codex` → `Some("codex")`。
-/// 非 Caskroom 路径返回 None。Cask 是预编译二进制，不走 node；若误判成 Homebrew
-/// npm 全局包，会用 sibling `npm i -g` 覆盖 `/opt/homebrew/bin/<tool>` 并触发 EEXIST。
+/// Extract the Homebrew cask token from the canonicalized real path:
+/// `/opt/homebrew/Caskroom/codex/0.146.0/bin/codex` → `Some("codex")`.
+/// A non-Caskroom path returns None. A cask is a precompiled binary that doesn't go through node;
+/// if misjudged as a Homebrew npm global package, the sibling `npm i -g` would overwrite
+/// `/opt/homebrew/bin/<tool>` and trigger EEXIST.
 #[cfg(not(target_os = "windows"))]
 fn brew_cask_from_path(real: &str) -> Option<String> {
     brew_token_from_path(real, "Caskroom")
 }
 
-/// Homebrew 安装目录形如 `<prefix>/{Cellar,Caskroom}/<token>/<version>/...`。
-/// 取出 `marker` 后的第一段作为 formula 名或 cask token；大小写不敏感，兼容
-/// `/usr/local/Caskroom`（Intel）与 `/opt/homebrew/Caskroom`（Apple Silicon）。
+/// Homebrew install directories look like `<prefix>/{Cellar,Caskroom}/<token>/<version>/...`.
+/// Take the first segment after `marker` as the formula name or cask token; case-insensitive,
+/// covering both `/usr/local/Caskroom` (Intel) and `/opt/homebrew/Caskroom` (Apple Silicon).
 #[cfg(not(target_os = "windows"))]
 fn brew_token_from_path(real: &str, marker: &str) -> Option<String> {
     let mut segs = real.split('/');
@@ -3096,8 +3218,8 @@ fn brew_token_from_path(real: &str, marker: &str) -> Option<String> {
     None
 }
 
-/// Cellar formula 或 Caskroom cask 都由 Homebrew 拥有，升级必须走 brew，
-/// 不能落到 sibling npm。任一命中即视为 brew-managed。
+/// A Cellar formula or a Caskroom cask is owned by Homebrew, so upgrades must go through brew and
+/// must not fall to the sibling npm. A hit on either counts as brew-managed.
 #[cfg(not(target_os = "windows"))]
 fn is_brew_managed_path(real: &str) -> bool {
     brew_formula_from_path(real).is_some() || brew_cask_from_path(real).is_some()
@@ -3123,10 +3245,11 @@ fn last_path_segment_lower(path: &str) -> String {
         .to_ascii_lowercase()
 }
 
-/// MiniMax Code 官方 installer 的入口布局（见 `mcode_extra_search_paths`）：POSIX 为
-/// `<root>/bin/mcode`（读 `<root>/current` 再转发的 sh launcher，不是软链），Windows 的
-/// `mcode.cmd` 直接放在 `<root>` 下。显式传参而不是在函数里 `cfg`，两种布局都能在任一
-/// 平台上单测。
+/// Entry layout of the official MiniMax Code installer (see `mcode_extra_search_paths`): on POSIX
+/// it is `<root>/bin/mcode` (an sh launcher that reads `<root>/current` and forwards, not a
+/// symlink), while the Windows `mcode.cmd` sits directly under `<root>`. This is passed explicitly
+/// as a parameter instead of using `cfg` inside the function, so both layouts can be unit-tested
+/// on either platform.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum McodeLayout {
     Posix,
@@ -3141,9 +3264,10 @@ impl McodeLayout {
     };
 }
 
-/// 从入口路径推出安装根目录候选（installer 的 `MCODE_INSTALL_DIR`）。只是候选，是否真
-/// 属于 installer 由调用方判定。只有 POSIX 布局才去掉入口所在的那层 `bin`：Windows 的
-/// 根目录本身可以叫 `bin`（如 `MCODE_INSTALL_DIR=C:\Users\me\bin`），不能再上跳一级。
+/// Derive the install root candidate (the installer's `MCODE_INSTALL_DIR`) from the entry path. It
+/// is only a candidate; whether it really belongs to the installer is decided by the caller. Only
+/// the POSIX layout strips the `bin` level holding the entry: on Windows the root itself may be
+/// named `bin` (e.g. `MCODE_INSTALL_DIR=C:\Users\me\bin`), so we must not go up another level.
 fn mcode_install_root_candidate(path: &str, layout: McodeLayout) -> String {
     let dir = parent_dir(path);
     if layout == McodeLayout::Posix && last_path_segment_lower(&dir) == "bin" {
@@ -3153,11 +3277,13 @@ fn mcode_install_root_candidate(path: &str, layout: McodeLayout) -> String {
     }
 }
 
-/// 若入口位于默认安装目录 `.minimax-code`，返回该目录。纯字符串、不碰 fs（与 POSIX
-/// 锚定的纯函数约定一致）；自定义 `MCODE_INSTALL_DIR` 由 `installs_anchored_command`
-/// 里的 `mcode_receipt_install_root` 按回执认领，这里只兜底回执缺失的情况。
-/// 先看 `bin_path`：Windows 的 `real` 是 canonicalize 出的 `\\?\` verbatim 路径，
-/// 不宜原样交给 installer；`real_target` 覆盖用户自建软链指向 launcher 的情况。
+/// If the entry is inside the default install directory `.minimax-code`, return that directory.
+/// Pure string work, no fs access (matching the pure-function convention of POSIX anchoring); a
+/// custom `MCODE_INSTALL_DIR` is claimed from the receipt by `mcode_receipt_install_root` in
+/// `installs_anchored_command`, so this only covers the case of a missing receipt.
+/// Look at `bin_path` first: the Windows `real` is a `\\?\` verbatim path produced by canonicalize
+/// and shouldn't be handed to the installer as is; `real_target` covers the case of a user-made
+/// symlink pointing at the launcher.
 fn mcode_script_install_root(
     bin_path: &str,
     real_target: &str,
@@ -3169,16 +3295,19 @@ fn mcode_script_install_root(
     })
 }
 
-/// 按 installer 写在 `<root>/install.json` 的回执认领安装目录——自定义
-/// `MCODE_INSTALL_DIR` 的目录名不固定，只能靠它（schema 1/2 都有 `product` /
-/// `updateOwner` / `prefix`）。返回回执里的 `prefix` 原值：installer 以
-/// `path.resolve(prefix) === path.resolve(MCODE_INSTALL_DIR)` 判定归属，传原值才会
-/// 原地升级而非走 repair 迁移。要求 `prefix` 与回执所在目录是同一目录，挡住拷贝来的回执。
+/// Claim the install directory from the receipt the installer writes to `<root>/install.json`. A
+/// custom `MCODE_INSTALL_DIR` has no fixed directory name, so this is the only way (schema 1/2
+/// both have `product` / `updateOwner` / `prefix`). Return the raw `prefix` value from the
+/// receipt: the installer determines ownership with `path.resolve(prefix) ===
+/// path.resolve(MCODE_INSTALL_DIR)`, and only passing the raw value upgrades in place instead of
+/// going through the repair migration. `prefix` is required to be the same directory as the one
+/// holding the receipt, which blocks copied receipts.
 fn mcode_receipt_install_root(entry: &str, layout: McodeLayout) -> Option<String> {
     let root = std::path::PathBuf::from(mcode_install_root_candidate(entry, layout));
     let text = std::fs::read_to_string(root.join("install.json")).ok()?;
-    // install.ps1 用 `Set-Content -Encoding UTF8` 写回执，Windows PowerShell 5.1 会带
-    // UTF-8 BOM；serde_json 不跳过 BOM，不剥掉就在第 1 列报错、退回全局 npm。
+    // install.ps1 writes the receipt with `Set-Content -Encoding UTF8`, and Windows PowerShell
+    // 5.1 adds a UTF-8 BOM; serde_json doesn't skip the BOM, so without stripping it parsing
+    // fails at column 1 and falls back to global npm.
     let text = text.strip_prefix('\u{feff}').unwrap_or(&text);
     let receipt: serde_json::Value = serde_json::from_str(text).ok()?;
     let field = |key: &str| receipt.get(key).and_then(serde_json::Value::as_str);
@@ -3190,15 +3319,19 @@ fn mcode_receipt_install_root(entry: &str, layout: McodeLayout) -> Option<String
     same_dir.then(|| prefix.to_string())
 }
 
-/// 含空格才用 POSIX 单引号包一层,否则保持裸路径——命令展示更干净。
-/// claude / brew / volta / bun / npm 五个锚定分支共用,避免"含空格"判定漂移。
+/// Wrap in POSIX single quotes only when there is a space, otherwise keep the bare path, which
+/// makes for a cleaner command display.
+/// Shared by the five anchoring branches claude / brew / volta / bun / npm, so the "contains a
+/// space" check can't drift.
 ///
-/// **仅按空格判定,不防其他 shell 元字符**(`$` / `` ` `` / `'` / `"` / `;` 等)。
-/// 调用方传入的是探测得到的可执行路径(`enumerate_tool_installations` 里来源于
-/// `Path::display()`),实际 macOS/Linux 上 home dir 名几乎不允许这类字符、
-/// npm/brew/volta/bun 也不会装到含这类字符的路径,与 diff 前内联在 npm 分支里的
-/// `if npm.contains(' ')` 实现等价。若未来要扩广,改成 `shell_single_quote` 无条件
-/// 包裹即可,但会失去"无空格时的清洁展示"。
+/// **It only checks for spaces and does not guard against other shell metacharacters** (`$` / `` `
+///  `` / `'` / `"` / `;` etc.).
+/// Callers pass detected executable paths (from `Path::display()` in
+/// `enumerate_tool_installations`). In practice macOS/Linux home directory names almost never
+/// allow such characters, and npm/brew/volta/bun don't install into paths containing them, so this
+/// is equivalent to the `if npm.contains(' ')` implementation inlined in the npm branch before the
+/// diff. To widen it in the future, just switch to wrapping unconditionally with
+/// `shell_single_quote`, at the cost of the clean display for paths without spaces.
 #[cfg(not(target_os = "windows"))]
 fn quote_path_if_spaced(p: &str) -> String {
     if p.contains(' ') {
@@ -3208,40 +3341,49 @@ fn quote_path_if_spaced(p: &str) -> String {
     }
 }
 
-/// 锚定路径走 `.bat` 文件且**被 `call` 调用**,需要为 batch 特殊字符做两层防御:
+/// The anchored path goes into a `.bat` file and **is invoked with `call`**, which needs two
+/// layers of defense for batch special characters:
 ///
-/// **(1) `%` 经历两轮 percent expansion → 用 4 个 `%` 转义**。.bat 中字面 `%` 的
-/// 标准转义是 `%%`,但 `call` 命令(Microsoft `call /?`:"percent (%) expansion is
-/// performed on each parameter")**在 batch parser 处理完 `%%` → `%` 后自己再做一轮**。
-/// 所以源 .bat 里写 `%%FOO%%`,batch 一轮变 `%FOO%`,call 二轮当成 variable reference
-/// 又展开一次——要让最终 call 看到字面 `%FOO%` 必须写 `%%%%FOO%%%%`(一轮 → `%%FOO%%`,
-/// 二轮 → `%FOO%` 字面)。这是 cmd 唯一**引号无法保护**的字符:引号内的 `%` 仍参与
-/// 两轮 expansion。
+/// **(1) `%` goes through two rounds of percent expansion → escape it with 4 `%`**. The standard
+///  escape for a literal `%` in a .bat is `%%`, but the `call` command (Microsoft `call /?`:
+///  "percent (%) expansion is performed on each parameter") **runs another round of its own after
+///  the batch parser has finished `%%` → `%`**. So if the source .bat says `%%FOO%%`, the first
+///  batch round turns it into `%FOO%`, and the second round of call treats it as a variable
+///  reference and expands it again. For call to finally see a literal `%FOO%` you must write
+///  `%%%%FOO%%%%` (round one → `%%FOO%%`, round two → literal `%FOO%`). This is the only cmd
+///  character that **quotes cannot protect**: a `%` inside quotes still takes part in both rounds
+///  of expansion.
 ///
-/// **(2) token 边界 / escape 字符触发外层双引号**:`' '` `'&'` `'('` `')'` `'^'`
-/// `';'` `'<'` `'>'` `'|'` `','` 任一出现即包引号。NTFS 允许这些字符出现在路径中,
-/// 不包会让 cmd 把路径切成多 token、`^` 又会触发 escape;引号内它们是字面意义,
-/// 而且 call 二次解析对引号内的它们也不会做特殊处理(`^` 在引号内失去 escape 作用,
-/// token 边界字符在引号内是字面)。
+/// **(2) Token delimiter / escape characters trigger outer double quotes**: wrap in quotes if any
+///  of `' '` `'&'` `'('` `')'` `'^'` `';'` `'<'` `'>'` `'|'` `','` appears. NTFS allows these
+///  characters in paths; without wrapping, cmd would split the path into several tokens and `^`
+///  would also trigger escaping. Inside quotes they are literal, and the second parse by call
+///  gives them no special treatment inside quotes either (`^` loses its escape effect inside
+///  quotes, and token delimiters are literal inside quotes).
 ///
-/// `!`(delayed expansion)只在 `setlocal enabledelayedexpansion` 下生效——我们
-/// .bat 头只有 `chcp 65001` 和 `@echo off`、没开,所以不需要处理。`'` 在 cmd 中无特殊意义。
+/// `!` (delayed expansion) only takes effect under `setlocal enabledelayedexpansion`. Our .bat
+/// header only has `chcp 65001` and `@echo off` and doesn't enable it, so it needs no handling.
+/// `'` has no special meaning in cmd.
 ///
-/// 镜像 POSIX `quote_path_if_spaced` 的"轻量条件包装"语义:不含任何特殊字符就保持
-/// 裸路径(命令展示更干净),否则用 `win_double_quote` 包并做必要转义。
+/// Mirrors the "lightweight conditional wrapping" semantics of the POSIX `quote_path_if_spaced`:
+/// keep the bare path when it has no special characters (cleaner command display), otherwise wrap
+/// with `win_double_quote` and apply the necessary escaping.
 #[cfg(target_os = "windows")]
 fn win_quote_path_for_batch(p: &str) -> String {
-    // `%` 经历两轮 expansion:.bat parser 一轮 + `call` 二轮(Microsoft `call /?`:
-    // "percent (%) expansion is performed on each parameter")。要让 call 最终看到
-    // 字面 `%` 需要 4 个 → `%%%%`(batch 一轮 → `%%`,call 二轮 → `%` 字面)。
-    // 引号内仍参与两轮 expansion,所以这一步独立于外层引号、必须无条件做。
+    // `%` goes through two rounds of expansion: one by the .bat parser + a second by `call`
+    // (Microsoft `call /?`: "percent (%) expansion is performed on each parameter"). For call to
+    // finally see a literal `%` you need 4 of them → `%%%%` (batch round one → `%%`, call round
+    // two → literal `%`).
+    // It still takes part in both rounds inside quotes, so this step is independent of the outer
+    // quotes and must be done unconditionally.
     let escaped = if p.contains('%') {
         p.replace('%', "%%%%")
     } else {
         p.to_string()
     };
-    // 注:`needs_quote` 基于**原路径** `p` 判断,不能用 `escaped`——后者引入的 `%`
-    // 字符不算"特殊触发字符",否则含 `%` 的路径会被错误地额外加引号。
+    // Note: `needs_quote` is judged on the **original path** `p`, not on `escaped`: the `%`
+    // characters introduced by the latter don't count as "special trigger characters", otherwise
+    // paths containing `%` would wrongly get extra quotes.
     let needs_quote = p
         .chars()
         .any(|c| matches!(c, ' ' | '&' | '(' | ')' | '^' | ';' | '<' | '>' | '|' | ','));
@@ -3252,28 +3394,33 @@ fn win_quote_path_for_batch(p: &str) -> String {
     }
 }
 
-/// Windows 版 sibling 推导:在 `<bin_path 父目录>` 下按 `ext_candidates` 顺序找
-/// 第一个存在的 `<exe_basename>.<ext>` 文件,返回该绝对路径。
+/// Windows sibling derivation: under `<parent directory of bin_path>`, look for the first existing
+/// `<exe_basename>.<ext>` file in `ext_candidates` order and return its absolute path.
 ///
-/// **与 POSIX `sibling_bin` 的关键区别:这里碰 fs**——Windows 上 npm/pnpm 的入口
-/// 实际扩展名可能是 `.cmd` 也可能是 `.exe`(Node.js installer 装的是 `npm.cmd`、
-/// 部分 pnpm 是 `pnpm.exe`),纯字符串拼接无法知道哪个真的存在,猜错会拼出
-/// "GUI 执行时 file not found" 的命令。fs 检查放进 helper、单测用 tempdir 覆盖,
-/// 让上层 `anchored_command_from_paths` 仍保持"接收已锚定路径"的接口形态。
+/// **Key difference from the POSIX `sibling_bin`: this one touches fs**. On Windows the actual
+///  extension of an npm/pnpm entry may be `.cmd` or `.exe` (the Node.js installer installs
+///  `npm.cmd`, some pnpm installs are `pnpm.exe`). Pure string concatenation can't tell which one
+///  really exists, and a wrong guess builds a command that says "file not found" when the GUI runs
+///  it. The fs check lives in a helper and is covered by tempdir unit tests, so the higher-level
+///  `anchored_command_from_paths` keeps its "receives already anchored paths" interface shape.
 ///
-/// **TOCTOU 是 by design**:预检 `is_file` 是为了让确认对话框展示真实命令字符串;
-/// 检查到执行之间被外部进程(卸载器 / nvm switch / 杀软隔离)移走文件 → cmd /C
-/// 报 ENOENT,toast 显示错误。不要在执行前再做二次预检——双重 syscall 也解决不了 race。
+/// **TOCTOU is by design**: the `is_file` pre-check is there so the confirmation dialog shows the
+///  real command string; if an external process (uninstaller / nvm switch / antivirus quarantine)
+///  removes the file between the check and execution → cmd /C reports ENOENT and the toast shows
+///  the error. Don't add a second pre-check before executing: double syscalls don't solve the race
+///  either.
 ///
-/// 候选扩展名顺序按工具 idiom:npm/pnpm 优先 `.cmd`(node 装的),volta 优先 `.exe`
-/// (Volta 是 Rust 写的 native binary)。
+/// The candidate extension order follows each tool's idiom: npm/pnpm prefer `.cmd` (installed by
+/// node), volta prefers `.exe` (Volta is a native binary written in Rust).
 ///
-/// **不用 `which::which_in` 的理由**:per-tool 扩展名优先级(volta 偏 `.exe`、npm/pnpm
-/// 偏 `.cmd`)与 PATHEXT 的固定顺序不一致,而且只为这一处加 `which` 依赖收益不抵 audit
-/// surface。`PathBuf::join` 让 separator 选择交给 std,避免 `format!("{dir}\\...")`
-/// 硬编码 `\\` 在混合分隔符 bin_path 下产出丑陋路径。
+/// **Why not use `which::which_in`**: the per-tool extension priority (volta leans `.exe`,
+///  npm/pnpm lean `.cmd`) doesn't match the fixed order of PATHEXT, and adding the `which`
+///  dependency just for this one spot isn't worth the audit surface. `PathBuf::join` leaves the
+///  separator choice to std, avoiding a `format!("{dir}\\...")` with a hardcoded `\\` that would
+///  produce ugly paths for a mixed-separator bin_path.
 ///
-/// 空 dir 或所有候选都不存在 → None,上游退化到静态命令,与 POSIX 路径同款语义。
+/// Empty dir or no candidate exists → None, and upstream degrades to the static command, same
+/// semantics as the POSIX path.
 #[cfg(target_os = "windows")]
 fn sibling_bin_with_ext(
     bin_path: &str,
@@ -3294,17 +3441,19 @@ fn sibling_bin_with_ext(
     None
 }
 
-/// 返回 `<bin_path 同目录>/<exe>` 的绝对路径。bin_path 是命令行命中的入口
-/// (如 `/opt/homebrew/bin/gemini`、`~/.volta/bin/codex`),`exe` 是与之共处一个
-/// bin 目录的另一个可执行(`brew` / `volta` / `bun` / `npm`)——这些包管理器
-/// 都把自己的 cli 跟它们安装的命令并列放在同一个 bin 目录,所以"同目录推导"
-/// 是可靠的绝对路径来源。
+/// Return the absolute path of `<same directory as bin_path>/<exe>`. bin_path is the entry the
+/// command line hits (e.g. `/opt/homebrew/bin/gemini`, `~/.volta/bin/codex`), and `exe` is another
+/// executable living in the same bin directory (`brew` / `volta` / `bun` / `npm`). These package
+/// managers all put their own cli side by side with the commands they install in one bin
+/// directory, so "same-directory derivation" is a reliable source of absolute paths.
 ///
-/// **dir 为空(bin_path 不含 `/`) → 返回 None**:此时无法推导出绝对路径,让上游
-/// `anchored_command_from_paths` 整体退化为 None,调用方落到静态命令兜底——而非
-/// 悄悄拼出 `npm i -g <pkg>` 这种依赖 PATH 的指令,违背"必须绝对路径"不变量。
-/// 实际从 `enumerate_tool_installations` 走的 bin_path 都是 `Path::display()` 出
-/// 来的绝对路径,这条防线不期望被触发,但闭合了 helper 与函数文档的语义一致。
+/// **Empty dir (bin_path has no `/`) → return None**: no absolute path can be derived then, so the
+///  upstream `anchored_command_from_paths` degrades to None as a whole and the caller lands on the
+///  static fallback command, instead of quietly building a PATH-dependent instruction like `npm i
+///  -g <pkg>` that violates the "must be an absolute path" invariant.
+/// In practice the bin_path coming from `enumerate_tool_installations` is always an absolute path
+/// from `Path::display()`, so this guard is not expected to fire, but it keeps the helper
+/// consistent with the function docs.
 #[cfg(not(target_os = "windows"))]
 fn sibling_bin(bin_path: &str, exe: &str) -> Option<String> {
     let dir = parent_dir(bin_path);
@@ -3347,46 +3496,63 @@ fn anchored_official_update_command(tool: &str, bin_path: &str) -> Option<String
     official_update_args(tool).map(|args| format!("{} {args}", win_quote_path_for_batch(bin_path)))
 }
 
-/// Grok Build 原生安装的升级命令 = `<bin 绝对> update || <官方 installer>`。
+/// Upgrade command for a native Grok Build install = `<absolute bin> update || <official
+/// installer>`.
 ///
-/// **为什么唯独 native Grok 的 self-update 需要 fallback**（claude native / hermes 都没有）：
-/// `grok update` 虽然是自包含 Rust 二进制的子命令，**却把 npm 当成自己的分发管道**——
-/// 先 spawn `npm view @xai-official/grok version --json` 查最新版，再 spawn
-/// `npm i -g @xai-official/grok@<version>` 安装，由该包的 `postinstall.js` 从平台 optional
-/// 依赖里解出二进制、安置成 `~/.grok/bin/grok-<version>` 并 relink `grok`。而 `npm` 自身是
-/// `#!/usr/bin/env node` 脚本 → **native 安装也隐式硬依赖 PATH 里同时有 `npm` + `node`**。
-/// GUI 进程 PATH 由 launchd 给、`run_tool_lifecycle_silently` 又是非登录 `bash -c`，
-/// nvm/homebrew 下的 node+npm 均不可见 → grok 内部 spawn 得到 ENOENT，只向用户抛出
-/// 费解的 `Error: No such file or directory (os error 2)`（实测复现）。
+/// **Why only native Grok's self-update needs a fallback** (neither claude native nor hermes has
+///  one):
+/// Although `grok update` is a subcommand of a self-contained Rust binary, **it treats npm as its
+/// own distribution pipeline**: it first spawns `npm view @xai-official/grok version --json` to
+/// look up the latest version, then spawns `npm i -g @xai-official/grok@<version>` to install it,
+/// and that package's `postinstall.js` unpacks the binary from a platform optional dependency,
+/// places it as `~/.grok/bin/grok-<version>` and relinks `grok`. And `npm` itself is a
+/// `#!/usr/bin/env node` script → **a native install also implicitly hard-depends on having both
+/// `npm` + `node` on PATH**.
+/// The GUI process PATH comes from launchd, and `run_tool_lifecycle_silently` is a non-login `bash
+/// -c`, so node+npm under nvm/homebrew are both invisible → the spawn inside grok gets ENOENT and
+/// only throws a baffling `Error: No such file or directory (os error 2)` at the user (reproduced
+/// in testing).
 ///
-/// **这是上游换了机制**：0.2.111 及更早版本自更新是直接下载二进制到 `~/.grok/downloads/`
-/// （彼时 `is_grok_native_install` 假设的 "native = 不碰 npm" 成立），0.2.112 起改走上述 npm
-/// 管道（落点随之从 `downloads/` 变为 `bin/`）。**副作用**：npm 全局包那一处安装是
-/// `grok update` 自己装出来的，非用户手动所为，故 native 用户也会被 enumerate 到两处；
-/// 两处由同一次 postinstall 同步，版本恒等。
+/// **Upstream changed the mechanism**: 0.2.111 and earlier self-updated by downloading the binary
+///  directly into `~/.grok/downloads/` (back then the "native = never touches npm" assumption of
+///  `is_grok_native_install` held); from 0.2.112 on it goes through the npm pipeline above (and
+///  the landing spot moved from `downloads/` to `bin/`). **Side effect**: the npm global package
+///  install is created by `grok update` itself, not manually by the user, so native users also get
+///  two installs enumerated; both are synced by the same postinstall and always have the same
+///  version.
 ///
-/// 这正是 `anchored_command_from_paths` 那条"绝对路径 + 必要时把解释器目录放 PATH 首位"
-/// 不变量没覆盖的第三类：**执行体自身既不需要解释器、也已用绝对路径，却在内部再 spawn
-/// 第三方 CLI**。`login_shell_path` 的 PATH 注入已让绝大多数机器上的 primary 直接成功；
-/// 这条 fallback 覆盖的是"这台机器根本没装 node"——用官方 installer 装的用户完全可能如此。
+/// This is exactly the third category not covered by the "absolute path + put the interpreter
+/// directory first on PATH when needed" invariant of `anchored_command_from_paths`: **the
+/// executable itself needs no interpreter and is already invoked by absolute path, yet internally
+/// spawns a third-party CLI**. The PATH injection of `login_shell_path` already makes the primary
+/// succeed directly on the vast majority of machines; this fallback covers "this machine has no
+/// node at all", which is entirely possible for users who installed with the official installer.
 ///
-/// **fallback 必须是官方 installer，不能是 `npm i -g`**：后者与 primary **同源**——primary
-/// 失败的两种现实原因（本机无 node；npm registry 指向未同步该 tarball 的镜像，见
-/// npmmirror dist-tag 事故）都会让 npm fallback 一并失败，`||` 形同虚设。官方 installer
-/// 是唯一 node-free 的独立路径（只需 `curl`，在 `/usr/bin`，窄 PATH 下可用），且落点同为
-/// `~/.grok/bin`，锚定语义分毫不动 —— 真正的降级冗余要求 fallback 与 primary **失败模式不相关**。
+/// **The fallback must be the official installer, not `npm i -g`**: the latter has the **same
+///  origin** as the primary. Both realistic reasons for the primary failing (no node on the
+///  machine; npm registry pointing at a mirror that hasn't synced that tarball, see the npmmirror
+///  dist-tag incident) would make the npm fallback fail too, leaving `||` useless. The official
+///  installer is the only independent node-free path (needs only `curl`, which is in `/usr/bin`
+///  and works under a narrow PATH), and it lands in the same `~/.grok/bin`, leaving the anchoring
+///  semantics completely untouched. Real degradation redundancy requires the fallback and primary
+///  to have **uncorrelated failure modes**.
 ///
-/// **这条 fallback 还兼具第三重作用：修复上游锚点（勿在重构时丢掉）**。
-/// grok 的更新路径由 `~/.grok/config.toml` 的 `[cli] installer` 决定（`npm` / `internal` /
-/// `gh-release`），而官方 install.sh 会**无条件把该字段覆写为 `internal`**（其 awk 段落先插入
-/// `installer = "internal"`、再跳过 `[cli]` 段里已有的 `installer`/`channel` 行）。于是：
-/// 用户一旦因 install 端的 npm fallback 被切进 npm 模式（postinstall.js 会写 `installer = "npm"`
-/// 并在每次 npm 更新时重写，自我巩固），只要 npm 路径出任何问题，这里的 `||` 就会把他拉回
-/// node-free 的 internal 模式，并顺带修好 npm 模式漏更新的 `~/.grok/bin/agent` launcher。
-/// **实测验证**（2026-07-30，窄 PATH + `installer = "npm"`）：primary 抛 `os error 2` → fallback
-/// 接管 → 装上最新版 → config 写回 `internal` → agent 对齐 → `.zshrc` 幂等更新不重复。
-/// ⇒ install 端保留 npm fallback 是安全的（它是 x.ai 不可达时的唯一退路，防火墙场景需要），
-/// 其副作用由本链自愈；**把这里换成 npm fallback 会同时废掉降级冗余和这条自愈路径**。
+/// **This fallback also serves a third purpose: repairing the upstream anchor (don't lose it in a
+///  refactor).** grok's update path is decided by `[cli] installer` in `~/.grok/config.toml`
+///  (`npm` / `internal` / `gh-release`), and the official install.sh **unconditionally overwrites
+///  that field with `internal`** (its awk section first inserts `installer = "internal"`, then
+///  skips the existing `installer`/`channel` lines in the `[cli]` section). So once a user has
+///  been switched into npm mode by the npm fallback on the install side (postinstall.js writes
+///  `installer = "npm"` and rewrites it on every npm update, reinforcing itself), whenever
+///  anything goes wrong on the npm path, the `||` here pulls them back to the node-free internal
+///  mode, and also fixes the `~/.grok/bin/agent` launcher that npm mode fails to update.
+/// **Verified in testing** (2026-07-30, narrow PATH + `installer = "npm"`): primary throws `os
+///  error 2` → fallback takes over → latest version installed → config written back to `internal`
+///  → agent aligned → `.zshrc` updated idempotently without duplicates.
+/// ⇒ Keeping the npm fallback on the install side is safe (it is the only way out when x.ai is
+/// unreachable, needed in firewall scenarios), and its side effect is healed by this chain;
+/// **replacing this with an npm fallback would destroy both the degradation redundancy and this
+/// self-healing path**.
 #[cfg(not(target_os = "windows"))]
 fn grok_native_update_command(update: String) -> String {
     chain_update_commands(
@@ -3396,24 +3562,27 @@ fn grok_native_update_command(update: String) -> String {
     )
 }
 
-/// Windows 版同上，fallback 换成官方 PowerShell installer。
-/// **不走 `chain_update_commands`**：它会给 `||` 右侧加 `call`，而这里的 fallback 是
-/// `powershell.exe`（不是 `.cmd`/`.bat`），不需要 `call`——与 `hermes_update_windows_command`
-/// 同一理由。
+/// Windows version of the above, with the fallback replaced by the official PowerShell installer.
+/// **Does not go through `chain_update_commands`**: that would add `call` on the right side of
+///  `||`, but the fallback here is `powershell.exe` (not `.cmd`/`.bat`) and needs no `call`, the
+///  same reason as in `hermes_update_windows_command`.
 #[cfg(target_os = "windows")]
 fn grok_native_update_command(update: String) -> String {
     format!("{update} || {}", grok_install_windows_command())
 }
 
-/// 哪些工具的"官方 self-update"优先于包管理器升级（生成 `<tool> update || <pkg-mgr>`）。
+/// Which tools prefer their "official self-update" over a package manager upgrade (generating
+/// `<tool> update || <pkg-mgr>`).
 ///
-/// **codex 刻意不在此列**：`codex update` 在 npm 安装上只是裸 `npm install -g
-/// @openai/codex`（无 `@latest` / `--include=optional` / 不先卸载），却只检查 exit code、
-/// 无条件打印 “Update ran successfully”。当 npm 把平台二进制 optional 依赖
-/// `@openai/codex-<triple>` 漏装时它仍 **exit 0 假成功**，使外层 `||` 兜底被短路、损坏被
-/// 成功 toast 掩盖（用户报告的 “Missing optional dependency” 即源于此）。因此 codex 一律走
-/// npm 锚定升级；真正损坏（`runnable=false`）时由 `installs_anchored_command` 的门控改用
-/// `codex_repair_command` 的 uninstall+install 自愈，而非交给 codex 自身的 self-update。
+/// **codex is deliberately not on this list**: on an npm install, `codex update` is just a bare
+///  `npm install -g @openai/codex` (no `@latest` / `--include=optional` / no uninstall first), yet
+///  it only checks the exit code and unconditionally prints “Update ran successfully”. When npm
+///  skips the platform binary optional dependency `@openai/codex-<triple>`, it still **falsely
+///  succeeds with exit 0**, short-circuiting the outer `||` fallback and hiding the breakage
+///  behind a success toast (the “Missing optional dependency” reported by users comes from this).
+///  So codex always goes through the npm anchored upgrade; when it is really broken
+///  (`runnable=false`), the gate in `installs_anchored_command` switches to the uninstall+install
+///  self-heal of `codex_repair_command` instead of leaving it to codex's own self-update.
 fn prefers_official_update(tool: &str, shell: LifecycleCommandShell) -> bool {
     match shell {
         LifecycleCommandShell::Posix => {
@@ -3422,51 +3591,65 @@ fn prefers_official_update(tool: &str, shell: LifecycleCommandShell) -> bool {
         LifecycleCommandShell::WindowsBatch => {
             matches!(
                 tool,
-                // OpenCode 的 Windows `upgrade` 在 anomalyco/opencode#17295 修复前可能因
-                // 安装方式探测失败弹交互 prompt（spawn npm.cmd 没传 shell:true）；静默
-                // lifecycle 没有 stdin 会挂死，Windows 先锚到包管理器路径，等上游修了
-                // 再把 opencode 加回这里。
+                // Before the anomalyco/opencode#17295 fix, OpenCode's Windows `upgrade` could pop
+                // up an interactive prompt because install method detection failed (it spawned
+                // npm.cmd without passing shell:true); the silent lifecycle has no stdin and
+                // would hang, so on Windows anchor to the package manager path first and add
+                // opencode back here once upstream fixes it.
                 "claude" | "openclaw"
             )
         }
     }
 }
 
-/// Codex 平台分发包损坏的自愈命令。Codex 的 npm 包是「主包 `@openai/codex`（纯 JS
-/// launcher）+ 平台二进制 optional 依赖 `@openai/codex-<triple>`」的分发模式（同 esbuild/swc）。
-/// 当平台二进制缺失时 codex 跑不起来——`enumerate_tool_installations` 跑 `--version` 会拿到
-/// “Missing optional dependency” 的非 0 退出，标记 `runnable=false`。此状态下普通
-/// `npm i -g @pkg@latest` 是 **no-op**：npm 视 optional 依赖缺失为非致命，reify 又认为主包已是
-/// 最新（外加半损坏留下的空 nested `node_modules` 残骸强化「tree 已满足」判断），不会补回平台
-/// 二进制。唯一实测可靠的修复是先 `uninstall` 清掉残骸、再 `install` 装回完整的主包 + 平台二进制
-/// （实测输出 `added 2 packages`）。
+/// Self-heal command for a broken Codex platform distribution. The Codex npm package uses the
+/// "main package `@openai/codex` (pure JS launcher) + platform binary optional dependency
+/// `@openai/codex-<triple>`" distribution model (like esbuild/swc).
+/// When the platform binary is missing, codex can't run: `enumerate_tool_installations` running
+/// `--version` gets a non-zero exit with “Missing optional dependency” and marks it
+/// `runnable=false`. In this state a plain `npm i -g @pkg@latest` is a **no-op**: npm treats a
+/// missing optional dependency as non-fatal, and reify believes the main package is already up to
+/// date (the empty nested `node_modules` debris left by the half-broken install reinforces the
+/// "tree is satisfied" judgment), so the platform binary is not restored. The only fix proven
+/// reliable in testing is to `uninstall` first to clear the debris, then `install` to bring back
+/// the complete main package + platform binary (observed output `added 2 packages`).
 ///
-/// 锚定到与 codex 入口同目录的 npm，并把该目录放到每条 npm 命令的 PATH 首位，使 npm
-/// 的 `#!/usr/bin/env node` 能找到同一安装下的 node，不依赖 GUI 非登录进程的 PATH。
-/// `|| true` 让 uninstall 失败（如 nvm 上对半损坏包静默返回非 0）不触发外层 `set -e`
-/// 中止，但随后的 install 若失败仍会被 `set -e` 捕获并上报给前端 toast。
+/// Anchor to the npm in the same directory as the codex entry and put that directory first on PATH
+/// for every npm command, so npm's `#!/usr/bin/env node` finds the node of the same installation
+/// and doesn't depend on the PATH of the non-login GUI process.
+/// `|| true` keeps a failed uninstall (e.g. nvm silently returning non-zero on a half-broken
+/// package) from triggering the outer `set -e` abort, while a failure of the following install is
+/// still caught by `set -e` and reported to the frontend toast.
 ///
-/// **仅对会锚定到 sibling npm 的 node 管理器来源（nvm/fnm/mise/homebrew npm）生效**：
-/// `runnable=false` 是宽信号（权限 / node 版本 / 任意 `--version` 失败皆可触发），非 npm
-/// 全局安装各有自己的二进制分发与修复方式，无脑套 npm uninstall+install 会出错——Homebrew
-/// formula / cask（real 在 `Cellar/` 或 `Caskroom/`）本应 `brew upgrade`，npm 够不到它反而旁路装第二份 npm
-/// 全局 codex；Volta/Bun 本应 `volta install`/`bun add`，且 `~/.bun/bin` 下没有 npm、
-/// `sibling_bin` 会拼出不存在的路径；system/未知来源无可靠 sibling npm。这些来源一律返回
-/// None，让上游继续走 source-specific 的 `anchored_command_from_paths`。白名单与
-/// `package_manager_anchored_command_from_paths` 的 sibling-npm 分支对齐。
-/// 刻意**不**额外用 `inst.error` 文本确认「确系缺二进制」：enumerate 只保留 stderr 末尾 4 行，
-/// 而 codex.js 抛错的 "Missing optional dependency" 行会被尾部 node stack `at ...` 行挤出窗口
-/// （实测用户原始错误即如此），强加该条件反而漏修真实缺包；对 npm 全局安装，uninstall+install
-/// 对各类损坏都是合理且不会更糟的修复。
+/// **Only takes effect for node manager sources that would anchor to the sibling npm
+///  (nvm/fnm/mise/homebrew npm)**:
+/// `runnable=false` is a broad signal (permissions / node version / any `--version` failure can
+/// trigger it). Non-npm global installs each have their own binary distribution and repair method,
+/// and blindly applying npm uninstall+install would go wrong: a Homebrew formula / cask (real in
+/// `Cellar/` or `Caskroom/`) should use `brew upgrade`, and npm can't reach it, so it would
+/// instead install a second npm global codex on the side; Volta/Bun should use `volta
+/// install`/`bun add`, and there is no npm under `~/.bun/bin`, so `sibling_bin` would build a
+/// nonexistent path; system/unknown sources have no reliable sibling npm. All these sources return
+/// None, letting upstream continue with the source-specific `anchored_command_from_paths`. The
+/// allowlist matches the sibling-npm branch of `package_manager_anchored_command_from_paths`.
+/// We deliberately do **not** additionally use the `inst.error` text to confirm "it really is a
+/// missing binary": enumerate only keeps the last 4 lines of stderr, and the "Missing optional
+/// dependency" line thrown by codex.js gets pushed out of that window by the trailing node stack
+/// `at ...` lines (the user's original error was exactly like this), so requiring it would
+/// actually miss real missing-package repairs; for an npm global install, uninstall+install is a
+/// reasonable fix for any kind of damage and can't make things worse.
 #[cfg(not(target_os = "windows"))]
 fn codex_repair_command(bin_path: &str, real: &str) -> Option<String> {
-    // brew formula / cask（real 在 Cellar 或 Caskroom）→ 不归 npm 管，交回 anchored 走 brew upgrade。
-    // 官方独立安装同理：`CODEX_INSTALL_DIR` 可以指到 Homebrew / nvm 的 bin 目录，入口来源
-    // 会被判成 homebrew / nvm，但真身在 standalone 发布包里，交回 anchored 重跑 installer。
+    // brew formula / cask (real in Cellar or Caskroom) → not managed by npm, hand back to
+    // anchored to use brew upgrade.
+    // Same for the official standalone install: `CODEX_INSTALL_DIR` can point to a Homebrew / nvm
+    // bin directory, so the entry's source gets judged as homebrew / nvm, but the real file is in
+    // the standalone release package; hand back to anchored to rerun the installer.
     if is_brew_managed_path(real) || codex_standalone_install(bin_path, real).is_some() {
         return None;
     }
-    // 只认会落到 sibling npm 的 node 管理器来源；volta/bun/system/未知交回 anchored。
+    // Only accept node manager sources that would land on the sibling npm;
+    // volta/bun/system/unknown go back to anchored.
     if !matches!(
         infer_install_source(Path::new(bin_path)),
         "nvm" | "fnm" | "mise" | "homebrew"
@@ -3479,9 +3662,11 @@ fn codex_repair_command(bin_path: &str, real: &str) -> Option<String> {
     Some(format!("{uninstall} || true; {install}"))
 }
 
-/// Windows 暂不做平台分发自愈：Windows 上 codex 的破坏模式不同（EPERM 文件锁 / 版本 bump
-/// 残留，见 openai/codex#21872、#19824），且 `.bat` 链的错误处理与 POSIX `set -e` 语义不同，
-/// 需要单独设计；先在本问题实际发生的 POSIX 平台落地。返回 None → 上游走正常锚定命令。
+/// No platform distribution self-heal on Windows for now: codex breaks in different ways on
+/// Windows (EPERM file locks / leftovers from version bumps, see openai/codex#21872, #19824), and
+/// error handling in the `.bat` chain differs semantically from POSIX `set -e`, so it needs a
+/// separate design; ship first on the POSIX platforms where this problem actually occurs. Return
+/// None → upstream uses the normal anchored command.
 #[cfg(target_os = "windows")]
 fn codex_repair_command(_bin_path: &str, _real: &str) -> Option<String> {
     None
@@ -3493,8 +3678,9 @@ fn package_manager_anchored_command_from_paths(
     bin_path: &str,
     real_target: &str,
 ) -> Option<String> {
-    // Cask 必须先于 formula：两者互斥（真身不会同时落在 Caskroom 和 Cellar），
-    // 但先拦 cask 能避免未来路径里同时出现这两个段时误走 formula。
+    // Cask must be checked before formula: the two are mutually exclusive (a real file never
+    // lands in both Caskroom and Cellar), but catching cask first avoids wrongly taking the
+    // formula branch if a path ever contains both segments in the future.
     if let Some(cask) = brew_cask_from_path(real_target) {
         let brew = sibling_bin(bin_path, "brew")?;
         return Some(format!(
@@ -3519,10 +3705,12 @@ fn package_manager_anchored_command_from_paths(
                 quote_path_if_spaced(&bun)
             ));
         }
-        // 自带同级 npm 的 node 管理器：落到下面锚定到那处的 npm。
+        // Node managers that ship their own sibling npm: fall through to the anchoring to that
+        // npm below.
         "nvm" | "fnm" | "mise" | "homebrew" => {}
-        // system / 未知来源通常没有同级 npm，不能拼 `<dir>/npm`。若工具有官方
-        // self-update，上层会直接锚到 CLI 自身；否则返回 None 走静态兜底。
+        // system / unknown sources usually have no sibling npm, so `<dir>/npm` can't be built. If
+        // the tool has an official self-update, the upper layer anchors directly to the CLI
+        // itself; otherwise return None and use the static fallback.
         _ => return None,
     }
     anchored_npm_command(
@@ -3531,39 +3719,48 @@ fn package_manager_anchored_command_from_paths(
     )
 }
 
-/// 给定工具、原始 bin 路径（命令行命中的入口）、canonicalize 后的真身路径，
-/// 推断"写回同一处"的锚定升级命令。**POSIX 版是纯函数（不碰 FS）**——真实 canonicalize
-/// 由调用方做（`installs_anchored_command` 复用 enumerate 时算出的 `inst.real`),
-/// 便于单测覆盖各包管理器分支。Windows 版同名函数因 sibling 扩展名歧义必须读 fs,
-/// 是刻意保留的平台差异(详见 Windows 版本 doc)。
+/// Given the tool, the raw bin path (the entry the command line hits) and the canonicalized real
+/// path, infer the anchored upgrade command that "writes back to the same place". **The POSIX
+/// version is a pure function (no FS access)**: the real canonicalize is done by the caller
+/// (`installs_anchored_command` reuses the `inst.real` computed during enumerate), which makes it
+/// easy to unit-test each package manager branch. The Windows function of the same name must read
+/// fs because of the sibling extension ambiguity, a platform difference kept on purpose (see the
+/// Windows version's doc).
 ///
-/// **关键不变量：返回的命令必须用绝对路径调用执行体；若执行体通过
-/// `#!/usr/bin/env` 查找解释器，还必须把其同级 bin 目录显式放到 PATH 首位**。
-/// 这条命令最终在 `run_tool_lifecycle_silently` 的非登录 `bash -c` 里执行——
-/// GUI App 启动的进程 PATH 由 launchd / Windows Service / systemd 给,通常**不含**
-/// `~/.local/bin` / `/opt/homebrew/bin` / `~/.volta/bin` 等用户级 bin 目录;而探测
-/// 阶段 `try_get_version` 用的是 `$SHELL -lic`(登录+交互式,会读 .zshrc/.zprofile),
-/// 两者 PATH 不对称。裸 `claude update` / `brew upgrade ...` 在 GUI 进程里大概率
-/// `command not found`(exit 127)→ `set -e` 中止 → 用户看到失败 toast,锚定决策却
-/// 已展示给用户"将写回原生那处"——欺骗性故障。
+/// **Key invariant: the returned command must invoke the executable by absolute path; if the
+///  executable looks up its interpreter via `#!/usr/bin/env`, its sibling bin directory must also
+///  be explicitly put first on PATH**.
+/// The command is ultimately executed in the non-login `bash -c` of `run_tool_lifecycle_silently`.
+/// The PATH of a process started by a GUI app comes from launchd / Windows Service / systemd and
+/// usually **doesn't include** user-level bin directories such as `~/.local/bin` /
+/// `/opt/homebrew/bin` / `~/.volta/bin`; the detection stage `try_get_version` however uses
+/// `$SHELL -lic` (login + interactive, reads .zshrc/.zprofile), so the two PATHs are asymmetric. A
+/// bare `claude update` / `brew upgrade ...` in the GUI process will most likely get `command not
+/// found` (exit 127) → `set -e` aborts → the user sees a failure toast although the anchoring
+/// decision has already told them it "will write back to the native install", a deceptive failure.
 ///
-/// 判定顺序（命中即返回）：
-/// ① Hermes → `<bin_path 绝对> update`;Hermes CLI 自己知道安装环境,避免 cc-switch
-///    猜系统 `python3`/`python` 时撞上 Python 版本或 pyenv shim 问题。
-/// ② Claude / Grok 原生安装器 → `<bin_path 绝对> update`；
-///    bin_path 指向 launcher,launcher 内部 dispatch update 子命令。它不归 npm 管,
-///    且在 PATH 里比 nvm/homebrew 更靠前,用 npm 升级会装到别处且被原生那份遮蔽。
-///    MiniMax Code 的脚本安装同理不归全局 npm 管,但 `mcode update` 非 TTY 下不安装
-///    (见 `official_update_args` 上方注释),改为带 `MCODE_INSTALL_DIR` 重跑官方 installer。
-///    Codex 独立安装器同理:`codex update` 断网时假成功(见 `CODEX_INSTALL_UNIX`),
-///    改为带 `CODEX_INSTALL_DIR` / `CODEX_HOME` 重跑官方 installer。
-/// ③ Homebrew formula / cask（真身在 `Cellar/<formula>/` 或 `Caskroom/<token>/`）
-///    → `<bin_path 同目录>/brew upgrade [--cask] <name>`；由 Homebrew 拥有,避免
-///    self-update 或 sibling npm 改动包管理器管理的安装。
-/// ④ 其余支持官方自升级的工具 → `<bin_path 绝对> update/upgrade || <原锚定包管理器命令>`；
-///    Codex 的 self-update 只在部分 release 可用,所以保留 npm/brew/bun/volta fallback。
-/// ⑤ 不支持官方自升级的 npm 全局包(例如 Gemini CLI，以及非 native 的 Grok Build) → 锚定到
-///    "那处 bin 目录的 npm"。
+/// Decision order (return on first hit):
+/// ① Hermes → `<absolute bin_path> update`; the Hermes CLI knows its own install environment,
+/// which keeps cc-switch from guessing a system `python3`/`python` and hitting Python version or
+/// pyenv shim problems.
+/// ② Claude / Grok native installers → `<absolute bin_path> update`;
+///    bin_path points at the launcher, which dispatches the update subcommand internally. It isn't
+///    managed by npm and comes before nvm/homebrew on PATH, so upgrading with npm would install
+///    elsewhere and be shadowed by the native copy.
+///    MiniMax Code's script install likewise isn't managed by global npm, but `mcode update`
+///    doesn't install when not on a TTY (see the comment above `official_update_args`), so rerun
+///    the official installer with `MCODE_INSTALL_DIR` instead.
+///    Same for the Codex standalone installer: `codex update` falsely succeeds when offline (see
+///    `CODEX_INSTALL_UNIX`), so rerun the official installer with `CODEX_INSTALL_DIR` /
+///    `CODEX_HOME` instead.
+/// ③ Homebrew formula / cask (real file in `Cellar/<formula>/` or `Caskroom/<token>/`)
+///    → `<same directory as bin_path>/brew upgrade [--cask] <name>`; owned by Homebrew, which
+///    keeps self-update or the sibling npm from modifying a package-manager-managed install.
+/// ④ Other tools that support official self-upgrade → `<absolute bin_path> update/upgrade ||
+/// <original anchored package manager command>`;
+///    Codex's self-update only works in some releases, so keep the npm/brew/bun/volta fallback.
+/// ⑤ npm global packages without official self-upgrade (e.g. Gemini CLI, and non-native Grok
+/// Build) → anchor to "the npm in that bin directory".
 #[cfg(not(target_os = "windows"))]
 fn anchored_command_from_paths(tool: &str, bin_path: &str, real_target: &str) -> Option<String> {
     let real_lower = real_target.to_ascii_lowercase();
@@ -3638,8 +3835,8 @@ fn package_manager_anchored_command_from_paths(tool: &str, bin_path: &str) -> Op
                 win_quote_path_for_batch(&pnpm)
             ))
         }
-        // 兜底 = npm 类:Scoop / Chocolatey / winget / nvm-windows / MS Store nodejs /
-        // system / 任何识别不到专属来源的 → sibling npm.cmd。
+        // Fallback = the npm class: Scoop / Chocolatey / winget / nvm-windows / MS Store nodejs /
+        // system / anything with no recognizable dedicated source → sibling npm.cmd.
         _ => {
             let npm = sibling_bin_with_ext(bin_path, "npm", &["cmd", "exe"])?;
             Some(format!(
@@ -3651,34 +3848,46 @@ fn package_manager_anchored_command_from_paths(tool: &str, bin_path: &str) -> Op
     }
 }
 
-/// Windows 版锚定命令生成。对平台确认可静默运行的工具优先使用官方 CLI 自升级；
-/// 对 npm/Volta/pnpm 这类可确认写回位置的安装，再接一个包管理器 fallback。不存在 brew/bun/claude-native
-/// (Windows 没 Homebrew、Bun for Windows 仍 preview；Grok native 使用 PowerShell installer)。
-/// Scoop/Chocolatey/winget/nvm-windows/MS Store node 都归 npm 类——它们都只是"如何装
-/// node"的不同入口,全局包真正的 idiom 仍是 sibling `npm.cmd`。
+/// Windows anchored command generation. For tools confirmed to run silently on the platform,
+/// prefer the official CLI self-upgrade; for npm/Volta/pnpm installs where the write-back location
+/// can be confirmed, chain a package manager fallback after it. There is no brew/bun/claude-native
+/// (Windows has no Homebrew, Bun for Windows is still preview; Grok native uses the PowerShell
+/// installer).
+/// Scoop/Chocolatey/winget/nvm-windows/MS Store node all belong to the npm class: they are just
+/// different entry points for "how to install node", and the real idiom for global packages is
+/// still the sibling `npm.cmd`.
 ///
-/// **与 POSIX 版的语义差异**:POSIX 版是纯函数(不碰 fs),Windows 版通过
-/// `sibling_bin_with_ext` 读 fs 来探明扩展名(`.cmd` vs `.exe`)——Node installer
-/// 装 `.cmd`、Volta 装 `.exe`,纯字符串拼接无法消歧。这一平台差异**被刻意保留**:
-/// 测试用 tempdir 隔离 fs,生产侧 TOCTOU 是 by design(见 `sibling_bin_with_ext` doc)。
+/// **Semantic difference from the POSIX version**: the POSIX version is a pure function (no fs
+///  access), while the Windows version reads fs via `sibling_bin_with_ext` to find out the
+///  extension (`.cmd` vs `.exe`): the Node installer installs `.cmd`, Volta installs `.exe`, and
+///  pure string concatenation can't disambiguate. This platform difference is **kept on purpose**:
+///  tests isolate fs with a tempdir, and TOCTOU on the production side is by design (see the
+///  `sibling_bin_with_ext` doc).
 ///
-/// `real_target` 维持与 POSIX 版的签名对称，并辅助识别 Grok native。若未来加 Scoop
-/// persist 锚定(scoop 装的工具真身在 `<scoop_root>/persist/<app>/...`),也从这里取真身。
+/// `real_target` keeps the signature symmetric with the POSIX version and helps identify Grok
+/// native. If Scoop persist anchoring is added in the future (the real file of a scoop-installed
+/// tool is under `<scoop_root>/persist/<app>/...`), take the real path from here too.
 ///
-/// **关键不变量同 POSIX 版:返回的命令必须用绝对路径,不依赖 PATH**。Windows GUI
-/// 进程 PATH 由 Service Control Manager / explorer.exe 给,通常不含用户 `%LOCALAPPDATA%`
-/// 下的 Volta/pnpm 路径;`$SHELL -lic` 的探测时 PATH 与执行时 PATH 不对称。
+/// **The key invariant is the same as for POSIX: the returned command must use absolute paths and
+///  not depend on PATH**. The PATH of a Windows GUI process comes from the Service Control Manager
+///  / explorer.exe and usually doesn't include the Volta/pnpm paths under the user's
+///  `%LOCALAPPDATA%`; the detection-time PATH of `$SHELL -lic` and the execution-time PATH are
+///  asymmetric.
 ///
-/// 判定顺序(命中即返回):
-/// ① hermes / Grok native → `<bin_path> update`;CLI 自己处理安装环境。
-///    MiniMax Code 脚本安装 → 带 `MCODE_INSTALL_DIR` 重跑官方 PowerShell installer。
-///    Codex 独立安装 → 带 `CODEX_INSTALL_DIR` / `CODEX_HOME` 重跑官方 PowerShell installer。
-/// ② 支持官方自升级且 Windows 可安全静默执行的工具 → `<bin_path> update/upgrade || call <包管理器 fallback>`。
-/// ③ 其余 npm 工具 → sibling `npm.cmd`/`.exe` i -g <pkg>@latest。
+/// Decision order (return on first hit):
+/// ① hermes / Grok native → `<bin_path> update`; the CLI handles its install environment itself.
+///    MiniMax Code script install → rerun the official PowerShell installer with
+///    `MCODE_INSTALL_DIR`.
+///    Codex standalone install → rerun the official PowerShell installer with `CODEX_INSTALL_DIR`
+///    / `CODEX_HOME`.
+/// ② Tools that support official self-upgrade and can safely run silently on Windows → `<bin_path>
+/// update/upgrade || call <package manager fallback>`.
+/// ③ Other npm tools → sibling `npm.cmd`/`.exe` i -g <pkg>@latest.
 ///
-/// 包管理器 fallback 的 sibling 探测都通过 `sibling_bin_with_ext`(碰 fs):该处无候选
-/// 扩展名存在时,支持官方自升级的工具仍返回 `<bin_path> update/upgrade`,其余工具
-/// 才返 None 让上游兜回静态命令、`anchored=false`。
+/// All sibling probing for the package manager fallback goes through `sibling_bin_with_ext`
+/// (touches fs): when no candidate extension exists there, tools that support official
+/// self-upgrade still return `<bin_path> update/upgrade`, and only the other tools return None so
+/// upstream falls back to the static command with `anchored=false`.
 #[cfg(target_os = "windows")]
 fn anchored_command_from_paths(tool: &str, bin_path: &str, real_target: &str) -> Option<String> {
     if tool == "hermes" {
@@ -3712,11 +3921,13 @@ fn anchored_command_from_paths(tool: &str, bin_path: &str, real_target: &str) ->
     package_command
 }
 
-/// 从枚举结果里取"命令行实际命中的那处"：优先 `is_path_default`；否则（解析不到
-/// PATH 默认、但只有一处）取唯一那处；多处且无默认标记 → None（无从锚定）。
+/// Pick "the install the command line actually hits" from the enumeration result: prefer
+/// `is_path_default`; otherwise (the PATH default can't be resolved, but there is only one) take
+/// the only one; several with no default marker → None (nothing to anchor to).
 ///
-/// 全平台共用——POSIX 和 Windows 版的 `anchored_command_from_paths` 都通过
-/// `installs_anchored_command` 调它,取默认那处再 canonicalize 拿真身。
+/// Shared by all platforms: both the POSIX and Windows `anchored_command_from_paths` call it
+/// through `installs_anchored_command`, which takes the default install and then canonicalizes it
+/// to get the real path.
 fn default_install(installs: &[ToolInstallation]) -> Option<&ToolInstallation> {
     installs.iter().find(|i| i.is_path_default).or_else(|| {
         if installs.len() == 1 {
@@ -3814,13 +4025,15 @@ fn terminate_child_tree(child: &mut std::process::Child) -> bool {
 fn isolate_child_process_group(cmd: &mut std::process::Command) {
     use std::os::unix::process::CommandExt;
 
-    // setsid 而非 process_group(0)：新会话自带新进程组（组长=自身，
-    // terminate_child_tree 的 kill(-pid) 整组击杀语义不变），并额外**脱离控制终端**。
-    // 只隔离进程组时，探测用的交互式 shell（zsh -lic）若还持有控制终端（如 dev 模式
-    // 从终端启动），其作业控制会因处于背景进程组被 SIGTTIN/SIGTTOU 停住，`wait()`
-    // 永远等不到退出；脱离终端后 shell 拿不到 /dev/tty，作业控制自动关闭。
-    // SAFETY: setsid 是 async-signal-safe；fork 出的子进程继承父进程组、必不是组长，
-    // 调用不会因 EPERM 失败。
+    // setsid rather than process_group(0): a new session comes with a new process group (leader =
+    // itself, so the kill(-pid) whole-group semantics of terminate_child_tree are unchanged) and
+    // additionally **detaches from the controlling terminal**. With only process group isolation,
+    // if the interactive shell used for detection (zsh -lic) still holds the controlling terminal
+    // (e.g. dev mode launched from a terminal), its job control gets stopped by SIGTTIN/SIGTTOU
+    // for being in a background process group, and `wait()` never sees it exit; once detached
+    // from the terminal the shell can't get /dev/tty and job control is turned off automatically.
+    // SAFETY: setsid is async-signal-safe; the forked child inherits the parent's process group
+    // and is never a group leader, so the call won't fail with EPERM.
     unsafe {
         cmd.pre_exec(|| {
             if libc::setsid() == -1 {
@@ -4177,30 +4390,37 @@ fn run_wsl_tool_command(
     Ok(output)
 }
 
-/// 基于已枚举的安装列表生成锚定升级命令（复用 enumerate 结果，避免二次探测）。
-/// 读取 enumerate 时已 canonicalize 写入的 `inst.real`,**不再二次 canonicalize**——
-/// 既消除冗余 syscall,也闭合"enumerate 与 anchor 看到同一真身"的一致性边界
-/// (两次 canonicalize 之间 symlink 被换会让锚定指向不同真身)。
+/// Generate the anchored upgrade command from the already enumerated install list (reusing the
+/// enumerate result to avoid probing twice).
+/// Reads the `inst.real` that enumerate already canonicalized and stored, **without canonicalizing
+/// again**: this removes a redundant syscall and closes the consistency boundary that "enumerate
+/// and anchor see the same real file" (if the symlink were swapped between two canonicalize calls,
+/// anchoring would point at a different real file).
 ///
-/// 全平台共用——`anchored_command_from_paths` 自身是 cfg 二选一(POSIX 五分支 /
-/// Windows 三分支),这里只负责取默认那处 + 转发。
+/// Shared by all platforms: `anchored_command_from_paths` itself is one of two cfg variants (five
+/// branches on POSIX / three on Windows); this only takes the default install and forwards.
 fn installs_anchored_command(tool: &str, installs: &[ToolInstallation]) -> Option<String> {
     let inst = default_install(installs)?;
     let real = inst.real.to_string_lossy();
-    // Codex 平台分发包损坏自愈：主包在但平台二进制缺失时 codex 跑不起来
-    // （runnable=false），此时正常锚定的 `npm i -g @latest` 是 no-op 修不好——改用
-    // uninstall+install 重装补回平台二进制。**但仅限会锚定到 sibling npm 的 node 管理器
-    // 来源**（codex_repair_command 内按 source/real 收窄，brew/volta/bun/system 交回下方
-    // source-specific 锚定，避免误用 npm 重装）。runnable=true 的正常升级也走下方普通锚定
-    // 路径（且因 codex 不在 prefers_official_update，不会再跑会假成功掩盖损坏的 `codex update`）。
+    // Self-heal for a broken Codex platform distribution: when the main package is there but the
+    // platform binary is missing, codex can't run (runnable=false), and the normal anchored `npm
+    // i -g @latest` is a no-op that can't fix it, so reinstall with uninstall+install to restore
+    // the platform binary. **But only for node manager sources that would anchor to the sibling
+    // npm** (codex_repair_command narrows this internally by source/real; brew/volta/bun/system
+    // are handed to the source-specific anchoring below, to avoid wrongly reinstalling with npm).
+    // Normal upgrades with runnable=true also take the ordinary anchoring path below (and since
+    // codex is not in prefers_official_update, the `codex update` that can falsely succeed and
+    // hide the breakage no longer runs).
     if tool == "codex" && !inst.runnable {
         if let Some(cmd) = codex_repair_command(&inst.path, &real) {
             return Some(cmd);
         }
     }
-    // MiniMax Code 脚本安装按回执认领（读 fs，故不放进纯函数 `anchored_command_from_paths`）。
-    // 否则自定义 `MCODE_INSTALL_DIR` 会退到全局 `npm i -g`：单处安装不弹确认，静默升级了
-    // 别处，命令行实际用的那处版本不变。
+    // MiniMax Code script installs are claimed by receipt (reads fs, so this is not in the pure
+    // function `anchored_command_from_paths`).
+    // Otherwise a custom `MCODE_INSTALL_DIR` would fall back to a global `npm i -g`: a single
+    // install shows no confirmation, so it silently upgrades somewhere else while the version of
+    // the one the command line actually uses stays the same.
     if tool == "mcode" {
         if let Some(root) = [inst.path.as_str(), real.as_ref()]
             .into_iter()
@@ -4212,9 +4432,10 @@ fn installs_anchored_command(tool: &str, installs: &[ToolInstallation]) -> Optio
     anchored_command_from_paths(tool, &inst.path, &real)
 }
 
-/// 静态命令（= 平台可安全静默执行的官方 CLI 自升级 || `npm i -g <pkg>@latest` /
-/// 官方 installer）。锚定探不到默认安装时回退到它；npm fallback 仍等同于
-/// "装到 PATH 第一个 npm"的旧行为。
+/// Static command (= official CLI self-upgrade that can safely run silently on the platform ||
+/// `npm i -g <pkg>@latest` / official installer). Fall back to it when anchoring can't find the
+/// default install; the npm fallback still amounts to the old behavior of "install with the first
+/// npm on PATH".
 fn static_fallback_command_for(tool: &str, action: ToolLifecycleAction) -> String {
     tool_action_shell_command(tool, action).unwrap_or_default()
 }
@@ -4223,19 +4444,22 @@ fn static_fallback_command(tool: &str) -> String {
     static_fallback_command_for(tool, ToolLifecycleAction::Update)
 }
 
-/// 升级命令的解析结果。plan（前端确认 / 展示）与 execute（真正执行）共用
-/// `resolve_update_command`，保证两边判定一致。
+/// Result of resolving the upgrade command. plan (frontend confirmation / display) and execute
+/// (actual execution) share `resolve_update_command`, which guarantees both sides decide the same
+/// way.
 #[derive(Debug, PartialEq, Eq)]
 enum UpdateCommand {
-    /// 锚定到命令行实际命中的那处。
+    /// Anchored to the install the command line actually hits.
     Anchored(String),
-    /// 定位不到默认那处，或那处认不出渠道但可能归 npm 管（asdf/nodenv shim 等脚本）
-    /// → 静态命令，保持旧行为。
+    /// The default install can't be located, or its channel is unrecognized but it may be managed
+    /// by npm (scripts such as asdf/nodenv shims) → static command, keeping the old behavior.
     Static(String),
-    /// 默认那处是原生可执行文件且不在 `node_modules` 里：不归 npm 管，也认不出是哪个
-    /// 安装器装的（winget、Scoop、Nix、手动下载的二进制……）。退回裸 `npm i -g` 只会
-    /// 另装一份 npm 版——要么被原生那份遮蔽、版本号不动，要么反过来顶替它（#7650），
-    /// 所以不执行，由前端提示用户用原来的安装方式升级。
+    /// The default install is a native executable that isn't in `node_modules`: it isn't managed
+    /// by npm, and we can't tell which installer put it there (winget, Scoop, Nix, a manually
+    /// downloaded binary...). Falling back to a bare `npm i -g` would only install a second npm
+    /// copy, which either gets shadowed by the native one so the version number never moves, or
+    /// conversely displaces it (#7650), so nothing is run and the frontend tells the user to
+    /// upgrade using the original install method.
     Unmanaged,
 }
 
@@ -4249,10 +4473,11 @@ fn resolve_update_command(tool: &str, installs: &[ToolInstallation]) -> UpdateCo
     UpdateCommand::Static(static_fallback_command(tool))
 }
 
-/// 只认「原生可执行文件 + 真身不在 `node_modules` 里」。npm 全局包的真身都在
-/// `node_modules/<pkg>/` 下（多为 JS 入口，个别包把原生二进制放在包内）；asdf / nodenv
-/// 的 shim、Windows npm 的 `.cmd` 是文本脚本，都不算——它们背后可能正是 npm 全局包，
-/// 拒绝会误伤，保持旧的静态命令。
+/// Only accept "native executable + real file not in `node_modules`". The real files of npm global
+/// packages are all under `node_modules/<pkg>/` (mostly JS entries; a few packages ship a native
+/// binary inside the package); asdf / nodenv shims and Windows npm's `.cmd` are text scripts and
+/// don't count. There may well be an npm global package behind them, so refusing would wrongly
+/// affect them; keep the old static command.
 fn is_unmanaged_native_install(inst: &ToolInstallation) -> bool {
     let real = inst
         .real
@@ -4262,7 +4487,8 @@ fn is_unmanaged_native_install(inst: &ToolInstallation) -> bool {
     !real.contains("/node_modules/") && is_native_executable(&inst.real)
 }
 
-/// 按文件头识别原生可执行文件：ELF、Mach-O（单架构 / universal）、Windows PE。
+/// Recognize native executables by file header: ELF, Mach-O (single architecture / universal),
+/// Windows PE.
 fn is_native_executable(path: &Path) -> bool {
     use std::io::Read;
 
@@ -4282,8 +4508,9 @@ fn is_native_executable(path: &Path) -> bool {
     ) || magic.starts_with(b"MZ")
 }
 
-/// 执行路径的兜底报错。正常流程里前端已按 probe 的 `unmanaged` 跳过该工具并给出
-/// 本地化提示；只有 probe 失败、前端直接执行时才会走到这里。
+/// Fallback error on the execution path. In the normal flow the frontend has already skipped this
+/// tool based on the probe's `unmanaged` and shown a localized hint; we only get here when the
+/// probe failed and the frontend executed directly.
 fn unmanaged_update_error(tool: &str, installs: &[ToolInstallation]) -> String {
     let path = default_install(installs)
         .map(|inst| inst.path.as_str())
@@ -4294,24 +4521,29 @@ fn unmanaged_update_error(tool: &str, installs: &[ToolInstallation]) -> String {
     )
 }
 
-/// 新装(install)的命令:对有官方 installer 的工具走「上游推荐 || npm 兜底」短路链,
-/// 其余工具透传到 install 静态命令。update fallback 会在平台可安全静默执行时
-/// 优先跑官方 CLI 自升级,但 install 端不能先跑 `tool update`,
-/// 否则“未安装时安装”的路径会多一次无效失败。
+/// Command for a fresh install: for tools with an official installer, use the short-circuit chain
+/// "upstream recommended || npm fallback"; other tools pass through to the static install command.
+/// The update fallback prefers the official CLI self-upgrade when it can safely run silently on
+/// the platform, but the install side must not run `tool update` first, otherwise the "install
+/// when not installed" path gets one extra pointless failure.
 ///
-/// 设计理由:
-/// - install 没有锚点可言(从无到有),但**有"上游推荐方式"这一事实** ——
-///   Anthropic、xAI 和 SST(OpenCode)都已将自家 native installer 列为首推、把 npm 列为替代方式。
-///   把这层认知补进来,让 install 表与 update 端的锚定决策树共用同一份"上游事实"。
-/// - Hermes 使用官方 installer,避免用系统 Python/pip 安装时踩 Python >=3.11 与 pyenv
-///   `python` shim 问题;更新路径若能锚定已安装 CLI,则走 `<hermes> update`。
-///   **Hermes 没有 npm 包,install 端不享受 `||` 降级**——上游 installer 不可达就只能等。
-/// - 对**有 npm 包**的工具(claude/grok/opencode/mcode),短路链(POSIX `||`)保证官方脚本不可达/
-///   防火墙拦截时仍能装上,降级到裸 `npm i -g`。官方脚本本身不用 pipe,
-///   所以这条路径在 WSL 的 `sh -c` 子 shell 中也不依赖外层 `pipefail`。
-/// - Windows 上 Claude/OpenCode 原生不启用（对应 installer 都是 bash 脚本）；Grok
-///   与 MiniMax Code 使用官方 PowerShell installer，并同样保留 npm fallback。WSL 作为 Linux 环境
-///   复用这套 POSIX 安装优先级。
+/// Design rationale:
+/// - install has nothing to anchor to (from nothing to something), but **there is the fact of an
+///   "upstream recommended way"**: Anthropic, xAI and SST (OpenCode) all list their own native
+///   installer first and npm as an alternative. Adding that knowledge here lets the install table
+///   share the same "upstream facts" with the anchoring decision tree on the update side.
+/// - Hermes uses the official installer, avoiding the Python >=3.11 and pyenv `python` shim
+///   problems of installing with system Python/pip; the update path uses `<hermes> update` if it
+///   can anchor to an installed CLI.
+///   **Hermes has no npm package, so the install side gets no `||` degradation**: if the upstream
+///    installer is unreachable, all we can do is wait.
+/// - For tools **that have an npm package** (claude/grok/opencode/mcode), the short-circuit chain
+///   (POSIX `||`) guarantees installation still works when the official script is unreachable /
+///   blocked by a firewall, degrading to a bare `npm i -g`. The official script itself doesn't use
+///   a pipe, so this path also doesn't depend on an outer `pipefail` in WSL's `sh -c` subshell.
+/// - On Windows the Claude/OpenCode native ones are not enabled (their installers are both bash
+///   scripts); Grok and MiniMax Code use the official PowerShell installer and likewise keep the
+///   npm fallback. WSL, being a Linux environment, reuses this POSIX install priority.
 fn installer_with_npm_fallback(installer: &str, tool: &str) -> String {
     match npm_install_command_for(tool) {
         Some(npm) => chain_update_commands(
@@ -4326,11 +4558,13 @@ fn installer_with_npm_fallback(installer: &str, tool: &str) -> String {
 fn posix_install_command_for(tool: &str) -> String {
     match tool {
         "claude" => installer_with_npm_fallback(CLAUDE_INSTALL_UNIX, tool),
-        // Grok 的 npm fallback **会切换用户的分发模式**（该包 postinstall 把
-        // `~/.grok/config.toml` 的 `[cli] installer` 写成 `npm`，此后 `grok update` 一律走
-        // npm、隐式依赖 node）。仍然保留它：官方 installer 不可达（防火墙 / x.ai 被拦）时
-        // 这是唯一退路，而副作用可自愈——`grok_native_update_command` 的 `||` 官方 installer
-        // 会在 npm 路径出问题时把 `installer` 覆写回 `internal`（见该函数 doc 的实测记录）。
+        // Grok's npm fallback **switches the user's distribution mode** (that package's
+        // postinstall writes `[cli] installer` in `~/.grok/config.toml` as `npm`, after which
+        // `grok update` always goes through npm and implicitly depends on node). We still keep
+        // it: when the official installer is unreachable (firewall / x.ai blocked) it is the only
+        // way out, and the side effect can self-heal: the `||` official installer in
+        // `grok_native_update_command` overwrites `installer` back to `internal` when the npm
+        // path fails (see the testing record in that function's doc).
         "grok" => installer_with_npm_fallback(GROK_INSTALL_UNIX, tool),
         "opencode" => installer_with_npm_fallback(OPENCODE_INSTALL_UNIX, tool),
         "mcode" => installer_with_npm_fallback(MCODE_INSTALL_UNIX, tool),
@@ -4344,20 +4578,24 @@ fn install_command_for(tool: &str) -> String {
     posix_install_command_for(tool)
 }
 
-/// 计算某工具的升级命令与"是否需确认"。全平台共用一份:
-/// - **Windows + WSL 工具**(override 是 `\\wsl$\<distro>\...` UNC 路径)的升级规划
-///   始终走 POSIX 静态命令、不锚定:锚定命令是 Windows 主机绝对路径,跨 `wsl.exe`
-///   边界进入 distro 文件系统后完全无效;且 `enumerate_tool_installations` 不参与
-///   WSL 文件系统、锚定无锚点。这一类显式短路到 `(unix_static, false, false)`,
-///   前端不会弹确认。
-///   **必须用 `wsl_tool_action_shell_command`(unix 版)而非 `static_fallback_command`**
-///   ——后者读 `tool_action_shell_command`,Windows target 给 hermes 返回 PowerShell
-///   installer,跨 wsl.exe 后不适用;`build_tool_action_line` 的 WSL 分支也用同一 wrapper,
-///   保证 plan 展示给前端的命令与实际执行落 .bat 的命令一致。
-/// - 其他平台与 Windows 原生工具走 `resolve_update_command`:命中 → 锚定;
-///   None(无默认 / sibling 不存在等)→ 静态兜底、`anchored=false`,
-///   前端据此给"默认入口无法确定"诚实文案;默认那处是认不出渠道的原生可执行文件
-///   → `Unmanaged`,前端跳过并提示用原安装方式升级。
+/// Compute a tool's upgrade command and "whether confirmation is needed". One copy shared by all
+/// platforms:
+/// - Upgrade planning for **Windows + WSL tools** (the override is a `\\wsl$\<distro>\...` UNC
+///   path) always uses the POSIX static command without anchoring: the anchored command is a
+///   Windows host absolute path, completely invalid once it crosses the `wsl.exe` boundary into
+///   the distro file system; and `enumerate_tool_installations` doesn't look into the WSL file
+///   system, so there is no anchor point. This class explicitly short-circuits to `(unix_static,
+///   false, false)`, and the frontend shows no confirmation.
+///   **Must use `wsl_tool_action_shell_command` (the unix version) rather than
+///    `static_fallback_command`**: the latter reads `tool_action_shell_command`, which on a
+///    Windows target returns the PowerShell installer for hermes, not applicable across wsl.exe;
+///    the WSL branch of `build_tool_action_line` uses the same wrapper, guaranteeing that the
+///    command shown to the frontend by plan matches the one actually executed from the .bat.
+/// - Other platforms and native Windows tools go through `resolve_update_command`: hit → anchored;
+///   None (no default / no sibling, etc.) → static fallback with `anchored=false`, from which the
+///   frontend shows the honest "default entry can't be determined" text; if the default install is
+///   a native executable of an unrecognized channel → `Unmanaged`, and the frontend skips it and
+///   suggests upgrading with the original install method.
 fn plan_command_for(tool: &str, installs: &[ToolInstallation]) -> (UpdateCommand, bool) {
     #[cfg(target_os = "windows")]
     {
@@ -4370,8 +4608,10 @@ fn plan_command_for(tool: &str, installs: &[ToolInstallation]) -> (UpdateCommand
     (resolve_update_command(tool, installs), installs.len() >= 2)
 }
 
-/// 多处安装是否构成"真冲突"：≥2 处，且(版本分歧 或 有的能跑有的跑不起来)。
-/// 同版本装两份且都能跑不算冲突（不打扰用户）。诊断展示据此判定。
+/// Whether multiple installs constitute a "real conflict": >=2 of them, and (versions differ or
+/// some run and some don't).
+/// Two installs of the same version that both run don't count as a conflict (don't bother the
+/// user). The diagnostic display is based on this.
 fn is_conflicting(installs: &[ToolInstallation]) -> bool {
     if installs.len() < 2 {
         return false;
@@ -4383,31 +4623,41 @@ fn is_conflicting(installs: &[ToolInstallation]) -> bool {
     distinct_versions.len() > 1 || runnable_mixed
 }
 
-/// 一次"探测工具安装分布"的结果：枚举到的所有安装 + 各项衍生判定。同时服务两条
-/// 路径——诊断展示（`is_conflict`）与升级确认（`needs_confirmation`/`command`/`anchored`）。
-/// 字段保持 snake_case（与 `ToolInstallation` 一致），前端按同名读取。
+/// Result of one "probe tool install distribution" run: all enumerated installs plus the derived
+/// judgments. Serves two paths at once: diagnostic display (`is_conflict`) and upgrade
+/// confirmation (`needs_confirmation`/`command`/`anchored`).
+/// Fields stay snake_case (consistent with `ToolInstallation`) and the frontend reads them by the
+/// same names.
 #[derive(Debug, serde::Serialize)]
 pub struct ToolInstallationReport {
     tool: String,
-    /// 该工具枚举到的所有安装。
+    /// All installs enumerated for this tool.
     installs: Vec<ToolInstallation>,
-    /// 严阈值：≥2 且(版本分歧或运行态混合)。诊断按钮/自动补诊据此展示冲突。
+    /// Strict threshold: >=2 and (versions differ or mixed run states). The diagnose button /
+    /// automatic follow-up diagnosis shows conflicts based on this.
     is_conflict: bool,
-    /// 宽阈值：≥2 处。升级确认据此弹窗（升级只动一处，任何多处都该让用户知情）。
+    /// Loose threshold: >=2 installs. Upgrade confirmation pops up based on this (an upgrade only
+    /// touches one, so the user should be told about any multiple installs).
     needs_confirmation: bool,
-    /// 锚定后将执行的升级命令（仅展示；真正执行时后端会重新生成，不信任前端回传）。
+    /// Upgrade command that will be executed after anchoring (display only; on actual execution
+    /// the backend regenerates it and doesn't trust what the frontend sends back).
     command: String,
-    /// 是否成功锚定到某处具体安装。false = 退到裸 fallback 命令（无法确定命令行实际
-    /// 命中哪处，或该处无同级 npm）；前端据此给出"默认入口无法确定"的诚实文案。
+    /// Whether it was successfully anchored to a specific install. false = fell back to the bare
+    /// fallback command (can't determine which install the command line actually hits, or that one
+    /// has no sibling npm); the frontend shows the honest "default entry can't be determined" text
+    /// based on this.
     anchored: bool,
-    /// 默认那处是认不出安装渠道的原生可执行文件（见 `UpdateCommand::Unmanaged`）：
-    /// 不会执行升级，此时 `command` 为空；前端跳过该工具并提示用原安装方式升级。
+    /// The default install is a native executable of an unrecognized install channel (see
+    /// `UpdateCommand::Unmanaged`): no upgrade is run and `command` is empty; the frontend skips
+    /// the tool and suggests upgrading with the original install method.
     unmanaged: bool,
 }
 
-/// 探测各工具的安装分布：枚举所有安装、标记冲突、生成锚定升级命令。只读、无副作用。
-/// 诊断按钮、升级前确认、升级后补诊共用此命令，各取所需字段——避免对同一份枚举结果
-/// 散落多套下游判定。
+/// Probe each tool's install distribution: enumerate all installs, flag conflicts, generate
+/// anchored upgrade commands. Read-only, no side effects.
+/// The diagnose button, the pre-upgrade confirmation and the post-upgrade follow-up diagnosis
+/// share this command, each taking the fields it needs, which avoids several downstream judgments
+/// scattered over the same enumeration result.
 #[tauri::command]
 pub async fn probe_tool_installations(
     tools: Vec<String>,
@@ -4444,8 +4694,9 @@ pub async fn probe_tool_installations(
     .map_err(|e| format!("probe task join error: {e}"))
 }
 
-/// 「应用」页显示每个工具的路径、安装来源和多处安装。和升级前的预检是同一份枚举，
-/// 单列一个命令只为把「打开页面时的展示」和「点升级时的预检」分开调用。
+/// The "Applications" page shows each tool's path, install source and multiple installs. It is the
+/// same enumeration as the pre-upgrade check; it has a separate command only so that "display when
+/// the page opens" and "pre-check when upgrade is clicked" are invoked separately.
 #[tauri::command]
 pub async fn list_tool_installations(
     tools: Vec<String>,
@@ -4470,8 +4721,8 @@ fn wsl_distro_for_tool(tool: &str) -> Option<String> {
     wsl_distro_from_path(&override_dir)
 }
 
-/// 从 UNC 路径中提取 WSL 发行版名称
-/// 支持 `\\wsl$\Ubuntu\...` 和 `\\wsl.localhost\Ubuntu\...` 两种格式
+/// Extract the WSL distribution name from a UNC path.
+/// Supports both the `\\wsl$\Ubuntu\...` and `\\wsl.localhost\Ubuntu\...` formats
 #[cfg(target_os = "windows")]
 fn wsl_distro_from_path(path: &Path) -> Option<String> {
     use std::path::{Component, Prefix};
@@ -4495,10 +4746,12 @@ fn wsl_distro_from_path(path: &Path) -> Option<String> {
     }
 }
 
-/// 打开指定提供商的终端
+/// Open a terminal for the specified provider.
 ///
-/// 根据提供商配置的环境变量启动一个带有该提供商特定设置的终端
-/// 无需检查是否为当前激活的提供商，任何提供商都可以打开终端
+/// Starts a terminal with that provider's specific settings, using the environment variables from
+/// the provider config.
+/// No need to check whether it is the currently active provider; a terminal can be opened for any
+/// provider.
 #[allow(non_snake_case)]
 #[tauri::command]
 pub async fn open_provider_terminal(
@@ -4510,7 +4763,7 @@ pub async fn open_provider_terminal(
     let app_type = AppType::from_str(&app).map_err(|e| e.to_string())?;
     let launch_cwd = resolve_launch_cwd(cwd)?;
 
-    // 获取提供商配置
+    // Get the provider config
     let providers = ProviderService::list(state.inner(), app_type.clone())
         .map_err(|e| format!("获取提供商列表失败: {e}"))?;
 
@@ -4518,18 +4771,19 @@ pub async fn open_provider_terminal(
         .get(&providerId)
         .ok_or_else(|| format!("提供商 {providerId} 不存在"))?;
 
-    // 从提供商配置中提取环境变量
+    // Extract environment variables from the provider config
     let config = &provider.settings_config;
     let env_vars = extract_env_vars_from_config(config, &app_type);
 
-    // 根据平台启动终端，传入提供商ID用于生成唯一的配置文件名
+    // Launch a terminal according to the platform, passing the provider ID used to generate a
+    // unique config file name
     launch_terminal_with_env(env_vars, &providerId, launch_cwd.as_deref())
         .map_err(|e| format!("启动终端失败: {e}"))?;
 
     Ok(true)
 }
 
-/// 从提供商配置中提取环境变量
+/// Extract environment variables from the provider config
 fn extract_env_vars_from_config(
     config: &serde_json::Value,
     app_type: &AppType,
@@ -4540,7 +4794,7 @@ fn extract_env_vars_from_config(
         return env_vars;
     };
 
-    // 处理 env 字段（Claude/Gemini 通用）
+    // Handle the env field (common to Claude/Gemini)
     if let Some(env) = obj.get("env").and_then(|v| v.as_object()) {
         for (key, value) in env {
             if let Some(str_val) = value.as_str() {
@@ -4548,7 +4802,7 @@ fn extract_env_vars_from_config(
             }
         }
 
-        // 处理 base_url: 根据应用类型添加对应的环境变量
+        // Handle base_url: add the corresponding environment variable according to the app type
         let base_url_key = match app_type {
             AppType::Claude | AppType::ClaudeDesktop | AppType::ClaudeScience => Some("ANTHROPIC_BASE_URL"),
             AppType::Gemini => Some("GOOGLE_GEMINI_BASE_URL"),
@@ -4562,14 +4816,14 @@ fn extract_env_vars_from_config(
         }
     }
 
-    // Codex 使用 auth 字段转换为 OPENAI_API_KEY
+    // Codex uses the auth field, converted to OPENAI_API_KEY
     if *app_type == AppType::Codex {
         if let Some(auth) = obj.get("auth").and_then(|v| v.as_str()) {
             env_vars.push(("OPENAI_API_KEY".to_string(), auth.to_string()));
         }
     }
 
-    // Gemini 使用 api_key 字段转换为 GEMINI_API_KEY
+    // Gemini uses the api_key field, converted to GEMINI_API_KEY
     if *app_type == AppType::Gemini {
         if let Some(api_key) = obj.get("api_key").and_then(|v| v.as_str()) {
             env_vars.push(("GEMINI_API_KEY".to_string(), api_key.to_string()));
@@ -4604,8 +4858,8 @@ fn resolve_launch_cwd(cwd: Option<String>) -> Result<Option<PathBuf>, String> {
     Ok(Some(resolved))
 }
 
-/// 创建临时配置文件并启动 claude 终端
-/// 使用 --settings 参数传入提供商特定的 API 配置
+/// Create a temporary config file and launch a claude terminal.
+/// Uses the --settings argument to pass the provider-specific API config
 fn launch_terminal_with_env(
     env_vars: Vec<(String, String)>,
     provider_id: &str,
@@ -4618,7 +4872,7 @@ fn launch_terminal_with_env(
         std::process::id()
     ));
 
-    // 创建并写入配置文件
+    // Create and write the config file
     write_claude_config(&config_file, &env_vars)?;
 
     #[cfg(target_os = "macos")]
@@ -4643,7 +4897,7 @@ fn launch_terminal_with_env(
     Err("不支持的操作系统".to_string())
 }
 
-/// 写入 claude 配置文件
+/// Write the claude config file
 fn write_claude_config(
     config_file: &std::path::Path,
     env_vars: &[(String, String)],
@@ -4663,7 +4917,7 @@ fn write_claude_config(
     std::fs::write(config_file, config_json).map_err(|e| format!("写入配置文件失败: {e}"))
 }
 
-/// macOS: 根据用户首选终端启动
+/// macOS: launch according to the user's preferred terminal
 #[cfg(target_os = "macos")]
 fn launch_macos_terminal(config_file: &std::path::Path, cwd: Option<&Path>) -> Result<(), String> {
     use std::os::unix::fs::PermissionsExt;
@@ -4681,7 +4935,8 @@ fn launch_macos_terminal(config_file: &std::path::Path, cwd: Option<&Path>) -> R
     let provider_command = build_provider_command_line(&shell, &config_path, cwd);
 
     // Write the shell script to a temp file
-    // 脚本使用 POSIX sh 语法确保可移植性，exec 行切换到用户交互式 shell
+    // The script uses POSIX sh syntax for portability; the exec line switches to the user's
+    // interactive shell
     let script_content = format!(
         r#"#!/usr/bin/env sh
 trap 'rm -f "{config_path}" "{script_file}"' EXIT
@@ -4967,7 +5222,8 @@ fn launch_macos_ghostty(script_file: &std::path::Path) -> Result<(), String> {
     }
 }
 
-/// macOS: 使用 open -na 启动支持 --args 参数的终端（Alacritty/Kitty/WezTerm/Kaku）
+/// macOS: use open -na to launch terminals that support the --args parameter
+/// (Alacritty/Kitty/WezTerm/Kaku)
 #[cfg(target_os = "macos")]
 fn launch_macos_open_app(
     app_name: &str,
@@ -5055,7 +5311,7 @@ fn launch_macos_warp(script_file: &std::path::Path) -> Result<(), String> {
     Ok(())
 }
 
-/// Linux: 根据用户首选终端启动
+/// Linux: launch according to the user's preferred terminal
 #[cfg(target_os = "linux")]
 fn launch_linux_terminal(config_file: &std::path::Path, cwd: Option<&Path>) -> Result<(), String> {
     use std::os::unix::fs::PermissionsExt;
@@ -5172,7 +5428,7 @@ fn which_command(cmd: &str) -> bool {
         .unwrap_or(false)
 }
 
-/// Windows: 根据用户首选终端启动
+/// Windows: launch according to the user's preferred terminal
 #[cfg(target_os = "windows")]
 fn launch_windows_terminal(
     temp_dir: &std::path::Path,
@@ -5183,8 +5439,9 @@ fn launch_windows_terminal(
     let terminal = preferred.as_deref().unwrap_or("cmd");
 
     let bat_file = temp_dir.join(format!("cc_switch_claude_{}.bat", std::process::id()));
-    // 配置文件和 .bat 同在 temp_dir（%TEMP% 含用户名），用 %~dp0 引用：目录由 cmd
-    // 运行时展开，不进 .bat 字节，非 ASCII 用户名下也不会乱码（#8034）。
+    // The config file and the .bat are both in temp_dir (%TEMP% contains the user name),
+    // referenced with %~dp0: the directory is expanded by cmd at run time and never enters the
+    // .bat bytes, so non-ASCII user names don't get garbled either (#8034).
     let config_name = config_file
         .file_name()
         .map(|name| name.to_string_lossy().into_owned())
@@ -5256,15 +5513,19 @@ fn is_windows_unc_path(path: &str) -> bool {
     path.starts_with(r"\\")
 }
 
-/// 非 ASCII 的项目目录经这个环境变量传给 Claude 启动 .bat。
+/// A non-ASCII project directory is passed to the Claude launch .bat through this environment
+/// variable.
 #[cfg_attr(not(target_os = "windows"), allow(dead_code))]
 const WINDOWS_CWD_ENV: &str = "CC_SWITCH_INTERNAL_CWD";
 
-/// 生成切到项目目录的 .bat 行，第二项是需要给启动进程设置的 `WINDOWS_CWD_ENV` 值。
+/// Generate the .bat line that changes to the project directory; the second item is the
+/// `WINDOWS_CWD_ENV` value that needs to be set on the launched process.
 ///
-/// cmd 按控制台代码页解码 .bat 字节，非 ASCII 路径以 UTF-8 写进文件会乱码（#8034）；
-/// 环境变量在 Windows 内部保持 Unicode，所以这类路径改由环境变量传入。纯 ASCII
-/// 路径照旧写进文件，不依赖终端继承环境变量（旧版 Windows Terminal 不继承）。
+/// cmd decodes .bat bytes using the console code page, so a non-ASCII path written to the file as
+/// UTF-8 gets garbled (#8034);
+/// environment variables stay Unicode inside Windows, so such paths are passed through an
+/// environment variable instead. Pure ASCII paths are written into the file as before, without
+/// relying on the terminal inheriting environment variables (old Windows Terminal versions don't).
 #[cfg_attr(not(target_os = "windows"), allow(dead_code))]
 fn build_windows_cwd_command_str(path: &str) -> (String, Option<String>) {
     let (target, env_value, cleanup) = if path.is_ascii() {
@@ -5310,7 +5571,8 @@ fn run_windows_start_command(args: &[&str], terminal_name: &str) -> Result<(), S
     run_windows_start_command_with_env(args, terminal_name, &[])
 }
 
-/// 同 `run_windows_start_command`，额外给启动的终端设置环境变量（`start` 会继承）。
+/// Same as `run_windows_start_command`, additionally setting environment variables on the launched
+/// terminal (`start` inherits them).
 #[cfg(target_os = "windows")]
 fn run_windows_start_command_with_env(
     args: &[&str],
@@ -5342,12 +5604,14 @@ fn run_windows_start_command_with_env(
     Ok(())
 }
 
-/// 打开用户首选终端并在其中执行一段可信命令脚本。脚本尾部 `read -r` / `pause`
-/// 是刻意设计的——让命令退出后窗口不要瞬间关闭，用户才看得到 `command
-/// not found` / `ModuleNotFoundError` 这类诊断信息。
+/// Open the user's preferred terminal and execute a trusted command script in it. The `read -r` /
+/// `pause` at the end of the script is deliberate: it keeps the window from closing instantly
+/// after the command exits, so the user can see diagnostics such as `command not found` /
+/// `ModuleNotFoundError`.
 ///
-/// **Security**：`command_line` 会被原样拼进 shell/batch 脚本，调用方必须
-/// 保证它是可信字符串（当前只由后端硬编码调用）。
+/// **Security**: `command_line` is spliced verbatim into the shell/batch script, so the caller
+///  must guarantee it is a trusted string (currently only invoked with hardcoded values from the
+///  backend).
 pub(crate) fn launch_terminal_running(command_line: &str, label: &str) -> Result<(), String> {
     let temp_dir = std::env::temp_dir();
     let pid = std::process::id();
@@ -5528,7 +5792,7 @@ read -r _
     }
 }
 
-/// 设置窗口主题（Windows/macOS 标题栏颜色）
+/// Set the window theme (Windows/macOS title bar color)
 /// theme: "dark" | "light" | "system"
 #[tauri::command]
 pub async fn set_window_theme(window: tauri::Window, theme: String) -> Result<(), String> {
@@ -5597,7 +5861,8 @@ mod tests {
         };
         started_rx.await.unwrap();
 
-        // 独立调用者（例如重挂后的页面）不能重复启动正在执行的工具。
+        // An independent caller (such as a remounted page) cannot start a tool that is already
+        // running.
         assert_eq!(
             coordinator
                 .run(vec!["codex"], |_| panic!("duplicate must not execute"))
@@ -5605,7 +5870,8 @@ mod tests {
                 .unwrap_err(),
             "TOOL_ACTION_IN_PROGRESS"
         );
-        // 批次部分取锁失败时，已取得的其他工具锁也必须释放。
+        // When acquiring part of a batch's locks fails, the locks already acquired for other
+        // tools must also be released.
         assert!(coordinator
             .run(vec!["claude", "codex"], |_| panic!(
                 "batch must not execute"
@@ -5672,7 +5938,8 @@ mod tests {
             tokio::pin!(cancelled);
             assert!(futures::poll!(cancelled.as_mut()).is_pending());
         }
-        // 尚未开始的排队请求取消后可以重试，但仍须等待正在运行的子任务退出。
+        // A queued request that hasn't started can be retried after cancellation, but must still
+        // wait for the running subtask to exit.
         let retry = coordinator.run(vec!["claude"], |_| Ok(()));
         tokio::pin!(retry);
         assert!(futures::poll!(retry.as_mut()).is_pending());
@@ -5815,8 +6082,9 @@ mod tests {
         );
     }
 
-    /// 探测 helper 正常路径：spawn（含 pre_exec setsid）能启动、输出能捕获。
-    /// `/bin/echo --version` 在 macOS/Linux 均即刻成功退出。
+    /// Normal path of the probe helper: spawn (including the pre_exec setsid) can start and output
+    /// can be captured.
+    /// `/bin/echo --version` exits successfully right away on both macOS/Linux.
     #[cfg(not(target_os = "windows"))]
     #[test]
     fn probe_version_command_captures_healthy_tool_output() {
@@ -5825,10 +6093,12 @@ mod tests {
         assert!(out.status.success());
     }
 
-    /// 超时击杀路径：挂死的子进程到点被整组击杀、wait 返回超时错误而非永等。
-    /// 同时锚定 setsid 改造后的语义——child 是新会话/新进程组组长，
-    /// terminate_child_tree 的 kill(-pid) 仍能命中（回归红线：改回 process_group
-    /// 或去掉隔离都会让本测试的击杀路径失效）。
+    /// Timeout kill path: a hung child is killed as a whole group when time is up, and wait
+    /// returns a timeout error instead of waiting forever.
+    /// Also pins down the semantics after the setsid change: the child is the leader of a new
+    /// session/process group, and the kill(-pid) of terminate_child_tree can still hit it
+    /// (regression red line: switching back to process_group or removing the isolation would break
+    /// this test's kill path).
     #[cfg(not(target_os = "windows"))]
     #[test]
     fn isolated_hung_child_is_killed_on_deadline() {
@@ -5958,12 +6228,13 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn test_get_user_shell_fallback() {
-        // $SHELL 未设置时应按平台 fallback
-        // 此测试验证 fallback 逻辑，但不验证环境变量值（取决于运行环境）
+        // Should fall back per platform when $SHELL is unset.
+        // This test verifies the fallback logic but not the environment variable value (depends
+        // on the run environment)
         let shell = get_user_shell();
-        // 至少应返回一个合法的绝对路径
+        // Should at least return a valid absolute path
         assert!(valid_user_shell_path(&shell));
-        // basename 应为合法 shell 名
+        // The basename should be a valid shell name
         let basename = shell.rsplit('/').next().unwrap_or("sh");
         assert!(["sh", "bash", "zsh", "fish", "dash"].contains(&basename));
     }
@@ -6017,23 +6288,27 @@ mod tests {
             "echo __CCSWITCH_VERSION__; claude --version"
         );
 
-        // Ubuntu 的 update-motd 在当天第一个交互式 login shell 里打印 MOTD，
-        // 整段取第一个版本号会拿到 24.04.4（#7347）
+        // Ubuntu's update-motd prints the MOTD in the first interactive login shell of the day,
+        // so taking the first version number from the whole output would give 24.04.4 (#7347)
         let motd = "Welcome to Ubuntu 24.04.4 LTS (GNU/Linux 6.6.87.2-microsoft-standard-WSL2 x86_64)\n\n * Documentation:  https://help.ubuntu.com\n__CCSWITCH_VERSION__\n2.1.270 (Claude Code)";
         assert_eq!(after_version_sentinel(motd), "2.1.270 (Claude Code)");
 
-        // 兜底链 `-lic || -lc || -c` 会多次打印哨兵：取最后一次之后
+        // The fallback chain `-lic || -lc || -c` prints the sentinel several times: take what
+        // follows the last one
         let chained = "__CCSWITCH_VERSION__\nbash: warning\n__CCSWITCH_VERSION__\n1.2.3";
         assert_eq!(after_version_sentinel(chained), "1.2.3");
 
-        // OSC 序列没有换行、直接粘在哨兵前面（地址取自 RFC 5737 文档保留段）
+        // The OSC sequence has no newline and sticks directly in front of the sentinel (address
+        // taken from the RFC 5737 documentation range)
         let glued = "\x1b]1337;RemoteHost=user@198.51.100.23\x07__CCSWITCH_VERSION__\n0.154.0";
         assert_eq!(after_version_sentinel(glued), "0.154.0");
 
-        // 版本打在 stderr 的工具：哨兵之后为空，调用方回退到 stderr
+        // Tools that print the version to stderr: nothing follows the sentinel, so the caller
+        // falls back to stderr
         assert_eq!(after_version_sentinel("__CCSWITCH_VERSION__\n"), "");
 
-        // 没有哨兵（shell 在执行载荷前就失败）：原样返回，行为不变
+        // No sentinel (the shell failed before executing the payload): return as is, behavior
+        // unchanged
         assert_eq!(
             after_version_sentinel("sh: 1: bad: not found"),
             "sh: 1: bad: not found"
@@ -6049,7 +6324,8 @@ mod tests {
 
     #[test]
     fn github_release_version_prefers_semver_in_name_over_calendar_tag() {
-        // Hermes 官方 release：tag 日历式，语义版本只在 name 里；2026-08-19 起括号内还多了个 v
+        // Hermes official release: the tag is calendar-style and the semantic version is only in
+        // name; since 2026-08-19 there is also an extra v inside the parentheses
         for (name, tag, want) in [
             ("Hermes Agent v0.20.4 (2026.8.18)", "v2026.8.18", "0.20.4"),
             ("Hermes Agent v0.21.0 (v2026.8.31)", "v2026.8.31", "0.21.0"),
@@ -6070,7 +6346,7 @@ mod tests {
 
     #[test]
     fn github_release_version_falls_back_to_semver_tag() {
-        // opencode：name == tag，走 name 或 tag 结果一致
+        // opencode: name == tag, so using name or tag gives the same result
         let named = serde_json::json!({ "name": "v1.18.18", "tag_name": "v1.18.18" });
         assert_eq!(
             github_release_version_from_json(&named).as_deref(),
@@ -6090,7 +6366,8 @@ mod tests {
 
     #[test]
     fn github_release_version_rejects_calendar_versions_and_rate_limit_body() {
-        // name 与 tag 都只有日历式数字：不得把 2026.8.31 当版本号（前端会永久判定"可更新"）
+        // name and tag both only have calendar-style numbers: 2026.8.31 must not be taken as a
+        // version number (the frontend would permanently report "update available")
         let calendar = serde_json::json!({
             "name": "Hermes Agent (2026.8.31)",
             "tag_name": "v2026.8.31"
@@ -6098,7 +6375,7 @@ mod tests {
         assert_eq!(github_release_version_from_json(&calendar), None);
         let four_seg = serde_json::json!({ "tag_name": "v2026.8.16.2" });
         assert_eq!(github_release_version_from_json(&four_seg), None);
-        // GitHub 未认证限流响应只有 message / documentation_url
+        // GitHub's unauthenticated rate limit response only has message / documentation_url
         let limited = serde_json::json!({
             "message": "API rate limit exceeded for 1.2.3.4.",
             "documentation_url": "https://docs.github.com/rest"
@@ -6113,9 +6390,10 @@ mod tests {
     #[test]
     fn hermes_pypi_fallback_is_hidden_when_local_leads() {
         let pypi = || Some("0.19.0".to_string());
-        // GitHub 不可达、PyPI 仍停在 0.19.0：本地 0.21.0 时不展示旧值（否则"最新 < 当前"）
+        // GitHub unreachable and PyPI still stuck at 0.19.0: don't show the old value when local
+        // is 0.21.0 (otherwise "latest < current")
         assert_eq!(drop_latest_behind_local(pypi(), Some("0.21.0")), None);
-        // 本地等于 / 落后 PyPI，或本地未知：照常展示
+        // Local equals / is behind PyPI, or local is unknown: show as usual
         assert_eq!(
             drop_latest_behind_local(pypi(), Some("0.19.0")).as_deref(),
             Some("0.19.0")
@@ -6128,7 +6406,7 @@ mod tests {
             drop_latest_behind_local(pypi(), None).as_deref(),
             Some("0.19.0")
         );
-        // 本地无法解析时保守视为未领先
+        // When local can't be parsed, conservatively treat it as not ahead
         assert_eq!(
             drop_latest_behind_local(pypi(), Some("unknown")).as_deref(),
             Some("0.19.0")
@@ -6192,7 +6470,8 @@ mod tests {
         let requested = vec!["unsupported".to_string(), "mcode".to_string()];
         assert_eq!(normalize_requested_tools(&requested), vec!["mcode"]);
         assert_eq!(tool_display_name("mcode"), "MiniMax Code");
-        // npm 上同名的 `mcode` 是无关项目，官方包是 scoped 的 @minimax-ai/code。
+        // The `mcode` of the same name on npm is an unrelated project; the official package is
+        // the scoped @minimax-ai/code.
         assert_eq!(npm_package_for("mcode"), Some("@minimax-ai/code"));
         let npm = npm_install_command_for("mcode").unwrap();
         assert_eq!(
@@ -6229,12 +6508,13 @@ mod tests {
             mcode_install_root_candidate("/opt/mcode/bin/mcode", McodeLayout::Posix),
             "/opt/mcode"
         );
-        // 根目录本身叫 bin：POSIX 只去掉入口所在的那一层 bin。
+        // The root itself is named bin: POSIX only strips the one `bin` level holding the entry.
         assert_eq!(
             mcode_install_root_candidate("/opt/bin/bin/mcode", McodeLayout::Posix),
             "/opt/bin"
         );
-        // Windows 入口直接在根目录，根目录叫 bin 也不能再上跳一级。
+        // The Windows entry is directly in the root, so even if the root is named bin we must not
+        // go up another level.
         assert_eq!(
             mcode_install_root_candidate("C:\\Users\\me\\bin\\mcode.cmd", McodeLayout::Windows),
             "C:\\Users\\me\\bin"
@@ -6261,7 +6541,8 @@ mod tests {
             .as_deref(),
             Some("C:\\Users\\me\\.minimax-code")
         );
-        // 用户自建软链：入口不在安装目录，但真身是 launcher。
+        // User-made symlink: the entry isn't in the install directory, but the real file is the
+        // launcher.
         assert_eq!(
             mcode_script_install_root(
                 "/Users/me/.local/bin/mcode",
@@ -6271,7 +6552,8 @@ mod tests {
             .as_deref(),
             Some("/Users/me/.minimax-code")
         );
-        // 全局 npm 安装、以及同名数据目录 `~/.minimax` 都不是 installer 布局。
+        // A global npm install and the data directory of the same name `~/.minimax` are not
+        // installer layouts.
         assert_eq!(
             mcode_script_install_root(
                 "/opt/homebrew/bin/mcode",
@@ -6290,8 +6572,9 @@ mod tests {
         );
     }
 
-    /// 在 tempdir 下按 `layout` 搭一个自定义 `MCODE_INSTALL_DIR`（`<tmp>/apps/<root_name>`，
-    /// 目录名不是 `.minimax-code`）的 installer 布局，返回 `(TempDir, root, 入口路径)`。
+    /// Set up an installer layout in a tempdir according to `layout`, with a custom
+    /// `MCODE_INSTALL_DIR` (`<tmp>/apps/<root_name>`, directory name not `.minimax-code`), and
+    /// return `(TempDir, root, entry path)`.
     fn mcode_custom_install(
         root_name: &str,
         layout: McodeLayout,
@@ -6329,7 +6612,8 @@ mod tests {
             ("mcode", McodeLayout::Posix),
             ("bin", McodeLayout::Posix),
             ("mcode", McodeLayout::Windows),
-            // MCODE_INSTALL_DIR=C:\Users\me\bin：入口 `<root>\mcode.cmd` 的父目录名就是 bin。
+            // MCODE_INSTALL_DIR=C:\Users\me\bin: the parent directory name of the entry
+            // `<root>\mcode.cmd` is bin.
             ("bin", McodeLayout::Windows),
         ] {
             let (_dir, root, entry) = mcode_custom_install(root_name, layout);
@@ -6341,7 +6625,8 @@ mod tests {
             );
         }
 
-        // 端到端：单处安装也必须原地重跑 installer，不能退到全局 `npm i -g`。
+        // End to end: a single install must also rerun the installer in place and must not fall
+        // back to a global `npm i -g`.
         let (_dir, root, entry) = mcode_custom_install("mcode", McodeLayout::NATIVE);
         write_mcode_receipt(&root, "minimax-code", "npm-prefix", &root, false);
         let installs = vec![ToolInstallation {
@@ -6361,7 +6646,8 @@ mod tests {
 
     #[test]
     fn mcode_receipt_tolerates_utf8_bom() {
-        // install.ps1 在 Windows PowerShell 5.1 下用 `Set-Content -Encoding UTF8` 写回执，带 BOM。
+        // install.ps1 writes the receipt with `Set-Content -Encoding UTF8` under Windows
+        // PowerShell 5.1, with a BOM.
         let (_dir, root, entry) = mcode_custom_install("mcode", McodeLayout::Windows);
         write_mcode_receipt(&root, "minimax-code", "npm-prefix", &root, true);
         assert_eq!(
@@ -6373,11 +6659,11 @@ mod tests {
     #[test]
     fn mcode_receipt_rejects_foreign_or_mismatched_receipts() {
         let layout = McodeLayout::NATIVE;
-        // 没有回执：不认领。
+        // No receipt: don't claim.
         let (_dir, _root, entry) = mcode_custom_install("mcode", layout);
         assert_eq!(mcode_receipt_install_root(&entry, layout), None);
 
-        // 不是 MiniMax Code 的回执、或不归 npm-prefix 管：不认领。
+        // Not a MiniMax Code receipt, or not managed by npm-prefix: don't claim.
         for (product, owner) in [
             ("other", "npm-prefix"),
             ("minimax-code", "managed-installer"),
@@ -6391,7 +6677,7 @@ mod tests {
             );
         }
 
-        // prefix 指向别的目录（拷贝来的回执）：不认领。
+        // prefix points to another directory (a copied receipt): don't claim.
         let elsewhere = tempfile::tempdir().unwrap();
         let (_dir, root, entry) = mcode_custom_install("mcode", layout);
         write_mcode_receipt(
@@ -6413,22 +6699,23 @@ mod tests {
         );
         assert_eq!(compare_semver("2.1.154", "2.1.156"), Some(Ordering::Less));
         assert_eq!(compare_semver("2.1.156", "2.1.156"), Some(Ordering::Equal));
-        // 预发布 < 同核心正式版
+        // Prerelease < release with the same core
         assert_eq!(
             compare_semver("2.1.156-beta.1", "2.1.156"),
             Some(Ordering::Less)
         );
-        // core 更高的预发布仍高于较低的正式版（gemini nightly 场景）
+        // A prerelease with a higher core is still higher than a lower release (gemini nightly
+        // scenario)
         assert_eq!(
             compare_semver("0.45.0-nightly.1", "0.44.1"),
             Some(Ordering::Greater)
         );
-        // 大 patch（codex 时间戳式）不溢出
+        // Large patch (codex timestamp style) doesn't overflow
         assert_eq!(
             compare_semver("0.1.2505172116", "0.135.0"),
             Some(Ordering::Less)
         );
-        // 无法解析返回 None（gemini 的 `false` 脏 tag）
+        // Unparseable returns None (gemini's `false` dirty tag)
         assert_eq!(compare_semver("false", "1.0.0"), None);
     }
 
@@ -6442,27 +6729,29 @@ mod tests {
         });
         let map = tags.as_object().unwrap();
 
-        // 本地领先 latest（在 next 通道）→ 补查到 next，数字对齐
+        // Local ahead of latest (on the next channel) → also query next, so the numbers line up
         assert_eq!(
             pick_latest_version(map, &["next"], Some("2.1.156")),
             Some("2.1.156".to_string())
         );
-        // 本地等于 latest → 不补查，仍显示 latest
+        // Local equals latest → no extra query, still show latest
         assert_eq!(
             pick_latest_version(map, &["next"], Some("2.1.154")),
             Some("2.1.154".to_string())
         );
-        // 本地落后 latest（稳定通道用户）→ 不补查，不被推向预发布版
+        // Local behind latest (stable channel user) → no extra query, don't push them to a
+        // prerelease
         assert_eq!(
             pick_latest_version(map, &["next"], Some("2.1.145")),
             Some("2.1.154".to_string())
         );
-        // 无预发布白名单 → 永远只看 latest（不解析 local，避免脏 local 触发）
+        // No prerelease allowlist → always only look at latest (local isn't parsed, so a dirty
+        // local can't trigger it)
         assert_eq!(
             pick_latest_version(map, &[], Some("2.1.156")),
             Some("2.1.154".to_string())
         );
-        // 本地版本未知 → 保守只看 latest
+        // Local version unknown → conservatively only look at latest
         assert_eq!(
             pick_latest_version(map, &["next"], None),
             Some("2.1.154".to_string())
@@ -6472,13 +6761,13 @@ mod tests {
     #[test]
     fn test_pick_latest_version_filters_dirty_prerelease() {
         use serde_json::json;
-        // 模拟 codex：beta 是低于 latest 的时间戳式脏版本
+        // Simulates codex: beta is a timestamp-style dirty version lower than latest
         let tags = json!({
             "latest": "0.135.0",
             "beta": "0.1.2505172116"
         });
         let map = tags.as_object().unwrap();
-        // 即便本地领先 latest，低于 latest 的脏 beta 也不会被选
+        // Even when local is ahead of latest, a dirty beta lower than latest is not chosen
         assert_eq!(
             pick_latest_version(map, &["beta"], Some("0.200.0")),
             Some("0.135.0".to_string())
@@ -6487,20 +6776,22 @@ mod tests {
 
     #[test]
     fn test_npm_dist_tags_url() {
-        // 普通包名直接拼进路径
+        // Plain package names are spliced straight into the path
         assert_eq!(
             npm_dist_tags_url("openclaw"),
             "https://registry.npmjs.org/-/package/openclaw/dist-tags"
         );
-        // scoped 包名的 `/` 按 registry 约定转义成 %2f
+        // The `/` of a scoped package name is escaped to %2f per registry convention
         assert_eq!(
             npm_dist_tags_url("@openai/codex"),
             "https://registry.npmjs.org/-/package/@openai%2fcodex/dist-tags"
         );
     }
 
-    /// `parent_dir` 是锚定层"由 bin 路径推导同目录绝对路径"的基石,跨平台共用——
-    /// 这里固化 `\`/`/`/混合分隔符/根边界四种情况,避免未来重构悄悄改语义。
+    /// `parent_dir` is the cornerstone of the anchoring layer's "derive a same-directory absolute
+    /// path from the bin path", shared across platforms. This pins down the four cases
+    /// `\`/`/`/mixed separators/root boundary, so future refactors can't quietly change the
+    /// semantics.
     mod parent_dir_cases {
         use super::super::*;
 
@@ -6522,8 +6813,9 @@ mod tests {
 
         #[test]
         fn mixed_separators_takes_rightmost() {
-            // Windows 上 `Path::join` 与字符串拼接可能产出混合分隔符;取**两种之中最右
-            // 出现**的位置,而非"优先 `\`"——后者在混合时会取错父目录。
+            // On Windows, `Path::join` and string concatenation can produce mixed separators;
+            // take the position of **whichever of the two occurs rightmost**, not "`\` first",
+            // which would take the wrong parent directory when they are mixed.
             assert_eq!(
                 parent_dir("C:\\Users\\me/Code/openclaw\\codex.cmd"),
                 "C:\\Users\\me/Code/openclaw"
@@ -6532,20 +6824,23 @@ mod tests {
 
         #[test]
         fn no_separator_returns_empty() {
-            // 无父目录 → 空串,锚定层据此返 None、回退静态命令。
+            // No parent directory → empty string, from which the anchoring layer returns None and
+            // falls back to the static command.
             assert_eq!(parent_dir("codex"), "");
         }
 
         #[test]
         fn separator_at_root_returns_empty() {
-            // `/codex`:根目录是 index 0,`i > 0` 不满足 → 空串。同款行为对 Windows
-            // 上的 `\codex` 也成立(实际不会出现,但语义对齐)。
+            // `/codex`: the root is index 0, so `i > 0` is not satisfied → empty string. The same
+            // behavior holds for `\codex` on Windows (it doesn't occur in practice, but the
+            // semantics match).
             assert_eq!(parent_dir("/codex"), "");
             assert_eq!(parent_dir("\\codex"), "");
         }
     }
 
-    /// Codex 官方独立安装器的识别是纯字符串判定,POSIX / Windows 布局都在这里固化。
+    /// Recognition of the official Codex standalone installer is a pure string check; both the
+    /// POSIX and Windows layouts are pinned down here.
     mod codex_standalone_detection {
         use super::super::*;
 
@@ -6565,7 +6860,8 @@ mod tests {
 
         #[test]
         fn windows_verbatim_real_is_restored() {
-            // canonicalize 出的 `\\?\` 前缀要剥掉再交给 installer;大小写保持原样。
+            // The `\\?\` prefix produced by canonicalize must be stripped before handing it to
+            // the installer; case is kept as is.
             assert_eq!(
                 codex_standalone_install(
                     r"C:\Users\Me\AppData\Local\Programs\OpenAI\Codex\bin\codex.exe",
@@ -6588,7 +6884,8 @@ mod tests {
 
         #[test]
         fn windows_default_entry_without_resolved_real() {
-            // canonicalize 失败时 real 就是入口本身:仍按默认入口目录认出,只是不传 CODEX_HOME。
+            // When canonicalize fails, real is the entry itself: it is still recognized by the
+            // default entry directory, only CODEX_HOME is not passed.
             let bin = r"C:\Users\me\AppData\Local\Programs\OpenAI\Codex\bin\codex.exe";
             assert_eq!(
                 codex_standalone_install(bin, bin),
@@ -6610,7 +6907,7 @@ mod tests {
                     "/opt/homebrew/bin/codex",
                     "/opt/homebrew/Caskroom/codex/0.157.0/bin/codex",
                 ),
-                // app-server 守护进程的发布包不是 PATH 上的 CLI。
+                // The release package of the app-server daemon is not the CLI on PATH.
                 (
                     "/Users/me/.local/bin/codex",
                     "/Users/me/.codex/packages/app-server-daemon/current/bin/codex",
@@ -6622,14 +6919,16 @@ mod tests {
         }
     }
 
-    /// 锚定落空后的兜底:认不出渠道的原生可执行文件不再退回裸 `npm i -g`(#7650),
-    /// 脚本 shim / node_modules 里的入口 / 定位不到默认那处仍保持旧的静态命令。
+    /// Fallback when anchoring comes up empty: a native executable of an unrecognized channel no
+    /// longer falls back to a bare `npm i -g` (#7650); script shims / entries in node_modules / an
+    /// unlocatable default install still keep the old static command.
     mod unmanaged_native_update {
         use super::super::*;
 
         const MACH_O_64: [u8; 4] = [0xcf, 0xfa, 0xed, 0xfe];
 
-        /// 在 tempdir 的 `rel` 位置写入 `bytes`,返回指向它的安装记录。TempDir 须保活。
+        /// Write `bytes` to the `rel` location in a tempdir and return an install record pointing
+        /// at it. The TempDir must be kept alive.
         fn installed(
             dir: &tempfile::TempDir,
             rel: &str,
@@ -6667,7 +6966,8 @@ mod tests {
 
         #[test]
         fn script_shim_keeps_static_npm_command() {
-            // asdf / nodenv 的 shim 是脚本,背后可能正是 npm 全局包,不能拒绝。
+            // asdf / nodenv shims are scripts that may well have an npm global package behind
+            // them, so they must not be refused.
             let dir = tempfile::tempdir().unwrap();
             let shim = installed(
                 &dir,
@@ -6683,7 +6983,8 @@ mod tests {
 
         #[test]
         fn native_binary_inside_node_modules_keeps_static_npm_command() {
-            // 有的 npm 包把原生二进制放在包内,真身仍在 node_modules 下,归 npm 管。
+            // Some npm packages ship a native binary inside the package; the real file is still
+            // under node_modules and is managed by npm.
             let dir = tempfile::tempdir().unwrap();
             let bundled = installed(
                 &dir,
@@ -6699,7 +7000,8 @@ mod tests {
 
         #[test]
         fn unknown_default_keeps_static_command() {
-            // 多处安装又定位不到默认那处:不知道命令行用的是哪份,维持旧行为(前端会弹确认)。
+            // Multiple installs with no locatable default: we don't know which copy the command
+            // line uses, so keep the old behavior (the frontend shows a confirmation).
             let dir = tempfile::tempdir().unwrap();
             let a = installed(&dir, "a/bin/gemini", &MACH_O_64, false);
             let b = installed(&dir, "b/bin/gemini", &MACH_O_64, false);
@@ -6730,17 +7032,20 @@ mod tests {
         }
     }
 
-    /// Windows-only 锚定升级回归(等价类压缩到 3 种 idiom:volta/pnpm/npm)。整块通过
-    /// `cfg(target_os = "windows")` gate,在 macOS/Linux 上不参与 cargo test;Windows
-    /// CI 跑全套验证。tempdir 模拟 sibling 入口存在/不存在,锁定"扩展名顺序优先级 +
-    /// 含空格路径自动加双引号 + 探不到 sibling → None 退静态"三件事。
+    /// Windows-only anchored upgrade regressions (equivalence classes compressed to 3 idioms:
+    /// volta/pnpm/npm). The whole block is gated by `cfg(target_os = "windows")` and doesn't take
+    /// part in cargo test on macOS/Linux; Windows CI runs the full verification. A tempdir
+    /// simulates sibling entries existing / not existing, locking down three things: "extension
+    /// order priority + automatic double quotes for paths with spaces + sibling not found → None,
+    /// falling back to static".
     #[cfg(target_os = "windows")]
     mod anchored_upgrade_windows {
         use super::super::*;
 
-        /// 在 tempdir 下创建子目录 `subdir`(空字符串则用 tempdir 根),放入 `entry`
-        /// 与若干 `siblings` 假文件。返回 `(TempDir, 子目录, 入口绝对路径)`——TempDir
-        /// 必须保活,否则析构后 fs 文件消失、`is_file()` 失败,测试假绿。
+        /// Create a subdirectory `subdir` in a tempdir (empty string means the tempdir root) and
+        /// put `entry` and some fake `siblings` files in it. Returns `(TempDir, subdirectory,
+        /// absolute entry path)`. The TempDir must be kept alive, otherwise the files on fs
+        /// disappear on drop, `is_file()` fails and the test is falsely green.
         fn setup_sibling(
             subdir: &str,
             entry: &str,
@@ -6761,15 +7066,17 @@ mod tests {
             (dir, sub, bin_path)
         }
 
-        /// **必须与 `win_quote_path_for_batch` 主体保持镜像**——给 anchored 测试动态算
-        /// expected,让用例在 temp 根目录含空格 / `&` / `(` / `%` 等特殊字符的开发机上
-        /// 也能通过(默认 Windows `%TEMP%` = `C:\Users\<user>\AppData\Local\Temp`,
-        /// 用户名带空格的机器整条 path 含空格、生产代码会正确加引号、测试硬编码无引号
-        /// expected 会假失败)。
+        /// **Must stay a mirror of the body of `win_quote_path_for_batch`**: it computes expected
+        ///  values dynamically for the anchored tests, so the cases also pass on dev machines
+        ///  whose temp root contains spaces / `&` / `(` / `%` and other special characters (the
+        ///  default Windows `%TEMP%` = `C:\Users\<user>\AppData\Local\Temp`, so on machines with a
+        ///  space in the user name the whole path has a space, the production code correctly adds
+        ///  quotes, and a test with a hardcoded unquoted expected value would falsely fail).
         ///
-        /// 镜像引入"两边必须同步"的隐性依赖——回归防护层是 `win_quote_*` 那 7 个独立
-        /// 单测,它们用硬编码字面值锁住 quoting 规则本身,即便此镜像漂移也会被那一组
-        /// 测试 catch;反之亦然。
+        /// Mirroring introduces an implicit "both sides must stay in sync" dependency. The
+        /// regression guard is the 7 independent `win_quote_*` unit tests, which lock the quoting
+        /// rules themselves with hardcoded literals, so even if this mirror drifts, that group of
+        /// tests catches it; and vice versa.
         fn expect_quoted_path(p: &str) -> String {
             let escaped = p.replace('%', "%%%%");
             let needs_quote = p
@@ -6784,27 +7091,33 @@ mod tests {
 
         #[test]
         fn volta_windows_uses_volta_install() {
-            // tempdir 路径里不含 "volta" 子串,所以在 tempdir 下手建一个 `Volta` 子目录
-            // 才能让 `infer_install_source` 通过路径 normalize 后命中 `/volta/` 分支。
-            // sibling 候选顺序 `[exe, cmd]`——Volta 是 Rust 写的 native binary,首选 .exe。
-            // expected 通过 `expect_quoted_path` 算出,以适应 temp 根目录含特殊字符的环境。
+            // The tempdir path doesn't contain the substring "volta", so a `Volta` subdirectory
+            // has to be created by hand under the tempdir for `infer_install_source` to hit the
+            // `/volta/` branch after path normalization.
+            // Sibling candidate order `[exe, cmd]`: Volta is a native binary written in Rust, so
+            // .exe comes first.
+            // The expected value is computed with `expect_quoted_path` to cope with environments
+            // whose temp root contains special characters.
             let (_dir, sub, bin_path) = setup_sibling("Volta", "codex.cmd", &["volta.exe"]);
             let cmd = anchored_command_from_paths("codex", &bin_path, &bin_path);
             let volta_full = format!("{}\\volta.exe", sub.to_string_lossy());
-            // codex 自 5092fe51 起不在 prefers_official_update：直接锚定包管理器，无 `codex update ||` 前缀。
+            // codex has not been in prefers_official_update since 5092fe51: anchor directly to
+            // the package manager, with no `codex update ||` prefix.
             let expected = format!("{} install @openai/codex", expect_quoted_path(&volta_full));
             assert_eq!(cmd.as_deref(), Some(expected.as_str()));
         }
 
         #[test]
         fn pnpm_windows_uses_pnpm_add() {
-            // bin_path 落 `%LOCALAPPDATA%\pnpm\codex.cmd`,sibling 有 `pnpm.cmd` → 锚定到
-            // `<dir>\pnpm.cmd add -g @openai/codex@latest`。用 add+@latest 而非 update,
-            // 兼容"之前没通过 pnpm 装过"的幂等性场景。
+            // bin_path is at `%LOCALAPPDATA%\pnpm\codex.cmd` and there is a sibling `pnpm.cmd` →
+            // anchor to `<dir>\pnpm.cmd add -g @openai/codex@latest`. Use add+@latest rather than
+            // update, to cover the idempotency scenario of "not previously installed through
+            // pnpm".
             let (_dir, sub, bin_path) = setup_sibling("pnpm", "codex.cmd", &["pnpm.cmd"]);
             let cmd = anchored_command_from_paths("codex", &bin_path, &bin_path);
             let pnpm_full = format!("{}\\pnpm.cmd", sub.to_string_lossy());
-            // codex 自 5092fe51 起不在 prefers_official_update：直接锚定包管理器，无 `codex update ||` 前缀。
+            // codex has not been in prefers_official_update since 5092fe51: anchor directly to
+            // the package manager, with no `codex update ||` prefix.
             let expected = format!(
                 "{} add -g @openai/codex@latest",
                 expect_quoted_path(&pnpm_full)
@@ -6833,12 +7146,14 @@ mod tests {
 
         #[test]
         fn npm_windows_default_branch() {
-            // 任意 system 类路径(不命中 volta/pnpm)→ 兜底 sibling npm.cmd 锚定。
-            // 模拟 nvm-windows 的实际形态:`<NVM_HOME>\v22.0.0\codex.cmd`。
+            // Any system-class path (not hitting volta/pnpm) → fall back to anchoring on the
+            // sibling npm.cmd.
+            // Simulates the actual shape of nvm-windows: `<NVM_HOME>\v22.0.0\codex.cmd`.
             let (_dir, sub, bin_path) = setup_sibling("v22.0.0", "codex.cmd", &["npm.cmd"]);
             let cmd = anchored_command_from_paths("codex", &bin_path, &bin_path);
             let npm_full = format!("{}\\npm.cmd", sub.to_string_lossy());
-            // codex 自 5092fe51 起不在 prefers_official_update：直接锚定包管理器，无 `codex update ||` 前缀。
+            // codex has not been in prefers_official_update since 5092fe51: anchor directly to
+            // the package manager, with no `codex update ||` prefix.
             let expected = format!(
                 "{} i -g @openai/codex@latest",
                 expect_quoted_path(&npm_full)
@@ -6860,9 +7175,11 @@ mod tests {
 
         #[test]
         fn grok_native_windows_uses_self_update_with_installer_fallback() {
-            // sibling 有 npm.cmd 也**不能**拿它当 fallback:`grok update` 本身就是靠 npm
-            // 分发的(见 grok_native_update_command doc),npm fallback 与 primary 同源、
-            // 会一起失败。fallback 必须是官方 PowerShell installer —— 唯一不经 npm 的路径。
+            // Even though there is a sibling npm.cmd, it **must not** be used as the fallback:
+            // `grok update` itself is distributed through npm (see the grok_native_update_command
+            // doc), so an npm fallback has the same origin as the primary and would fail together
+            // with it. The fallback must be the official PowerShell installer, the only path that
+            // doesn't go through npm.
             let (_dir, _sub, bin_path) = setup_sibling(".grok/bin", "grok.exe", &["npm.cmd"]);
             let cmd = anchored_command_from_paths("grok", &bin_path, &bin_path).unwrap();
             let expected = format!(
@@ -6871,7 +7188,8 @@ mod tests {
                 grok_install_windows_command()
             );
             assert_eq!(cmd, expected);
-            // fallback 是 powershell.exe 不是 .cmd/.bat —— `||` 右侧不该有 `call`。
+            // The fallback is powershell.exe, not .cmd/.bat, so there should be no `call` on the
+            // right side of `||`.
             assert!(
                 !cmd.contains("|| call"),
                 "powershell needs no `call`: {cmd}"
@@ -6881,7 +7199,8 @@ mod tests {
 
         #[test]
         fn mcode_script_install_windows_reruns_installer_in_place() {
-            // sibling 有 npm.cmd 也不能用：脚本安装不归全局 npm 管，npm 会装到另一处。
+            // A sibling npm.cmd can't be used either: a script install isn't managed by global
+            // npm, and npm would install somewhere else.
             let (_dir, sub, bin_path) =
                 setup_sibling(".minimax-code", "mcode.cmd", &["mcode.ps1", "npm.cmd"]);
             let cmd = anchored_command_from_paths("mcode", &bin_path, &bin_path).unwrap();
@@ -6904,8 +7223,8 @@ mod tests {
 
         #[test]
         fn codex_standalone_windows_reruns_installer_in_place() {
-            // #7650:独立安装的 codex.exe 旁边没有 npm.cmd,此前退回 `call npm i -g`
-            // 另装一份 npm 版。
+            // #7650: there is no npm.cmd next to a standalone codex.exe, so previously it fell
+            // back to `call npm i -g` and installed a second npm copy.
             let bin = r"C:\Users\o'brien\AppData\Local\Programs\OpenAI\Codex\bin\codex.exe";
             let real = r"\\?\C:\Users\o'brien\.codex\packages\standalone\releases\0.157.0-x86_64-pc-windows-msvc\bin\codex.exe";
             let cmd = anchored_command_from_paths("codex", bin, real).unwrap();
@@ -6976,9 +7295,11 @@ mod tests {
 
         #[test]
         fn windows_no_sibling_uses_cli_update_without_package_fallback() {
-            // sibling 包管理器不存在(纯独立二进制)时,仍可锚定到 CLI 自身跑官方 update。
-            // 只是没有包管理器 fallback。用 claude —— codex 自 5092fe51 起一律走 npm 锚定,
-            // 已不再有官方 self-update 分支,故改用仍在 prefers_official_update 的 claude 覆盖此路径。
+            // When no sibling package manager exists (a pure standalone binary), it can still
+            // anchor to the CLI itself and run the official update.
+            // There is just no package manager fallback. Use claude: codex always goes through
+            // npm anchoring since 5092fe51 and no longer has an official self-update branch, so
+            // claude, which is still in prefers_official_update, covers this path instead.
             let (_dir, _sub, bin_path) = setup_sibling("", "claude.cmd", &[]);
             let cmd = anchored_command_from_paths("claude", &bin_path, &bin_path);
             let expected = format!("{} update", expect_quoted_path(&bin_path));
@@ -6987,8 +7308,8 @@ mod tests {
 
         #[test]
         fn hermes_windows_uses_cli_update() {
-            // Hermes 自带 `hermes update`,不要再回退到 py/python/pip。即便同目录有
-            // npm.cmd,也不应走 npm 分支。
+            // Hermes ships `hermes update`, so don't fall back to py/python/pip any more. Even if
+            // there is an npm.cmd in the same directory, the npm branch shouldn't be taken.
             let (_dir, _sub, bin_path) = setup_sibling("", "hermes.exe", &["npm.cmd"]);
             let cmd = anchored_command_from_paths("hermes", &bin_path, &bin_path);
             let expected = format!("{} update", expect_quoted_path(&bin_path));
@@ -7050,13 +7371,16 @@ mod tests {
 
         #[test]
         fn windows_path_with_space_is_double_quoted() {
-            // 含空格的路径(`C:\Program Files\...`)在生成命令时必须用双引号包,否则
-            // bat / cmd /C 解析会把第一个空格当 token 分隔符,后续参数串错。**精确等值断言
-            // 锁定引号位置**(starts_with+contains 会放过"双引号位置错了但仍能命中"的回归)。
+            // A path with spaces (`C:\Program Files\...`) must be wrapped in double quotes in the
+            // generated command, otherwise bat / cmd /C parsing treats the first space as a token
+            // separator and the following arguments get mixed up. **An exact equality assertion
+            // locks the quote positions** (starts_with+contains would let through a regression
+            // where "the double quotes are in the wrong place but it still matches").
             let (_dir, sub, bin_path) = setup_sibling("Program Files", "codex.cmd", &["npm.cmd"]);
             let cmd = anchored_command_from_paths("codex", &bin_path, &bin_path);
             let npm_full = format!("{}\\npm.cmd", sub.to_string_lossy());
-            // codex 走 npm 锚定(5092fe51),含空格的 npm 全路径仍必须被双引号包裹。
+            // codex goes through npm anchoring (5092fe51), and a full npm path with spaces must
+            // still be wrapped in double quotes.
             let expected = format!(
                 "{} i -g @openai/codex@latest",
                 expect_quoted_path(&npm_full)
@@ -7066,28 +7390,33 @@ mod tests {
 
         #[test]
         fn windows_full_batch_line_for_percent_path_uses_quadruple_escape() {
-            // **完整生成的 batch 行**(`call ` + anchored cmd)对含字面 `%` 的路径必须
-            // 4 倍转义 `%foo%` → `%%%%foo%%%%`:.bat parser 一轮还原为 `%%foo%%`,call
-            // 二轮再还原为 `%foo%` 字面。helper 单测验证的是 `win_quote_path_for_batch`
-            // 内部转义,这条 integration 测验证 anchored_command_from_paths 输出 + call
-            // 包装后,**最终落到 .bat 的字符串**仍然闭合两轮 expansion。
+            // For a path containing a literal `%`, the **fully generated batch line** (`call ` +
+            // anchored cmd) must use 4x escaping `%foo%` → `%%%%foo%%%%`: the .bat parser
+            // restores it to `%%foo%%` in the first pass, and the second `call` pass restores it
+            // to the literal `%foo%`. The helper unit test verifies the internal escaping of
+            // `win_quote_path_for_batch`; this integration test verifies that after
+            // anchored_command_from_paths output + `call` wrapping, **the string that finally
+            // lands in the .bat** still closes both rounds of expansion.
             let (_dir, sub, bin_path) = setup_sibling("path%foo%", "codex.cmd", &["npm.cmd"]);
             let anchored = anchored_command_from_paths("codex", &bin_path, &bin_path).unwrap();
-            // build_tool_action_line Windows 分支最终拼的就是 `call <anchored>`(中间
-            // 没有其他变换),这里直接用 format! 复刻那一步,无需暴露内部 API。
+            // The final string built by the Windows branch of build_tool_action_line is exactly
+            // `call <anchored>` (no other transformation in between), so format! replicates that
+            // step directly here, without exposing internal APIs.
             let batch_line = format!("call {anchored}");
-            // 用 `expect_quoted_path` 算 npm 全路径的期望 quoting,**同时覆盖 temp 根
-            // 含空格的环境**(否则 sub 本身含空格 + 子目录 `path%foo%` 触发 4 倍 `%` 转义
-            // 会让 expected 漏引号、假失败)。
+            // Use `expect_quoted_path` to compute the expected quoting of the full npm path,
+            // **also covering environments where the temp root contains spaces** (otherwise sub
+            // itself contains spaces + the subdirectory `path%foo%` triggers 4x `%` escaping,
+            // which would leave the quotes out of expected and fail falsely).
             let npm_full = format!("{}\\npm.cmd", sub.to_string_lossy());
-            // codex 走 npm 锚定(5092fe51)：batch 行 = `call <npm 全路径> i -g ...`，
-            // 含字面 `%` 的 npm 路径仍须 4 倍转义。
+            // codex goes through npm anchoring (5092fe51): batch line = `call <full npm path> i
+            // -g ...`, and an npm path containing a literal `%` still needs 4x escaping.
             let expected = format!(
                 "call {} i -g @openai/codex@latest",
                 expect_quoted_path(&npm_full)
             );
             assert_eq!(batch_line, expected);
-            // 双重锁定:确认 4 倍转义子串存在 + 不出现"残留的二倍转义或字面 `%foo%`"。
+            // Double lock: confirm the 4x-escaped substring exists + no "leftover 2x escaping or
+            // literal `%foo%`" appears.
             assert!(
                 batch_line.contains("%%%%foo%%%%"),
                 "batch 行应含 4 倍转义 `%%%%foo%%%%`: {batch_line}"
@@ -7099,17 +7428,19 @@ mod tests {
         }
     }
 
-    /// Windows-only helpers 单测——在 macOS/Linux 上整块通过 cfg 排除,不参与 `cargo test`。
-    /// Windows CI(或本机 Windows 跑 cargo test)会激活这些用例。覆盖:①双引号
-    /// quoting 镜像 POSIX 版;②sibling_bin_with_ext 在 fs 上按 ext 顺序探到第一个存在的、
-    /// 全部不存在/空 dir 时返 None。tempdir 提供干净 fs 沙盒。
+    /// Unit tests for Windows-only helpers: on macOS/Linux the whole block is excluded via cfg and
+    /// does not take part in `cargo test`. Windows CI (or cargo test run on a local Windows
+    /// machine) activates these cases. Coverage: (1) double-quote quoting mirrors the POSIX
+    /// version; (2) sibling_bin_with_ext probes the fs in ext order for the first existing one,
+    /// and returns None when none exist or the dir is empty. tempdir provides a clean fs sandbox.
     #[cfg(target_os = "windows")]
     mod windows_helpers {
         use super::super::*;
 
         #[test]
         fn win_quote_clean_path_stays_bare() {
-            // 普通路径不含特殊字符 → 不加引号,命令展示干净。
+            // An ordinary path without special characters → no quotes, the command display stays
+            // clean.
             assert_eq!(
                 win_quote_path_for_batch("C:\\Users\\me\\npm.cmd"),
                 "C:\\Users\\me\\npm.cmd"
@@ -7126,8 +7457,9 @@ mod tests {
 
         #[test]
         fn win_quote_ampersand_path_gets_quoted() {
-            // `&` 是 cmd 命令分隔符,NTFS 允许在路径中出现;没有引号会让 `call C:\A&B\npm.cmd`
-            // 被解析为 `call C:\A` + `B\npm.cmd` 两条命令,执行错乱。
+            // `&` is the cmd command separator and NTFS allows it in paths; without quotes `call
+            // C:\A&B\npm.cmd` would be parsed as two commands, `call C:\A` + `B\npm.cmd`, and
+            // execution goes wrong.
             assert_eq!(
                 win_quote_path_for_batch("C:\\Tools&Dev\\npm.cmd"),
                 "\"C:\\Tools&Dev\\npm.cmd\""
@@ -7136,7 +7468,7 @@ mod tests {
 
         #[test]
         fn win_quote_parens_path_gets_quoted() {
-            // `(` / `)` 在 .bat 中是代码块语义,引号内才是字面意义。
+            // `(` / `)` mean code blocks in a .bat; they are literal only inside quotes.
             assert_eq!(
                 win_quote_path_for_batch("C:\\Foo(x86)\\npm.cmd"),
                 "\"C:\\Foo(x86)\\npm.cmd\""
@@ -7145,7 +7477,7 @@ mod tests {
 
         #[test]
         fn win_quote_caret_path_gets_quoted() {
-            // `^` 是 cmd 的 escape character;包引号后是字面意义。
+            // `^` is cmd's escape character; it is literal once wrapped in quotes.
             assert_eq!(
                 win_quote_path_for_batch("C:\\foo^bar\\npm.cmd"),
                 "\"C:\\foo^bar\\npm.cmd\""
@@ -7154,10 +7486,12 @@ mod tests {
 
         #[test]
         fn win_quote_percent_is_escaped_to_quadruple_percent() {
-            // `%` 经历 .bat 一轮 + call 二轮 expansion,要让 call 最终看到字面 `%FOO%`
-            // 需要源 .bat 里写 `%%%%FOO%%%%`(一轮 → `%%FOO%%`,二轮 → `%FOO%` 字面)。
-            // 用 `%%` 二倍转义只在 echo / 直接执行场景对,call 调用时会被还原成 variable
-            // reference 进而被替换。**这一条用例锁住"call 二次解析"必须被 4 倍转义闭合**。
+            // `%` goes through one round of .bat expansion + a second round for `call`. For
+            // `call` to finally see the literal `%FOO%`, the source .bat must contain
+            // `%%%%FOO%%%%` (round one → `%%FOO%%`, round two → literal `%FOO%`). Doubling with
+            // `%%` is only right for echo / direct execution; with `call` it gets restored to a
+            // variable reference and then substituted. **This case locks in that "the second
+            // parse by call" must be closed by 4x escaping**.
             assert_eq!(
                 win_quote_path_for_batch("C:\\path%foo%\\npm.cmd"),
                 "C:\\path%%%%foo%%%%\\npm.cmd"
@@ -7166,7 +7500,8 @@ mod tests {
 
         #[test]
         fn win_quote_percent_with_space_gets_both() {
-            // `%` 4 倍转义与外层引号正交——含空格触发引号、含 `%` 触发 `%%%%` 转义,叠加。
+            // 4x escaping of `%` is orthogonal to the outer quotes: a space triggers quoting, a
+            // `%` triggers `%%%%` escaping, and they stack.
             assert_eq!(
                 win_quote_path_for_batch("C:\\my %dir%\\npm.cmd"),
                 "\"C:\\my %%%%dir%%%%\\npm.cmd\""
@@ -7175,18 +7510,21 @@ mod tests {
 
         #[test]
         fn win_quote_needs_quote_uses_original_path() {
-            // 回归 guard:`needs_quote` 判定基于**原路径**,不能用 escape 后字符串——
-            // 否则原本无 token 边界字符的路径(如 `C:\path%foo%\npm.cmd`)在 escape
-            // 引入更多 `%` 后被错误识别成"需要引号"。这是实现 bug 的隐性入口。
-            // 入参不含任何 token 边界字符 → 不应加外层引号、只做 `%` 4 倍转义。
+            // Regression guard: the `needs_quote` decision is based on the **original path**, not
+            // the escaped string. Otherwise a path with no token boundary characters (such as
+            // `C:\path%foo%\npm.cmd`) would be wrongly identified as "needing quotes" after
+            // escaping introduces more `%`. This is a hidden entry point for implementation bugs.
+            // The input has no token boundary characters → no outer quotes should be added, only
+            // 4x `%` escaping.
             let out = win_quote_path_for_batch("C:\\foo%bar%\\npm.cmd");
             assert!(!out.starts_with('"'), "纯 `%` 路径不应加外层引号: {out}");
         }
 
         #[test]
         fn sibling_bin_picks_first_existing_extension() {
-            // 同目录同时存在 `npm.cmd` 和 `npm.exe` 时,候选顺序 `[cmd, exe]` 应取 .cmd——
-            // 这是 Node.js 官方 installer 装出来的 idiom(.cmd 是入口、.exe 是 wrapper)。
+            // When both `npm.cmd` and `npm.exe` exist in the same directory, the candidate order
+            // `[cmd, exe]` should pick .cmd. This is the idiom installed by the official Node.js
+            // installer (.cmd is the entry point, .exe is the wrapper).
             let dir = tempfile::tempdir().unwrap();
             let cmd_path = dir.path().join("npm.cmd");
             let exe_path = dir.path().join("npm.exe");
@@ -7200,8 +7538,8 @@ mod tests {
 
         #[test]
         fn sibling_bin_volta_prefers_exe() {
-            // Volta 是 Rust 写的 native binary,扩展名顺序应是 [exe, cmd]——若只有 .exe
-            // 存在(常见情形),探到的就是它。
+            // Volta is a native binary written in Rust, so the extension order should be [exe,
+            // cmd]: if only .exe exists (the common case), that is what gets found.
             let dir = tempfile::tempdir().unwrap();
             let exe_path = dir.path().join("volta.exe");
             std::fs::write(&exe_path, "").unwrap();
@@ -7213,7 +7551,8 @@ mod tests {
 
         #[test]
         fn sibling_bin_returns_none_when_none_exist() {
-            // 同目录下没有任何候选 → None,锚定层据此退到静态命令。
+            // No candidate in the same directory → None, so the anchoring layer falls back to the
+            // static command.
             let dir = tempfile::tempdir().unwrap();
             let codex = dir.path().join("codex.cmd").to_string_lossy().to_string();
             assert!(sibling_bin_with_ext(&codex, "npm", &["cmd", "exe"]).is_none());
@@ -7221,14 +7560,16 @@ mod tests {
 
         #[test]
         fn sibling_bin_returns_none_when_no_parent() {
-            // bin_path 没有目录部分(纯文件名) → parent_dir 空串 → 返 None。
+            // bin_path has no directory part (bare file name) → parent_dir is an empty string →
+            // returns None.
             assert!(sibling_bin_with_ext("codex.cmd", "npm", &["cmd"]).is_none());
         }
 
         #[test]
         fn wsl_hermes_command_uses_unix_installer_not_powershell_or_pip() {
-            // 跨 wsl.exe 边界后跑的是 Linux,Windows PowerShell installer 不适用;
-            // 也不要再走 python3/python pip 链,避免 Python 版本/pyenv shim 问题。
+            // Past the wsl.exe boundary we are running Linux, so the Windows PowerShell installer
+            // does not apply; also don't take the python3/python pip chain, to avoid Python
+            // version / pyenv shim problems.
             let update_cmd =
                 wsl_tool_action_shell_command("hermes", ToolLifecycleAction::Update).unwrap();
             assert!(
@@ -7307,8 +7648,8 @@ mod tests {
 
         #[test]
         fn wsl_npm_tools_use_posix_update_chain_without_batch_call() {
-            // WSL 内跑的是 POSIX shell,不能带 Windows batch 的 `call`。同时 update
-            // fallback 仍应先尝试官方 CLI 自升级。
+            // Inside WSL a POSIX shell runs, which cannot take the Windows batch `call`. The
+            // update fallback should still try the official CLI self-upgrade first.
             let cmd = wsl_tool_action_shell_command("claude", ToolLifecycleAction::Update).unwrap();
             assert_eq!(
                 cmd,
@@ -7317,10 +7658,12 @@ mod tests {
         }
     }
 
-    /// `infer_install_source` 是判定锚定 idiom 的入口——nvm/homebrew/volta/pnpm/...
-    /// 各对应不同的升级命令形态。函数内部已 `replace('\\','/').to_ascii_lowercase()`
-    /// 归一化,Windows 反斜杠 + 大小写差异在此处不需要分平台。这里固化"哪条路径
-    /// 算哪种来源"的归类断言,避免未来调整子串顺序时静默改变分类。
+    /// `infer_install_source` is the entry point for deciding the anchoring idiom:
+    /// nvm/homebrew/volta/pnpm/... each correspond to a different upgrade command form. The
+    /// function already normalizes internally with `replace('\\','/').to_ascii_lowercase()`, so
+    /// Windows backslashes + case differences need no per-platform handling here. These
+    /// classification assertions pin down "which path counts as which source", so that a future
+    /// change to the substring order can't silently change the classification.
     mod install_source_classification {
         use super::super::*;
         use std::path::Path;
@@ -7331,7 +7674,8 @@ mod tests {
                 infer_install_source(Path::new("/opt/homebrew/Caskroom/codex/0.146.0/bin/codex")),
                 "homebrew"
             );
-            // Intel prefix 不含 `/homebrew/`，必须靠 `/caskroom/` 本身命中。
+            // The Intel prefix does not contain `/homebrew/`, so it must be matched by
+            // `/caskroom/` itself.
             assert_eq!(
                 infer_install_source(Path::new("/usr/local/Caskroom/codex/0.146.0/bin/codex")),
                 "homebrew"
@@ -7340,8 +7684,9 @@ mod tests {
 
         #[test]
         fn intel_cask_launcher_uses_resolved_target() {
-            // 标准 Intel cask：PATH 入口是 `/usr/local/bin/codex`，真身才在 Caskroom。
-            // 只看 launcher 会落到 `system`，徽章和冲突诊断都会错。
+            // Standard Intel cask: the PATH entry is `/usr/local/bin/codex`, while the real file
+            // is in the Caskroom. Looking only at the launcher would land on `system`, and both
+            // the badge and the conflict diagnosis would be wrong.
             assert_eq!(
                 infer_install_source(Path::new("/usr/local/bin/codex")),
                 "system"
@@ -7353,7 +7698,8 @@ mod tests {
                 ),
                 "homebrew"
             );
-            // nvm shim 仍按 launcher 分类，不能被真身路径抢走。
+            // nvm shims are still classified by the launcher and must not be overridden by the
+            // real file's path.
             assert_eq!(
                 infer_install_source_for_install(
                     Path::new("/Users/me/.nvm/versions/node/v22.0.0/bin/codex"),
@@ -7375,8 +7721,9 @@ mod tests {
 
         #[test]
         fn windows_volta_localappdata_no_dot() {
-            // `%LOCALAPPDATA%\Volta\bin\codex.exe` —— 没有前导点,靠兜底的 `/volta/`
-            // 命中(归一化后小写)。如果只识别 `/.volta/`,Windows 这一类会落到 system。
+            // `%LOCALAPPDATA%\Volta\bin\codex.exe` has no leading dot and is matched by the
+            // fallback `/volta/` (lowercased after normalization). If only `/.volta/` were
+            // recognized, this Windows case would land on system.
             assert_eq!(
                 infer_install_source(Path::new(
                     "C:\\Users\\me\\AppData\\Local\\Volta\\bin\\codex.exe"
@@ -7387,8 +7734,9 @@ mod tests {
 
         #[test]
         fn windows_pnpm_localappdata() {
-            // `%LOCALAPPDATA%\pnpm\codex.cmd` —— pnpm 全局 bin 目录,识别为 pnpm 后
-            // 锚定命令走 `pnpm add -g <pkg>@latest`,而不是 sibling npm。
+            // `%LOCALAPPDATA%\pnpm\codex.cmd` is the pnpm global bin directory; once identified
+            // as pnpm, the anchored command uses `pnpm add -g <pkg>@latest` instead of the
+            // sibling npm.
             assert_eq!(
                 infer_install_source(Path::new("C:\\Users\\me\\AppData\\Local\\pnpm\\codex.cmd")),
                 "pnpm"
@@ -7397,10 +7745,11 @@ mod tests {
 
         #[test]
         fn windows_nvm_falls_back_to_system() {
-            // nvm-windows 安装的工具路径不含 `.nvm`(它通常装在 `%APPDATA%\nvm` 或
-            // `C:\Program Files\nodejs` symlink),刻意不识别成专属 source——锚定层
-            // 会按 system → sibling npm.cmd 处理,跟 nvm-windows 的实际 idiom 一致
-            // (它的全局包就是当前选中的 node 的 npm 装的)。
+            // Tool paths installed with nvm-windows don't contain `.nvm` (it is usually installed
+            // in `%APPDATA%\nvm` or the `C:\Program Files\nodejs` symlink). We deliberately don't
+            // recognize it as a dedicated source: the anchoring layer treats it as system →
+            // sibling npm.cmd, which matches nvm-windows' actual idiom (its global packages are
+            // installed by the npm of the currently selected node).
             assert_eq!(
                 infer_install_source(Path::new(
                     "C:\\Users\\me\\AppData\\Roaming\\nvm\\v22.0.0\\codex.cmd"
@@ -7411,8 +7760,9 @@ mod tests {
 
         #[test]
         fn windows_scoop_still_identified() {
-            // Scoop 已有 `/scoop/` 分支;我们的 6 个工具都不是 scoop formula,所以这条
-            // 实际不影响锚定决策(锚定层会用 sibling npm.cmd),但归类保留方便未来。
+            // There is already a `/scoop/` branch for Scoop; none of our 6 tools is a scoop
+            // formula, so in practice it doesn't affect the anchoring decision (the anchoring
+            // layer uses the sibling npm.cmd), but the classification is kept for the future.
             assert_eq!(
                 infer_install_source(Path::new("C:\\Users\\me\\scoop\\shims\\codex.cmd")),
                 "scoop"
@@ -7420,9 +7770,10 @@ mod tests {
         }
     }
 
-    /// 锚定升级命令生成：用真实勘察到的安装路径固化为回归断言——
-    /// 一台机器上 4 个工具恰好对应 4 种升级方式（原生 self-update / brew / nvm npm /
-    /// homebrew npm），任何改动若打破其中一种都会立刻被这些用例拦下。
+    /// Anchored upgrade command generation: actually surveyed install paths are pinned as
+    /// regression assertions. On one machine, 4 tools happen to correspond to 4 upgrade methods
+    /// (native self-update / brew / nvm npm / homebrew npm), and any change that breaks one of
+    /// them is caught immediately by these cases.
     #[cfg(not(target_os = "windows"))]
     mod anchored_upgrade {
         use super::super::*;
@@ -7436,21 +7787,23 @@ mod tests {
                 error: None,
                 source: infer_install_source(Path::new(path)).to_string(),
                 is_path_default: is_default,
-                // 测试场景下不需要走 fs canonicalize——POSIX 锚定测试关心的是
-                // path/real 都被传给 anchored_command_from_paths 的纯字符串判定,
-                // 已有用例(brew_formula_extraction / claude_native_*)是直接
-                // 调 anchored_command_from_paths,不通过 installs_anchored_command,
-                // 这里 real 是给上层 default_install + read 用,填同值即可。
+                // The test scenario doesn't need fs canonicalize: the POSIX anchoring tests care
+                // about the pure string decisions made when path/real are both passed to
+                // anchored_command_from_paths. The existing cases (brew_formula_extraction /
+                // claude_native_*) call anchored_command_from_paths directly, not through
+                // installs_anchored_command. Here real is for the upper-level default_install +
+                // read, so filling in the same value is enough.
                 real: std::path::PathBuf::from(path),
             }
         }
 
         #[test]
         fn claude_native_installer_uses_self_update() {
-            // ~/.local/bin/claude → 真身在 ~/.local/share/claude/versions/,自带 self-update;
-            // 它不归 npm 管,且在 PATH 里比 nvm/homebrew 更靠前,用 npm 升级纯属白装。
-            // **绝对路径调用 launcher** 避免 GUI 非登录 `bash -c` 时 PATH 没有
-            // ~/.local/bin 导致 `claude: not found`(exit 127)而失败。
+            // ~/.local/bin/claude → the real file is in ~/.local/share/claude/versions/, with
+            // built-in self-update; it is not managed by npm and comes before nvm/homebrew on
+            // PATH, so upgrading with npm would just install for nothing. **Call the launcher by
+            // absolute path**, so a GUI non-login `bash -c` whose PATH lacks ~/.local/bin doesn't
+            // fail with `claude: not found` (exit 127).
             let cmd = anchored_command_from_paths(
                 "claude",
                 "/Users/me/.local/bin/claude",
@@ -7476,9 +7829,10 @@ mod tests {
 
         #[test]
         fn grok_native_update_falls_back_to_installer_not_npm() {
-            // 反向锁定:`grok update` 内部靠 `npm view` + `npm i -g` 完成升级,GUI 的窄
-            // PATH 下会 ENOENT。fallback 必须是官方 installer —— 换成 `npm i -g` 就与
-            // primary 同源(无 node / 镜像缺 tarball 时一起失败),`||` 形同虚设。
+            // Reverse lock: `grok update` upgrades internally via `npm view` + `npm i -g`, which
+            // hits ENOENT under the GUI's narrow PATH. The fallback must be the official
+            // installer: switching to `npm i -g` would share the primary's source (both fail
+            // together without node / when the mirror lacks the tarball), making `||` useless.
             let cmd = anchored_command_from_paths(
                 "grok",
                 "/Users/me/.grok/bin/grok",
@@ -7504,10 +7858,11 @@ mod tests {
 
         #[test]
         fn gemini_homebrew_formula_uses_brew_upgrade() {
-            // /opt/homebrew/bin/gemini → Cellar/gemini-cli/...:是 brew formula 而非 npm 全局包,
-            // 且 formula 名(gemini-cli) ≠ npm 包名(@google/gemini-cli)。
-            // **brew 与 formula 入口同目录**,用 `<dir>/brew` 绝对路径调用,避免 GUI
-            // 非登录 `bash -c` 时 PATH 没有 /opt/homebrew/bin 导致 `brew: not found`。
+            // /opt/homebrew/bin/gemini → Cellar/gemini-cli/...: it is a brew formula, not an npm
+            // global package, and the formula name (gemini-cli) ≠ the npm package name
+            // (@google/gemini-cli). **brew is in the same directory as the formula entry**, so
+            // call it by the absolute path `<dir>/brew`, to avoid `brew: not found` when a GUI
+            // non-login `bash -c` has no /opt/homebrew/bin on PATH.
             let cmd = anchored_command_from_paths(
                 "gemini",
                 "/opt/homebrew/bin/gemini",
@@ -7521,8 +7876,8 @@ mod tests {
 
         #[test]
         fn codex_homebrew_formula_uses_brew_not_self_update() {
-            // Homebrew formula 归 brew 管理;即使 Codex 有 self-update,也不先改动
-            // Cellar 内的安装内容。
+            // Homebrew formulae are managed by brew; even though Codex has self-update, don't
+            // modify the installed content inside the Cellar first.
             let cmd = anchored_command_from_paths(
                 "codex",
                 "/opt/homebrew/bin/codex",
@@ -7533,9 +7888,10 @@ mod tests {
 
         #[test]
         fn codex_homebrew_cask_uses_brew_upgrade_cask() {
-            // `/opt/homebrew/bin/codex` → Caskroom/codex/...:是 brew cask 而非 npm 全局包。
-            // 若误走 sibling `npm i -g @openai/codex`，npm bin-links 会因
-            // `/opt/homebrew/bin/codex` 不属于它而 EEXIST（#6562）。
+            // `/opt/homebrew/bin/codex` → Caskroom/codex/...: it is a brew cask, not an npm
+            // global package. If it wrongly takes the sibling `npm i -g @openai/codex`, npm
+            // bin-links fails with EEXIST because `/opt/homebrew/bin/codex` doesn't belong to it
+            // (#6562).
             let cmd = anchored_command_from_paths(
                 "codex",
                 "/opt/homebrew/bin/codex",
@@ -7549,8 +7905,9 @@ mod tests {
 
         #[test]
         fn intel_homebrew_cask_without_homebrew_prefix_still_uses_brew() {
-            // Intel 默认 prefix 是 `/usr/local`，Caskroom 路径不含 `/homebrew/`。
-            // 真身解析必须靠 `Caskroom` 段本身，不能依赖 prefix 子串。
+            // The Intel default prefix is `/usr/local`, and the Caskroom path does not contain
+            // `/homebrew/`. Resolving the real file must rely on the `Caskroom` segment itself,
+            // not on a prefix substring.
             let cmd = anchored_command_from_paths(
                 "codex",
                 "/usr/local/bin/codex",
@@ -7594,8 +7951,9 @@ mod tests {
 
         #[test]
         fn mcode_script_install_reruns_official_installer_in_place() {
-            // `~/.minimax-code/bin/mcode` 是官方 installer 的 sh launcher，不归全局 npm 管；
-            // `mcode update` 非 TTY 下不安装，所以改为带 MCODE_INSTALL_DIR 重跑 installer。
+            // `~/.minimax-code/bin/mcode` is the official installer's sh launcher and is not
+            // managed by global npm; `mcode update` doesn't install without a TTY, so rerun the
+            // installer with MCODE_INSTALL_DIR instead.
             let expected =
                 format!("MCODE_INSTALL_DIR='/Users/me/.minimax-code' {MCODE_INSTALL_UNIX}");
             for bin_path in [
@@ -7800,9 +8158,10 @@ mod tests {
 
         #[test]
         fn codex_nvm_anchors_to_that_npm() {
-            // Codex 不走 self-update（`codex update` 在 npm 安装上只是裸 `npm install -g`，
-            // 却会假成功掩盖平台二进制漏装）——直接锚定到同一个 node 的 npm，而非 PATH
-            // 第一个 npm。损坏时的 uninstall+install 自愈见 codex_missing_platform_binary_*。
+            // Codex doesn't use self-update (on npm installs, `codex update` is just a bare `npm
+            // install -g`, yet it reports false success and hides a missed platform binary):
+            // anchor directly to the npm of the same node, not the first npm on PATH. For the
+            // uninstall+install self-heal when broken, see codex_missing_platform_binary_*.
             let cmd = anchored_command_from_paths(
                 "codex",
                 "/Users/me/.nvm/versions/node/v22.14.0/bin/codex",
@@ -7816,8 +8175,9 @@ mod tests {
 
         #[test]
         fn homebrew_npm_global_package_anchors_not_brew() {
-            // openclaw 装在 Homebrew node 的全局目录(lib/node_modules，非 Cellar)：
-            // 是 npm 全局包，官方 update 失败后走 npm 锚定而非 brew upgrade。
+            // openclaw is installed in Homebrew node's global directory (lib/node_modules, not
+            // the Cellar): it is an npm global package, so after the official update fails it
+            // goes through npm anchoring, not brew upgrade.
             let cmd = anchored_command_from_paths(
                 "openclaw",
                 "/opt/homebrew/bin/openclaw",
@@ -7831,10 +8191,11 @@ mod tests {
 
         #[test]
         fn volta_self_update_chain_anchors_to_volta() {
-            // `~/.volta/bin` 通常不在 GUI 非登录 `bash -c` 的 PATH 里,且用户可能
-            // PATH 上还有另一份 volta → 必须绝对路径锚定到命令行命中的这一份。
-            // 用 openclaw（仍在 prefers_official_update）覆盖 volta 分支的 self-update 链;
-            // codex 已改为不 self-update（见 codex_volta_anchors_to_volta_install）。
+            // `~/.volta/bin` is usually not on the PATH of a GUI non-login `bash -c`, and the
+            // user may have another volta on PATH → it must be anchored by absolute path to the
+            // one the command line resolves to. openclaw (still in prefers_official_update) is
+            // used to cover the self-update chain of the volta branch; codex was changed to no
+            // self-update (see codex_volta_anchors_to_volta_install).
             let cmd = anchored_command_from_paths(
                 "openclaw",
                 "/Users/me/.volta/bin/openclaw",
@@ -7848,7 +8209,8 @@ mod tests {
 
         #[test]
         fn codex_volta_anchors_to_volta_install() {
-            // codex 锚定到命令行命中的那份 volta，但不 self-update：纯 `volta install`。
+            // codex is anchored to the volta the command line resolves to, but without
+            // self-update: plain `volta install`.
             let cmd = anchored_command_from_paths(
                 "codex",
                 "/Users/me/.volta/bin/codex",
@@ -7862,7 +8224,8 @@ mod tests {
 
         #[test]
         fn bun_uses_bun_add() {
-            // OpenCode 先跑官方 upgrade;失败后 bun 同 volta:绝对路径写回原安装源。
+            // OpenCode runs the official upgrade first; on failure, bun behaves like volta: write
+            // back to the original install source by absolute path.
             let cmd = anchored_command_from_paths(
                 "opencode",
                 "/Users/me/.bun/bin/opencode",
@@ -7876,7 +8239,8 @@ mod tests {
 
         #[test]
         fn volta_path_with_space_is_quoted() {
-            // volta 分支用 `<dir>/volta`,目录含空格时同样要 POSIX 引号包裹。
+            // The volta branch uses `<dir>/volta`; a directory containing spaces likewise needs
+            // POSIX quoting.
             let cmd = anchored_command_from_paths(
                 "codex",
                 "/Users/my name/.volta/bin/codex",
@@ -7890,8 +8254,8 @@ mod tests {
 
         #[test]
         fn bun_path_with_space_is_quoted() {
-            // bun 分支与 volta 共享 sibling_bin + quote_path_if_spaced,
-            // 这条用例锁住 `bun add -g` 命令头部的引号包裹形态。
+            // The bun branch shares sibling_bin + quote_path_if_spaced with volta; this case
+            // locks in the quoted form at the head of the `bun add -g` command.
             let cmd = anchored_command_from_paths(
                 "opencode",
                 "/Users/my name/.bun/bin/opencode",
@@ -7905,8 +8269,9 @@ mod tests {
 
         #[test]
         fn hermes_uses_cli_update_anchor() {
-            // Hermes 自带 `hermes update`;锚定到命令行默认那处 CLI,避免 cc-switch 猜
-            // 系统 Python/pip 时撞上 Python >=3.11 或 pyenv shim 问题。
+            // Hermes has its own `hermes update`; anchor to the CLI the command line uses by
+            // default, to avoid cc-switch guessing the system Python/pip and hitting Python
+            // >=3.11 or pyenv shim problems.
             let cmd = anchored_command_from_paths(
                 "hermes",
                 "/usr/local/bin/hermes",
@@ -7917,8 +8282,9 @@ mod tests {
 
         #[test]
         fn opencode_native_install_uses_cli_upgrade_without_package_fallback() {
-            // opencode install.sh 装到 ~/.opencode/bin（独立二进制、无同级 npm）：
-            // 不能锚定到 `<dir>/npm`（必失败），但可以锚定到 CLI 自身跑官方 upgrade。
+            // opencode's install.sh installs to ~/.opencode/bin (a standalone binary with no
+            // sibling npm): it cannot be anchored to `<dir>/npm` (would certainly fail), but it
+            // can be anchored to the CLI itself running the official upgrade.
             let cmd = anchored_command_from_paths(
                 "opencode",
                 "/Users/me/.opencode/bin/opencode",
@@ -7932,7 +8298,8 @@ mod tests {
 
         #[test]
         fn go_bin_opencode_uses_cli_upgrade_without_package_fallback() {
-            // ~/go/bin 同理：无同级 npm，但 OpenCode 官方 upgrade 可由 CLI 自己处理。
+            // ~/go/bin is the same: no sibling npm, but OpenCode's official upgrade can be
+            // handled by the CLI itself.
             let cmd = anchored_command_from_paths(
                 "opencode",
                 "/Users/me/go/bin/opencode",
@@ -7943,7 +8310,7 @@ mod tests {
 
         #[test]
         fn fnm_install_anchors_to_that_npm() {
-            // fnm 是自带同级 npm 的 node 管理器 → 锚定到那处的 npm。
+            // fnm is a node manager that ships a sibling npm → anchor to the npm there.
             let cmd = anchored_command_from_paths(
                 "codex",
                 "/Users/me/.local/share/fnm_multishells/12345_abc/bin/codex",
@@ -8027,8 +8394,8 @@ mod tests {
 
         #[test]
         fn claude_native_path_with_space_is_quoted() {
-            // claude 分支同样要 POSIX 引号包裹含空格的 bin_path,
-            // 否则 `/Users/my name/.local/bin/claude update` 会被 shell 拆词。
+            // The claude branch likewise needs POSIX quoting for a bin_path containing spaces,
+            // otherwise `/Users/my name/.local/bin/claude update` gets word-split by the shell.
             let cmd = anchored_command_from_paths(
                 "claude",
                 "/Users/my name/.local/bin/claude",
@@ -8042,7 +8409,8 @@ mod tests {
 
         #[test]
         fn brew_path_with_space_is_quoted() {
-            // brew 分支用 `<bin_path 同目录>/brew`,目录含空格时同样要引号包裹。
+            // The brew branch uses `<bin_path dir>/brew`; a directory containing spaces likewise
+            // needs quoting.
             let cmd = anchored_command_from_paths(
                 "gemini",
                 "/opt/my brew/bin/gemini",
@@ -8074,7 +8442,7 @@ mod tests {
                     .as_deref(),
                 Some("gemini-cli")
             );
-            // node 全局包不在 Cellar 下 → 不是 formula。
+            // node global packages are not under the Cellar → not a formula.
             assert_eq!(
                 brew_formula_from_path("/opt/homebrew/lib/node_modules/openclaw/openclaw.mjs"),
                 None
@@ -8083,7 +8451,7 @@ mod tests {
                 brew_formula_from_path("/Users/me/.nvm/versions/node/v22/lib/node_modules/x"),
                 None
             );
-            // Caskroom 不是 formula。
+            // Caskroom is not a formula.
             assert_eq!(
                 brew_formula_from_path("/opt/homebrew/Caskroom/codex/0.146.0/bin/codex"),
                 None
@@ -8096,12 +8464,12 @@ mod tests {
                 brew_cask_from_path("/opt/homebrew/Caskroom/codex/0.146.0/bin/codex").as_deref(),
                 Some("codex")
             );
-            // Intel prefix 不含 /homebrew/，仍能抽出 token。
+            // The Intel prefix doesn't contain /homebrew/, but the token can still be extracted.
             assert_eq!(
                 brew_cask_from_path("/usr/local/Caskroom/codex/0.146.0/bin/codex").as_deref(),
                 Some("codex")
             );
-            // formula / npm 全局包都不是 cask。
+            // Neither a formula nor an npm global package is a cask.
             assert_eq!(
                 brew_cask_from_path("/opt/homebrew/Cellar/codex/1.2.3/bin/codex"),
                 None
@@ -8114,14 +8482,16 @@ mod tests {
 
         #[test]
         fn sibling_bin_returns_none_when_bin_path_has_no_directory() {
-            // bin_path 不含 `/` → parent_dir 返回空 → sibling_bin 不能拼出绝对路径
-            // → None,让上游 anchored_command_from_paths 整体退化为静态命令兜底,
-            // 而不是悄悄拼出 `npm i -g <pkg>` 这种依赖 PATH 的指令(违背"必须绝对路径"
-            // 不变量)。实际从 enumerate_tool_installations 走的 bin_path 都是绝对路径,
-            // 这条防线不期望被触发,但闭合了 helper 与函数文档的语义一致。
+            // bin_path contains no `/` → parent_dir returns empty → sibling_bin cannot build an
+            // absolute path → None, so the upstream anchored_command_from_paths degrades entirely
+            // to the static command fallback, instead of quietly building a PATH-dependent
+            // command like `npm i -g <pkg>` (which violates the "must be an absolute path"
+            // invariant). The bin_path values actually coming from enumerate_tool_installations
+            // are all absolute, so this line of defense isn't expected to trigger, but it makes
+            // the helper consistent with the semantics in the function docs.
             assert_eq!(sibling_bin("codex", "npm"), None);
             assert_eq!(sibling_bin("", "brew"), None);
-            // 含 `/` 即可拼出绝对路径——这是常规路径。
+            // With a `/` an absolute path can be built: this is the normal case.
             assert_eq!(
                 sibling_bin("/opt/homebrew/bin/gemini", "brew").as_deref(),
                 Some("/opt/homebrew/bin/brew")
@@ -8160,10 +8530,11 @@ mod tests {
 
         #[test]
         fn codex_missing_platform_binary_self_heals_via_uninstall_install() {
-            // 平台二进制缺失 → `codex --version` 报 "Missing optional dependency" 退出非 0
-            // → enumerate 标记 runnable=false。此状态下普通 `npm i -g @latest` 是 no-op 修不好,
-            // 升级路径改用 uninstall+install 重装补回平台二进制（`|| true` 让 uninstall 在
-            // set -e 下对半损坏包返回非 0 时仍继续 install）。
+            // Missing platform binary → `codex --version` reports "Missing optional dependency"
+            // and exits non-zero → enumerate marks runnable=false. In this state a plain `npm i
+            // -g @latest` is a no-op that can't fix it, so the upgrade path switches to
+            // uninstall+install to restore the platform binary (`|| true` lets install continue
+            // under set -e even when uninstall returns non-zero on a half-broken package).
             let mut broken = inst("/Users/me/.nvm/versions/node/v22.14.0/bin/codex", true);
             broken.runnable = false;
             assert_eq!(
@@ -8174,8 +8545,8 @@ mod tests {
 
         #[test]
         fn codex_runnable_uses_plain_npm_not_self_heal() {
-            // 正常（runnable=true）的 codex 升级：锚定 npm，既不重装、也不跑会假成功
-            // 掩盖损坏的 `codex update`。
+            // Upgrading a healthy (runnable=true) codex: anchor to npm, neither reinstall nor run
+            // `codex update`, which reports false success and hides breakage.
             let healthy = inst("/Users/me/.nvm/versions/node/v22.14.0/bin/codex", true);
             let cmd = installs_anchored_command("codex", &[healthy]);
             assert_eq!(
@@ -8187,9 +8558,10 @@ mod tests {
 
         #[test]
         fn codex_broken_homebrew_formula_uses_brew_not_npm_repair() {
-            // brew formula 装的坏 codex（real 在 Cellar）：自愈门控必须收窄放行，回落到
-            // `brew upgrade codex`——若误走 npm 重装，npm 够不到 Cellar 那份、反而旁路
-            // 装第二份 npm 全局 codex 制造双安装。
+            // Broken codex installed by a brew formula (real is in the Cellar): the self-heal
+            // gate must allow only narrowly and fall back to `brew upgrade codex`. If it wrongly
+            // takes the npm reinstall, npm can't reach the copy in the Cellar and instead
+            // installs a second npm global codex on the side, creating a double install.
             let broken = ToolInstallation {
                 path: "/opt/homebrew/bin/codex".to_string(),
                 version: None,
@@ -8207,9 +8579,10 @@ mod tests {
 
         #[test]
         fn codex_broken_homebrew_cask_uses_brew_not_npm_repair() {
-            // brew cask 装的坏 codex（real 在 Caskroom）：与 formula 同理，必须回落到
-            // `brew upgrade --cask`。误走 npm uninstall+install 会撞 EEXIST，或旁路
-            // 装第二份 npm 全局包争抢同一个 `/opt/homebrew/bin/codex`。
+            // Broken codex installed by a brew cask (real is in the Caskroom): same as for the
+            // formula, it must fall back to `brew upgrade --cask`. Wrongly taking npm
+            // uninstall+install hits EEXIST, or installs a second npm global package on the side
+            // that fights over the same `/opt/homebrew/bin/codex`.
             let broken = ToolInstallation {
                 path: "/opt/homebrew/bin/codex".to_string(),
                 version: None,
@@ -8227,7 +8600,7 @@ mod tests {
 
         #[test]
         fn codex_broken_volta_uses_volta_install_not_npm_repair() {
-            // volta 装的坏 codex：回落到 `volta install`，不走 npm 重装。
+            // Broken codex installed by volta: fall back to `volta install`, no npm reinstall.
             let mut broken = inst("/Users/me/.volta/bin/codex", true);
             broken.runnable = false;
             assert_eq!(
@@ -8238,8 +8611,9 @@ mod tests {
 
         #[test]
         fn codex_broken_bun_uses_bun_add_not_phantom_npm() {
-            // bun 装的坏 codex：回落到 `bun add`，且**绝不**拼出 `~/.bun/bin/npm`
-            // （bun 目录下没有 npm，那条路径不存在、执行会直接失败）。
+            // Broken codex installed by bun: fall back to `bun add`, and **never** build
+            // `~/.bun/bin/npm` (there is no npm in the bun directory, that path doesn't exist and
+            // running it would fail outright).
             let mut broken = inst("/Users/me/.bun/bin/codex", true);
             broken.runnable = false;
             let cmd = installs_anchored_command("codex", &[broken]);
@@ -8252,9 +8626,11 @@ mod tests {
 
         #[test]
         fn codex_standalone_reruns_official_installer_in_place() {
-            // #7650:官方独立安装器装的 codex 此前被判 system 来源、锚定落空,退回裸
-            // `npm i -g` 另装一份 npm 版。现在带 CODEX_INSTALL_DIR / CODEX_HOME 重跑官方
-            // installer;不用 `codex update`——它断网时 exit 0 假成功。
+            // #7650: codex installed by the official standalone installer was previously
+            // classified as system, so anchoring missed and fell back to a bare `npm i -g` that
+            // installed a separate npm copy. Now the official installer is rerun with
+            // CODEX_INSTALL_DIR / CODEX_HOME; don't use `codex update`, which reports false
+            // success with exit 0 when offline.
             let cmd = anchored_command_from_paths(
                 "codex",
                 "/Users/me/.local/bin/codex",
@@ -8276,8 +8652,9 @@ mod tests {
 
         #[test]
         fn codex_standalone_custom_dirs_are_written_back() {
-            // 自定义 CODEX_INSTALL_DIR / CODEX_HOME 装的一处:不显式传回去,installer 会装进
-            // 默认的 ~/.local/bin 与 ~/.codex,命令行实际在用的那份原地不动。
+            // An install made with a custom CODEX_INSTALL_DIR / CODEX_HOME: unless these are
+            // explicitly passed back, the installer installs into the default ~/.local/bin and
+            // ~/.codex, and the copy the command line actually uses stays untouched.
             let cmd = anchored_command_from_paths(
                 "codex",
                 "/opt/tools/codex bin/codex",
@@ -8293,8 +8670,9 @@ mod tests {
 
         #[test]
         fn codex_broken_standalone_reinstalls_via_installer_not_npm_repair() {
-            // 跑不起来的独立安装版:npm 自愈门控只放行 nvm/fnm/mise/homebrew,这里交回锚定,
-            // 由官方 installer 重装同一处。
+            // A standalone install that won't run: the npm self-heal gate only allows
+            // nvm/fnm/mise/homebrew, so this is handed back to anchoring, and the official
+            // installer reinstalls in the same place.
             let broken = ToolInstallation {
                 path: "/Users/me/.local/bin/codex".to_string(),
                 version: None,
@@ -8313,9 +8691,11 @@ mod tests {
 
         #[test]
         fn codex_broken_standalone_in_node_manager_dir_skips_npm_repair() {
-            // CODEX_INSTALL_DIR 指到 Homebrew / nvm 的 bin 目录时,入口路径会被判成
-            // homebrew / nvm 来源;npm 自愈门控只看入口来源的话会抢先返回 npm 重装,
-            // 把独立安装版换成 npm 版。真身仍在 standalone 发布包里,必须交回 installer。
+            // When CODEX_INSTALL_DIR points to a Homebrew / nvm bin directory, the entry path is
+            // classified as a homebrew / nvm source; if the npm self-heal gate only looked at the
+            // entry's source, it would preempt with an npm reinstall and replace the standalone
+            // install with the npm version. The real file is still in the standalone release
+            // package, so it must be handed back to the installer.
             for bin in [
                 "/opt/homebrew/bin/codex",
                 "/Users/me/.nvm/versions/node/v22.19.0/bin/codex",
@@ -8339,7 +8719,8 @@ mod tests {
 
         #[test]
         fn claude_homebrew_cask_uses_brew_not_self_update_or_npm() {
-            // cask 归 brew 管:与 formula 一样不先跑 `claude update`,也不挂 npm fallback。
+            // Casks are managed by brew: as with formulae, don't run `claude update` first and
+            // don't attach an npm fallback.
             let cmd = anchored_command_from_paths(
                 "claude",
                 "/opt/homebrew/bin/claude",
@@ -8353,39 +8734,43 @@ mod tests {
 
         #[test]
         fn first_abs_path_line_skips_shell_noise() {
-            // 交互式 .zshrc 先打印欢迎语（如 powerlevel10k / 自定义提示），
-            // command -v 的真实路径在其后 → 跳过噪音取真路径。
+            // An interactive .zshrc prints a welcome message first (such as powerlevel10k / a
+            // custom prompt), and the real path from command -v comes after it → skip the noise
+            // and take the real path.
             assert_eq!(
                 first_abs_path_line("🚀 Welcome back!\n/Users/me/.local/bin/claude\n"),
                 Some("/Users/me/.local/bin/claude")
             );
-            // 无噪音时取第一行。
+            // Without noise, take the first line.
             assert_eq!(
                 first_abs_path_line("/opt/homebrew/bin/gemini\n"),
                 Some("/opt/homebrew/bin/gemini")
             );
-            // 输出里没有任何绝对路径 → None。
+            // No absolute path anywhere in the output → None.
             assert_eq!(first_abs_path_line("welcome\nbye\n"), None);
         }
 
         #[test]
         fn path_line_from_env_output_survives_shell_noise() {
-            // `$SHELL -lic /usr/bin/env` 的 stdout 前面可能有交互式 rc 的欢迎语。
+            // The stdout of `$SHELL -lic /usr/bin/env` may be preceded by welcome messages from
+            // the interactive rc.
             let raw = "🚀 Welcome back, Jason!\nSHELL=/bin/zsh\nPATH=/opt/homebrew/bin:/usr/bin\nHOME=/Users/me\n";
             assert_eq!(
                 path_line_from_env_output(raw),
                 Some("/opt/homebrew/bin:/usr/bin")
             );
-            // 多行值的环境变量里恰好有一行以 `PATH=` 开头时，「值须以 / 开头」把它筛掉。
+            // When a line inside a multi-line environment variable value happens to start with
+            // `PATH=`, the rule "the value must start with /" filters it out.
             let poisoned = "SOME_SCRIPT=line1\nPATH=not-a-path\nPATH=/usr/bin:/bin\n";
             assert_eq!(path_line_from_env_output(poisoned), Some("/usr/bin:/bin"));
-            // 完全没有 PATH 行 → None，调用方保持不注入。
+            // No PATH line at all → None, and the caller keeps not injecting.
             assert_eq!(path_line_from_env_output("HOME=/Users/me\n"), None);
         }
 
         #[test]
         fn merge_path_segments_dedupes_preserving_login_order() {
-            // 登录 shell 的段全部在前且保序；继承 PATH 里的新段追加在后。
+            // The login shell's segments all come first, in order; new segments from the
+            // inherited PATH are appended after.
             assert_eq!(
                 merge_path_segments(
                     "/Users/me/.nvm/versions/node/v22/bin:/usr/bin:/bin",
@@ -8393,7 +8778,8 @@ mod tests {
                 ),
                 "/Users/me/.nvm/versions/node/v22/bin:/usr/bin:/bin:/usr/sbin"
             );
-            // 空段（`a::b` 在 POSIX 下意为当前目录）不该被注入。
+            // Empty segments (`a::b` means the current directory under POSIX) should not be
+            // injected.
             assert_eq!(merge_path_segments("/usr/bin::/bin", ""), "/usr/bin:/bin");
         }
 
@@ -8408,19 +8794,20 @@ mod tests {
                 is_path_default: false,
                 real: std::path::PathBuf::from("/x"),
             };
-            // 单处 → 不冲突。
+            // A single install → no conflict.
             assert!(!is_conflicting(&[make(Some("1.0.0"), true)]));
-            // 两处同版本、都能跑 → 不冲突（同版本装两遍不打扰）。
+            // Two installs of the same version, both runnable → no conflict (don't bother the
+            // user about the same version installed twice).
             assert!(!is_conflicting(&[
                 make(Some("1.0.0"), true),
                 make(Some("1.0.0"), true)
             ]));
-            // 版本分歧 → 冲突。
+            // Version divergence → conflict.
             assert!(is_conflicting(&[
                 make(Some("1.0.0"), true),
                 make(Some("2.0.0"), true)
             ]));
-            // 同版本但运行态混合（一个能跑、一个跑不起来）→ 冲突。
+            // Same version but mixed runnability (one runs, one doesn't) → conflict.
             assert!(is_conflicting(&[
                 make(Some("1.0.0"), true),
                 make(Some("1.0.0"), false)
@@ -8428,16 +8815,18 @@ mod tests {
         }
     }
 
-    /// install 端的"上游推荐 || npm 兜底"短路链:把工具→官方安装方式这一上游事实
-    /// 固化为回归断言。任何方案改动若打破短路链结构或 URL,都会被这些用例拦下。
+    /// The install side's "upstream-recommended || npm fallback" short-circuit chain: the upstream
+    /// fact of each tool → official install method is pinned as regression assertions. Any change
+    /// that breaks the chain structure or the URLs is caught by these cases.
     #[cfg(not(target_os = "windows"))]
     mod install_strategy {
         use super::super::*;
 
         #[test]
         fn claude_install_prefers_native_with_npm_fallback() {
-            // Anthropic 现在主推 native installer(claude.ai/install.sh),
-            // 网络不通时短路到 npm 仍能装上;两段都得在,顺序也得对。
+            // Anthropic now mainly pushes the native installer (claude.ai/install.sh), and when
+            // the network fails it short-circuits to npm, which can still install; both parts
+            // must be present, and in the right order.
             let cmd = install_command_for("claude");
             assert!(
                 cmd.contains("https://claude.ai/install.sh"),
@@ -8459,7 +8848,8 @@ mod tests {
 
         #[test]
         fn opencode_install_prefers_native_with_npm_fallback() {
-            // SST 自家 install.sh 与 claude 同形态:bash 脚本、网络下载、装到 ~/.opencode/bin。
+            // SST's own install.sh has the same form as claude's: a bash script, downloaded over
+            // the network, installing to ~/.opencode/bin.
             let cmd = install_command_for("opencode");
             assert!(
                 cmd.contains("https://opencode.ai/install"),
@@ -8478,7 +8868,8 @@ mod tests {
 
         #[test]
         fn codex_install_keeps_static_npm() {
-            // OpenAI 暂无独立 native installer,保持原裸 npm,不引入兜底链(无东西可兜底)。
+            // OpenAI has no standalone native installer yet, so keep the original bare npm and
+            // don't introduce a fallback chain (there is nothing to fall back to).
             let cmd = install_command_for("codex");
             assert_eq!(cmd, "npm i -g @openai/codex@latest");
             assert!(!cmd.contains("||"));
@@ -8486,9 +8877,10 @@ mod tests {
 
         #[test]
         fn gemini_install_keeps_static_npm() {
-            // Google 文档同时支持 brew/npm,但本表保持与 update fallback 一致的 npm。
-            // 用户若已装 brew gemini-cli,update 路径的锚定会识别 formula → brew upgrade,
-            // 所以 install 端不强行替用户决策"用 brew 还是 npm"。
+            // Google's docs support both brew and npm, but this table keeps npm, consistent with
+            // the update fallback. If the user already has brew gemini-cli installed, anchoring
+            // on the update path recognizes the formula → brew upgrade, so the install side
+            // doesn't force the "brew or npm" decision on the user.
             let cmd = install_command_for("gemini");
             assert_eq!(cmd, "npm i -g @google/gemini-cli@latest");
         }
@@ -8587,8 +8979,8 @@ mod tests {
 
         #[test]
         fn hermes_install_uses_official_installer() {
-            // Hermes 官方 installer 会处理 Python 3.11+/uv 等运行时;不要再从 cc-switch
-            // 里走 `python3 || python` pip 链。
+            // The official Hermes installer handles runtimes such as Python 3.11+/uv; don't run a
+            // `python3 || python` pip chain from cc-switch anymore.
             let cmd = install_command_for("hermes");
             assert!(
                 cmd.starts_with("bash -c 'tmp=$(mktemp) && curl -fsSL ")
@@ -8603,8 +8995,9 @@ mod tests {
 
         #[test]
         fn hermes_update_fallback_uses_cli_update_then_installer() {
-            // 锚定失败时也不回退 pip:先让 PATH 上的 hermes 自更新,找不到/失败再跑官方
-            // installer。这样 pyenv 的 `python` shim 不会参与错误路径。
+            // Don't fall back to pip even when anchoring fails: first let the hermes on PATH
+            // self-update, and only if it is missing or fails run the official installer. This
+            // way pyenv's `python` shim never takes part in the error path.
             let cmd = static_fallback_command("hermes");
             assert!(
                 cmd.starts_with("hermes update || bash -c 'tmp=$(mktemp) && curl -fsSL "),
@@ -8739,7 +9132,8 @@ mod tests {
                 PathBuf::from("/home/tester/.minimax-code/bin"),
             ]
         );
-        // 空的 MCODE_INSTALL_DIR 视同未设置（installer 同样回退默认目录）。
+        // An empty MCODE_INSTALL_DIR counts as unset (the installer likewise falls back to the
+        // default directory).
         let paths = mcode_extra_search_paths(&home, Some(std::ffi::OsString::new()));
         assert_eq!(paths, vec![PathBuf::from("/home/tester/.minimax-code/bin")]);
     }
@@ -8747,7 +9141,7 @@ mod tests {
     #[cfg(target_os = "windows")]
     #[test]
     fn mcode_extra_search_paths_use_installer_root_on_windows() {
-        // Windows installer 把 mcode.cmd / mcode.ps1 放在安装根目录，不在 bin 下。
+        // The Windows installer puts mcode.cmd / mcode.ps1 in the install root, not under bin.
         let home = PathBuf::from("C:\\Users\\tester");
         let paths = mcode_extra_search_paths(&home, None);
         assert_eq!(paths, vec![home.join(".minimax-code")]);
@@ -9371,7 +9765,8 @@ mod tests {
 
     #[test]
     fn build_windows_cwd_command_str_passes_non_ascii_paths_via_env() {
-        // cmd 按控制台代码页解码 .bat，中文路径不能写进文件（#8034）。
+        // cmd decodes a .bat using the console code page, so paths with Chinese characters cannot
+        // be written into the file (#8034).
         let path = r"C:\Users\林增文\项目";
         let (command, env) = build_windows_cwd_command_str(path);
 

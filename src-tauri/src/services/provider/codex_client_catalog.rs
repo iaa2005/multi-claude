@@ -1,21 +1,31 @@
-//! Codex 客户端是否还在用旧模型目录或缓存切换前的文件登录，以及按用户确认重启守护进程。
+//! Whether Codex clients are still using the old model catalog or the file login from before the
+//! cache switch, and restarting the daemon after user confirmation.
 //!
-//! Codex 的 app-server 只在启动时读一次模型目录（codex-rs `app-server/src/model_catalog.rs`：
-//! 「retained startup model catalog」），之后每个请求重读 `config.toml`：路由跟着变，模型列表
-//! 不变。0.159 起 `codex` TUI 默认连一个托管守护进程（`codex app-server --managed-daemon`），
-//! 它只在 Codex 升级时重启，关掉再开 `codex` 不会重读；桌面版、编辑器插件自带的 app-server
-//! 也要整个重开才会重读。
+//! Codex's app-server reads the model catalog only once at startup (codex-rs
+//! `app-server/src/model_catalog.rs`: "retained startup model catalog"), then rereads
+//! `config.toml` on every request: routing follows the change, the model list does not. Since
+//! 0.159 the `codex` TUI connects by default to a managed daemon (`codex app-server
+//! --managed-daemon`), which restarts only when Codex is upgraded; closing and reopening `codex`
+//! does not reread. The app-server bundled with the desktop app and editor extensions also needs a
+//! full reopen to reread.
 //!
-//! 判断一个进程读到的是哪份目录，不能比文件时间：内容没变时引擎不重写文件，时间不动；退出
-//! MultiClaude 时撤掉目录指针、下次启动再写回，时间变了，早先启动的进程读到的却正是现在这份。
-//! 所以记下目录的代次：从哪个时刻起，新启动的 Codex 会读到哪份目录（[`HISTORY_FILENAME`]）。
-//! 一个进程读到的，是它启动之前开始的最后一代。
+//! Which catalog a process has read cannot be judged by comparing file times: the engine does not
+//! rewrite the file when the content is unchanged, so the time does not move; on exiting
+//! MultiClaude the catalog pointer is removed and written back at the next start, so the time
+//! changes, yet what an earlier-started process read is exactly the current one. So record the
+//! generations of the catalog: from which moment a newly started Codex reads which catalog
+//! ([`HISTORY_FILENAME`]). What a process has read is the last generation that began before it
+//! started.
 //!
-//! 进程只看不动：用户在界面上确认之后，才调 Codex 自己的 `codex app-server daemon restart`。
-//! 桌面版和编辑器插件不替用户重启，只提示彻底退出再开。进程表只在 macOS、Linux 上读（`ps`）。
-//! Windows 上没有进程表：守护进程按它自己的 `daemon.pid` 打开进程、比对创建时间来判断；其余
-//! app-server 看不到，改成「变了就提醒」——目录或文件登录和用户上次确认时（[`ACK_FILENAME`]）
-//! 不同就提示可能还在用旧的，用户关掉提示时记下现在这份。`ps` 读不出来时也这样退回。
+//! Processes are only observed, never touched: only after the user confirms in the UI is Codex's
+//! own `codex app-server daemon restart` called. The desktop app and editor extensions are not
+//! restarted on the user's behalf; we only ask them to quit completely and reopen. The process
+//! table is read only on macOS and Linux (`ps`). There is no process table on Windows: the daemon
+//! is judged by opening the process according to its own `daemon.pid` and comparing creation
+//! times; other app-servers cannot be seen, so this becomes "warn if it changed": if the catalog
+//! or file login differs from what the user last confirmed ([`ACK_FILENAME`]), say they may still
+//! be using the old one, and record the current one when the user closes the notice. It falls back
+//! the same way when `ps` cannot be read.
 
 use std::process::Output;
 use std::sync::{Arc, Mutex, OnceLock};
@@ -35,23 +45,29 @@ use super::codex_direct::read_config_text;
 
 pub(crate) const HISTORY_FILENAME: &str = "codex-catalog-history.json";
 const LOGIN_HISTORY_FILENAME: &str = "codex-login-history.json";
-/// 看不到进程时，用户上次确认（关掉提示）时的目录和文件登录。
+/// The catalog and file login at the user's last confirmation (closing the notice), used when
+/// processes cannot be seen.
 const ACK_FILENAME: &str = "codex-client-ack.json";
-/// 最多记这么多代。更早启动的进程判断不了，按旧的算。
+/// Record at most this many generations. Processes started earlier cannot be judged and are
+/// treated as old.
 const HISTORY_LIMIT: usize = 32;
-/// 进程的启动时刻只精确到秒（`ps` 的 etime），每一代又是写完之后才记下的：启动时刻离一代的
-/// 开始不到这么久，就当它读到的是上一代。拿不准时宁可多提示一次。
+/// A process start time is only accurate to the second (`ps` etime), and each generation is
+/// recorded only after writing finishes: if the start time is within this long of a generation's
+/// beginning, treat it as having read the previous one. When in doubt, rather warn once more.
 const MARGIN_MS: u64 = 2_000;
-/// 新启动的 Codex 不读 MultiClaude 的目录（没有目录指针，或者指向别人的目录）。
+/// Newly started Codex does not read MultiClaude's catalog (no catalog pointer, or it points to
+/// someone else's catalog).
 const NO_CATALOG: &str = "none";
-/// 守护进程停机宽限期的缺省值和上限（codex-rs `app-server-daemon/src/settings.rs`）。
+/// Default and upper limit of the daemon's shutdown grace period (codex-rs
+/// `app-server-daemon/src/settings.rs`).
 const DEFAULT_SHUTDOWN_GRACE_SECS: u64 = 60;
 const MAX_SHUTDOWN_GRACE_SECS: u64 = 300;
-/// 宽限期之外，起新进程、等它就绪的余量（codex-rs 的 `OPERATION_LOCK_TIMEOUT` 也是在宽限期上
-/// 加 75 秒）。
+/// Margin beyond the grace period for starting the new process and waiting for it to be ready
+/// (codex-rs's `OPERATION_LOCK_TIMEOUT` also adds 75 seconds to the grace period).
 const RESTART_MARGIN: Duration = Duration::from_secs(75);
 
-/// 一代目录：从 `since_ms`（Unix 毫秒）起，新启动的 Codex 读到的目录。
+/// One generation of the catalog: the catalog newly started Codex reads from `since_ms` (Unix
+/// milliseconds) on.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct Generation {
@@ -59,42 +75,48 @@ struct Generation {
     fingerprint: String,
 }
 
-/// 可能还在用旧模型列表或旧文件登录的 Codex 客户端（给前端）。
+/// Codex clients that may still be using the old model list or old file login (for the frontend).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct StaleClients {
-    /// 托管守护进程（`codex` TUI 连的那个）：可以替用户重启。
+    /// The managed daemon (the one the `codex` TUI connects to): can be restarted on the user's
+    /// behalf.
     pub daemon: bool,
-    /// 其余 app-server（桌面版、编辑器插件）：要用户自己彻底退出再开。
+    /// Other app-servers (desktop app, editor extensions): the user has to quit them completely
+    /// and reopen.
     pub others: bool,
-    /// 文件登录的身份变了，进程可能还缓存着旧账号。不是查询进程内存得到的确认。
+    /// The file login identity has changed, and processes may still cache the old account. This is
+    /// not a confirmation obtained by querying process memory.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub auth: bool,
-    /// 看不到桌面版、编辑器插件的进程（Windows，或 `ps` 读不出来）：`others` 只表示用户上次确认
-    /// 之后目录或登录变了，不知道有没有开着。用户关掉提示时调 [`acknowledge`]。
+    /// The desktop app and editor extension processes cannot be seen (Windows, or `ps` cannot be
+    /// read): `others` only means the catalog or login changed after the user's last confirmation,
+    /// without knowing whether they are open. Call [`acknowledge`] when the user closes the
+    /// notice.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub unverified: bool,
 }
 
-/// 重启守护进程的结果（给前端）。
+/// Result of restarting the daemon (for the frontend).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub enum RestartOutcome {
     Restarted,
-    /// 守护进程没在跑，什么都没做：`restart` 会替用户起一个新的，下次开 `codex` 时它自己会起。
+    /// The daemon is not running, nothing was done: `restart` would start a new one for the user,
+    /// and it starts by itself the next time `codex` is opened.
     NotRunning,
 }
 
-/// 正在跑的 app-server 的启动时刻（Unix 毫秒）。
+/// Start times of the running app-servers (Unix milliseconds).
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 struct AppServers {
     daemon: Option<u64>,
     others: Vec<u64>,
-    /// 没有进程表：`others` 是空的不代表没开着。
+    /// No process table: an empty `others` does not mean they are not open.
     others_unknown: bool,
 }
 
-/// 用户上次确认时的目录和文件登录（[`ACK_FILENAME`]）。
+/// The catalog and file login at the user's last confirmation ([`ACK_FILENAME`]).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct Acknowledged {
@@ -103,16 +125,17 @@ struct Acknowledged {
     login: Option<String>,
 }
 
-/// 外部依赖：进程表、时钟、重启命令。测试里换成假的。
+/// External dependencies: process table, clock, restart command. Replaced with fakes in tests.
 pub(crate) struct Env {
-    /// `ps -Ao pid=,etime=,command=` 的输出；读不到（或在 Windows 上）是 `None`。
+    /// Output of `ps -Ao pid=,etime=,command=`; `None` when unreadable (or on Windows).
     pub process_table: Box<dyn Fn() -> Option<String> + Send + Sync>,
-    /// 没有进程表时，`daemon.pid` 记的守护进程还活着的话它的启动时刻（Unix 毫秒）。只有
-    /// Windows 能这样查，别的平台是 `None`。
+    /// Without a process table, the start time (Unix milliseconds) of the daemon recorded in
+    /// `daemon.pid` if it is still alive. Only Windows can check this way; `None` on other
+    /// platforms.
     pub daemon_started: Box<dyn Fn() -> Option<u64> + Send + Sync>,
-    /// Unix 毫秒。
+    /// Unix milliseconds.
     pub now_ms: Box<dyn Fn() -> u64 + Send + Sync>,
-    /// 执行 `codex app-server daemon restart`，参数是超时。
+    /// Runs `codex app-server daemon restart`; the parameter is the timeout.
     pub restart: Box<dyn Fn(Duration) -> Result<Output, String> + Send + Sync>,
 }
 
@@ -160,7 +183,7 @@ pub(crate) fn reset_test_env() {
 
 #[cfg(unix)]
 fn read_process_table() -> Option<String> {
-    // `-ww`：输出不是终端时 Linux 的 procps 也会截断命令行。
+    // `-ww`: Linux procps also truncates the command line when output is not a terminal.
     let output = std::process::Command::new("ps")
         .args(["-ww", "-Ao", "pid=,etime=,command="])
         .env("LC_ALL", "C")
@@ -179,9 +202,10 @@ fn read_process_table() -> Option<String> {
     None
 }
 
-/// Windows：`daemon.pid` 里记着守护进程的 pid 和创建时间（codex-rs `backend/pid.rs` 的
-/// `processStartTime`，Windows 上是 FILETIME 的十进制）。按 pid 打开进程，还在运行、创建时间
-/// 也对得上（pid 没被别的进程复用）才算它在跑，返回它的启动时刻。
+/// Windows: `daemon.pid` records the daemon's pid and creation time (`processStartTime` in
+/// codex-rs `backend/pid.rs`, the decimal FILETIME on Windows). Open the process by pid; it counts
+/// as running only if it is still running and the creation time also matches (the pid has not been
+/// reused by another process), returning its start time.
 #[cfg(windows)]
 fn read_daemon_started() -> Option<u64> {
     use windows_sys::Win32::Foundation::{CloseHandle, FILETIME, STILL_ACTIVE};
@@ -190,7 +214,7 @@ fn read_daemon_started() -> Option<u64> {
     };
 
     let (pid, recorded) = daemon_record()?;
-    // SAFETY: 只查询；句柄在下面关掉。
+    // SAFETY: query only; the handle is closed below.
     let handle = unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid) };
     if handle.is_null() {
         return None;
@@ -201,12 +225,12 @@ fn read_daemon_started() -> Option<u64> {
     };
     let (mut created, mut exited, mut kernel, mut user) = (zero(), zero(), zero(), zero());
     let mut exit_code = 0u32;
-    // SAFETY: 句柄有效，输出参数都指向本地变量。
+    // SAFETY: the handle is valid, and all output parameters point to local variables.
     let queried = unsafe {
         GetExitCodeProcess(handle, &mut exit_code) != 0
             && GetProcessTimes(handle, &mut created, &mut exited, &mut kernel, &mut user) != 0
     };
-    // SAFETY: OpenProcess 返回的句柄只关这一次。
+    // SAFETY: the handle returned by OpenProcess is closed only this once.
     unsafe { CloseHandle(handle) };
     let created = (u64::from(created.dwHighDateTime) << 32) | u64::from(created.dwLowDateTime);
     if !queried || exit_code != STILL_ACTIVE as u32 || created != recorded {
@@ -220,7 +244,7 @@ fn read_daemon_started() -> Option<u64> {
     None
 }
 
-/// `daemon.pid` 的 pid 和 `processStartTime`（Windows 上的 FILETIME）。
+/// The pid and `processStartTime` (FILETIME on Windows) from `daemon.pid`.
 #[cfg(any(windows, test))]
 fn daemon_record() -> Option<(u32, u64)> {
     let bytes = std::fs::read(
@@ -235,7 +259,7 @@ fn daemon_record() -> Option<(u32, u64)> {
     Some((pid, started))
 }
 
-/// FILETIME（从 1601 年起的 100 纳秒数）换成 Unix 毫秒。
+/// Converts FILETIME (count of 100 ns units since 1601) to Unix milliseconds.
 #[cfg(any(windows, test))]
 fn filetime_to_unix_ms(filetime: u64) -> Option<u64> {
     const UNIX_EPOCH_AS_FILETIME_MS: u64 = 11_644_473_600_000;
@@ -243,7 +267,8 @@ fn filetime_to_unix_ms(filetime: u64) -> Option<u64> {
 }
 
 fn run_restart(timeout: Duration) -> Result<Output, String> {
-    // 重启的必须是读 MultiClaude 写的这份配置的守护进程（配置目录可能被覆盖到别处）。
+    // What gets restarted must be the daemon that reads the config MultiClaude writes (the config
+    // directory may be overridden elsewhere).
     let codex_dir = get_codex_config_dir();
     let extra_env = [("CODEX_HOME", codex_dir.to_string_lossy().into_owned())];
     crate::commands::run_detected_tool_command_with_timeout(
@@ -255,7 +280,8 @@ fn run_restart(timeout: Duration) -> Result<Output, String> {
     )
 }
 
-/// 历史文件的读改写只在一个线程里做（写入和查询会同时记）。
+/// Read-modify-write of the history file is done by one thread only (writes and queries record at
+/// the same time).
 fn history_lock() -> &'static Mutex<()> {
     static LOCK: OnceLock<Mutex<()>> = OnceLock::new();
     LOCK.get_or_init(|| Mutex::new(()))
@@ -275,8 +301,9 @@ fn read_history(store: &DeviceStore, filename: &str) -> Vec<Generation> {
     })
 }
 
-/// 现在的目录和最后一代不同就记成新的一代，返回记完之后的历史。尽力而为：写不进去只打日志，
-/// 下次再记（判断会偏向「旧」）。
+/// If the current catalog differs from the last generation, record it as a new one, and return the
+/// history after recording. Best effort: if it cannot be written, only log, and record next time
+/// (the judgement leans toward "old").
 fn record(store: &DeviceStore, fingerprint: &str, now_ms: u64) -> Vec<Generation> {
     record_history(store, HISTORY_FILENAME, fingerprint, now_ms)
 }
@@ -309,8 +336,8 @@ fn record_history(
     history
 }
 
-/// 新启动的 Codex 现在会读到的目录：`config.toml` 顶层指向 MultiClaude 的目录时是文件内容的
-/// hash，否则是 [`NO_CATALOG`]。
+/// The catalog a newly started Codex would read now: the hash of the file content when the top
+/// level of `config.toml` points to MultiClaude's catalog, otherwise [`NO_CATALOG`].
 fn current_fingerprint() -> String {
     if !live_catalog_is_ours(&read_config_text()) {
         return NO_CATALOG.to_string();
@@ -320,8 +347,9 @@ fn current_fingerprint() -> String {
         .unwrap_or_else(|_| NO_CATALOG.to_string())
 }
 
-/// 记下新启动的 Codex 会读到的目录和文件登录身份。客户端文件每写一次（直连、进出代理、Stack
-/// 增删、退出时写回）和启动接上之后各调一次。
+/// Records the catalog and file login identity a newly started Codex would read. Called once after
+/// every write of client files (direct, entering/leaving the proxy, adding/removing Stack, writing
+/// back on exit) and after attaching at startup.
 pub(crate) fn observe(store: &DeviceStore) {
     let now = (env().now_ms)();
     record(store, &current_fingerprint(), now);
@@ -330,8 +358,9 @@ pub(crate) fn observe(store: &DeviceStore) {
     }
 }
 
-/// 只跟踪 file 存储里的稳定身份，不持久化 token，不把 token 轮换误判成切号。
-/// keyring/auto/ephemeral 的实际身份不能从 auth.json 推断，交给它们各自的登录流程。
+/// Tracks only the stable identity in file storage; does not persist tokens, and does not misjudge
+/// token rotation as an account switch. The actual identity for keyring/auto/ephemeral cannot be
+/// inferred from auth.json and is left to their own login flows.
 fn current_login_fingerprint() -> Option<String> {
     if codex_config_auth_store_mode(&read_config_text()) != CodexAuthStoreMode::File {
         return None;
@@ -346,12 +375,14 @@ fn current_login_fingerprint() -> Option<String> {
     Some(sha256_hex(&serde_json::to_vec(&(account, user)).ok()?))
 }
 
-/// 可能缓存旧账号或目录的客户端。`check_catalog` 只影响目录，账号检查不受模式限制。
-/// 要读进程表，放到阻塞线程池里调；不查询进程的实际认证，也不自动重启。
+/// Clients that may cache an old account or catalog. `check_catalog` only affects the catalog; the
+/// account check is not restricted by mode. It reads the process table and must be called on the
+/// blocking thread pool; it does not query the processes' actual authentication, nor restart
+/// automatically.
 pub(crate) fn stale_clients(store: &DeviceStore, check_catalog: bool) -> Option<StaleClients> {
     let env = env();
     let current = current_fingerprint();
-    // 顺手记一次：兜住在 MultiClaude 之外改了目录的情况。
+    // Record once while at it: covers the case where the catalog was changed outside MultiClaude.
     let history = record(store, &current, (env.now_ms)());
     let servers = probe(&env);
     let mut stale = if check_catalog {
@@ -362,7 +393,8 @@ pub(crate) fn stale_clients(store: &DeviceStore, check_catalog: bool) -> Option<
     let login = current_login_fingerprint();
     if let Some(login) = &login {
         let history = record_history(store, LOGIN_HISTORY_FILENAME, login, (env.now_ms)());
-        // 首次观察不是切号；不能因进程早于安装 MultiClaude 就声称它缓存了别的账号。
+        // The first observation is not an account switch; we cannot claim a process cached
+        // another account just because it started before MultiClaude was installed.
         if history.len() > 1 {
             if let Some(auth_stale) = judge(&history, login, &servers) {
                 let clients = stale.get_or_insert(StaleClients {
@@ -380,7 +412,8 @@ pub(crate) fn stale_clients(store: &DeviceStore, check_catalog: bool) -> Option<
     if servers.others_unknown {
         let ack = acknowledged(store, &current, login.as_deref());
         let catalog_changed = check_catalog && ack.catalog != current;
-        // 确认时不是文件登录（没记下身份）不算切号，和首次观察一样。
+        // Not being a file login at confirmation time (no identity recorded) does not count as an
+        // account switch, same as the first observation.
         let login_changed =
             matches!((&ack.login, &login), (Some(before), Some(now)) if before != now);
         if catalog_changed || login_changed {
@@ -398,8 +431,10 @@ pub(crate) fn stale_clients(store: &DeviceStore, check_catalog: bool) -> Option<
     stale
 }
 
-/// 看不到进程时，用户上次确认的目录和登录。从没确认过就把现在这份当作确认过的：装好或升级
-/// 之后第一次不提示，不能因为以前切过就声称开着的客户端还在用旧的。
+/// The catalog and login the user last confirmed when processes cannot be seen. If never
+/// confirmed, treat the current one as confirmed: no notice the first time after install or
+/// upgrade, and we cannot claim open clients still use the old one just because a switch happened
+/// in the past.
 fn acknowledged(store: &DeviceStore, catalog: &str, login: Option<&str>) -> Acknowledged {
     let _guard = history_lock()
         .lock()
@@ -409,7 +444,8 @@ fn acknowledged(store: &DeviceStore, catalog: &str, login: Option<&str>) -> Ackn
         .ok()
         .and_then(|bytes| serde_json::from_slice::<Acknowledged>(&bytes).ok())
     {
-        // 确认时还没有文件登录：第一次看到的登录记作基准（登录不是切号），之后再换才提示。
+        // There was no file login yet at confirmation: the first login seen becomes the baseline
+        // (logging in is not an account switch), and only a later change triggers a notice.
         if ack.login.is_none() && login.is_some() {
             ack.login = login.map(str::to_string);
             write_ack(store, &ack);
@@ -424,8 +460,9 @@ fn acknowledged(store: &DeviceStore, catalog: &str, login: Option<&str>) -> Ackn
     ack
 }
 
-/// 提示对应的是哪一份目录和登录（给前端）：用户关掉提示之后，这个值变了（目录或登录又改了）
-/// 才是新的提示，要重新显示。
+/// Which catalog and login the notice refers to (for the frontend): after the user closes the
+/// notice, only a change in this value (catalog or login changed again) is a new notice to show
+/// again.
 pub(crate) fn revision() -> String {
     sha256_hex(
         format!(
@@ -437,7 +474,8 @@ pub(crate) fn revision() -> String {
     )
 }
 
-/// 用户关掉「可能还在用旧的」提示：记下现在的目录和登录，同一份不再提示，再变才提示。
+/// The user closes the "may still be using the old one" notice: record the current catalog and
+/// login, do not warn for the same one again, only after another change.
 pub(crate) fn acknowledge(store: &DeviceStore) {
     let ack = Acknowledged {
         catalog: current_fingerprint(),
@@ -471,9 +509,10 @@ fn judge(history: &[Generation], current: &str, servers: &AppServers) -> Option<
     })
 }
 
-/// 启动于 `started_ms` 的进程读到的是不是别的目录。早于记下的第一代、判断不了的：现在
-/// 不读 MultiClaude 的目录（[`NO_CATALOG`]）时按新的算，否则从没进过代理的直连用户也会被
-/// 报；其余按旧的算。
+/// Whether a process started at `started_ms` read a different catalog. For one earlier than the
+/// first recorded generation that cannot be judged: if MultiClaude's catalog is not being read now
+/// ([`NO_CATALOG`]), treat it as new, otherwise direct users who never used the proxy would also
+/// be flagged; treat the rest as old.
 fn is_stale(history: &[Generation], current: &str, started_ms: u64) -> bool {
     history
         .iter()
@@ -496,7 +535,7 @@ fn probe(env: &Env) -> AppServers {
     classify(&table, daemon_pid(), &plugins, (env.now_ms)())
 }
 
-/// 守护进程自己记的 pid（`<Codex 目录>/app-server-daemon/daemon.pid`）。
+/// The pid recorded by the daemon itself (`<Codex directory>/app-server-daemon/daemon.pid`).
 fn daemon_pid() -> Option<u32> {
     let path = get_codex_config_dir()
         .join("app-server-daemon")
@@ -509,9 +548,10 @@ fn daemon_pid() -> Option<u32> {
         .and_then(|pid| u32::try_from(pid).ok())
 }
 
-/// 从进程表里挑出 app-server。守护进程要 pid 和 `daemon.pid` 对得上、命令行还是
-/// `--managed-daemon`（防止 pid 被别的进程复用），别的配置目录的守护进程不算。`plugins_dir`
-/// 下的是 Chrome 插件自带的，没有模型选择器，不算。
+/// Picks app-servers from the process table. A daemon requires the pid to match `daemon.pid` and
+/// the command line to still be `--managed-daemon` (guards against the pid being reused by another
+/// process); daemons of other config directories do not count. Those under `plugins_dir` belong to
+/// the Chrome extension, have no model picker and do not count.
 fn classify(table: &str, daemon_pid: Option<u32>, plugins_dir: &str, now_ms: u64) -> AppServers {
     let mut servers = AppServers::default();
     for line in table.lines() {
@@ -532,14 +572,14 @@ fn classify(table: &str, daemon_pid: Option<u32>, plugins_dir: &str, now_ms: u64
     servers
 }
 
-/// `pid etime command` 一行。
+/// One `pid etime command` line.
 fn split_row(line: &str) -> Option<(u32, u64, &str)> {
     let (pid, rest) = line.trim_start().split_once(char::is_whitespace)?;
     let (etime, command) = rest.trim_start().split_once(char::is_whitespace)?;
     Some((pid.parse().ok()?, parse_etime(etime)?, command.trim_start()))
 }
 
-/// `ps` 的 etime：`[[dd-]hh:]mm:ss`，换成秒。
+/// `ps` etime: `[[dd-]hh:]mm:ss`, converted to seconds.
 fn parse_etime(value: &str) -> Option<u64> {
     let (days, clock) = match value.split_once('-') {
         Some((days, clock)) => (days.parse::<u64>().ok()?, clock),
@@ -562,9 +602,10 @@ enum Role {
     Other,
 }
 
-/// `…/codex [-c 键=值 …] app-server …` 是 app-server；`app-server daemon …`、`app-server proxy`
-/// 是管理守护进程的子命令，不读模型目录。命令行是 `ps` 用空格拼起来的，分不出路径里的空格，
-/// 所以先找可执行文件名 `codex`，再看它后面的参数。
+/// `…/codex [-c key=value …] app-server …` is an app-server; `app-server daemon …` and `app-server
+/// proxy` are subcommands that manage the daemon and do not read the model catalog. The command
+/// line is joined by `ps` with spaces, and spaces in paths cannot be told apart, so first find the
+/// executable name `codex`, then look at the arguments after it.
 fn app_server_role(command: &str) -> Option<Role> {
     let mut words = after_codex_executable(command)?.split_whitespace();
     let subcommand = loop {
@@ -590,7 +631,7 @@ fn app_server_role(command: &str) -> Option<Role> {
     })
 }
 
-/// 命令行里可执行文件 `codex`（`codex` 或 `…/codex`）之后的部分。
+/// The part of the command line after the executable `codex` (`codex` or `…/codex`).
 fn after_codex_executable(command: &str) -> Option<&str> {
     const NAME: &str = "codex";
     let mut from = 0;
@@ -608,8 +649,9 @@ fn after_codex_executable(command: &str) -> Option<&str> {
     None
 }
 
-/// 用户确认之后重启托管守护进程：Codex 自己的 `codex app-server daemon restart`，先等守护进程
-/// 里在跑的任务收尾（最多一个宽限期），再起新的。守护进程没在跑就什么都不做。
+/// Restarts the managed daemon after user confirmation: Codex's own `codex app-server daemon
+/// restart`, which first waits for the running tasks in the daemon to wrap up (at most one grace
+/// period), then starts a new one. Does nothing if the daemon is not running.
 pub(crate) fn restart_daemon() -> Result<RestartOutcome, String> {
     let env = env();
     if probe(&env).daemon.is_none() {
@@ -636,7 +678,8 @@ pub(crate) fn restart_daemon() -> Result<RestartOutcome, String> {
     })
 }
 
-/// `codex app-server daemon` 的子命令在 stdout 最后一行打一个 JSON（codex-rs `LifecycleOutput`）。
+/// The `codex app-server daemon` subcommands print a JSON on the last line of stdout (codex-rs
+/// `LifecycleOutput`).
 fn lifecycle_status(stdout: &str) -> Option<String> {
     let line = stdout.lines().rev().find(|line| !line.trim().is_empty())?;
     serde_json::from_str::<Value>(line.trim())
@@ -646,8 +689,8 @@ fn lifecycle_status(stdout: &str) -> Option<String> {
         .map(str::to_string)
 }
 
-/// 守护进程的停机宽限期（`<Codex 目录>/app-server-daemon/settings.json` 的
-/// `shutdownGraceSeconds`）加上起新进程的余量。
+/// The daemon's shutdown grace period (`shutdownGraceSeconds` in `<Codex
+/// directory>/app-server-daemon/settings.json`) plus the margin for starting the new process.
 fn restart_timeout() -> Duration {
     let grace = std::fs::read(
         get_codex_config_dir()
@@ -671,7 +714,8 @@ mod tests {
     const DAEMON: &str =
         "/Users/me/.codex/packages/app-server-daemon/releases/0.159.2-aarch64-apple-darwin/bin/codex";
 
-    /// 临时 home（历史文件和 Codex 目录都落在这里），结束时换回真的依赖。
+    /// Temporary home (the history file and Codex directory both live here); restores the real
+    /// dependencies at the end.
     struct Scope {
         dir: tempfile::TempDir,
         saved: Option<std::ffi::OsString>,
@@ -708,7 +752,8 @@ mod tests {
         }
     }
 
-    /// 假的时钟和进程表：`clock` 是现在（Unix 毫秒），`table` 是 `ps` 的输出。
+    /// Fake clock and process table: `clock` is now (Unix milliseconds), `table` is the `ps`
+    /// output.
     fn fake_env(clock: Arc<AtomicU64>, table: Arc<Mutex<String>>, restarted: Arc<AtomicBool>) {
         let now = clock.clone();
         set_test_env(Env {
@@ -722,7 +767,8 @@ mod tests {
         });
     }
 
-    /// 看不到进程表的环境（Windows）：`daemon` 是按 `daemon.pid` 查到的守护进程启动时刻。
+    /// Environment without a visible process table (Windows): `daemon` is the daemon start time
+    /// looked up by `daemon.pid`.
     fn fake_env_without_table(
         clock: Arc<AtomicU64>,
         daemon: Arc<Mutex<Option<u64>>>,
@@ -784,7 +830,8 @@ mod tests {
         std::fs::write(dir.join("daemon.pid"), format!(r#"{{"pid":{pid}}}"#)).unwrap();
     }
 
-    /// 让新启动的 Codex 读 MultiClaude 的目录（`catalog` 是目录内容），`None` 是撤掉指针。
+    /// Makes newly started Codex read MultiClaude's catalog (`catalog` is the catalog content);
+    /// `None` removes the pointer.
     fn point_at_catalog(catalog: Option<&str>) {
         let config = get_codex_config_dir().join("config.toml");
         match catalog {
@@ -818,7 +865,7 @@ mod tests {
         let table = [
             format!("35946 02-11:19:30 {DAEMON} app-server daemon pid-update-loop"),
             format!("59013       07:19 {DAEMON} app-server --listen unix:// --managed-daemon"),
-            // 另一个配置目录的守护进程：pid 对不上，不算。
+            // Daemon of another config directory: the pid does not match, does not count.
             format!("70000       00:10 {DAEMON} app-server --listen unix:// --managed-daemon"),
             "62347       04:57 /Applications/ChatGPT.app/Contents/Resources/codex-cli/CodexCLI.app/Contents/MacOS/codex -c features.code_mode_host=true app-server --analytics-default-enabled -c plugins.codex-app-tools@openai-bundled.mcp_servers.codex_app.enabled=true".to_string(),
             "83919    02:11:54 /Users/me/.codex/plugins/.plugin-appserver/codex-cli/CodexCLI.app/Contents/MacOS/codex app-server --analytics-default-enabled".to_string(),
@@ -833,7 +880,8 @@ mod tests {
         let servers = classify(&table, Some(59013), "/Users/me/.codex/plugins/", now);
         assert_eq!(servers.daemon, Some(now - 439_000));
         assert_eq!(servers.others, vec![now - 297_000, now - 60_000]);
-        // daemon.pid 指向的进程不是守护进程（pid 被复用了）：不算守护进程。
+        // The process daemon.pid points to is not the daemon (pid was reused): does not count as
+        // the daemon.
         assert_eq!(
             classify(&table, Some(62347), "/Users/me/.codex/plugins/", now).daemon,
             None
@@ -843,21 +891,23 @@ mod tests {
     #[test]
     fn judges_by_generation_started_before() {
         let history = [generation(1_000_000, "a"), generation(2_000_000, "b")];
-        // 在 b 之后启动：读到的是现在这份。
+        // Started after b: what it read is the current one.
         assert!(!is_stale(&history, "b", 2_000_000 + MARGIN_MS));
-        // 离 b 开始不到余量：当它读到的是 a。
+        // Within the margin of b's start: treat it as having read a.
         assert!(is_stale(&history, "b", 2_000_000 + MARGIN_MS - 1));
         assert!(is_stale(&history, "b", 1_500_000));
-        // 早于第一代：判断不了，按旧的算。
+        // Earlier than the first generation: cannot be judged, treated as old.
         assert!(is_stale(&history, "b", 500_000));
-        // 现在不读 MultiClaude 的目录：早于第一代的按新的算；在我们的目录时启动的仍是旧的。
+        // MultiClaude's catalog is not being read now: those earlier than the first generation
+        // are treated as new; those started while on our catalog are still old.
         let history = [
             generation(1_000_000, "a"),
             generation(2_000_000, NO_CATALOG),
         ];
         assert!(!is_stale(&history, NO_CATALOG, 500_000));
         assert!(is_stale(&history, NO_CATALOG, 1_500_000));
-        // 来回切：a → b → a，在第一次 a 时启动的进程读到的正是现在这份。
+        // Switching back and forth: a → b → a, a process started at the first a read exactly the
+        // current one.
         let history = [
             generation(1_000_000, "a"),
             generation(2_000_000, "b"),
@@ -891,7 +941,8 @@ mod tests {
         point_at_catalog(Some("{\"models\":[]}"));
         let fingerprint = current_fingerprint();
         assert_eq!(fingerprint, sha256_hex(b"{\"models\":[]}"));
-        // 指向别人的目录：新启动的 Codex 不读 MultiClaude 的目录。
+        // Points to someone else's catalog: newly started Codex does not read MultiClaude's
+        // catalog.
         std::fs::write(
             get_codex_config_dir().join("config.toml"),
             "model_catalog_json = \"/elsewhere/models.json\"\n",
@@ -902,8 +953,9 @@ mod tests {
         assert_eq!(current_fingerprint(), NO_CATALOG);
     }
 
-    /// 进 Stack → 守护进程启动 → 退出 MultiClaude（撤掉指针）→ 再打开（写回同一份目录）：守护进程
-    /// 读到的正是现在这份，不提示。退出期间重启过的守护进程读到的是没有目录的配置，要提示。
+    /// Enter Stack → daemon starts → exit MultiClaude (pointer removed) → reopen (same catalog
+    /// written back): the daemon read exactly the current one, no notice. A daemon restarted while
+    /// we were exited read a config without a catalog and needs a notice.
     #[test]
     #[serial]
     fn quitting_and_reopening_cc_switch_is_not_stale() {
@@ -923,14 +975,14 @@ mod tests {
 
         point_at_catalog(Some("stack"));
         observe(&store);
-        // 进 Stack 之后 10 秒守护进程启动。
+        // The daemon starts 10 seconds after entering Stack.
         clock.store(1_010_000, Ordering::SeqCst);
         *table.lock().unwrap() = daemon_row("00:00");
         clock.store(1_060_000, Ordering::SeqCst);
         *table.lock().unwrap() = daemon_row("00:50");
         assert_eq!(stale_clients(&store, true), None);
 
-        // 退出 MultiClaude，一分钟后再打开。
+        // Exit MultiClaude and reopen one minute later.
         point_at_catalog(None);
         observe(&store);
         clock.store(1_120_000, Ordering::SeqCst);
@@ -939,7 +991,7 @@ mod tests {
         *table.lock().unwrap() = daemon_row("01:50");
         assert_eq!(stale_clients(&store, true), None);
 
-        // 目录变了（Stack 增删）：守护进程还拿着旧的。
+        // The catalog changed (Stack added/removed): the daemon still holds the old one.
         clock.store(1_200_000, Ordering::SeqCst);
         point_at_catalog(Some("stack + kimi"));
         observe(&store);
@@ -954,7 +1006,7 @@ mod tests {
             })
         );
 
-        // 退出期间守护进程重启过（比如 Codex 自动升级）。
+        // The daemon was restarted while we were exited (e.g. Codex auto-upgrade).
         point_at_catalog(None);
         observe(&store);
         clock.store(1_300_000, Ordering::SeqCst);
@@ -992,7 +1044,7 @@ mod tests {
         point_at_catalog(Some("new"));
         observe(&store);
         clock.store(1_200_000, Ordering::SeqCst);
-        // 桌面版在旧目录时启动；守护进程没在跑。
+        // The desktop app started while on the old catalog; the daemon is not running.
         *table.lock().unwrap() =
             "62347 02:30 /Applications/ChatGPT.app/Contents/Resources/codex-cli/CodexCLI.app/Contents/MacOS/codex -c features.code_mode_host=true app-server".to_string();
         assert_eq!(
@@ -1004,7 +1056,8 @@ mod tests {
                 unverified: false
             })
         );
-        // 撤掉指针之后仍提示：桌面版还拿着 MultiClaude 的旧目录，新启动的 Codex 读的是内置列表。
+        // Still warn after the pointer is removed: the desktop app still holds MultiClaude's old
+        // catalog, while a newly started Codex reads the built-in list.
         point_at_catalog(None);
         assert_eq!(
             stale_clients(&store, true),
@@ -1069,7 +1122,8 @@ mod tests {
             None,
             "a new server reads account b"
         );
-        // 切回 a：最早读 a 的进程不需要重启，读 b 的进程需要。
+        // Switch back to a: the process that first read a does not need a restart, the one that
+        // read b does.
         auth("a", "another-token");
         observe(&store);
         *table.lock().unwrap() = "62347 03:10 /opt/bin/codex app-server".to_string();
@@ -1157,27 +1211,28 @@ mod tests {
         fake_env_without_table(clock.clone(), daemon, Arc::new(AtomicBool::new(false)));
         point_at_catalog(Some("a"));
         observe(&store);
-        // 第一次查：没确认过，把现在这份当作确认过的，不提示。
+        // First check: never confirmed, treat the current one as confirmed, no notice.
         assert_eq!(stale_clients(&store, true), None);
 
         clock.store(1_100_000, Ordering::SeqCst);
         point_at_catalog(Some("b"));
         observe(&store);
         assert_eq!(stale_clients(&store, true), unverified(false, false));
-        // 路由那家自己管理目录时不查目录。
+        // Do not check the catalog when the route provider manages the catalog itself.
         assert_eq!(stale_clients(&store, false), None);
 
-        // 用户关掉提示：同一份不再提示。
+        // The user closes the notice: no more notices for the same one.
         acknowledge(&store);
         assert_eq!(stale_clients(&store, true), None);
 
-        // 撤掉指针也是变了：开着的客户端还拿着 MultiClaude 的目录。
+        // Removing the pointer is also a change: open clients still hold MultiClaude's catalog.
         point_at_catalog(None);
         observe(&store);
         assert_eq!(stale_clients(&store, true), unverified(false, false));
         acknowledge(&store);
 
-        // 退出 MultiClaude 撤掉、再启动写回同一份：最后和确认时一样，不提示。
+        // Exiting MultiClaude removes it and restarting writes back the same one: in the end it
+        // equals the one at confirmation, no notice.
         point_at_catalog(Some("b"));
         observe(&store);
         point_at_catalog(None);
@@ -1200,7 +1255,7 @@ mod tests {
         point_at_catalog(Some("a"));
         observe(&store);
         clock.store(1_100_000, Ordering::SeqCst);
-        // 守护进程在 a 时启动。
+        // The daemon started at a.
         *daemon.lock().unwrap() = Some(1_050_000);
         assert_eq!(stale_clients(&store, true), None);
 
@@ -1209,7 +1264,7 @@ mod tests {
         observe(&store);
         assert_eq!(stale_clients(&store, true), unverified(true, false));
 
-        // 用户关掉提示：桌面版那部分不再提示，守护进程照样是旧的。
+        // The user closes the notice: the desktop part no longer warns, the daemon is still old.
         acknowledge(&store);
         assert_eq!(
             stale_clients(&store, true),
@@ -1220,7 +1275,7 @@ mod tests {
                 unverified: false
             })
         );
-        // 守护进程重启之后：读到的是现在这份。
+        // After the daemon restart: what it read is the current one.
         *daemon.lock().unwrap() = Some(1_300_000);
         clock.store(1_400_000, Ordering::SeqCst);
         assert_eq!(stale_clients(&store, true), None);
@@ -1238,7 +1293,8 @@ mod tests {
             Arc::new(AtomicBool::new(false)),
         );
         point_at_catalog(None);
-        // 第一次检查时还没有文件登录：之后登录不算切号，但要记下它，再换账号才能提示。
+        // There was no file login yet at the first check: a later login does not count as an
+        // account switch, but it must be recorded so that changing accounts again can warn.
         assert_eq!(stale_clients(&store, true), None);
         write_file_login("a");
         observe(&store);
@@ -1262,7 +1318,8 @@ mod tests {
             daemon.clone(),
             restarted.clone(),
         );
-        // `codex app-server daemon restart` 在守护进程没跑时会起一个新的：不调。
+        // `codex app-server daemon restart` starts a new one when the daemon is not running: do
+        // not call it.
         assert_eq!(restart_daemon(), Ok(RestartOutcome::NotRunning));
         assert!(!restarted.load(Ordering::SeqCst));
 
@@ -1306,7 +1363,7 @@ mod tests {
             Some(1_791_590_400_000)
         );
         assert_eq!(filetime_to_unix_ms(0), None);
-        // Unix 上 processStartTime 是 `ps` 的 lstart 文本，不是数字：认不出来。
+        // On Unix processStartTime is the lstart text of `ps`, not a number: not recognized.
         std::fs::write(
             dir.join("daemon.pid"),
             r#"{"pid":4242,"processStartTime":"Sat Oct 10 08:00:00 2026"}"#,

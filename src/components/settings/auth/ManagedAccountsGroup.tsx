@@ -32,20 +32,20 @@ export interface GroupAccountRow {
   id: string;
   login: string;
   avatarUrl?: string | null;
-  /** 第二行的片段，用「·」连起来：域名、登录日期；需要重新登录时是原因 */
+  /** Fragments of the second line, joined with "·": domain, login date; when re-login is needed it is the reason */
   details: React.ReactNode[];
   isDefault: boolean;
   needsReauth: boolean;
-  /** 在用这个账号的供应商（第二行末尾写「N 个供应商在用」，悬停列名字） */
+  /** Providers using this account (write "N 个供应商在用" (in use by N providers) at the end of the second line, listing names on hover) */
   users: ManagedAccountUser[];
-  /** 右侧的额度（AccountQuotaColumn）；需要重新登录的账号不传 */
+  /** Quota on the right (AccountQuotaColumn); not passed for accounts that need re-login */
   quota?: React.ReactNode;
 }
 
 export interface GroupLoginFlow {
-  /** 正在向服务要验证码（还没拿到） */
+  /** Currently asking the service for the verification code (not yet obtained) */
   starting: boolean;
-  /** 已拿到验证码，等用户在浏览器里授权 */
+  /** Verification code obtained, waiting for the user to authorize in the browser */
   polling: boolean;
   pollingState: "idle" | "polling" | "success" | "error";
   deviceCode: ManagedAuthDeviceCodeResponse | null;
@@ -55,27 +55,27 @@ export interface GroupLoginFlow {
 }
 
 interface ManagedAccountsGroupProps {
-  /** DOM id 前缀 */
+  /** DOM id prefix */
   slug: string;
   name: string;
-  /** ProviderIcon 的图标名（githubcopilot / openai / xai） */
+  /** Icon name for ProviderIcon (githubcopilot / openai / xai) */
   iconName: string;
-  /** 「?」里的说明：这个服务的账号用在哪些预设上、没指定账号时用哪个 */
+  /** Explanation in "?": which presets this service's accounts are used on, and which one is used when no account is specified */
   help: string;
   helpSide?: "top" | "bottom";
   accounts: GroupAccountRow[];
   status: "loading" | "error" | "ready";
   statusErrorText: string;
   onRetryStatus: () => void;
-  /** 标题行下面的提示（Copilot 旧数据迁移失败） */
+  /** Hint below the title row (Copilot old data migration failed) */
   notice?: React.ReactNode;
   emptyText: string;
   loginLabel: string;
-  /** 「添加账号」和空状态的登录按钮（Copilot 先打开部署类型选择） */
+  /** "添加账号" (Add account) and the login button of the empty state (Copilot first opens the deployment type choice) */
   onAdd: () => void;
-  /** Copilot 选部署类型的那块；有它时不显示空状态那行 */
+  /** The Copilot deployment type selection block; when present, the empty state line isn't shown */
   chooser?: React.ReactNode;
-  /** ⋯ 里有没有「重新登录」（Copilot 没有） */
+  /** Whether ⋯ has "重新登录" (Log in again) (Copilot doesn't) */
   canReauth: boolean;
   onReauth: (accountId: string) => void;
   onSetDefault: (accountId: string) => void;
@@ -84,7 +84,7 @@ interface ManagedAccountsGroupProps {
   onRemoveAll: () => void;
   removing: boolean;
   login: GroupLoginFlow;
-  /** 确认框等 */
+  /** Confirmation dialogs, etc. */
   children?: React.ReactNode;
 }
 
@@ -92,9 +92,11 @@ const PILL =
   "inline-flex h-[18px] shrink-0 items-center rounded-full px-1.5 text-badge";
 
 /**
- * 授权中心的一个服务（v7 Auth 画板）：标题行（图标、名字、「?」、添加账号、⋯ 删除全部），
- * 每个账号一行（头像、名字 + 默认 / 需要重新登录、第二行、额度、⋯），空状态，
- * 登录等待块。删账号走确认框（列出受影响的供应商），由调用方传进 children。
+ * One service of the Auth center (v7 Auth artboard): title row (icon, name,
+ * "?", add account, ⋯ delete all), one row per account (avatar, name + default
+ * / needs re-login, second line, quota, ⋯), empty state, login waiting block.
+ * Deleting an account goes through a confirmation dialog (listing affected
+ * providers), passed in by the caller as children.
  */
 export function ManagedAccountsGroup({
   slug,
@@ -123,7 +125,8 @@ export function ManagedAccountsGroup({
 }: ManagedAccountsGroupProps) {
   const { t } = useTranslation();
   const pendingId = `auth-pending-${slug}`;
-  // 正在重新登录哪个账号（等待块的标题、成功后的 toast 用）
+  // Which account is being logged in again (used for the waiting block title
+  // and the success toast)
   const [reauthTarget, setReauthTarget] = useState<string | null>(null);
   const busy = login.starting || login.polling;
 
@@ -131,7 +134,7 @@ export function ManagedAccountsGroup({
     ? accounts.find((account) => account.id === reauthTarget)
     : undefined;
 
-  // 登录成功的 toast：pollingState 走到 success 时报一次
+  // Login success toast: reported once when pollingState reaches success
   const prevPolling = useRef(login.pollingState);
   useEffect(() => {
     const prev = prevPolling.current;

@@ -1,7 +1,7 @@
 /**
- * 全局出站代理 React Hooks
+ * Global outbound proxy React Hooks
  *
- * 提供获取、设置和测试全局代理的 React Query hooks。
+ * Provides React Query hooks to get, set and test the global proxy.
  */
 
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
@@ -19,18 +19,18 @@ import {
 } from "@/lib/api/globalProxy";
 
 /**
- * 获取全局代理 URL
+ * Get the global proxy URL
  */
 export function useGlobalProxyUrl() {
   return useQuery({
     queryKey: ["globalProxyUrl"],
     queryFn: getGlobalProxyUrl,
-    staleTime: 30 * 1000, // 30秒内不重新获取，避免展开时闪烁
+    staleTime: 30 * 1000, // Don't refetch within 30 seconds, to avoid flicker on expanding
   });
 }
 
 /**
- * 设置全局代理 URL
+ * Set the global proxy URL
  */
 export function useSetGlobalProxyUrl() {
   const queryClient = useQueryClient();
@@ -56,7 +56,7 @@ export function useSetGlobalProxyUrl() {
 }
 
 /**
- * 测试代理连接
+ * Test the proxy connection
  */
 export function useTestProxy() {
   const { t } = useTranslation();
@@ -81,7 +81,7 @@ export function useTestProxy() {
 }
 
 /**
- * 获取当前出站代理状态
+ * Get the current outbound proxy status
  */
 export function useUpstreamProxyStatus() {
   return useQuery<UpstreamProxyStatus>({
@@ -91,7 +91,7 @@ export function useUpstreamProxyStatus() {
 }
 
 /**
- * 扫描本地代理
+ * Scan for local proxies
  */
 export function useScanProxies() {
   const { t } = useTranslation();

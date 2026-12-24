@@ -1,4 +1,4 @@
-//! Gemini MCP 同步和导入模块
+//! Gemini MCP sync and import module
 
 use serde_json::Value;
 use std::collections::HashMap;
@@ -9,12 +9,13 @@ use crate::error::AppError;
 use super::validation::{extract_server_spec, validate_server_spec};
 
 fn should_sync_gemini_mcp() -> bool {
-    // Gemini 未安装/未初始化时：~/.gemini 目录不存在。
-    // 按用户偏好：目录缺失时跳过写入/删除，不创建任何文件或目录。
+    // When Gemini is not installed/initialized: the ~/.gemini directory does not exist. Per user
+    // preference: skip writing/deleting when the directory is missing and create no files or
+    // directories.
     crate::gemini_config::get_gemini_dir().exists()
 }
 
-/// 返回已启用的 MCP 服务器（过滤 enabled==true）
+/// Return the enabled MCP servers (filtered by enabled==true)
 fn collect_enabled_servers(cfg: &McpConfig) -> HashMap<String, Value> {
     let mut out = HashMap::new();
     for (id, entry) in cfg.servers.iter() {
@@ -37,7 +38,7 @@ fn collect_enabled_servers(cfg: &McpConfig) -> HashMap<String, Value> {
     out
 }
 
-/// 将 config.json 中 Gemini 的 enabled==true 项写入 Gemini MCP 配置
+/// Write the Gemini items with enabled==true in config.json to the Gemini MCP configuration
 pub fn sync_enabled_to_gemini(config: &MultiAppConfig) -> Result<(), AppError> {
     if !should_sync_gemini_mcp() {
         return Ok(());
@@ -46,22 +47,22 @@ pub fn sync_enabled_to_gemini(config: &MultiAppConfig) -> Result<(), AppError> {
     crate::gemini_mcp::set_mcp_servers_map(&enabled)
 }
 
-/// 从 Gemini MCP 配置导入到统一结构（v3.7.0+）
-/// 已存在的服务器将启用 Gemini 应用，不覆盖其他字段和应用状态
+/// Import from the Gemini MCP configuration into the unified structure (v3.7.0+). Existing servers
+/// get the Gemini app enabled, without overwriting other fields or app states.
 pub fn import_from_gemini(config: &mut MultiAppConfig) -> Result<usize, AppError> {
     let map = crate::gemini_mcp::read_mcp_servers_map()?;
     if map.is_empty() {
         return Ok(0);
     }
 
-    // 确保新结构存在
+    // Make sure the new structure exists
     let servers = config.mcp.servers.get_or_insert_with(HashMap::new);
 
     let mut changed = 0;
     let mut errors = Vec::new();
 
     for (id, spec) in map.iter() {
-        // 校验：单项失败不中止，收集错误继续处理
+        // Validation: a single failed item does not abort; collect errors and continue
         if let Err(e) = validate_server_spec(spec) {
             log::warn!("跳过无效 MCP 服务器 '{id}': {e}");
             errors.push(format!("{id}: {e}"));
@@ -69,14 +70,14 @@ pub fn import_from_gemini(config: &mut MultiAppConfig) -> Result<usize, AppError
         }
 
         if let Some(existing) = servers.get_mut(id) {
-            // 已存在：仅启用 Gemini 应用
+            // Already exists: only enable the Gemini app
             if !existing.apps.gemini {
                 existing.apps.gemini = true;
                 changed += 1;
                 log::info!("MCP 服务器 '{id}' 已启用 Gemini 应用");
             }
         } else {
-            // 新建服务器：默认仅启用 Gemini
+            // New server: only Gemini is enabled by default
             servers.insert(
                 id.clone(),
                 McpServer {
@@ -111,7 +112,7 @@ pub fn import_from_gemini(config: &mut MultiAppConfig) -> Result<usize, AppError
     Ok(changed)
 }
 
-/// 将单个 MCP 服务器同步到 Gemini live 配置
+/// Sync a single MCP server to the Gemini live configuration
 pub fn sync_single_server_to_gemini(
     _config: &MultiAppConfig,
     id: &str,
@@ -120,27 +121,27 @@ pub fn sync_single_server_to_gemini(
     if !should_sync_gemini_mcp() {
         return Ok(());
     }
-    // 读取现有的 MCP 配置
+    // Read the existing MCP configuration
     let mut current = crate::gemini_mcp::read_mcp_servers_map()?;
 
-    // 添加/更新当前服务器
+    // Add/update the current server
     current.insert(id.to_string(), server_spec.clone());
 
-    // 写回
+    // Write back
     crate::gemini_mcp::set_mcp_servers_map(&current)
 }
 
-/// 从 Gemini live 配置中移除单个 MCP 服务器
+/// Remove a single MCP server from the Gemini live configuration
 pub fn remove_server_from_gemini(id: &str) -> Result<(), AppError> {
     if !should_sync_gemini_mcp() {
         return Ok(());
     }
-    // 读取现有的 MCP 配置
+    // Read the existing MCP configuration
     let mut current = crate::gemini_mcp::read_mcp_servers_map()?;
 
-    // 移除指定服务器
+    // Remove the specified server
     current.remove(id);
 
-    // 写回
+    // Write back
     crate::gemini_mcp::set_mcp_servers_map(&current)
 }

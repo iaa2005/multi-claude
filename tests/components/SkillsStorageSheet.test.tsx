@@ -120,7 +120,8 @@ describe("SkillsStorageSheet", () => {
 
     expect(radio("skills.storageSheet.locationCcSwitch")).toBeChecked();
     expect(moveButton()).toBeDisabled();
-    // 原因是看得见的一行，按钮用 aria-describedby 指向它
+    // The reason is a visible line, and the button points to it with
+    // aria-describedby
     expect(moveButton()).toHaveAccessibleDescription(
       "skills.storageSheet.moveHint",
     );

@@ -8,13 +8,13 @@ import {
 } from "react";
 import { isMac } from "@/lib/platform";
 
-/** 窗口窄于这个宽度时侧栏自动收成图标轨（用户手动选过就按手动的来）。 */
+/** When the window is narrower than this width the sidebar collapses into an icon rail automatically (if the user chose manually, the manual choice wins). */
 export const SIDEBAR_AUTO_COLLAPSE_WIDTH = 960;
 
 const STORAGE_KEY = "cc-switch-sidebar-collapsed";
 
 export const SIDEBAR_EXPANDED_WIDTH = 288;
-/** 收起时的图标轨宽度：macOS 的红绿灯（新版更大）要约 74px，Mac 上放宽到 84 */
+/** Width of the icon rail when collapsed: the macOS traffic lights (bigger in newer versions) need about 74px, so widen to 84 on Mac */
 export const sidebarRailWidth = () => (isMac() ? 84 : 72);
 
 const TOGGLE_DURATION_MS = 200;
@@ -26,22 +26,34 @@ let running: {
 } | null = null;
 
 /**
- * 侧栏开合不过渡 width：宽度动画每帧都要在主线程重排，WKWebView 主线程渲染还限在 60fps 左右，ProMotion 屏上看着发顿。
- * 改成侧栏和内容区一步排到最终宽度（只排一次），再用一块盖板的 transform 动画画出「侧栏边缘在动」——
- * transform 交给合成器跑，能跟上 120Hz。盖板插在侧栏和内容区之间，宽度是两种侧栏宽度之差：
- * - 展开：盖板是内容区底色，先挡住侧栏多出来的那段，往右滑进内容区底下，把侧栏露出来；
- * - 收起：盖板是侧栏底色，先挡住内容区左边那段，往左滑进侧栏底下，把内容露出来。
- * 盖板的边就是这段时间的分隔线。
+ * Sidebar open/close doesn't transition width: a width animation reflows on the
+ * main thread every frame, and WKWebView main thread rendering is also limited
+ * to around 60fps, which looks choppy on ProMotion screens.
+ * Instead the sidebar and content area are laid out at the final width in one
+ * step (only one layout), and then a transform animation of a cover plate draws
+ * "the sidebar edge moving": transform runs on the compositor and can keep up
+ * with 120Hz. The plate is inserted between the sidebar and the content area,
+ * and its width is the difference between the two sidebar widths:
+ * - expanding: the plate has the content area's background color; it first
+ *   covers the extra part of the sidebar, then slides right under the content
+ *   area, revealing the sidebar;
+ * - collapsing: the plate has the sidebar's background color; it first covers
+ *   the left part of the content area, then slides left under the sidebar,
+ *   revealing the content.
+ * The plate's edge is the divider line during this time.
  */
 function animateToggle(nav: HTMLElement, fromWidth: number, toWidth: number) {
   const main = document.getElementById("content-area");
   if (!main || typeof main.animate !== "function") return;
   if (window.matchMedia?.("(prefers-reduced-motion: reduce)").matches) return;
 
-  // 上一次还没滑完就再切：从当前看到的边缘位置接着滑，不跳
+  // Toggling again before the previous slide finished: continue sliding from
+  // the edge position currently visible, without jumping
   const startEdge = running ? running.edge() : fromWidth;
   if (running) {
-    // cancel 事件是异步派发的，旧盖板和层级在这里同步收拾掉，免得它晚到时拆掉新动画的
+    // The cancel event is dispatched asynchronously, so clean up the old plate
+    // and stacking level here synchronously, to avoid it tearing down the new
+    // animation when it arrives late
     const previous = running;
     running = null;
     previous.animation.cancel();
@@ -69,8 +81,9 @@ function animateToggle(nav: HTMLElement, fromWidth: number, toWidth: number) {
     boxShadow: expanding ? `-1px 0 0 0 ${line}` : `1px 0 0 0 ${line}`,
   });
   nav.after(cover);
-  // 盖板要滑进去的那一侧压在它上面；收起时 main 不抬高，靠它的 isolate
-  // 把内容区里带 z-index 的元素（sticky 表头、FullScreenPanel）一起压在盖板下
+  // The side the plate slides into stays above it; when collapsing, main is not
+  // raised, and its isolate keeps the z-indexed elements in the content area
+  // (sticky table headers, FullScreenPanel) under the plate together
   (expanding ? main : nav).style.zIndex = "2";
 
   const animation = cover.animate(
@@ -109,7 +122,7 @@ function readManualPreference(): boolean | null {
     if (saved === "true") return true;
     if (saved === "false") return false;
   } catch {
-    // 读不到就按窗口宽度自动决定
+    // If it can't be read, decide automatically by window width
   }
   return null;
 }
@@ -122,8 +135,11 @@ function isNarrowWindow(): boolean {
 }
 
 /**
- * 侧栏展开 / 收起：默认跟随窗口宽度（< 960 收起），⌘\ 或按钮手动切换后记住手动的选择。
- * 只在 Sidebar 里用：状态放在 App 的话，每次切换都会把整页重渲染一遍，动画第一帧就掉帧。
+ * Sidebar expand / collapse: by default follows the window width (collapses
+ * below 960), and after a manual toggle with ⌘\ or the button the manual choice
+ * is remembered.
+ * Only used inside Sidebar: with the state in App, every toggle would re-render
+ * the whole page and the animation would drop its first frame.
  */
 export function useSidebarCollapsed(navRef: RefObject<HTMLElement | null>) {
   const [manual, setManual] = useState<boolean | null>(readManualPreference);
@@ -136,7 +152,8 @@ export function useSidebarCollapsed(navRef: RefObject<HTMLElement | null>) {
   }, []);
 
   const collapsed = manual ?? narrow;
-  // 只有手动切换才滑；拖窗口自动收起时直接到位
+  // Only manual toggles slide; auto-collapse from dragging the window goes
+  // straight to the final position
   const animateFrom = useRef<number | null>(null);
 
   useLayoutEffect(() => {
@@ -154,7 +171,7 @@ export function useSidebarCollapsed(navRef: RefObject<HTMLElement | null>) {
     try {
       localStorage.setItem(STORAGE_KEY, String(next));
     } catch {
-      // 记不住也不影响这次切换
+      // Failing to remember it doesn't affect this toggle
     }
   }, [collapsed]);
 

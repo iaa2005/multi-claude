@@ -11,7 +11,7 @@ import { emitTauriEvent } from "../msw/tauriMocks";
 
 const TAURI_ENDPOINT = "http://tauri.local";
 
-/** 后端留下的导航：取一次就清空（同 `tray::take_tray_navigation`） */
+/** Navigation left by the backend: cleared once fetched (same as `tray::take_tray_navigation`) */
 function pendingNavigation(initial: unknown) {
   let pending: unknown = initial;
   server.use(
@@ -74,7 +74,7 @@ describe("useTrayNavigation", () => {
     const leave = pendingNavigation(null);
     const onNavigate = vi.fn();
     renderHook(() => useTrayNavigation(onNavigate));
-    // 挂载时取过一次（空的），监听已经挂上
+    // Fetched once on mount (empty), and the listener is already attached
     await waitFor(() => expect(onNavigate).not.toHaveBeenCalled());
     await new Promise((resolve) => setTimeout(resolve, 0));
 

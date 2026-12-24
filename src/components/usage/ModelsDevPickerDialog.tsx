@@ -32,14 +32,15 @@ import { isTextEditableTarget } from "@/utils/domUtils";
 
 export { flattenModels, formatPrice } from "@/lib/modelsDevPricing";
 
-// 全量约 5000 条：默认只展示最新发布的一批，搜索时才做全量匹配
+// About 5000 entries in total: by default only the most recently released batch
+// is shown, and full matching happens only when searching
 const DEFAULT_VISIBLE_ROWS = 50;
 const MAX_VISIBLE_ROWS = 200;
 
 interface ModelsDevPickerDialogProps {
   open: boolean;
   onClose: () => void;
-  /** 导入成功后调用（此时定价列表已刷新） */
+  /** Called after a successful import (the pricing list has been refreshed at this point) */
   onImported: () => void;
 }
 
@@ -55,7 +56,7 @@ export function ModelsDevPickerDialog({
   const [providerFilter, setProviderFilter] = useState("all");
   const [selected, setSelected] = useState<ModelsDevEntry | null>(null);
 
-  // 每次打开时重置选择与过滤条件
+  // Reset the selection and filters every time it opens
   useEffect(() => {
     if (open) {
       setSearch("");
@@ -99,15 +100,18 @@ export function ModelsDevPickerDialog({
     );
   }, [entries, search, providerFilter]);
 
-  // 默认只展示最新发布的一批，搜索/筛选时展示全量匹配（设上限防卡顿）
+  // By default only the most recently released batch is shown;
+  // searching/filtering shows all matches (capped to prevent lag)
   const visible = useMemo(
     () =>
       filtered.slice(0, isFiltering ? MAX_VISIBLE_ROWS : DEFAULT_VISIBLE_ROWS),
     [filtered, isFiltering],
   );
 
-  // 单选：点击未选中的行替换选择，点击已选中的行取消选择。
-  // 限制单选是为了避免批量导入时每条都触发一次全量零成本回填扫描（见 update_model_pricing）。
+  // Single selection: clicking an unselected row replaces the selection, and
+  // clicking the selected row deselects it. Limited to a single selection to
+  // avoid each entry of a batch import triggering a full zero-cost backfill
+  // scan (see update_model_pricing).
   const toggleEntry = (entry: ModelsDevEntry) => {
     setSelected((prev) => (prev?.key === entry.key ? null : entry));
   };
@@ -162,7 +166,8 @@ export function ModelsDevPickerDialog({
         zIndex="top"
         className="max-w-3xl h-[80vh]"
         onEscapeKeyDown={(e) => {
-          // 在搜索框里按 ESC 不应关闭弹窗丢掉已选模型（与 FullScreenPanel 的约定一致）
+          // Pressing ESC in the search box should not close the dialog and lose
+          // the selected model (consistent with the FullScreenPanel convention)
           if (isTextEditableTarget(e.target)) {
             e.preventDefault();
           }

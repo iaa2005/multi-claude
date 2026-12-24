@@ -4,13 +4,16 @@ import { useQueryClient } from "@tanstack/react-query";
 import { usageKeys } from "@/lib/query/usage";
 
 /**
- * 监听后端 `usage-log-recorded` 事件，收到后立刻 invalidate 所有
- * UsageDashboard 相关查询，让用户无需等待自动刷新周期；关闭自动刷新时停止监听。
+ * Listens to the backend `usage-log-recorded` event and immediately invalidates
+ * all UsageDashboard related queries on receipt, so users needn't wait for the
+ * auto refresh cycle; stops listening when auto refresh is off.
  *
- * 后端在 `proxy_request_logs` 写入新行时会 emit 该事件（200ms 防抖合并），
- * 来源覆盖代理日志、Claude/Codex/Gemini 会话同步、启动归档。
+ * The backend emits this event when new rows are written to
+ * `proxy_request_logs` (coalesced with a 200ms debounce); sources cover proxy
+ * logs, Claude/Codex/Gemini session sync and startup archiving.
  *
- * 该 hook 只挂在 UsageDashboard 上，避免在主界面其他位置无意义触发。
+ * The hook is mounted only on UsageDashboard, to avoid pointless triggering
+ * elsewhere in the main UI.
  */
 export function useUsageEventBridge(enabled = true) {
   const queryClient = useQueryClient();
@@ -23,8 +26,8 @@ export function useUsageEventBridge(enabled = true) {
     (async () => {
       const off = await listen("usage-log-recorded", () => {
         if (disposed) return;
-        // invalidate 整个 usage 命名空间：summary / trends / providerStats /
-        // modelStats / logs 全部跟着重拉
+        // Invalidate the whole usage namespace: summary / trends /
+        // providerStats / modelStats / logs are all refetched
         queryClient.invalidateQueries({ queryKey: usageKeys.all });
       });
 

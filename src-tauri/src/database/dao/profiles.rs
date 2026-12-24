@@ -1,26 +1,27 @@
-//! 项目 Profile 数据访问对象
+//! Project Profile data access object
 //!
-//! profiles 表存放全应用共享的项目实体（供应商/MCP/Skills/Prompt 快照），
-//! payload 为原始 JSON 文本（按 app 分槽），解析在 service 层进行。
-//! 各应用分组（scope）独立的 current 标记存放于 settings 表（key-value）。
+//! The profiles table holds project entities shared by all apps (provider/MCP/Skills/Prompt
+//! snapshots), the payload is raw JSON text (slotted by app), and parsing happens in the service
+//! layer. The separate current markers of each app group (scope) are stored in the settings table
+//! (key-value).
 
 use crate::database::{lock_conn, Database};
 use crate::error::AppError;
 use rusqlite::params;
 
-/// 每个 scope 的 current 标记 key = 前缀 + scope（如 current_profile_id_claude）
+/// Key of each scope's current marker = prefix + scope (e.g. current_profile_id_claude)
 const CURRENT_PROFILE_ID_KEY_PREFIX: &str = "current_profile_id_";
 
 fn current_profile_key(scope: &str) -> String {
     format!("{CURRENT_PROFILE_ID_KEY_PREFIX}{scope}")
 }
 
-/// 项目 Profile 记录（全应用共享，无所属分组）
+/// Project Profile record (shared by all apps, does not belong to any group)
 #[derive(Debug, Clone)]
 pub struct Profile {
     pub id: String,
     pub name: String,
-    /// 原始 JSON 快照文本（ProfilePayload），解析在 service 层
+    /// Raw JSON snapshot text (ProfilePayload), parsed in the service layer
     pub payload: String,
     pub sort_order: Option<i64>,
     pub created_at: Option<i64>,
@@ -28,7 +29,7 @@ pub struct Profile {
 }
 
 impl Database {
-    /// 获取所有项目（按 sort_order 优先、created_at 兜底排序）
+    /// Get all projects (ordered by sort_order first, with created_at as the fallback)
     pub fn get_all_profiles(&self) -> Result<Vec<Profile>, AppError> {
         let conn = lock_conn!(self.conn);
         let mut stmt = conn
@@ -59,7 +60,7 @@ impl Database {
         Ok(profiles)
     }
 
-    /// 获取单个项目
+    /// Get a single project
     pub fn get_profile(&self, id: &str) -> Result<Option<Profile>, AppError> {
         let conn = lock_conn!(self.conn);
         let mut stmt = conn
@@ -85,7 +86,7 @@ impl Database {
         }
     }
 
-    /// 保存项目（插入或整行替换）
+    /// Save a project (insert or replace the whole row)
     pub fn save_profile(&self, profile: &Profile) -> Result<(), AppError> {
         let conn = lock_conn!(self.conn);
         conn.execute(
@@ -105,7 +106,7 @@ impl Database {
         Ok(())
     }
 
-    /// 删除项目，返回是否实际删除了记录
+    /// Delete a project and return whether a record was actually deleted
     pub fn delete_profile(&self, id: &str) -> Result<bool, AppError> {
         let conn = lock_conn!(self.conn);
         let affected = conn
@@ -114,12 +115,13 @@ impl Database {
         Ok(affected > 0)
     }
 
-    /// 读取某分组当前激活的项目 id（未使用项目时为 None）
+    /// Read the id of the project currently active for a group (None when no project is in use)
     pub fn get_current_profile_id(&self, scope: &str) -> Result<Option<String>, AppError> {
         self.get_setting(&current_profile_key(scope))
     }
 
-    /// 设置某分组当前激活的项目 id；None 表示"不使用项目"（删除 key）
+    /// Set the id of the project currently active for a group; None means "use no project" (delete
+    /// the key)
     pub fn set_current_profile_id(&self, scope: &str, id: Option<&str>) -> Result<(), AppError> {
         let key = current_profile_key(scope);
         match id {
@@ -157,7 +159,7 @@ mod tests {
         db.save_profile(&sample("b", "Draw", Some(1)))?;
         db.save_profile(&sample("c", "Misc", None))?;
 
-        // sort_order 优先，NULL 排最后
+        // sort_order first, NULL sorts last
         let all = db.get_all_profiles()?;
         assert_eq!(
             all.iter().map(|p| p.id.as_str()).collect::<Vec<_>>(),
@@ -168,7 +170,7 @@ mod tests {
         assert_eq!(got.name, "Dev");
         assert!(got.payload.contains("providers"));
 
-        // 整行替换更新
+        // Update by replacing the whole row
         let mut updated = sample("a", "Dev Renamed", Some(2));
         updated.updated_at = Some(2_000);
         db.save_profile(&updated)?;
@@ -189,7 +191,7 @@ mod tests {
         assert_eq!(db.get_current_profile_id("claude")?, None);
         assert_eq!(db.get_current_profile_id("codex")?, None);
 
-        // 两个分组的标记互不影响
+        // The markers of the two groups do not affect each other
         db.set_current_profile_id("claude", Some("a"))?;
         db.set_current_profile_id("codex", Some("b"))?;
         assert_eq!(db.get_current_profile_id("claude")?, Some("a".to_string()));
@@ -199,7 +201,7 @@ mod tests {
         assert_eq!(db.get_current_profile_id("claude")?, None);
         assert_eq!(db.get_current_profile_id("codex")?, Some("b".to_string()));
 
-        // 重复清除应幂等
+        // Repeated clearing should be idempotent
         db.set_current_profile_id("claude", None)?;
         assert_eq!(db.get_current_profile_id("claude")?, None);
         Ok(())

@@ -26,7 +26,7 @@ import {
 
 export interface PromptPanelProps {
   appId: AppId;
-  /** 应用下拉里的应用（只列「应用」页里设为显示、且支持提示词的） */
+  /** Apps in the app dropdown (only those set to visible on the "Apps" page and supporting prompts) */
   apps: AppId[];
   onAppChange: (app: AppId) => void;
   open?: boolean;
@@ -76,10 +76,14 @@ const StandardPromptPanel: React.FC<PromptPanelProps> = ({
   const dialogOpen = copyingId !== null;
   const interactionBlocked =
     loading || reloadPending || writePending || isFormOpen || dialogOpen;
-  // 编辑页只盖住内容区，不锁导航：离开页面就关掉它（同供应商编辑页）
+  // The edit page covers only the content area and does not lock navigation: it
+  // closes when leaving the page (same as the provider edit page)
   const navigationBlocked = writePending || dialogOpen;
-  // 外观上的禁用晚 300ms 才出现：切回窗口时的重读、点一下启用这类很快的操作，
-  // 不让整列按钮闪一下变灰。拦截仍看 interactionBlocked 和写锁；表单、对话框打开时照常立即禁用。
+  // The visual disabling appears only 300ms later: quick operations such as
+  // rereading when switching back to the window or a single enable click do not
+  // flash the whole column of buttons gray. Blocking still looks at
+  // interactionBlocked and the write lock; when forms or dialogs are open they
+  // disable immediately as usual.
   const controlsDisabled =
     useDelayedFlag(loading || reloadPending || writePending) ||
     isFormOpen ||
@@ -137,7 +141,7 @@ const StandardPromptPanel: React.FC<PromptPanelProps> = ({
     }
   };
 
-  /** 撤销等页外写入之后：刷新缓存；还停在同一个应用就重读列表。 */
+  /** After writes outside the page such as undo: refresh the cache; if still on the same app, reread the list. */
   const afterUndo = (app: AppId) => {
     invalidate();
     if (appIdRef.current === app) void runExternalReload();
@@ -206,7 +210,9 @@ const StandardPromptPanel: React.FC<PromptPanelProps> = ({
     setCopyingId(null);
   };
 
-  // 删除不弹确认框：只删库、不碰文件，toast 给「撤销」（原 id、原位置、原更新时间写回）
+  // Delete shows no confirmation dialog: only delete from the library, not
+  // touching files, and the toast offers "撤销" (Undo) (writes back with the
+  // original id, original position and original update time)
   const performDelete = async (id: string) => {
     const original = prompts[id];
     if (!original || original.enabled) return;
@@ -270,7 +276,8 @@ const StandardPromptPanel: React.FC<PromptPanelProps> = ({
         });
         return;
       }
-      // 启用前文件里有库里没有的内容，后端会先存成一条「原始提示词」
+      // If the file has content not in the library before enabling, the backend
+      // first saves it as an "原始提示词" (Original prompt)
       const after = getLatestPrompts() ?? {};
       const backup = Object.entries(after).find(
         ([key]) => !(key in before) && key.startsWith("backup-"),
@@ -281,7 +288,9 @@ const StandardPromptPanel: React.FC<PromptPanelProps> = ({
       ]
         .filter(Boolean)
         .join(t("prompts.toast.joiner"));
-      // 撤销只给能原样还原的：之前有启用中的就换回去；之前文件是空的就停用
+      // Undo is offered only when it can be restored exactly: if there was an
+      // enabled one before, switch back to it; if the file was empty before,
+      // disable
       const onUndo = previousActive
         ? async () => {
             await promptsApi.enablePrompt(app, previousActive[0]);

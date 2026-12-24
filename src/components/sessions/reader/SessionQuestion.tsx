@@ -14,7 +14,7 @@ import {
 import { SessionImageGrid } from "./SessionImage";
 import type { TurnQuestion } from "./turns";
 
-/** 超过 3000 字折叠到 1500 字（§6.4 提问 / 规则 11） */
+/** Over 3000 characters collapses to 1500 characters (§6.4 questions / rule 11) */
 export const COLLAPSE_THRESHOLD = 3000;
 export const COLLAPSED_LENGTH = 1500;
 
@@ -24,7 +24,7 @@ export const formatCharCount = (count: number) =>
 export const rowIconButton =
   "inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-control text-fg-3 opacity-0 transition-[opacity,color,background-color] hover:bg-selected hover:text-fg-1 focus-visible:opacity-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring";
 
-/** 长内容的「展开完整内容 / 收起」 */
+/** "展开完整内容 / 收起" (Expand full content / Collapse) for long content */
 export const CollapseToggle = ({
   expanded,
   total,
@@ -58,13 +58,16 @@ export const CollapseToggle = ({
 
 export interface SessionQuestionProps {
   question: TurnQuestion;
-  /** 查找命中：长提问自动展开 */
+  /** Find hit: long questions expand automatically */
   forceExpanded: boolean;
 }
 
 /**
- * 提问气泡：靠右显示（左右对话布局），时间和复制按钮在气泡外上方；气泡只放正文，
- * 底色是 Agent 主题色的浅色，右上角收小做出尖角。纯文本 + 围栏代码（决策 D7）、贴图缩略图。
+ * Question bubble: shown on the right (left/right conversation layout), with
+ * time and copy button outside and above the bubble; the bubble holds only the
+ * body, its background is a light tint of the Agent theme color, and the top
+ * right corner is rounded less to form a pointed corner. Plain text + fenced
+ * code (decision D7), image thumbnails.
  */
 export const SessionQuestion = memo(function SessionQuestion({
   question,
@@ -83,7 +86,7 @@ export const SessionQuestion = memo(function SessionQuestion({
 
   return (
     <div className="group/question flex min-w-0 flex-col items-end gap-1">
-      {/* 时间与复制放在气泡外：气泡里只放正文；靠右本身就表示「你」，读屏另给文字 */}
+      {/* Time and copy are outside the bubble: the bubble holds only the body; being on the right itself means "你" (You), and screen readers get separate text */}
       <div className="flex h-5 items-center gap-1 text-caption text-fg-3">
         <span className="sr-only">
           {t("sessionManager.you", { defaultValue: "你" })}
@@ -125,7 +128,8 @@ export const SessionQuestion = memo(function SessionQuestion({
       <div
         className="min-w-0 max-w-full rounded-[16px] rounded-se-[4px] px-3.5 py-2 text-fg-1"
         style={{
-          // Agent 主题色铺一层浅色：深浅两套下都和左侧无底色的 Agent 输出区分开
+          // A light layer of the Agent theme color: distinguishes it from the
+          // backgroundless Agent output on the left in both light and dark
           background:
             "color-mix(in srgb, var(--reader-accent) 14%, var(--bg-subtle))",
         }}

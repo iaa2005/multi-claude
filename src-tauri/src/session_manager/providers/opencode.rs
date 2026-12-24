@@ -289,7 +289,8 @@ pub fn load_messages(path: &Path) -> Result<Vec<SessionMessage>, String> {
             .and_then(parse_timestamp_to_ms)
             .unwrap_or(0);
 
-        // storage/part/{messageID}/ 下的 part 文件；part id 按时间递增，按文件名排序即生成顺序
+        // The part files under storage/part/{messageID}/; part ids increase with time, so sorting
+        // by file name gives the generation order
         let mut part_files = Vec::new();
         collect_json_files(&storage.join("part").join(msg_id), &mut part_files);
         part_files.sort();
@@ -471,7 +472,8 @@ fn load_messages_sqlite_v2(
             continue;
         }
 
-        // user 优先取 `text`；其余取 `content[]`（结构同 v1 parts），最后退回 `text`
+        // For user, prefer `text`; otherwise take `content[]` (same structure as v1 parts), and
+        // finally fall back to `text`
         let text_part = |text: &str| {
             (
                 PartLocator::Sqlite {

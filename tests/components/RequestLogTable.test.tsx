@@ -162,7 +162,7 @@ describe("RequestLogTable", () => {
             latencyMs: 12_900,
             firstTokenMs: 1_800,
           },
-          // 输出不到 100：不算
+          // Output under 100: not counted
           {
             ...base,
             requestId: "short",
@@ -170,7 +170,7 @@ describe("RequestLogTable", () => {
             latencyMs: 2_400,
             firstTokenMs: 1_900,
           },
-          // 会话日志：没有首字，也没估出耗时
+          // Session log: no first token, and no duration estimated either
           {
             ...base,
             requestId: "session",
@@ -178,7 +178,8 @@ describe("RequestLogTable", () => {
             latencyMs: 0,
             dataSource: "codex_session",
           },
-          // 会话日志：按估算耗时算，900 token / 10 s = 90 tok/s，带 ≈
+          // Session log: computed from the estimated duration, 900 tokens / 10
+          // s = 90 tok/s, with ≈
           {
             ...base,
             requestId: "session-estimated",
@@ -186,7 +187,8 @@ describe("RequestLogTable", () => {
             latencyMs: 10_000,
             dataSource: "codex_session",
           },
-          // 会话日志推出了首字：首字带 ≈，速度仍按整段耗时估
+          // The session log derived a first token: first token with ≈, speed
+          // still estimated from the whole duration
           {
             ...base,
             requestId: "session-first-token",
@@ -195,7 +197,8 @@ describe("RequestLogTable", () => {
             firstTokenMs: 3_300,
             dataSource: "codex_session",
           },
-          // Pi 用自己的请求开始/回复写入时间估算耗时，没有首字计时。
+          // Pi estimates duration from its own request start / reply write
+          // times, with no first-token timing.
           {
             ...base,
             appType: "pi",
@@ -223,7 +226,7 @@ describe("RequestLogTable", () => {
 
     const rows = screen.getAllByRole("row").slice(1);
     expect(rows).toHaveLength(6);
-    // 最后两列：速度、首字
+    // Last two columns: speed, first token
     const speedCell = (row: HTMLElement) =>
       row.children[row.children.length - 2];
     const firstTokenCell = (row: HTMLElement) => row.lastElementChild;
@@ -231,7 +234,8 @@ describe("RequestLogTable", () => {
     expect(speedCell(rows[0])).toHaveAttribute("title", "usage.timingTip");
     expect(firstTokenCell(rows[0])).toHaveTextContent("1.8s");
     expect(speedCell(rows[1])).toHaveTextContent("—");
-    // 输出太少不算速度，但首字照样显示
+    // Too little output doesn't count for speed, but the first token is still
+    // shown
     expect(firstTokenCell(rows[1])).toHaveTextContent("1.9s");
     expect(speedCell(rows[2])).toHaveTextContent("—");
     expect(firstTokenCell(rows[2])).toHaveTextContent("—");
@@ -304,7 +308,8 @@ describe("RequestLogTable", () => {
     expect(
       screen.getByTitle("Kimi For Coding Plan Provider"),
     ).toHaveTextContent("Kimi For Coding Plan Provider");
-    // 应用列：短名 + 全名在悬停提示和读屏文字里
+    // App column: short name + full name in the hover tooltip and screen reader
+    // text
     const appCell = screen.getByTitle("Claude Code");
     expect(appCell).toHaveTextContent("Claude");
     expect(appShortName("claude-desktop")).toBe("Desktop");
@@ -331,7 +336,7 @@ describe("formatLogTime", () => {
   it("keeps the date for requests from other days", () => {
     const now = new Date(2026, 9, 2, 0, 30, 0);
     expect(formatLogTime(at(2026, 10, 1, 23, 59, 59), now)).toBe("10-01 23:59");
-    // 同月同日但不同年也不算今天
+    // Same month and day but a different year doesn't count as today
     expect(formatLogTime(at(2025, 10, 2, 9, 5, 0), now)).toBe("10-02 09:05");
   });
 });

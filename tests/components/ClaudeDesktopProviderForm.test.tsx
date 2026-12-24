@@ -217,7 +217,8 @@ describe("ClaudeDesktopProviderForm", () => {
       },
     });
 
-    // 固定四档（Sonnet / Opus / Fable / Haiku）下有四个菜单显示名输入，取 Sonnet（首个）。
+    // With the four fixed tiers (Sonnet / Opus / Fable / Haiku) there are four
+    // menu display name inputs; take Sonnet (the first).
     const input = screen.getAllByPlaceholderText(
       "DeepSeek V4 Pro",
     )[0] as HTMLInputElement;
@@ -282,18 +283,23 @@ describe("ClaudeDesktopProviderForm", () => {
       },
     });
 
-    // 固定四档：每档各一个「菜单显示名」输入框，无论初始只配了几档。
-    // Haiku 档的占位示例是 "DeepSeek V4 Flash"、其余三档是 "DeepSeek V4 Pro"
-    // （见组件的 role-consistent 占位逻辑），故用正则同时匹配两种占位、数满四档。
+    // Four fixed tiers: one "menu display name" input per tier, however few
+    // tiers were configured initially.
+    // The placeholder example of the Haiku tier is "DeepSeek V4 Flash" and that
+    // of the other three is "DeepSeek V4 Pro" (see the component's
+    // role-consistent placeholder logic), so use a regex matching both
+    // placeholders and count all four tiers.
     expect(
       screen.getAllByPlaceholderText(/DeepSeek V4 (Pro|Flash)/),
     ).toHaveLength(4);
   });
 
   it("代理模式初始无路由且默认路由未就绪时不渲染空四档", () => {
-    // mock 的 getClaudeDesktopDefaultRoutes 返回 []，模拟默认路由尚未就绪。
-    // 修复前：normalizeProxyRows([]) 会渲染空行并把 routes.length 撑起来，
-    // 永久挡住 seed effect 的默认路由回填。修复后应保持空、等待 seed。
+    // The mocked getClaudeDesktopDefaultRoutes returns [], simulating default
+    // routes not ready yet.
+    // Before the fix: normalizeProxyRows([]) rendered empty rows and inflated
+    // routes.length, permanently blocking the default route backfill of the
+    // seed effect. After the fix it should stay empty and wait for the seed.
     renderForm({
       name: "Proxy Provider",
       settingsConfig: {
@@ -338,8 +344,10 @@ describe("ClaudeDesktopProviderForm", () => {
 
     await waitFor(() => expect(onSubmit).toHaveBeenCalled());
     const submitted = onSubmit.mock.calls[0][0];
-    // claude-old 迁移到 Sonnet；留空的 Opus / Fable / Haiku 回填为 Sonnet 的
-    // 上游模型，保证落库四档齐全，子 agent 调用的各档始终可解析。
+    // claude-old migrates to Sonnet; the blank Opus / Fable / Haiku are
+    // backfilled with Sonnet's upstream model, guaranteeing all four tiers are
+    // saved to the database and every tier a subagent calls can always be
+    // resolved.
     expect(submitted.meta.claudeDesktopModelRoutes).toMatchObject({
       "claude-sonnet-5": {
         model: "upstream-old",
@@ -384,7 +392,8 @@ describe("ClaudeDesktopProviderForm", () => {
 
     await waitFor(() => expect(onSubmit).toHaveBeenCalled());
     const routes = onSubmit.mock.calls[0][0].meta.claudeDesktopModelRoutes;
-    // 留空的 Opus / Haiku 回填同一上游模型，1M 声明应与 Sonnet 一致。
+    // Blank Opus / Haiku are backfilled with the same upstream model, and the
+    // 1M declaration should match Sonnet's.
     expect(routes["claude-sonnet-5"]).toMatchObject({
       model: "deepseek-v4-pro",
       supports1m: true,

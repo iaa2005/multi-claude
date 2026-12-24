@@ -143,7 +143,8 @@ export const useAddProviderMutation = (appId: AppId) => {
       );
     },
     onError: (error: Error) => {
-      // 编辑冲突由对话框让用户选保留哪一边，不弹失败提示。
+      // Edit conflicts are resolved by a dialog letting the user choose which
+      // side to keep, without a failure toast.
       if (parseLiveEditConflict(error)) return;
       const rawDetail = extractErrorMessage(error);
       const detail =

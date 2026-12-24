@@ -1,8 +1,10 @@
-//! 「当前供应商」有两个：直连指针和代理路由，互相独立。
+//! There are two "current providers": the direct pointer and the proxy route, independent of each
+//! other.
 //!
-//! 读当前供应商一律经 [`provider_for`]，并说明读它做什么。直接读直连指针
-//! （`settings::get_effective_current_provider`、`Database::get_current_provider`）
-//! 只允许在这里和它们自己的定义处，由下面的测试把关。
+//! Always read the current provider through [`provider_for`], stating what it is read for. Reading
+//! the direct pointer directly (`settings::get_effective_current_provider`,
+//! `Database::get_current_provider`) is only allowed here and where they are defined, enforced by
+//! the test below.
 
 use crate::app_config::AppType;
 use crate::database::Database;
@@ -14,14 +16,16 @@ use super::state::{self, ModeState};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Purpose {
-    /// 直连指针：直连模式下写进客户端文件的那家，代理模式下退出代理时写回它。
+    /// Direct pointer: the provider written into client files in direct mode, and written back
+    /// when exiting the proxy in proxy mode.
     Direct,
-    /// 请求实际发往的那家：代理模式下是代理路由，直连模式下是直连指针。界面上的
-    /// 「当前」、用量、测速、项目快照都按它。
+    /// The provider requests are actually sent to: the proxy route in proxy mode, the direct
+    /// pointer in direct mode. "Current" in the UI, usage, speed tests and project snapshots all
+    /// go by it.
     InUse,
 }
 
-/// 这个应用的模式状态；不支持本地路由的应用恒为直连。
+/// This app's mode state; apps that don't support local routing are always direct.
 pub fn mode_state(app: &AppType) -> ModeState {
     if !app.supports_local_proxy() {
         return ModeState::default();
@@ -36,7 +40,8 @@ pub fn is_proxy(app: &AppType) -> bool {
     mode_state(app).is_proxy()
 }
 
-/// 同 [`is_proxy`]，一次看几个应用，状态文件只读一次（状态面板每 2 秒轮询一次）。
+/// Same as [`is_proxy`], looking at several apps at once while reading the state file only once
+/// (the status panel polls every 2 seconds).
 pub fn proxy_flags<const N: usize>(apps: [AppType; N]) -> [bool; N] {
     let names = apps.each_ref().map(AppType::as_str);
     match state::mode_states(&DeviceStore::for_device(), names) {
@@ -63,7 +68,7 @@ pub fn provider_for(
     crate::settings::get_effective_current_provider(db, app)
 }
 
-/// 正在用的那一行（见 [`Purpose::InUse`]）。
+/// The row in use (see [`Purpose::InUse`]).
 pub fn provider_in_use(db: &Database, app: &AppType) -> Result<Option<Provider>, AppError> {
     match proxy_route_row(db, app)? {
         Some(route) => Ok(Some(route)),
@@ -71,8 +76,8 @@ pub fn provider_in_use(db: &Database, app: &AppType) -> Result<Option<Provider>,
     }
 }
 
-/// 代理模式下代理路由那一行；不在代理模式、或者路由那家在库里不存在（按直连处理）时
-/// 为 `None`。
+/// The proxy route's row in proxy mode; `None` when not in proxy mode, or when the routed provider
+/// doesn't exist in the database (treated as direct).
 fn proxy_route_row(db: &Database, app: &AppType) -> Result<Option<Provider>, AppError> {
     let mode = mode_state(app);
     if !mode.is_proxy() {
@@ -91,7 +96,7 @@ fn proxy_route_row(db: &Database, app: &AppType) -> Result<Option<Provider>, App
     Ok(row)
 }
 
-/// 直连指针指向的那一行。
+/// The row the direct pointer points to.
 pub fn direct_provider(db: &Database, app: &AppType) -> Result<Option<Provider>, AppError> {
     match provider_for(db, app, Purpose::Direct)? {
         Some(id) => db.get_provider_by_id(&id, app.as_str()),
@@ -99,13 +104,15 @@ pub fn direct_provider(db: &Database, app: &AppType) -> Result<Option<Provider>,
     }
 }
 
-/// 设备本地记录的直连指针（不验证是否存在、不回落到 DB）。只给切换失败时的回滚用：
-/// 回滚要把本地记录恢复成原样。
+/// The direct pointer recorded locally on the device (no existence check, no fallback to the DB).
+/// Only for rollback when a switch fails: rollback has to restore the local record to exactly what
+/// it was.
 pub fn local_direct_pointer(app: &AppType) -> Option<String> {
     crate::settings::get_current_provider(app)
 }
 
-/// 删除前检查：本地记录、DB 的 `is_current`、代理路由里任何一处指着它，就算正在用。
+/// Check before deletion: it counts as in use if the local record, the DB's `is_current` or the
+/// proxy route points at it anywhere.
 pub fn is_referenced(db: &Database, app: &AppType, id: &str) -> Result<bool, AppError> {
     if crate::settings::get_current_provider(app).as_deref() == Some(id)
         || db.get_current_provider(app.as_str())?.as_deref() == Some(id)
@@ -120,7 +127,8 @@ mod tests {
     use std::fs;
     use std::path::Path;
 
-    /// 直接读直连指针的地方：定义处、这里，以及只关心直连指针的写入路径。
+    /// The places that read the direct pointer directly: the definitions, this file, and write
+    /// paths that only care about the direct pointer.
     const ALLOWED: &[&str] = &[
         "settings.rs",
         "database/dao/providers.rs",
@@ -146,8 +154,9 @@ mod tests {
                 continue;
             }
             let text = fs::read_to_string(&path).unwrap();
-            // 测试模块里造数据可以直接读写，只查生产代码：跳过顶层的
-            // `#[cfg(test)] mod xxx { … }`（到下一个顶格的 `}` 为止）。
+            // Test modules may read and write it directly to set up data; only production code is
+            // checked: top-level `#[cfg(test)] mod xxx { … }` is skipped (up to the next `}` at
+            // column zero).
             let mut in_tests = false;
             let mut previous = "";
             for (index, line) in text.lines().enumerate() {

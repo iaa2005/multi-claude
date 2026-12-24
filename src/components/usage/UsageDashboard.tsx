@@ -74,17 +74,20 @@ type UsageTab = "logs" | "providers" | "models" | "pricing";
 const TABS: UsageTab[] = ["logs", "providers", "models", "pricing"];
 
 /**
- * 手动「立即同步」的时间，离开页面再回来也还在。后端也会记下最近一次扫描（后台定时和
- * 手动都算）完成的时间，页头取两者中较新的；这里留着是为了点完同步立刻显示「刚刚」。
+ * Time of the manual 「立即同步」 (Sync now), still there after leaving the page and
+ * coming back. The backend also records when the latest scan (background
+ * schedule and manual both count) completed, and the header takes the newer of
+ * the two; it is kept here so that 「刚刚」 (just now) shows immediately after
+ * clicking sync.
  */
 let lastManualSessionSyncAt: number | null = null;
 
-/** 测试用：重置模块级的上次同步时间。 */
+/** For tests: reset the module-level last sync time. */
 export function resetUsageSyncClockForTests() {
   lastManualSessionSyncAt = null;
 }
 
-/** 容器宽度（ResizeObserver）；测量不到（jsdom）时返回 0。 */
+/** Container width (ResizeObserver); returns 0 when it cannot be measured (jsdom). */
 function useContainerWidth<T extends HTMLElement>() {
   const ref = useRef<T | null>(null);
   const [width, setWidth] = useState(0);
@@ -100,7 +103,7 @@ function useContainerWidth<T extends HTMLElement>() {
   return [ref, width] as const;
 }
 
-/** 每 30 秒重渲染一次，让「N 分钟前同步」跟着走。 */
+/** Re-render every 30 seconds so that 「N 分钟前同步」 (synced N minutes ago) keeps up. */
 function useMinuteTicker() {
   const [now, setNow] = useState(() => Date.now());
   useEffect(() => {
@@ -139,14 +142,15 @@ interface UsageDashboardProps {
   onSessionAutoSyncEnabledChange?: (
     next: boolean,
   ) => Promise<boolean> | boolean | void;
-  /** 从应用页「查看此应用的用量」进入时带上的应用筛选 */
+  /** The app filter carried over when entering from 「查看此应用的用量」 (View this app's usage) on an app page */
   initialAppType?: AppTypeFilter;
-  /** 「数据来源」里的「修改记录请求用量」：打开设置 → 本地路由 */
+  /** 「修改记录请求用量」 (change request usage recording) in 「数据来源」 (Data sources): open Settings → Local routing */
   onOpenRoutingSettings?: () => void;
 }
 
 /**
- * 用量统计全局页（v7 S6）：页头 → 筛选行 → 指标 → 趋势图 → 子页签（请求日志 / 供应商 / 模型 / 定价）。
+ * Global usage statistics page (v7 S6): header → filter row → metrics → trend
+ * chart → sub-tabs (request log / providers / models / pricing).
  */
 export function UsageDashboard({
   refreshIntervalMs: savedRefreshIntervalMs,
@@ -168,7 +172,8 @@ export function UsageDashboard({
   const [model, setModel] = useState<string | undefined>(undefined);
   const [statusCode, setStatusCode] = useState<number | undefined>(undefined);
   const [tab, setTab] = useState<UsageTab>("logs");
-  // 没有用量时也能进定价页：新装的人往往先配好 models.dev 同步再开始用
+  // The pricing page is reachable even without usage: a new installation often
+  // sets up models.dev sync first before starting to use it
   const [pricingWhileEmpty, setPricingWhileEmpty] = useState(false);
   const [refreshIntervalMs, setRefreshIntervalMs] = useState(() =>
     normalizeRefreshInterval(savedRefreshIntervalMs),
@@ -193,7 +198,7 @@ export function UsageDashboard({
   const [containerRef, measuredWidth] = useContainerWidth<HTMLDivElement>();
   const now = useMinuteTicker();
 
-  // 测量不到（测试环境）按宽窗口排
+  // Lay out as a wide window when it cannot be measured (test environment)
   const width = measuredWidth || 1000;
   const compact = width < 720;
   const showSyncText = width >= 780;
@@ -208,8 +213,10 @@ export function UsageDashboard({
     setModel(undefined);
   }, [initialAppType]);
 
-  // 切应用时清掉下游筛选，避免留下一个在新范围内查无数据的"幽灵"组合；
-  // 切供应商同理清掉模型（模型选项随供应商级联）。
+  // Clear the downstream filters when switching apps, to avoid leaving a
+  // "ghost" combination that finds no data in the new scope; switching
+  // providers likewise clears the model (model options cascade from the
+  // provider).
   const changeAppType = (next: AppTypeFilter) => {
     setAppType(next);
     if (next !== appType) {
@@ -224,7 +231,8 @@ export function UsageDashboard({
     }
   };
 
-  // 后端写入新日志时 emit `usage-log-recorded`，立刻 invalidate 所有 usage 查询
+  // When the backend writes new logs it emits `usage-log-recorded`, and all
+  // usage queries are invalidated immediately
   useUsageEventBridge(refreshIntervalMs > 0);
 
   const changeRefreshInterval = async (next: number) => {
@@ -312,9 +320,12 @@ export function UsageDashboard({
     return `${startStr} - ${endStr}`;
   }, [locale, range, resolvedRange.endDate, resolvedRange.startDate, t]);
 
-  // 筛选下拉的选项池：供应商列表只跟应用/时间范围走（不受自身选中值影响），
-  // 模型列表随所选供应商级联。所有查询（含子组件）关闭各自的轮询，
-  // 由 useUsageAutoRefresh 在会话导入后统一刷新，避免先查询再导入的时序问题。
+  // Option pools of the filter dropdowns: the provider list follows only the
+  // app/time range (not affected by its own selected value), and the model list
+  // cascades from the selected provider. All queries (including child
+  // components) turn off their own polling, and useUsageAutoRefresh refreshes
+  // them together after session import, avoiding the ordering problem of
+  // querying first and importing afterwards.
   const refetch = {
     refetchInterval: false as const,
   };
@@ -328,7 +339,8 @@ export function UsageDashboard({
     { appType, providerName },
     refetch,
   );
-  // 有没有任何用量（不分时间范围）：一条都没有时显示空状态
+  // Whether there is any usage at all (regardless of time range): show the
+  // empty state when there is not a single record
   const { data: allTimeSummary } = useQuery({
     queryKey: [...usageKeys.all, "all-time-summary"],
     queryFn: () => usageApi.getUsageSummary(),
@@ -344,7 +356,8 @@ export function UsageDashboard({
         (counts.get(stat.providerName) ?? 0) + stat.requestCount,
       );
     }
-    // 数据刷新后选中项可能掉出列表（如改了时间范围）；补回去保证用户看得见、能清除
+    // After data refreshes, the selected item may drop out of the list (e.g.
+    // the time range changed); add it back so the user can see and clear it
     if (providerName && !counts.has(providerName)) counts.set(providerName, 0);
     return Array.from(counts, ([name, count]) => ({ name, count })).sort(
       (a, b) => b.count - a.count,
@@ -365,7 +378,8 @@ export function UsageDashboard({
   const providerTotal = providerOptions.reduce((sum, p) => sum + p.count, 0);
   const modelTotal = modelOptions.reduce((sum, m) => sum + m.count, 0);
 
-  // ── 页头 ─────────────────────────────────────────────────────────────
+  // ── Page header
+  // ─────────────────────────────────────────────────────────────
   const syncedLabel = useMemo(() => {
     if (lastSyncAt == null) return undefined;
     const minutes = Math.max(0, Math.floor((now - lastSyncAt) / 60_000));
@@ -464,8 +478,9 @@ export function UsageDashboard({
     </>
   );
 
-  // ── 筛选行 ───────────────────────────────────────────────────────────
-  // 选中块是单独的滑块（SegmentThumb），切换应用时滑过去
+  // ── Filter row ───────────────────────────────────────────────────────────
+  // The selected block is a separate slider (SegmentThumb) that slides over
+  // when switching apps
   const appFilterIndicator = useSlidingIndicator<HTMLDivElement>(
     '[aria-pressed="true"]',
     appType,
@@ -499,7 +514,7 @@ export function UsageDashboard({
         >
           {t("usage.appFilter.all")}
         </button>
-        {/* 应用只露图标，名字放悬停提示和 aria-label */}
+        {/* Apps show only their icons; names go in the hover tip and aria-label */}
         {KNOWN_APP_TYPES.map((app) => (
           <HoverTip key={app} content={APP_DISPLAY_NAME[app]}>
             <button
@@ -625,7 +640,7 @@ export function UsageDashboard({
     </div>
   );
 
-  // ── 子页签 ───────────────────────────────────────────────────────────
+  // ── Sub-tabs ───────────────────────────────────────────────────────────
   const tabLabel: Record<UsageTab, string> = {
     logs: t("usage.requestLogs"),
     providers: t("usage.tabs.providers"),
@@ -736,7 +751,8 @@ export function UsageDashboard({
 
   const body =
     isEmpty && pricingWhileEmpty ? (
-      // 空库里只有定价可配：不画全是 0 的概览和趋势，直接给页签
+      // With an empty database only pricing can be configured: do not draw
+      // overview and trends that are all 0, give the tabs directly
       <div
         id="main-content"
         className="flex min-h-0 flex-1 flex-col gap-3.5 overflow-y-auto scroll-stable px-6 pb-6 pt-1"
@@ -795,7 +811,7 @@ export function UsageDashboard({
           compact={compact}
         />
 
-        {/* 「全部」看长期分布用热力图；24 小时到 30 天这类短范围用柱状图 */}
+        {/* 「全部」 (All) uses a heatmap to view the long-term distribution; short ranges such as 24 hours to 30 days use a bar chart */}
         {range.preset === "all" ? (
           <UsageHeatmap
             appType={appType}
@@ -854,7 +870,8 @@ export function UsageDashboard({
         title={t("usage.rebuildCodex.confirmTitle")}
         message={t("usage.rebuildCodex.confirmMessage")}
         confirmText={t("usage.rebuildCodex.confirmAction")}
-        // 重建前会自动备份数据库，可从备份恢复：不算不可撤销，不用红色确认键
+        // The database is backed up automatically before rebuilding and can be
+        // restored from the backup: not irreversible, so no red confirm button
         variant="info"
         zIndex="top"
         onConfirm={() => void rebuildCodexUsage()}

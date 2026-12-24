@@ -66,22 +66,25 @@ interface SwitchModePanelProps extends ListCallbacks {
   onOpenRoutingSettings: () => void;
   startupFailure?: StartupAttachFailure;
   onDismissStartupFailure?: () => void;
-  /** 托盘里点了直连下需要路由的那家：到这页后弹同一个「需要路由」对话框 */
+  /** The tray was used to click a provider that needs routing while direct: after arriving on this page, open the same "Routing required" dialog */
   needsRouteRequest?: { providerId: string; nonce: number };
   onNeedsRouteHandled?: () => void;
-  /** 正在看的那格变了：新增 / 编辑供应商按它选表单布局。需要是稳定的回调 */
+  /** The tab being viewed changed: add / edit provider chooses the form layout by it. Needs to be a stable callback */
   onViewChange?: (app: ProxyAppId, view: AppMode) => void;
-  /** 模式行下面、滚动区上面的附加条（Claude Desktop 的接入状态条用）。 */
+  /** Extra bar below the mode row and above the scroll area (used by Claude Desktop's access status bar). */
   banner?: React.ReactNode;
 }
 
-/** Gemini CLI、Grok Build 没有聚合模式（Q6）：那一格隐藏，前两格位置不变。 */
+/** Gemini CLI and Grok Build have no aggregation mode (Q6): that segment is hidden, and the positions of the first two stay. */
 const modesFor = (app: ProxyAppId): AppMode[] =>
   isStackAppId(app) ? ["direct", "route", "stack"] : ["direct", "route"];
 
 /**
- * 切换式应用的供应商页（v7 S1–S3）：模式行 → 通知槽 → 按查看的模式分区的列表。
- * tab 只负责查看；要生效必须点写明后果的按钮（确认框），回到直连一步完成、可撤销。
+ * Provider page of switching apps (v7 S1–S3): mode row → notice slot → list
+ * partitioned by the viewed mode.
+ * Tabs only handle viewing; to take effect you must click a button that states
+ * the consequence (confirmation dialog), and returning to direct is one step
+ * and undoable.
  */
 export function SwitchModePanel({
   app,
@@ -110,7 +113,8 @@ export function SwitchModePanel({
   const directId = modeView?.directProviderId ?? null;
   const routeId = modeView?.routeProviderId ?? null;
 
-  // 离开页面再回来、或生效的模式变了，一律落在生效的那格（「查看中」不持久化）
+  // Leaving the page and coming back, or a change of the mode in effect, always
+  // lands on the segment in effect ("being viewed" isn't persisted)
   const [view, setView] = useState<AppMode>(active);
   const [searchSlot, setSearchSlot] = useState<HTMLDivElement | null>(null);
   useEffect(() => {
@@ -136,14 +140,15 @@ export function SwitchModePanel({
   const [dialog, setDialog] = useState<ModeDialogState | null>(null);
   const [routeSettingsOpen, setRouteSettingsOpen] = useState(false);
   const [confirmFailover, setConfirmFailover] = useState(false);
-  // 关掉的是哪一份提示（后端的 staleRevision）：目录或登录又变了就是新的一份，重新显示。
+  // Which version of the notice was dismissed (the backend's staleRevision):
+  // when the catalog or login changes again it is a new one and is shown again.
   const [staleDismissed, setStaleDismissed] = useState<string | null>(null);
   useEffect(() => {
     setStaleDismissed(null);
   }, [app, active, directId, routeId, stack?.staleClients?.auth]);
   const staleRevision = stack?.staleRevision ?? "";
 
-  // 供应商还没加载完时先等着，到了再弹
+  // Wait while providers aren't loaded yet and pop up once they arrive
   useEffect(() => {
     if (!needsRouteRequest) return;
     const provider = providers[needsRouteRequest.providerId];
@@ -192,7 +197,8 @@ export function SwitchModePanel({
     const order = items.map((item) => item.providerId);
     order.splice(index, 1);
     order.splice(target, 0, provider.id);
-    // 队列顺序就是供应商的排序：按原来占着的位置重新分配
+    // The queue order is the provider ordering: redistribute according to the
+    // positions originally occupied
     const slots = items
       .map(
         (item, i) =>
@@ -274,7 +280,9 @@ export function SwitchModePanel({
           enabled: false,
         });
       },
-      // 聚合生效时换默认当场生效（同切换供应商）；没生效时只记下选择，切换时的确认框预选它
+      // When aggregation is in effect, changing the default takes effect
+      // immediately (same as switching providers); when not in effect, only
+      // record the choice, which the switch confirmation dialog preselects
       stackSetDefault: (provider: Provider) =>
         active === "stack"
           ? void onSwitch(provider)
@@ -282,7 +290,8 @@ export function SwitchModePanel({
     },
   };
 
-  // 状态行：只在看生效的那格时显示；路由只写目标，不写本机地址和端口
+  // Status line: shown only when viewing the segment in effect; routing only
+  // writes the target, not the local address and port
   const routeTarget = failoverOn ? t("mode.status.byQueue") : nameOf(routeId);
   const otherMembers = (stack?.members ?? []).filter(
     (member) => member.providerId !== routeId,

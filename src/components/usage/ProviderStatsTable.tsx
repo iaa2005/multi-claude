@@ -40,7 +40,7 @@ export function ProviderStatsTable({
     },
   );
 
-  // 画板：按请求数排序（后端按成本排）
+  // Design board: sorted by request count (the backend sorts by cost)
   const rows = useMemo(
     () => [...(stats ?? [])].sort((a, b) => b.requestCount - a.requestCount),
     [stats],

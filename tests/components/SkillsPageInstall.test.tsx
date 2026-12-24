@@ -23,7 +23,8 @@ const m = vi.hoisted(() => ({
   repos: [] as SkillRepo[],
 }));
 
-// 同一个 query 返回同一个对象，否则 useEffect([skillsShResult]) 会无限 setState
+// The same query returns the same object, otherwise useEffect([skillsShResult])
+// would setState endlessly
 const searchCache = new Map<
   string,
   {
@@ -55,7 +56,8 @@ const setSearchResult = (
   });
 };
 
-// jsdom 没有布局，虚拟列表量不出可视高度：全部渲染
+// jsdom has no layout and the virtual list can't measure the visible height:
+// render everything
 vi.mock("@tanstack/react-virtual", () => ({
   useVirtualizer: ({ count }: { count: number }) => ({
     getTotalSize: () => count * 56,
@@ -184,7 +186,7 @@ describe("SkillsPage (Discover)", () => {
       query: "agent",
     });
     const { installTo } = renderPage();
-    // 没配置仓库时直接是 skills.sh
+    // With no repository configured it is skills.sh directly
     const input = screen.getByRole("textbox", {
       name: "skillsPage.discover.skillsShAria",
     });
@@ -230,7 +232,8 @@ describe("SkillsPage (Discover)", () => {
       "boom{Enter}",
     );
     expect(screen.getByText("skills.skillssh.error")).toBeInTheDocument();
-    // 第一页失败时 query key 没变，重试必须显式 refetch，不能只把 offset 设回 0
+    // When the first page fails the query key doesn't change, so retry must
+    // refetch explicitly; just setting offset back to 0 isn't enough
     await userEvent.click(screen.getByRole("button", { name: "common.retry" }));
     expect(refetch).toHaveBeenCalledTimes(1);
   });
@@ -273,7 +276,7 @@ describe("SkillsPage (Discover)", () => {
     ];
     renderPage();
 
-    // 读到的照常列出，横幅说哪些没读到
+    // What was read is listed as usual, and a banner says which weren't read
     expect(screen.getByText("repo-skill")).toBeInTheDocument();
     expect(screen.getByText("skillsPage.repoFail.title")).toBeInTheDocument();
     expect(
@@ -282,7 +285,7 @@ describe("SkillsPage (Discover)", () => {
     await userEvent.click(screen.getByRole("button", { name: "common.retry" }));
     expect(m.refetchDiscoverable).toHaveBeenCalled();
 
-    // 仓库弹层里那一行写「读取失败」
+    // The row in the repository popover says "Read failed"
     await userEvent.click(
       screen.getByRole("button", { name: /skillsPage.repos.buttonAll/ }),
     );
@@ -303,7 +306,8 @@ describe("SkillsPage (Discover)", () => {
     expect(
       screen.queryByText("skillsPage.discover.noneRead"),
     ).not.toBeInTheDocument();
-    // 全部没读到时由空状态说明，不再叠一条横幅
+    // When nothing was read, the empty state explains it, without stacking
+    // another banner
     expect(
       screen.queryByText("skillsPage.repoFail.discoverBody"),
     ).not.toBeInTheDocument();
@@ -346,7 +350,8 @@ describe("SkillsPage (Discover)", () => {
     expect(onShowInstalled).toHaveBeenCalledWith("owner-a/repo-a:repo-skill");
     expect(screen.queryByText("skills.uninstall")).not.toBeInTheDocument();
 
-    // 「只看未安装」是页内筛选：复选框，不是第二层分段控件
+    // "Only not installed" is in-page filtering: a checkbox, not a second-level
+    // segmented control
     expect(
       screen.queryByRole("button", { name: "skills.filter.uninstalled" }),
     ).not.toBeInTheDocument();

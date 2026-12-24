@@ -5,11 +5,12 @@ use std::path::Path;
 
 const MAX_BACKUPS: usize = 10;
 
-/// 配置导入导出相关业务逻辑
+/// Business logic for config import and export
 pub struct ConfigService;
 
 impl ConfigService {
-    /// 为当前 config.json 创建备份，返回备份 ID（若文件不存在则返回空字符串）。
+    /// Create a backup of the current config.json and return the backup ID (an empty string if the
+    /// file doesn't exist).
     pub fn create_backup(config_path: &Path) -> Result<String, AppError> {
         if !config_path.exists() {
             return Ok(String::new());

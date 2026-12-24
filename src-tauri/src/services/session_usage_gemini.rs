@@ -1,18 +1,19 @@
-//! Gemini CLI 会话日志使用追踪
+//! Gemini CLI session log usage tracking
 //!
-//! 从 ~/.gemini/tmp/<project_hash>/chats/session-*.json(l) 中提取精确 token 使用数据。
+//! Extracts precise token usage data from ~/.gemini/tmp/<project_hash>/chats/session-*.json(l).
 //!
-//! ## 数据流
+//! ## Data flow
 //! ```text
-//! ~/.gemini/tmp/*/chats/session-*.json(l) → 全量解析 → 费用计算 → proxy_request_logs 表
+//! ~/.gemini/tmp/*/chats/session-*.json(l) → full parsing → cost calculation → proxy_request_logs
+//! table
 //! ```
 //!
-//! ## 与 Claude/Codex 解析器的差异
-//! - 旧版 JSON 是单个对象；新版 JSONL 按记录回放还原成同样的 messages 数组
-//!   （见 [`crate::session_manager::providers::gemini::parse_session_document`]）
-//! - 无需 delta 计算：tokens 字段是 per-message 独立值
-//! - 无需状态恢复：不依赖前一条消息的累计值
-//! - 天然去重：每条消息有唯一 id 字段
+//! ## Differences from the Claude/Codex parsers
+//! - Old JSON is a single object; new JSONL is replayed record by record back into the same
+//!   messages array (see [`crate::session_manager::providers::gemini::parse_session_document`])
+//! - No delta computation: the tokens field is an independent per-message value
+//! - No state recovery: doesn't depend on the cumulative value of the previous message
+//! - Natural dedup: each message has a unique id field
 
 use crate::database::{lock_conn, Database};
 use crate::error::AppError;
@@ -29,7 +30,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
-/// 从 Gemini message 中提取的 token 数据
+/// Token data extracted from a Gemini message
 #[derive(Debug)]
 struct GeminiTokens {
     input: u32,
@@ -38,7 +39,7 @@ struct GeminiTokens {
     thoughts: u32,
 }
 
-/// 同步 Gemini 使用数据（从 JSON 会话日志）
+/// Sync Gemini usage data (from JSON session logs)
 pub fn sync_gemini_usage(db: &Database) -> Result<SessionSyncResult, AppError> {
     let gemini_dir = get_gemini_dir();
 
@@ -88,7 +89,7 @@ pub fn sync_gemini_usage(db: &Database) -> Result<SessionSyncResult, AppError> {
     Ok(result)
 }
 
-/// 收集所有 Gemini 会话 JSON 文件
+/// Collect all Gemini session JSON files
 fn collect_gemini_session_files(gemini_dir: &Path) -> Vec<PathBuf> {
     let mut files = Vec::new();
 
@@ -97,7 +98,7 @@ fn collect_gemini_session_files(gemini_dir: &Path) -> Vec<PathBuf> {
         return files;
     }
 
-    // 遍历 tmp/<project_hash>/chats/session-*.json(l)
+    // Traverse tmp/<project_hash>/chats/session-*.json(l)
     let project_dirs = match fs::read_dir(&tmp_dir) {
         Ok(entries) => entries,
         Err(_) => return files,
@@ -130,9 +131,10 @@ fn collect_gemini_session_files(gemini_dir: &Path) -> Vec<PathBuf> {
     files
 }
 
-/// 同步单个 Gemini 会话 JSON 文件，返回 (imported, skipped)。
+/// Sync a single Gemini session JSON file, returning (imported, skipped).
 ///
-/// `last_modified` 来自调用方批量预取的游标（见 [`crate::services::session_usage::load_sync_cursors`]）。
+/// `last_modified` comes from the cursors the caller prefetched in batch (see
+/// [`crate::services::session_usage::load_sync_cursors`]).
 fn sync_single_gemini_file(
     db: &Database,
     file_path: &Path,
@@ -140,29 +142,29 @@ fn sync_single_gemini_file(
 ) -> Result<(u32, u32), AppError> {
     let file_path_str = file_path.to_string_lossy().to_string();
 
-    // 获取文件元数据
+    // Get file metadata
     let metadata = fs::metadata(file_path)
         .map_err(|e| AppError::Config(format!("无法读取文件元数据: {e}")))?;
     let file_modified = metadata_modified_nanos(&metadata);
 
-    // 文件未变化则跳过
+    // Skip if the file hasn't changed
     if file_modified <= last_modified {
         return Ok((0, 0));
     }
 
-    // 读取并解析整个 JSON 文件
+    // Read and parse the whole JSON file
     let content = fs::read_to_string(file_path)
         .map_err(|e| AppError::Config(format!("无法读取文件: {e}")))?;
     let value = parse_session_document(&content)
         .ok_or_else(|| AppError::Config("JSON 解析失败".to_string()))?;
 
-    // 提取顶层 sessionId
+    // Extract the top-level sessionId
     let session_id = value
         .get("sessionId")
         .and_then(|v| v.as_str())
         .map(|s| s.to_string());
 
-    // 遍历 messages 数组
+    // Iterate over the messages array
     let messages = match value.get("messages").and_then(|v| v.as_array()) {
         Some(msgs) => msgs,
         None => return Ok((0, 0)),
@@ -173,12 +175,12 @@ fn sync_single_gemini_file(
     let mut gemini_msg_count: i64 = 0;
 
     for msg in messages {
-        // 只处理 type == "gemini" 的消息
+        // Only handle messages with type == "gemini"
         if msg.get("type").and_then(|t| t.as_str()) != Some("gemini") {
             continue;
         }
 
-        // 提取 tokens 对象
+        // Extract the tokens object
         let tokens_obj = match msg.get("tokens") {
             Some(t) if t.is_object() => t,
             _ => continue,
@@ -186,12 +188,12 @@ fn sync_single_gemini_file(
 
         let tokens = parse_gemini_tokens(tokens_obj);
         if tokens.input == 0 && tokens.output == 0 && tokens.thoughts == 0 && tokens.cached == 0 {
-            continue; // 跳过全零的空 token 消息
+            continue; // Skip empty token messages that are all zero
         }
 
         gemini_msg_count += 1;
 
-        // 提取消息 ID 和模型
+        // Extract the message ID and model
         let message_id = msg.get("id").and_then(|v| v.as_str()).unwrap_or("unknown");
         let model = msg
             .get("model")
@@ -199,7 +201,7 @@ fn sync_single_gemini_file(
             .unwrap_or("unknown");
         let timestamp = msg.get("timestamp").and_then(|v| v.as_str());
 
-        // 生成唯一 request_id
+        // Generate a unique request_id
         let session_id_str = session_id.as_deref().unwrap_or("unknown");
         let request_id = format!("gemini_session:{session_id_str}:{message_id}");
 
@@ -220,13 +222,13 @@ fn sync_single_gemini_file(
         }
     }
 
-    // 更新同步状态
+    // Update the sync state
     update_sync_state(db, &file_path_str, file_modified, gemini_msg_count)?;
 
     Ok((imported, skipped))
 }
 
-/// 从 tokens JSON 对象中提取 token 数据
+/// Extract token data from the tokens JSON object
 fn parse_gemini_tokens(tokens: &serde_json::Value) -> GeminiTokens {
     GeminiTokens {
         input: tokens.get("input").and_then(|v| v.as_u64()).unwrap_or(0) as u32,
@@ -236,7 +238,7 @@ fn parse_gemini_tokens(tokens: &serde_json::Value) -> GeminiTokens {
     }
 }
 
-/// 插入单条 Gemini 会话记录到 proxy_request_logs
+/// Insert a single Gemini session record into proxy_request_logs
 fn insert_gemini_session_entry(
     db: &Database,
     request_id: &str,
@@ -260,7 +262,7 @@ fn insert_gemini_session_entry(
                 .unwrap_or(0)
         });
 
-    // 合并 thoughts 到 output（思考 token 按输出计费）
+    // Merge thoughts into output (thinking tokens are billed as output)
     let output_tokens = tokens.output + tokens.thoughts;
 
     let dedup_key = DedupKey {
@@ -276,7 +278,7 @@ fn insert_gemini_session_entry(
         return Ok(false);
     }
 
-    // 计算费用
+    // Compute the cost
     let usage = TokenUsage {
         input_tokens: tokens.input,
         output_tokens,
@@ -310,7 +312,8 @@ fn insert_gemini_session_entry(
         ),
     };
 
-    // 使用 UPSERT：新记录插入，已存在记录更新 token 和费用（Gemini 全量重读可能携带更新值）
+    // Use UPSERT: new records are inserted, existing ones have tokens and costs updated (a full
+    // Gemini reread may carry updated values)
     conn.execute(
         "INSERT INTO proxy_request_logs (
             request_id, provider_id, app_type, model, request_model,
@@ -362,12 +365,13 @@ fn insert_gemini_session_entry(
     )
     .map_err(|e| AppError::Database(format!("插入 Gemini 会话日志失败: {e}")))?;
 
-    // changes() > 0 表示新插入或已更新，== 0 表示值完全相同（无实际变更）
+    // changes() > 0 means newly inserted or updated, == 0 means the values are identical (no
+    // actual change)
     let changed = conn.changes() > 0;
     Ok(changed)
 }
 
-/// 查找 Gemini 模型定价
+/// Look up Gemini model pricing
 fn find_gemini_pricing(conn: &rusqlite::Connection, model_id: &str) -> Option<ModelPricing> {
     find_model_pricing(conn, model_id)
 }
@@ -452,13 +456,13 @@ mod tests {
         assert_eq!(tokens.output, 29);
         assert_eq!(tokens.cached, 3138);
         assert_eq!(tokens.thoughts, 405);
-        // output + thoughts = 29 + 405 = 434（用于计费）
+        // output + thoughts = 29 + 405 = 434 (used for billing)
         assert_eq!(tokens.output + tokens.thoughts, 434);
     }
 
     #[test]
     fn test_parse_gemini_tokens_missing_fields() {
-        // 缺少某些字段时应返回 0
+        // Should return 0 when some fields are missing
         let json: serde_json::Value = serde_json::json!({
             "input": 100,
             "output": 50
@@ -483,7 +487,7 @@ mod tests {
         let tokens = parse_gemini_tokens(&json);
         assert_eq!(tokens.input, 0);
         assert_eq!(tokens.output, 0);
-        // 全零（包括 cached=0）会被 sync 逻辑跳过
+        // All zero (including cached=0) is skipped by the sync logic
         assert!(
             tokens.input == 0 && tokens.output == 0 && tokens.thoughts == 0 && tokens.cached == 0
         );
@@ -491,7 +495,7 @@ mod tests {
 
     #[test]
     fn test_parse_gemini_tokens_cache_only_not_skipped() {
-        // 纯缓存命中消息（input/output/thoughts=0 但 cached>0）不应被跳过
+        // Pure cache-hit messages (input/output/thoughts=0 but cached>0) should not be skipped
         let json: serde_json::Value = serde_json::json!({
             "input": 0,
             "output": 0,
@@ -500,7 +504,7 @@ mod tests {
         });
         let tokens = parse_gemini_tokens(&json);
         assert_eq!(tokens.cached, 5000);
-        // 跳过条件：所有四个字段都为 0 才跳过
+        // Skip condition: skip only when all four fields are 0
         let should_skip =
             tokens.input == 0 && tokens.output == 0 && tokens.thoughts == 0 && tokens.cached == 0;
         assert!(!should_skip, "纯缓存命中记录不应被跳过");

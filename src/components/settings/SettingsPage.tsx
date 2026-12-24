@@ -67,18 +67,20 @@ const SECTION_ICON: Record<
 
 interface SettingsPageProps {
   section: SettingsSection;
-  /** 从应用页的「配置目录」进入时，定位到该应用的配置区域。 */
+  /** When entered from "配置目录" (Config directory) on an app page, locate that app's config area. */
   appConfigScrollTarget?: AppId;
   onImportSuccess?: () => void | Promise<void>;
-  /** 「在侧栏显示哪些应用」跳到「应用」页 */
+  /** "在侧栏显示哪些应用" (Which apps to show in the sidebar) jumps to the "应用" (Apps) page */
   onOpenApps: () => void;
-  /** 本地路由 →「正在使用路由的应用」的「前往」 */
+  /** Local routing → "前往" (Go) under "正在使用路由的应用" (Apps using routing) */
   onOpenApp: (app: AppId) => void;
 }
 
 /**
- * 设置（v7）：侧栏换成设置目录，这里只渲染当前分组。设置里只放偏好，功能页都在侧栏。
- * 开关类即时保存；路径类改完点本节的「保存」。
+ * Settings (v7): the sidebar becomes a settings directory, and only the current
+ * group is rendered here. Settings hold only preferences; feature pages are all
+ * in the sidebar. Switches save immediately; after changing paths, click "保存"
+ * (Save) in that section.
  */
 export function SettingsPage({
   section,
@@ -174,7 +176,8 @@ export function SettingsPage({
         cancelNavigation();
       }
     };
-    // 用户接管时停止定位，让原生滚动、点击和键盘行为照常执行。
+    // When the user takes over, stop positioning, letting native scrolling,
+    // clicking and keyboard behavior run as usual.
     const inputOptions = {
       capture: true,
       passive: true,
@@ -185,7 +188,8 @@ export function SettingsPage({
     }
     window.addEventListener("keydown", handleScrollKey, inputOptions);
 
-    // 等条目挂载后，仅滚动设置正文，避免 scrollIntoView 带动外层布局。
+    // After the item mounts, scroll only the settings body, to avoid
+    // scrollIntoView moving the outer layout.
     frame = requestAnimationFrame(() => {
       const target = container.querySelector<HTMLElement>(
         `#app-config-${appConfigScrollTarget}`,
@@ -199,10 +203,12 @@ export function SettingsPage({
         container.getBoundingClientRect().top + container.clientTop;
       const viewportBottom = viewportTop + container.clientHeight;
       const targetRect = target.getBoundingClientRect();
-      // 为闪烁描边留出 8px，避免底部条目的提示被裁切。
+      // Leave 8px for the flashing outline, to avoid the hint of bottom items
+      // being clipped.
       const topDelta = targetRect.top - viewportTop - 8;
       const bottomDelta = targetRect.bottom - viewportBottom + 8;
-      // 只移动到最近的可见位置；已可见（或高度覆盖整个视口）时不滚动。
+      // Only move to the nearest visible position; don't scroll when already
+      // visible (or its height covers the whole viewport).
       const delta =
         topDelta < 0 && bottomDelta < 0
           ? Math.max(topDelta, bottomDelta)
@@ -218,7 +224,8 @@ export function SettingsPage({
         ),
       );
 
-      // 定位后用两次描边闪烁提示目标，不改变条目尺寸或位置。
+      // After positioning, hint the target with two outline flashes, without
+      // changing the item's size or position.
       const flashTarget = () => {
         highlight = target.animate?.(
           [
@@ -243,11 +250,13 @@ export function SettingsPage({
         return;
       }
 
-      // 使用同一帧循环完成缓出滚动，结束后再闪烁；切页时可一并取消。
+      // Use one frame loop to do the ease-out scroll, then flash at the end; it
+      // can be canceled together when switching pages.
       const startedAt = performance.now();
       let expectedTop = startTop;
       const scrollToTarget = (now: number) => {
-        // 原生滚动条可能不派发 pointerdown；位置已被外部改变时同样让出控制。
+        // Native scrollbars may not dispatch pointerdown; likewise yield
+        // control when the position has been changed externally.
         if (container.scrollTop !== expectedTop) {
           cancelNavigation();
           return;
@@ -272,7 +281,9 @@ export function SettingsPage({
     acknowledgeRestart();
   }, [acknowledgeRestart]);
 
-  // 路径类设置（配置目录、MultiClaude 数据目录）点「保存」才写入；改了数据目录要重启
+  // Path settings (config directory, MultiClaude data directory) are written
+  // only on clicking "保存" (Save); changing the data directory requires a
+  // restart
   const handleSave = useCallback(async () => {
     try {
       const result = await saveSettings(undefined, { silent: false });
@@ -323,17 +334,21 @@ export function SettingsPage({
     }
   }, [t]);
 
-  // 通用设置即时保存（无需手动点击）
-  // 使用 autoSaveSettings 避免误触发系统 API（开机自启、Claude 插件等）
-  // 返回保存是否成功：需要在保存成功后追加动作的调用方（如统一会话历史
-  // 关闭后的备份还原）据此短路，其余调用方可忽略返回值。
+  // General settings save immediately (no manual click needed).
+  // autoSaveSettings is used to avoid triggering system APIs by mistake (launch
+  // at startup, Claude plugin, etc.). Returns whether the save succeeded:
+  // callers that need to append actions after a successful save (such as the
+  // backup restore after turning off unified session history) short-circuit on
+  // it, and other callers can ignore the return value.
   const handleAutoSave = useCallback(
     async (updates: Partial<SettingsFormState>): Promise<boolean> => {
       if (!settings) return false;
-      // 乐观更新前捕获旧值：autoSaveSettings 发送的是全量表单状态，后端按
-      // diff 触发副作用（如统一会话开关的 live 重写与历史迁移）。保存失败
-      // 不回滚的话，失败的变更会滞留在表单里，被之后任意一次无关保存原样
-      // 重放，绕过确认弹窗。
+      // Capture the old value before the optimistic update: autoSaveSettings
+      // sends the full form state, and the backend triggers side effects by
+      // diff (such as the live rewrite and history migration of the unified
+      // session switch). If a failed save isn't rolled back, the failed change
+      // stays in the form and is replayed as is by any later unrelated save,
+      // bypassing the confirmation dialog.
       const previousValues = Object.fromEntries(
         Object.keys(updates).map((key) => [
           key,

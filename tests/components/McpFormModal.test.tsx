@@ -149,7 +149,7 @@ describe("McpFormModal (drawer)", () => {
     expect(paste).toHaveValue("");
     expect(el("mcp-name")).toHaveValue("linear");
     expect(el("mcp-url")).toHaveValue("https://mcp.linear.app/mcp");
-    // 请求头的值是密码框
+    // Request header values are password fields
     expect(screen.getByLabelText("mcpPage.drawer.kvValueAria")).toHaveAttribute(
       "type",
       "password",
@@ -186,7 +186,8 @@ describe("McpFormModal (drawer)", () => {
   });
 
   it("keeps hidden apps' flags when overwriting an existing server from a batch", async () => {
-    // Hermes 从侧栏隐藏了：覆盖 figma 时它在 Hermes 的开关要原样带回，不能被当成关掉
+    // Hermes is hidden from the sidebar: when overwriting figma its toggle in
+    // Hermes must be carried back as is and not be treated as turned off
     renderForm({
       visibleAppIds: ["claude", "codex"],
       existingServers: {

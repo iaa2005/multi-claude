@@ -105,7 +105,7 @@ export interface HermesProviderPreset extends PresetFamilyFields {
   settingsConfig: HermesProviderSettingsConfig;
   isOfficial?: boolean;
   isPartner?: boolean;
-  primePartner?: boolean; // 旧版的置顶合作伙伴标记；v7 起界面不再读取，新预设不写
+  primePartner?: boolean; // The old pinned partner marker; no longer read by the UI since v7, not written in new presets
   partnerPromotionKey?: string;
   category?: ProviderCategory;
   templateValues?: Record<string, TemplateValueConfig>;
@@ -130,7 +130,9 @@ export interface HermesProviderSettingsConfig {
 }
 
 export const hermesProviderPresets: HermesProviderPreset[] = [
-  // ===== 赞助商预设：文件顺序与 README 赞助商表对齐（仅维护约定；应用内一律按显示名排序，不置顶）=====
+  // ===== Sponsor presets: file order matches the README sponsor table (a
+  // maintenance convention only; in the app everything is sorted by display
+  // name, nothing is pinned) =====
   {
     name: "Kimi",
     family: "kimi",
@@ -163,7 +165,8 @@ export const hermesProviderPresets: HermesProviderPreset[] = [
       model: { default: "kimi-k2.7-code", provider: "kimi" },
     },
   },
-  // API 开放平台海外/Global 变体：platform.kimi.ai + api.moonshot.ai 端点
+  // Overseas/Global variant of the API open platform: platform.kimi.ai +
+  // api.moonshot.ai endpoint
   {
     name: "Kimi Global",
     family: "kimi",
@@ -216,7 +219,8 @@ export const hermesProviderPresets: HermesProviderPreset[] = [
       model: { default: "kimi-for-coding", provider: "kimi_coding" },
     },
   },
-  // 海外/Global 变体：kimi.ai/code + api.kimi.ai 端点，其余与国内版一致
+  // Overseas/Global variant: kimi.ai/code + api.kimi.ai endpoint, the rest is
+  // the same as the China version
   {
     name: "Kimi For Coding Global",
     family: "kimi",
@@ -592,17 +596,22 @@ export const hermesProviderPresets: HermesProviderPreset[] = [
     },
   },
   {
-    // FluxA AgentMarket 以合作价转售的百度智能云 TokenPlan：产品页写明
-    // "purchase it through AgentMarket, then use Baidu AI Cloud's endpoint and
-    // API key directly"，端点取其所链的百度国际站 Token Plan Enterprise 文档
-    // （2026-09-16 版）team 专属基址 —— 与国内个人版 qianfan.baidubce.com/
-    // .../personal 是两套部署，勿合并。OpenAI 兼容基址走
-    // chat_completions。阵容与窗口按 FluxA 产品页模型表
-    // （glm-5.2 500k ≠ 国内版千帆平台 1M，国际 team 部署口径，勿按国内预设
-    // "修正"）；标注 Coming soon 的 deepseek-v4-pro-0813 / glm-5.3 不收。
-    // Kimi K2.6 是定稿赞助文案点名的模型，FluxA 产品页模型表与百度国际站
-    // team 文档都没列它：id / 窗口取 FluxA baidu-ai-cloud 模型目录（categories
-    // 只有 text）与国内 Token Plan 预设（262144）双重印证，非臆造
+    // Baidu AI Cloud TokenPlan resold by FluxA AgentMarket at a partner price:
+    // the product page says "purchase it through AgentMarket, then use Baidu AI
+    // Cloud's endpoint and API key directly", and the endpoint is the
+    // team-specific base from the Baidu international Token Plan Enterprise doc
+    // it links to (2026-09-16 version). It is a different deployment from the
+    // China personal version qianfan.baidubce.com/.../personal; do not merge
+    // them. The OpenAI-compatible base goes through chat_completions. Lineup
+    // and windows follow the model table on FluxA's product page (glm-5.2 500k
+    // ≠ 1M on the China Qianfan platform; this is the international team
+    // deployment figure, do not "fix" it to match the China preset);
+    // deepseek-v4-pro-0813 / glm-5.3, marked Coming soon, are not included.
+    // Kimi K2.6 is the model named in the finalized sponsor copy, but neither
+    // FluxA's product page model table nor the Baidu international team doc
+    // lists it: the id / window are doubly confirmed by the FluxA
+    // baidu-ai-cloud model catalog (categories only has text) and the China
+    // Token Plan preset (262144), not invented
     name: "FluxA Token Plan",
     websiteUrl: "https://agentmarket.fluxapay.xyz/",
     apiKeyUrl: "https://agentmarket.fluxapay.xyz/marketplace/tokenplans",
@@ -1395,7 +1404,8 @@ export const hermesProviderPresets: HermesProviderPreset[] = [
       model: { default: "gpt-5.6-sol", provider: "xycai" },
     },
   },
-  // ===== 非赞助商预设：应用内展示按显示名排序，此处文件顺序不影响展示 =====
+  // ===== Non-sponsor presets: the app sorts by display name, so file order
+  // here does not affect display =====
   {
     name: "Tu-zi",
     nameKey: "providerForm.presets.tuzi",
@@ -1656,10 +1666,10 @@ export const hermesProviderPresets: HermesProviderPreset[] = [
     },
   },
 
-  // 字段映射：env.ANTHROPIC_BASE_URL → base_url；env.ANTHROPIC_AUTH_TOKEN → api_key；
-  // apiFormat "anthropic"(默认) → api_mode "anthropic_messages"；
-  // apiFormat "openai_chat" → api_mode "chat_completions"；
-  // ANTHROPIC_MODEL / DEFAULT_HAIKU / SONNET / OPUS_MODEL 去重后塞进 models[]。
+  // Field mapping: env.ANTHROPIC_BASE_URL → base_url; env.ANTHROPIC_AUTH_TOKEN
+  // → api_key; apiFormat "anthropic" (default) → api_mode "anthropic_messages";
+  // apiFormat "openai_chat" → api_mode "chat_completions"; ANTHROPIC_MODEL /
+  // DEFAULT_HAIKU / SONNET / OPUS_MODEL deduplicated and put into models[].
   {
     name: "Zhipu GLM",
     family: "zhipu",
@@ -1707,12 +1717,15 @@ export const hermesProviderPresets: HermesProviderPreset[] = [
     },
   },
   {
-    // 腾讯云 Token Plan 个人版（1823/130060，2026-08-21 版）：通用 + Hy 两
-    // 系列共用同一端点与 API Key，模型合并两系列；Auto 智能路由调用 ID 是
-    // tc-code-latest。官方未发 Hermes 专属接入页，按工具无关的 /plan/v3
-    // OpenAI Chat 端点收录（与市场线 1300/80643 的 chat_completions 模式
-    // 一致）。kimi-k2.5 官方 2026-08-31 下线不收；minimax-m2.5 真 Key
-    // 实测可用（2026-08-31）照实收
+    // Tencent Cloud Token Plan personal edition (1823/130060, 2026-08-21
+    // version): the General + Hy series share the same endpoint and API Key,
+    // and the models of both series are merged; the call ID of Auto intelligent
+    // routing is tc-code-latest. The vendor has published no Hermes-specific
+    // integration page, so it is included via the tool-agnostic /plan/v3 OpenAI
+    // Chat endpoint (consistent with the chat_completions mode of the
+    // marketplace line 1300/80643). kimi-k2.5 was officially retired on
+    // 2026-08-31 and is not included; minimax-m2.5 works when tested with a
+    // real Key (2026-08-31) and is included accordingly
     name: "Tencent Token Plan",
     family: "tencent",
     planKey: "tokenPlan",
@@ -1744,9 +1757,11 @@ export const hermesProviderPresets: HermesProviderPreset[] = [
     },
   },
   {
-    // 国际站（新加坡地域）个人版（intl 1300/81315，2026-08-20 版）：Auto
-    // 调用 ID 是 auto（≠国内 tc-code-latest），阵容不同（无 GLM-5/5.1/
-    // Hy3）。端点用国际站文档钦定的 tencentcloudmaas.com 域；Key 按站独立
+    // International site (Singapore region) personal edition (intl 1300/81315,
+    // 2026-08-20 version): the Auto call ID is auto (≠ tc-code-latest in
+    // China), and the lineup differs (no GLM-5/5.1/Hy3). The endpoint uses the
+    // tencentcloudmaas.com domain mandated by the international docs; Keys are
+    // separate per site
     name: "Tencent Token Plan (Intl)",
     family: "tencent",
     planKey: "tokenPlan",
@@ -1775,9 +1790,11 @@ export const hermesProviderPresets: HermesProviderPreset[] = [
     },
   },
   {
-    // Token Plan 企业版专业套餐（1823/130659，2026-08-25 版，广州地域）：
-    // kimi-k2.5 官方 2026-08-31 下线不收；minimax-m2.5 文档已除名但真 Key
-    // 实测可用（2026-08-31），照实收录
+    // Token Plan enterprise professional package (1823/130659, 2026-08-25
+    // version, Guangzhou region): kimi-k2.5 was officially retired on
+    // 2026-08-31 and is not included; minimax-m2.5 has been removed from the
+    // docs but works when tested with a real Key (2026-08-31), so it is
+    // included accordingly
     name: "Tencent Token Plan Enterprise Pro",
     family: "tencent",
     planKey: "enterprisePro",
@@ -1820,8 +1837,9 @@ export const hermesProviderPresets: HermesProviderPreset[] = [
     },
   },
   {
-    // 国际站企业版专业套餐（intl 1300/81489，2026-08-26 版，新加坡地域）：
-    // 阵容为广州地域子集（无 GLM-5/5.1/5-Turbo、Kimi-K2.6、MiniMax-M2.7）
+    // International site enterprise professional package (intl 1300/81489,
+    // 2026-08-26 version, Singapore region): the lineup is a subset of the
+    // Guangzhou region (no GLM-5/5.1/5-Turbo, Kimi-K2.6, MiniMax-M2.7)
     name: "Tencent Token Plan Enterprise Pro (Intl)",
     family: "tencent",
     planKey: "enterprisePro",
@@ -1859,7 +1877,8 @@ export const hermesProviderPresets: HermesProviderPreset[] = [
     },
   },
   {
-    // Token Plan 企业版轻享套餐（1823/131173，2026-08-28 版）：仅 Auto 模型
+    // Token Plan enterprise lite package (1823/131173, 2026-08-28 version):
+    // Auto model only
     name: "Tencent Token Plan Enterprise Lite",
     family: "tencent",
     planKey: "enterpriseLite",
@@ -1884,8 +1903,8 @@ export const hermesProviderPresets: HermesProviderPreset[] = [
     },
   },
   {
-    // 国际站企业版轻享套餐（intl 1300/81490）：新加坡地域（资源调度范围
-    // Global），仅 Auto 模型
+    // International site enterprise lite package (intl 1300/81490): Singapore
+    // region (resource scheduling scope Global), Auto model only
     name: "Tencent Token Plan Enterprise Lite (Intl)",
     family: "tencent",
     planKey: "enterpriseLite",
@@ -1910,10 +1929,12 @@ export const hermesProviderPresets: HermesProviderPreset[] = [
     },
   },
   {
-    // 千帆 Token Plan 个人版（2026-07-13 起替代 Coding Plan 发售）：官方
-    // Hermes 接入页确认 /v2/tokenplan/personal、默认 deepseek-v4-pro（其
-    // api_mode 写 "openai_messages"，本仓 OpenAI Chat 端点惯例统一映射为
-    // chat_completions）；阵容=Token Plan 主文档 2026-08-14 版六模型
+    // Qianfan Token Plan personal edition (sold instead of Coding Plan since
+    // 2026-07-13): the official Hermes integration page confirms
+    // /v2/tokenplan/personal, default deepseek-v4-pro (its api_mode says
+    // "openai_messages", which this repo's convention for OpenAI Chat endpoints
+    // uniformly maps to chat_completions); lineup = the six models of the Token
+    // Plan main doc, 2026-08-14 version
     name: "Baidu Qianfan Token Plan",
     websiteUrl: "https://cloud.baidu.com/product/codingplan.html",
     apiKeyUrl: "https://console.bce.baidu.com/qianfan/resource/token-plan",
@@ -2013,10 +2034,12 @@ export const hermesProviderPresets: HermesProviderPreset[] = [
       model: { default: "qwen3.8-max", provider: "qianwenai_token_plan" },
     },
   },
-  // ===== QwenCloud（DashScope 国际站）=====
-  // 与上面国内条目是两套独立站点：域名、控制台、密钥互不通用。
-  // QwenCloud 与 Token Plan 都用 anthropic_messages，地址不带 /v1（与官方
-  // hermes 文档一致，这点和 OpenCode / OpenClaw 不同，勿互相照搬）。
+  // ===== QwenCloud (DashScope international) =====
+  // It and the China entry above are two separate sites: domains, consoles and
+  // keys are not interchangeable. QwenCloud and Token Plan both use
+  // anthropic_messages, with addresses without /v1 (consistent with the
+  // official hermes docs; this differs from OpenCode / OpenClaw, so don't copy
+  // from one another).
   {
     name: "QwenCloud",
     family: "qwencloud",
@@ -2370,8 +2393,9 @@ export const hermesProviderPresets: HermesProviderPreset[] = [
     apiKeyUrl: "https://app.baseten.co/settings/api_keys",
     settingsConfig: {
       name: "baseten",
-      // OpenAI Chat 端点 /v1/chat/completions（docs.baseten.co/development/
-      // model-apis/overview，2026-10-14 核对）；窗口取同页模型表
+      // OpenAI Chat endpoint /v1/chat/completions
+      // (docs.baseten.co/development/model-apis/overview, checked 2026-10-14);
+      // windows come from the model table on the same page
       base_url: "https://inference.baseten.co/v1",
       api_key: "",
       api_mode: "chat_completions",
@@ -2457,11 +2481,12 @@ export const hermesProviderPresets: HermesProviderPreset[] = [
     websiteUrl: "https://ollama.com",
     apiKeyUrl: "https://ollama.com/settings/keys",
     settingsConfig: {
-      // Hermes 自带内置 provider ollama-cloud（读 OLLAMA_API_KEY），用下划线
-      // 名避免与之同名，确保走这里的 custom_providers 与 api_key
+      // Hermes has its own built-in provider ollama-cloud (reads
+      // OLLAMA_API_KEY); use an underscore name to avoid the same name,
+      // ensuring custom_providers and api_key here are used
       name: "ollama_cloud",
-      // 云端 OpenAI 兼容 base（docs.ollama.com/api/openai-compatibility，
-      // 2026-10-14 核对）；窗口取 https://ollama.com/api/show
+      // Cloud OpenAI-compatible base (docs.ollama.com/api/openai-compatibility,
+      // checked 2026-10-14); windows come from https://ollama.com/api/show
       base_url: "https://ollama.com/v1",
       api_key: "",
       api_mode: "chat_completions",
@@ -2498,8 +2523,9 @@ export const hermesProviderPresets: HermesProviderPreset[] = [
     apiKeyUrl: "https://dev.meta.ai",
     settingsConfig: {
       name: "meta",
-      // OpenAI Chat 端点 /v1/chat/completions（dev.meta.ai/docs/coding-agents.md，
-      // 2026-10-14 核对），Bearer 鉴权；窗口取 dev.meta.ai/docs/models.md
+      // OpenAI Chat endpoint /v1/chat/completions
+      // (dev.meta.ai/docs/coding-agents.md, checked 2026-10-14), Bearer auth;
+      // windows come from dev.meta.ai/docs/models.md
       base_url: "https://api.meta.ai/v1",
       api_key: "",
       api_mode: "chat_completions",
@@ -2528,10 +2554,12 @@ export const hermesProviderPresets: HermesProviderPreset[] = [
     apiKeyUrl: "https://deepinfra.com/dash/api_keys",
     settingsConfig: {
       name: "deepinfra",
-      // 官方 Hermes 接入文档给旧版 Hermes 的自定义端点即 /v1/openai Chat
-      //（docs.deepinfra.com/integrations/hermes-agent.md，2026-10-14 核对）。
-      // Hermes 已内置 deepinfra，同名写法照 openrouter / deepseek 先例；窗口取
-      // https://api.deepinfra.com/models/<id> 同日元数据
+      // The custom endpoint the official Hermes integration doc gives for older
+      // Hermes is exactly /v1/openai Chat
+      // (docs.deepinfra.com/integrations/hermes-agent.md, checked 2026-10-14).
+      // Hermes already has deepinfra built in; using the same name follows the
+      // openrouter / deepseek precedent; windows come from the metadata of
+      // https://api.deepinfra.com/models/<id>, same day
       base_url: "https://api.deepinfra.com/v1/openai",
       api_key: "",
       api_mode: "chat_completions",
@@ -2565,10 +2593,11 @@ export const hermesProviderPresets: HermesProviderPreset[] = [
     apiKeyUrl:
       "https://vercel.com/d?to=%2F%5Bteam%5D%2F%7E%2Fai-gateway%2Fapi-keys",
     settingsConfig: {
-      // 与 Vercel CLI 写的自定义供应商同名（vercel.com/docs/ai-gateway/
-      // coding-agents/hermes，2026-10-14 核对）；Hermes 内置的 ai-gateway 默认
-      // 走裸 /v1，文档推荐改成 /coding-agent/v1。窗口取 GET
-      // https://ai-gateway.vercel.sh/v1/models 同日公开元数据
+      // Same name as the custom provider written by the Vercel CLI
+      // (vercel.com/docs/ai-gateway/coding-agents/hermes, checked 2026-10-14);
+      // Hermes' built-in ai-gateway uses the bare /v1 by default, and the doc
+      // recommends changing it to /coding-agent/v1. Windows come from the
+      // public metadata of GET https://ai-gateway.vercel.sh/v1/models, same day
       name: "vercel-ai-gateway",
       base_url: "https://ai-gateway.vercel.sh/coding-agent/v1",
       api_key: "",
@@ -2621,9 +2650,10 @@ export const hermesProviderPresets: HermesProviderPreset[] = [
     apiKeyUrl: "https://tokenfactory.nebius.com/project/api-keys",
     settingsConfig: {
       name: "nebius",
-      // OpenAI Chat 端点 base 为 /v1（docs.tokenfactory.nebius.com/switch.md，
-      // 2026-10-14 核对），Bearer 鉴权。窗口取官方公开目录
-      // tokenfactory.nebius.com/api/public/models_info 同日快照
+      // The OpenAI Chat endpoint base is /v1
+      // (docs.tokenfactory.nebius.com/switch.md, checked 2026-10-14), Bearer
+      // auth. Windows come from the same-day snapshot of the official public
+      // catalog tokenfactory.nebius.com/api/public/models_info
       base_url: "https://api.tokenfactory.nebius.com/v1",
       api_key: "",
       api_mode: "chat_completions",
@@ -2658,9 +2688,10 @@ export const hermesProviderPresets: HermesProviderPreset[] = [
     apiKeyUrl: "https://console.groq.com/keys",
     settingsConfig: {
       name: "groq",
-      // OpenAI Chat 端点 base 为 /openai/v1（console.groq.com/docs/openai，
-      // 2026-10-14 核对），Bearer 鉴权。只收自助可用的 Production 模型 gpt-oss
-      // 两款，窗口取 console.groq.com/docs/models 同日值
+      // The OpenAI Chat endpoint base is /openai/v1
+      // (console.groq.com/docs/openai, checked 2026-10-14), Bearer auth. Only
+      // the two self-serve Production models gpt-oss are included; windows are
+      // the same-day values from console.groq.com/docs/models
       base_url: "https://api.groq.com/openai/v1",
       api_key: "",
       api_mode: "chat_completions",
@@ -2688,10 +2719,12 @@ export const hermesProviderPresets: HermesProviderPreset[] = [
     apiKeyUrl: "https://cloud.sambanova.ai/apis",
     settingsConfig: {
       name: "sambanova",
-      // OpenAI Chat 端点 base 为 /v1（docs.sambanova.ai/docs/en/integrations/
-      // opencode，2026-10-14 核对），Bearer 鉴权，窗口取公开 /v1/models 同日值。
-      // 不选 anthropic_messages（OpenAPI 写明 v1 的 thinking enabled/adaptive
-      // 返回 400），也不选 codex_responses（Responses 只收 function 工具）
+      // The OpenAI Chat endpoint base is /v1
+      // (docs.sambanova.ai/docs/en/integrations/opencode, checked 2026-10-14),
+      // Bearer auth; windows are the same-day values of the public /v1/models.
+      // anthropic_messages is not chosen (OpenAPI states that thinking
+      // enabled/adaptive returns 400 on v1), nor codex_responses (Responses
+      // accepts only function tools)
       base_url: "https://api.sambanova.ai/v1",
       api_key: "",
       api_mode: "chat_completions",
@@ -2711,11 +2744,12 @@ export const hermesProviderPresets: HermesProviderPreset[] = [
     apiKeyUrl: "https://cloud.digitalocean.com/model-studio/manage-keys",
     settingsConfig: {
       name: "digitalocean",
-      // OpenAI Chat 端点 base 为 /v1（docs.digitalocean.com/products/inference/
-      // how-to/use-with-coding-agents，2026-10-14 核对），Bearer 鉴权；窗口取
-      // 平台模型表（docs.digitalocean.com/products/inference/details/models
-      // 同日）。四款都支持 Chat 与工具调用；Sonnet 5.5 须 Tier 3+ 账号，默认
-      // 用所有等级可用的 GLM-5.3
+      // The OpenAI Chat endpoint base is /v1
+      // (docs.digitalocean.com/products/inference/how-to/use-with-coding-agents,
+      // checked 2026-10-14), Bearer auth; windows come from the platform model
+      // table (docs.digitalocean.com/products/inference/details/models, same
+      // day). All four support Chat and tool calls; Sonnet 5.5 requires a Tier
+      // 3+ account, and the default is GLM-5.3, available to all tiers
       base_url: "https://inference.do-ai.run/v1",
       api_key: "",
       api_mode: "chat_completions",
@@ -2745,15 +2779,18 @@ export const hermesProviderPresets: HermesProviderPreset[] = [
     apiKeyUrl:
       "https://huggingface.co/settings/tokens/new?ownUserPermissions=inference.serverless.write&tokenType=fineGrained",
     settingsConfig: {
-      // Hermes 内置 provider huggingface（别名 hf，hermes-agent.nousresearch.com/
-      // docs/integrations/providers，2026-10-14 核对），与 custom_providers 同名
-      // 时谁优先文档没写，照 ollama_cloud 先例换个名字避开
+      // Hermes has a built-in provider huggingface (alias hf,
+      // hermes-agent.nousresearch.com/docs/integrations/providers, checked
+      // 2026-10-14); the docs don't say which takes priority when
+      // custom_providers has the same name, so follow the ollama_cloud
+      // precedent and use a different name to avoid it
       name: "huggingface-router",
-      // OpenAI Chat 端点 base 为 https://router.huggingface.co/v1
-      //（huggingface.co/docs/inference-providers/integrations/hermes-agent 同日），
-      // Bearer 鉴权；Hermes 文档说可用 :provider_name 后缀强制上游，这里钉
-      // :baseten（同 Claude Code 预设），窗口取公开 /v1/models 对 Baseten 的
-      // 同日声明
+      // The OpenAI Chat endpoint base is https://router.huggingface.co/v1
+      // (huggingface.co/docs/inference-providers/integrations/hermes-agent,
+      // same day), Bearer auth; the Hermes doc says the :provider_name suffix
+      // can force the upstream, pinned here to :baseten (same as the Claude
+      // Code preset); windows come from the same-day Baseten declarations of
+      // the public /v1/models
       base_url: "https://router.huggingface.co/v1",
       api_key: "",
       api_mode: "chat_completions",
@@ -2794,14 +2831,16 @@ export const hermesProviderPresets: HermesProviderPreset[] = [
     websiteUrl: "https://fireworks.ai",
     apiKeyUrl: "https://app.fireworks.ai/settings/users/api-keys",
     settingsConfig: {
-      // Hermes 内置 provider fireworks（别名 fireworks-ai / fw，hermes-agent.
-      // nousresearch.com/docs/integrations/providers，2026-10-14 核对），与
-      // custom_providers 同名时谁优先文档没写，照 huggingface-router 先例换个
-      // 名字避开
+      // Hermes has a built-in provider fireworks (aliases fireworks-ai / fw,
+      // hermes-agent.nousresearch.com/docs/integrations/providers, checked
+      // 2026-10-14); the docs don't say which takes priority when
+      // custom_providers has the same name, so follow the huggingface-router
+      // precedent and use a different name to avoid it
       name: "fireworks-inference",
-      // OpenAI Chat 端点 base 为 https://api.fireworks.ai/inference/v1
-      //（docs.fireworks.ai/nexus/harnesses 同日），Bearer 鉴权，模型写全名；
-      // 窗口取各模型页与定价页（同日），MiniMax M3 只开 512K
+      // The OpenAI Chat endpoint base is https://api.fireworks.ai/inference/v1
+      // (docs.fireworks.ai/nexus/harnesses, same day), Bearer auth, model names
+      // written in full; windows come from each model page and the pricing page
+      // (same day); MiniMax M3 only offers 512K
       base_url: "https://api.fireworks.ai/inference/v1",
       api_key: "",
       api_mode: "chat_completions",
@@ -2846,11 +2885,14 @@ export const hermesProviderPresets: HermesProviderPreset[] = [
     websiteUrl: "https://mistral.ai",
     apiKeyUrl: "https://console.mistral.ai/api-keys",
     settingsConfig: {
-      // Hermes 内置的 Mistral 只有语音与转写，没有 LLM provider，名字不冲突
+      // Hermes' built-in Mistral only has speech and transcription, with no LLM
+      // provider, so the name does not conflict
       name: "mistral",
-      // OpenAI Chat 端点 base 为 https://api.mistral.ai/v1（docs.mistral.ai/
-      // openapi.yaml，2026-10-14 核对），Bearer 鉴权。模型用官方模型表
-      //（docs.mistral.ai/models.md 同日）的固定版本 ID，窗口官方写 256k
+      // The OpenAI Chat endpoint base is https://api.mistral.ai/v1
+      // (docs.mistral.ai/openapi.yaml, checked 2026-10-14), Bearer auth. Models
+      // use the fixed version IDs of the official model table
+      // (docs.mistral.ai/models.md, same day); the window is officially stated
+      // as 256k
       base_url: "https://api.mistral.ai/v1",
       api_key: "",
       api_mode: "chat_completions",
@@ -2878,12 +2920,16 @@ export const hermesProviderPresets: HermesProviderPreset[] = [
     websiteUrl: "https://developers.cloudflare.com/ai-gateway/",
     apiKeyUrl: "https://dash.cloudflare.com/profile/api-tokens",
     settingsConfig: {
-      // Hermes 没有内置的 Cloudflare provider，名字不冲突
+      // Hermes has no built-in Cloudflare provider, so the name does not
+      // conflict
       name: "cloudflare",
-      // REST 统一 API 的 OpenAI Chat 端点（developers.cloudflare.com/ai-gateway/
-      // usage/rest-api，2026-10-14 核对），标准 Bearer 鉴权，token 须带 Workers
-      // AI Read；账户 ID 用字面占位符，忘了改会 401。模型与窗口同 OpenClaw 预设
-      //（developers.cloudflare.com/ai/models 同日），Claude 只有 Messages 格式不放
+      // OpenAI Chat endpoint of the REST unified API
+      // (developers.cloudflare.com/ai-gateway/usage/rest-api, checked
+      // 2026-10-14), standard Bearer auth, the token needs Workers AI Read; the
+      // account ID uses a literal placeholder, and forgetting to change it gets
+      // 401. Models and windows are the same as the OpenClaw preset
+      // (developers.cloudflare.com/ai/models, same day); Claude only has the
+      // Messages format and is not included
       base_url:
         "https://api.cloudflare.com/client/v4/accounts/YOUR_ACCOUNT_ID/ai/v1",
       api_key: "",

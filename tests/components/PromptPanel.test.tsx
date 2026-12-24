@@ -187,7 +187,7 @@ async function openRowMenu(name: string) {
   return { user, menu: await screen.findByRole("menu") };
 }
 
-/** 最后一次 toast.success 的「撤销」 */
+/** The "Undo" of the last toast.success */
 function lastUndo(): (() => void) | undefined {
   const call = mocks.toastSuccess.mock.calls.at(-1);
   return call?.[1]?.action?.onClick;
@@ -256,7 +256,7 @@ describe("PromptPanel", () => {
     expect(
       screen.queryByText("prompts.noSearchResults"),
     ).not.toBeInTheDocument();
-    // 列表空了就不显示搜索框
+    // No search box once the list is empty
     expect(
       screen.queryByRole("textbox", { name: "prompts.searchAriaLabel" }),
     ).not.toBeInTheDocument();
@@ -565,7 +565,8 @@ describe("PromptPanel", () => {
     await waitFor(() => {
       expect(onInteractionBlockedChange).toHaveBeenLastCalledWith(true);
     });
-    // 外观上的禁用晚 300ms 出现（useDelayedFlag），拦截本身是立即的
+    // The visual disabled state appears 300ms late (useDelayedFlag), while the
+    // blocking itself is immediate
     await waitFor(() => expect(toggle).toBeDisabled());
     expect(editButton("Harbor Prompt")).toBeDisabled();
     expect(screen.getByRole("button", { name: "prompts.add" })).toBeDisabled();

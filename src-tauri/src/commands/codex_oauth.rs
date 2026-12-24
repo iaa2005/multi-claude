@@ -1,9 +1,10 @@
 //! Codex OAuth Tauri Commands
 //!
-//! 提供 OpenAI ChatGPT Plus/Pro OAuth 认证相关的 Tauri 命令。
+//! Provides the Tauri commands related to OpenAI ChatGPT Plus/Pro OAuth authentication.
 //!
-//! 大部分认证命令通过通用 `auth_*` 命令（参见 `commands::auth`）暴露给前端，
-//! 此处定义 State wrapper 以及 Codex OAuth 专属的订阅额度和模型列表查询命令。
+//! Most auth commands are exposed to the frontend through the generic `auth_*` commands (see
+//! `commands::auth`); this file defines the State wrapper and the Codex OAuth specific commands
+//! for querying subscription quota and the model list.
 
 use crate::proxy::providers::codex_oauth_auth::CodexOAuthManager;
 use crate::services::model_fetch::FetchedModel;
@@ -11,19 +12,21 @@ use crate::services::subscription::{query_codex_quota, CredentialStatus, Subscri
 use std::sync::Arc;
 use tauri::State;
 
-/// Codex OAuth 认证状态
+/// Codex OAuth authentication state
 ///
-/// `CodexOAuthManager` 内部已使用细粒度锁且所有方法均为 `&self`，因此这里
-/// 直接持有 `Arc`，不再包一层 `RwLock`——避免任一命令持有粗粒度锁跨网络刷新
-/// 时阻塞其他命令（切换 / 认证中心操作 / token 读取）。
+/// `CodexOAuthManager` already uses fine-grained locks internally and all its methods take
+/// `&self`, so hold an `Arc` directly here instead of wrapping another `RwLock`: this avoids any
+/// command holding a coarse lock across a network refresh and blocking other commands (switching /
+/// auth center operations / token reads).
 pub struct CodexOAuthState(pub Arc<CodexOAuthManager>);
 
-/// 查询 Codex OAuth (ChatGPT Plus/Pro) 订阅额度
+/// Queries the Codex OAuth (ChatGPT Plus/Pro) subscription quota
 ///
-/// - `account_id` 未指定时回退到 `CodexOAuthManager` 的默认账号
-/// - 没有任何账号时返回 `not_found`，前端 `SubscriptionQuotaView` 会静默不渲染
-/// - 复用 `services::subscription::query_codex_quota`，因此 wham/usage 端点协议
-///   与 Codex CLI 路径完全一致
+/// - When `account_id` is not specified, falls back to the default account of `CodexOAuthManager`
+/// - Returns `not_found` when there is no account; the frontend `SubscriptionQuotaView` silently
+///   renders nothing
+/// - Reuses `services::subscription::query_codex_quota`, so the wham/usage endpoint protocol is
+///   exactly the same as the Codex CLI path
 #[tauri::command(rename_all = "camelCase")]
 pub async fn get_codex_oauth_quota(
     app: tauri::AppHandle,
@@ -33,7 +36,7 @@ pub async fn get_codex_oauth_quota(
 ) -> Result<SubscriptionQuota, String> {
     let manager = &state.0;
 
-    // 解析最终使用的账号 ID：显式 > 默认账号 > 无账号 (not_found)
+    // Resolves the account ID finally used: explicit > default account > no account (not_found)
     let resolved = match account_id {
         Some(id) => Some(id.trim().to_string()),
         None => manager.default_account_id().await,
@@ -57,7 +60,7 @@ async fn query_codex_oauth_quota_for(
     manager: &CodexOAuthManager,
     id: &str,
 ) -> Result<SubscriptionQuota, String> {
-    // 获取（必要时自动刷新）access_token
+    // Get the access_token (refreshing automatically when needed)
     let token = match manager.get_valid_token_for_account(id).await {
         Ok(t) => t,
         Err(e) => {
@@ -73,7 +76,8 @@ async fn query_codex_oauth_quota_for(
         .await
         .map_err(|e| e.to_string())?;
 
-    // 瞬时传输失败以 Err 传播（前端 reject → retry + 保留上次成功值）。
+    // Transient transport failures propagate as Err (frontend rejects → retry + keep the last
+    // successful value).
     query_codex_quota(
         &token,
         Some(&chatgpt_account_id),
@@ -83,11 +87,11 @@ async fn query_codex_oauth_quota_for(
     .await
 }
 
-/// 获取 Codex OAuth (ChatGPT Plus/Pro) 可用模型列表
+/// Gets the list of models available to Codex OAuth (ChatGPT Plus/Pro)
 ///
-/// ChatGPT Codex 反代使用 `chatgpt.com/backend-api/codex/*`，不是 OpenAI 兼容
-/// `/v1/models`。这里复用托管 OAuth 账号的 access_token，直接读取 Codex 后端
-/// 暴露的模型列表端点。
+/// The ChatGPT Codex reverse proxy uses `chatgpt.com/backend-api/codex/*`, not the
+/// OpenAI-compatible `/v1/models`. This reuses the access_token of the managed OAuth account and
+/// reads the model list endpoint exposed by the Codex backend directly.
 #[tauri::command(rename_all = "camelCase")]
 pub async fn get_codex_oauth_models(
     account_id: Option<String>,

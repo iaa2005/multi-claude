@@ -21,9 +21,9 @@ import { readLocalCache, writeLocalCache } from "@/lib/localCache";
 import { runSequentialBulkAction } from "@/lib/utils/sequentialBulkAction";
 
 /**
- * 查询所有已安装的 Skills
- * 使用 staleTime: Infinity 和 placeholderData: keepPreviousData
- * 实现首次进入使用缓存，只有刷新时才重新获取
+ * Query all installed Skills
+ * Uses staleTime: Infinity and placeholderData: keepPreviousData, so the first
+ * entry uses the cache and data is refetched only on refresh
  */
 export function useInstalledSkills() {
   return useQuery({
@@ -60,12 +60,14 @@ export function useDeleteSkillBackup() {
 }
 
 /**
- * 发现可安装的 Skills（从仓库获取）
- * 使用 staleTime: Infinity 和 placeholderData: keepPreviousData
- * 实现首次进入使用缓存，只有刷新时才重新获取
+ * Discover installable Skills (fetched from repositories)
+ * Uses staleTime: Infinity and placeholderData: keepPreviousData, so the first
+ * entry uses the cache and data is refetched only on refresh
  */
-// 发现要从 GitHub 下载每个仓库，很慢：上次的结果存在本地，打开时先显示，
-// 每次启动只在后台重新拉一次（之后同一次运行里不再自动拉，手动刷新照常）
+// Discovery has to download every repository from GitHub, which is slow: the
+// last result is stored locally and shown first on opening, and each launch
+// refetches only once in the background (no more automatic fetches in the same
+// run afterwards; manual refresh works as usual)
 const DISCOVER_CACHE_KEY = "skills.discoverable.v1";
 let discoverRevalidated = false;
 
@@ -79,7 +81,8 @@ const discoverableQuery = {
   },
   staleTime: Infinity,
   initialData: () => readLocalCache<SkillDiscoveryResult>(DISCOVER_CACHE_KEY),
-  // 本地缓存是旧数据：时间记成 0，配合 refetchOnMount 在后台刷新
+  // The local cache is old data: record its time as 0 and let refetchOnMount
+  // refresh it in the background
   initialDataUpdatedAt: 0,
   refetchOnMount: () => (discoverRevalidated ? false : ("always" as const)),
   placeholderData: keepPreviousData,
@@ -94,15 +97,17 @@ const selectDiscoveryFailures = (result: SkillDiscoveryResult) =>
   result.failures;
 
 /**
- * 发现时没读到的仓库（和 useDiscoverableSkills 共用一次请求）
+ * Repositories that couldn't be read during discovery (shares one request with
+ * useDiscoverableSkills)
  */
 export function useDiscoverableSkillsFailures() {
   return useQuery({ ...discoverableQuery, select: selectDiscoveryFailures });
 }
 
 /**
- * 安装 Skill
- * 成功后先合并缓存，并在结束后刷新权威列表
+ * Install a Skill
+ * On success merge into the cache first, and refresh the authoritative list
+ * afterwards
  */
 export function useInstallSkill() {
   const queryClient = useQueryClient();
@@ -131,15 +136,16 @@ export function useInstallSkill() {
 }
 
 /**
- * 卸载 Skill
- * 成功后直接移除已安装缓存，并在结束后收敛备份与未管理列表
+ * Uninstall a Skill
+ * On success remove it from the installed cache directly, and afterwards
+ * converge the backup and unmanaged lists
  */
 export function useUninstallSkill() {
   const queryClient = useQueryClient();
   return useMutation({
     mutationFn: (id: string) => skillsApi.uninstallUnified(id),
     onSuccess: (_result, id) => {
-      // 直接更新 installed 缓存，移除该 skill
+      // Update the installed cache directly, removing the skill
       queryClient.setQueryData<InstalledSkill[]>(
         ["skills", "installed"],
         (oldData) => {
@@ -189,7 +195,7 @@ export function useRestoreSkillBackup() {
 }
 
 /**
- * 切换 Skill 在特定应用的启用状态
+ * Toggle the enabled state of a Skill for a specific app
  */
 export function useToggleSkillApp() {
   const queryClient = useQueryClient();
@@ -203,7 +209,8 @@ export function useToggleSkillApp() {
       app: AppId;
       enabled: boolean;
     }) => skillsApi.toggleApp(id, app, enabled),
-    // 乐观更新：点了格子立刻翻过来，不等写完再刷新；失败时回滚
+    // Optimistic update: the cell flips as soon as it is clicked, without
+    // waiting for the write and refresh; rolled back on failure
     onMutate: async ({ id, app, enabled }) => {
       await queryClient.cancelQueries({ queryKey: ["skills", "installed"] });
       const previous = queryClient.getQueryData<InstalledSkill[]>([
@@ -254,12 +261,15 @@ export function useBulkToggleSkillApp() {
 }
 
 /**
- * 扫描未管理的 Skills
+ * Scan for unmanaged Skills
  *
- * - 传 { enabled: true }（Skill 面板挂载时）会在进入页面时自动静默扫描一次，
- *   30s 内复用结果，避免来回切页时重复磁盘 IO。
- * - 默认 enabled: false：仅订阅共享缓存（如顶栏「导入」按钮的绿点提示），
- *   不主动触发扫描。两者共用同一 queryKey，面板扫描完成后绿点会自动亮起。
+ * - Passing { enabled: true } (when the Skill panel mounts) scans silently once
+ *   on entering the page, and the result is reused for 30s, to avoid repeated
+ *   disk IO when switching pages back and forth.
+ * - Default enabled: false: only subscribes to the shared cache (such as the
+ *   green dot hint on the "导入" (Import) button in the top bar) and doesn't
+ *   trigger a scan. Both share the same queryKey, so the green dot lights up
+ *   automatically once the panel's scan completes.
  */
 export function useScanUnmanagedSkills(options?: { enabled?: boolean }) {
   return useQuery({
@@ -272,8 +282,9 @@ export function useScanUnmanagedSkills(options?: { enabled?: boolean }) {
 }
 
 /**
- * 从应用目录导入 Skills
- * 成功后先合并缓存，并在结束后刷新所有可能受影响的列表
+ * Import Skills from app directories
+ * On success merge into the cache first, and afterwards refresh all lists that
+ * may be affected
  */
 export function useImportSkillsFromApps() {
   const queryClient = useQueryClient();
@@ -286,10 +297,12 @@ export function useImportSkillsFromApps() {
         (oldData) => mergeImportedSkills(oldData, importedSkills),
       );
     },
-    // Import may persist Skills or auto-discovered repositories before a
-    // later item fails, so refresh every affected authoritative collection.
-    // 只等导入弹窗关心的两个列表：mutation 要等 onSettled 返回的 Promise
-    // 才结束，「发现」重拉要从 GitHub 下载仓库，等它会让弹窗一直锁着（#7994）
+    // Import may persist Skills or auto-discovered repositories before a later
+    // item fails, so refresh every affected authoritative collection.
+    // Only wait for the two lists the import dialog cares about: the mutation
+    // only finishes once the Promise returned by onSettled resolves, and
+    // re-fetching "发现" (Discover) has to download repositories from GitHub;
+    // waiting for it would keep the dialog locked (#7994)
     onSettled: () => {
       void queryClient.invalidateQueries({ queryKey: ["skills", "repos"] });
       void queryClient.invalidateQueries({
@@ -304,7 +317,7 @@ export function useImportSkillsFromApps() {
 }
 
 /**
- * 获取仓库列表
+ * Get the repository list
  */
 export function useSkillRepos() {
   return useQuery({
@@ -314,7 +327,7 @@ export function useSkillRepos() {
 }
 
 /**
- * 添加仓库
+ * Add repository
  */
 export function useAddSkillRepo() {
   const queryClient = useQueryClient();
@@ -328,7 +341,7 @@ export function useAddSkillRepo() {
 }
 
 /**
- * 删除仓库
+ * Delete repository
  */
 export function useRemoveSkillRepo() {
   const queryClient = useQueryClient();
@@ -343,8 +356,9 @@ export function useRemoveSkillRepo() {
 }
 
 /**
- * 从 ZIP 文件安装 Skills
- * 成功后先合并缓存，并在结束后刷新权威列表
+ * Install Skills from a ZIP file
+ * On success merge into the cache first, and refresh the authoritative list
+ * afterwards
  */
 export function useInstallSkillsFromZip() {
   const queryClient = useQueryClient();
@@ -372,10 +386,11 @@ export function useInstallSkillsFromZip() {
   });
 }
 
-// ========== 更新检测 ==========
+// ========== Update detection ==========
 
 /**
- * 检查 Skills 更新（手动触发）；结果里带着没读到的仓库
+ * Check for Skills updates (manually triggered); the result carries the
+ * repositories that couldn't be read
  */
 export function useCheckSkillUpdates() {
   return useQuery({
@@ -387,7 +402,7 @@ export function useCheckSkillUpdates() {
 }
 
 /**
- * 更新单个 Skill
+ * Update a single Skill
  */
 export function useUpdateSkill() {
   const queryClient = useQueryClient();
@@ -421,11 +436,11 @@ export function useUpdateSkill() {
   });
 }
 
-// ========== skills.sh 搜索 ==========
+// ========== skills.sh search ==========
 
 /**
- * 搜索 skills.sh 公共目录
- * 使用 300ms staleTime 和 keepPreviousData 实现平滑搜索体验
+ * Search the skills.sh public directory
+ * Uses a 300ms staleTime and keepPreviousData for a smooth search experience
  */
 export function useSearchSkillsSh(
   query: string,
@@ -441,7 +456,7 @@ export function useSearchSkillsSh(
   });
 }
 
-// ========== 辅助类型 ==========
+// ========== Helper types ==========
 
 export type {
   InstalledSkill,
@@ -454,7 +469,8 @@ export type {
 };
 
 /**
- * 立即重新同步：按开关和当前同步方式把 Skill 重新投影到各应用目录
+ * Resync right away: re-project Skills into each app directory according to the
+ * switches and the current sync method
  */
 export function useResyncSkillsToApps() {
   const queryClient = useQueryClient();
@@ -466,7 +482,8 @@ export function useResyncSkillsToApps() {
 }
 
 /**
- * MultiClaude 目录下放 Skill 主副本的真实路径（改过配置目录就是改后的）
+ * Real path where the master copies of Skills live under the MultiClaude
+ * directory (the changed one if the config directory was changed)
  */
 export function useCcSwitchSkillsDir(enabled = true) {
   return useQuery({

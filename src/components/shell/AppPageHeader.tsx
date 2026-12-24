@@ -2,31 +2,32 @@ import { createContext, useContext, type ReactNode } from "react";
 import { DRAG_REGION_ATTR, DRAG_REGION_STYLE } from "@/lib/platform";
 import { cn } from "@/lib/utils";
 
-/** 由外壳提供：Linux 自绘窗口按钮要接在每一屏页头的最右端。 */
+/** Provided by the shell: Linux self-drawn window buttons must be attached to the far right of every screen's header. */
 export const WindowControlsContext = createContext<ReactNode>(null);
 
 const NO_DRAG = { WebkitAppRegion: "no-drag" } as React.CSSProperties;
 
 interface AppPageHeaderProps {
-  /** 标题前的可操作元素（二级页的返回按钮）；和 icon 二选一 */
+  /** An actionable element before the title (the back button of a secondary page); one of this or icon */
   leading?: ReactNode;
   icon?: ReactNode;
   title: ReactNode;
-  /** 应用页用 16px 的名字 + 13px 的页面名；全局页和设置用 18px 的页面标题 */
+  /** App pages use a 16px name + 13px page name; global pages and settings use an 18px page title */
   variant?: "app" | "page";
-  /** 应用页的页面名（如「供应商」），灰字跟在应用名后面 */
+  /** The page name of an app page (such as "供应商" (Providers)), in gray text after the app name */
   subtitle?: ReactNode;
-  /** 标题后面的「?」、Beta 徽标、计数等 */
+  /** The "?" after the title, Beta badge, counts, etc. */
   titleExtra?: ReactNode;
-  /** 右侧操作区：主按钮放最后一个、⋯ 放它后面 */
+  /** Action area on the right: the primary button goes last, with ⋯ after it */
   actions?: ReactNode;
-  /** 标题可能很长（如会话阅读页的会话名）：标题占满剩余宽度，放不下就截断 */
+  /** The title may be long (such as the session name on the reader page): the title takes the remaining width and truncates when it doesn't fit */
   truncateTitle?: boolean;
   className?: string;
 }
 
 /**
- * 内容区页头：高 52，整条可拖动窗口，左边是图标 + 标题，右边是操作。
+ * Content area header: 52 high, the whole bar can drag the window, icon + title
+ * on the left, actions on the right.
  */
 export function AppPageHeader({
   leading,
@@ -49,7 +50,7 @@ export function AppPageHeader({
       {...DRAG_REGION_ATTR}
       style={DRAG_REGION_STYLE as React.CSSProperties}
     >
-      {/* Tauri 只认按下的元素自身带拖动属性：标题区、标题、占位条都要带，整条才能拖窗口 */}
+      {/* Tauri only recognizes the drag attribute on the pressed element itself: the title area, title and spacer all need it for the whole bar to drag the window */}
       <div
         {...DRAG_REGION_ATTR}
         className={cn(

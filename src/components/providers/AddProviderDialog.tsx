@@ -51,7 +51,7 @@ interface AddProviderDialogProps {
       editorSave?: ProviderEditorSave;
     },
   ) => Promise<void> | void;
-  /** 从供应商页哪一格打开的，见 ProviderForm 的同名参数 */
+  /** Which slot of the provider page it was opened from; see the same-named parameter of ProviderForm */
   modeView?: AppMode;
 }
 
@@ -72,7 +72,7 @@ export function AddProviderDialog({
     appId !== "mcode" &&
     appId !== "grokbuild" &&
     appId !== "claude-desktop";
-  // 两步：先选预设，再填写（每次打开都从第 1 步开始）
+  // Two steps: choose a preset, then fill in (every open starts from step 1)
   const [step, setStep] = useState<"pick" | "form">("pick");
   const [pickerHost, setPickerHost] = useState<HTMLDivElement | null>(null);
   const [manageUniversalOpen, setManageUniversalOpen] = useState(false);
@@ -94,7 +94,8 @@ export function AddProviderDialog({
   const [selectedUniversalPreset, setSelectedUniversalPreset] =
     useState<UniversalProviderPreset | null>(null);
   const [isFormSubmitting, setIsFormSubmitting] = useState(false);
-  // 表单用了聚合的简化布局：页头应用名后标「聚合模式」
+  // The form uses the simplified aggregation layout: mark "聚合模式" (Aggregation
+  // mode) after the app name in the header
   const [stackLayout, setStackLayout] = useState(false);
   const [authSettingsTarget, setAuthSettingsTarget] =
     useState<ManagedAuthProvider | null>(null);
@@ -103,16 +104,21 @@ export function AddProviderDialog({
     setAuthSettingsTarget(null);
   }, [appId, open]);
 
-  // Claude：预设的关键字段套在当前 live 上显示（去掉当前供应商的关键字段），保存时
-  // 其余部分的改动写进 live，这份底也用来三方比较。
+  // Claude: the preset's key fields are displayed applied onto the current live
+  // (with the current provider's key fields removed), and on save the changes
+  // to the other parts are written into live; this base is also used for the
+  // three-way comparison.
   const [claudeLiveBase, setClaudeLiveBase] = useState<Record<
     string,
     unknown
   > | null>(null);
   const [claudeBaseLoaded, setClaudeBaseLoaded] = useState(false);
-  // Codex、Gemini CLI、Grok Build：表单把预设投影到当前配置文件上显示，投影结果就是保存时
-  // 三方比较的底（投影进行中或失败时为 null，保存只存供应商）。投影成它的草稿一起留着，
-  // 后端按草稿分开预设带的字段和从 live 带进来的字段。
+  // Codex, Gemini CLI, Grok Build: the form projects the preset onto the
+  // current config file for display, and the projection result is the base of
+  // the three-way comparison on save (null while projecting or if it failed,
+  // and saving only saves the provider). The draft it was projected from is
+  // kept too, and the backend uses it to separate fields brought by the preset
+  // from fields brought in from live.
   const [draftEditorBase, setDraftEditorBase] = useState<{
     base: Record<string, unknown>;
     draft?: Record<string, unknown>;
@@ -122,7 +128,8 @@ export function AddProviderDialog({
       setDraftEditorBase(base ? { base, draft } : null),
     [],
   );
-  // 新增时表单自己把预设投影到配置文件上的应用（Claude Code 在对话框里取底，见上）。
+  // When adding, apps where the form itself projects the preset onto the config
+  // file (Claude Code takes the base in the dialog, see above).
   const projectsDraft = appId !== "claude" && usesEditorView(appId);
   const { submitWithConflictRetry, conflictDialog } = useLiveEditConflict();
 
@@ -139,7 +146,7 @@ export function AddProviderDialog({
         if (!cancelled) setClaudeLiveBase(view.settings);
       })
       .catch((error: unknown) => {
-        // 读不了 settings.json：退回只显示预设。
+        // settings.json cannot be read: fall back to showing only the preset.
         if (!cancelled) {
           setClaudeLiveBase(null);
           toastEditorViewFailed(t, error);
@@ -155,7 +162,8 @@ export function AddProviderDialog({
 
   const closeDialog = useCallback(() => {
     setAuthSettingsTarget(null);
-    // 表单每次打开都会重新投影；这里清掉，免得下次打开时先用上一次的底。
+    // The form reprojects every time it opens; clear it here so the next open
+    // does not first use the last base.
     setDraftEditorBase(null);
     onOpenChange(false);
   }, [onOpenChange]);
@@ -165,7 +173,7 @@ export function AddProviderDialog({
       setAuthSettingsTarget(null);
       return;
     }
-    // 第 2 步的返回回到选预设
+    // Back from step 2 returns to preset selection
     if (step === "form") {
       setStep("pick");
       return;
@@ -250,7 +258,7 @@ export function AddProviderDialog({
         unknown
       >;
 
-      // 构造基础提交数据
+      // Build the basic submit data
       const providerData: Omit<Provider, "id"> & {
         providerKey?: string;
         suggestedDefaults?: OpenClawSuggestedDefaults;
@@ -469,8 +477,9 @@ export function AddProviderDialog({
 
   const waitingForClaudeBase = appId === "claude" && !claudeBaseLoaded;
 
-  // 表单已经挂上、却没有预设选择器（没有预设可选的表单）：直接进第 2 步。
-  // 子组件的 effect 先于这里执行，选择器在同一次提交里已经登记过了。
+  // The form is mounted but has no preset selector (a form with no presets to
+  // choose): go straight to step 2. The child component's effect runs before
+  // this one, and the selector has already registered in the same commit.
   useEffect(() => {
     if (open && !waitingForClaudeBase && selectorCount.current === 0) {
       setStep("form");

@@ -7,16 +7,18 @@ import { useQuotaDisplay } from "@/components/quota/useQuotaDisplay";
 interface XaiOauthQuotaFooterProps {
   meta?: ProviderMeta;
   inline?: boolean;
-  /** 是否为当前激活的供应商 */
+  /** Whether it is the currently active provider */
   isCurrent?: boolean;
 }
 
 /**
- * xAI OAuth (SuperGrok 反代) 订阅额度 footer
+ * xAI OAuth (SuperGrok reverse proxy) subscription quota footer
  *
- * 复用 SubscriptionQuotaView 的全部渲染逻辑（5 状态 × inline/expanded）。
- * 数据源为 cc-switch 自管的 xAI OAuth token，与 Grok Build 分区读 Grok CLI
- * 凭据的路径查同一个 grok.com 账单端点，展示同一份订阅额度。
+ * Reuses all the rendering logic of SubscriptionQuotaView (5 states ×
+ * inline/expanded).
+ * The data source is the xAI OAuth token managed by cc-switch; it queries the
+ * same grok.com billing endpoint as the Grok Build section's path reading Grok
+ * CLI credentials, and shows the same subscription quota.
  */
 const XaiOauthQuotaFooter: React.FC<XaiOauthQuotaFooterProps> = ({
   meta,

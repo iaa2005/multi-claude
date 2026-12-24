@@ -5,7 +5,7 @@ import { skillErrorReason } from "@/lib/errors/skillErrorParser";
 export const repoFailureKey = (failure: { owner: string; name: string }) =>
   `${failure.owner}/${failure.name}`.toLowerCase();
 
-/** 「owner/name（原因）、owner2/name2（原因）」：放进「N 个仓库没有读到：…」横幅 */
+/** "owner/name（原因）、owner2/name2（原因）" ("原因" = reason): put into the "N 个仓库没有读到：…" (N repos weren't read: …) banner */
 export function describeRepoFailures(
   failures: readonly SkillRepoFailure[],
   t: TFunction,

@@ -38,14 +38,14 @@ interface EditProviderDialogProps {
     editorSave?: ProviderEditorSave;
   }) => Promise<void> | void;
   appId: AppId;
-  isProxyTakeover?: boolean; // 代理接管模式下不读取 live（避免显示被接管后的代理配置）
-  /** 正在编辑的是当前生效的那家（切换式应用）：页头下提示保存后立即生效 */
+  isProxyTakeover?: boolean; // Do not read live in proxy takeover mode (avoid showing the taken-over proxy config)
+  /** Editing the one currently in effect (switching apps): hint under the header that saving takes effect immediately */
   isCurrent?: boolean;
-  /** 从供应商页哪一格打开的，见 ProviderForm 的同名参数 */
+  /** Which slot of the provider page it was opened from; see the same-named parameter of ProviderForm */
   modeView?: AppMode;
 }
 
-/** 直连时保存当前供应商会写进的配置文件 */
+/** Config files written when saving the current provider in direct mode */
 const LIVE_FILE: Partial<Record<AppId, string>> = {
   claude: "~/.claude/settings.json",
   codex: "~/.codex/config.toml",
@@ -76,7 +76,8 @@ export function EditProviderDialog({
 }: EditProviderDialogProps) {
   const { t } = useTranslation();
   const [isFormSubmitting, setIsFormSubmitting] = useState(false);
-  // 表单用了聚合的简化布局：页头应用名后标「聚合模式」
+  // The form uses the simplified aggregation layout: mark "聚合模式" (Aggregation
+  // mode) after the app name in the header
   const [stackLayout, setStackLayout] = useState(false);
   const [authSettingsTarget, setAuthSettingsTarget] =
     useState<ManagedAuthProvider | null>(null);
@@ -108,16 +109,20 @@ export function EditProviderDialog({
     [formReadyToken],
   );
 
-  // 默认使用传入的 provider.settingsConfig，若当前编辑对象是"当前生效供应商"，则尝试读取实时配置替换初始值
+  // Use the passed-in provider.settingsConfig by default; if the object being
+  // edited is the "provider currently in effect", try reading the live config
+  // to replace the initial value
   const [liveSettings, setLiveSettings] = useState<Record<
     string,
     unknown
   > | null>(null);
 
-  // 使用 ref 标记是否已经加载过，防止重复读取覆盖用户编辑
+  // Use a ref to mark whether it has been loaded, to avoid rereading over user
+  // edits
   const [hasLoadedLive, setHasLoadedLive] = useState(false);
 
-  // Claude：底部 JSON 显示「切到这个供应商之后 settings.json 的样子」，保存时拿它做三方比较。
+  // Claude: the JSON at the bottom shows "what settings.json looks like after
+  // switching to this provider", used for the three-way comparison on save.
   const [editorView, setEditorView] = useState<ProviderEditorView | null>(null);
   const { submitWithConflictRetry, conflictDialog } = useLiveEditConflict();
 
@@ -144,13 +149,14 @@ export function EditProviderDialog({
         return;
       }
 
-      // 关键修复：只在首次打开时加载一次
+      // Key fix: load only once, on first open
       if (hasLoadedLive) {
         return;
       }
 
-      // 切换式应用：编辑任何供应商都显示切换投影（关键字段、独有字段来自这一行，其余
-      // 来自 live），代理模式下也一样，关键字段显示的是这个供应商自己的值。
+      // Switching apps: editing any provider shows the switch projection (key
+      // and exclusive fields from this row, the rest from live), the same in
+      // proxy mode, where key fields show this provider's own values.
       if (usesEditorView(appId)) {
         try {
           const view = await providersApi.getEditorView(
@@ -165,7 +171,8 @@ export function EditProviderDialog({
             setLiveSettings(view.settings);
           }
         } catch (error) {
-          // 读不了配置文件（比如手改坏了）：退回显示保存的供应商配置。
+          // Cannot read the config file (e.g. broken by hand editing): fall
+          // back to showing the saved provider config.
           if (!cancelled) {
             setEditorView(null);
             setLiveSettings(null);
@@ -179,8 +186,10 @@ export function EditProviderDialog({
         return;
       }
 
-      // 代理接管模式：Live 配置已被代理改写，读取 live 会导致编辑界面展示代理地址/占位符等内容
-      // 因此直接回退到 SSOT（数据库）配置，避免用户困惑与误保存
+      // Proxy takeover mode: the live config has been rewritten by the proxy,
+      // and reading live would make the editor show proxy
+      // addresses/placeholders, so fall back directly to the SSOT (database)
+      // config, avoiding confusion and accidental saving
       if (isProxyTakeover) {
         if (!cancelled) {
           setLiveSettings(null);
@@ -232,7 +241,8 @@ export function EditProviderDialog({
               setHasLoadedLive(true);
             }
           } catch {
-            // 读取实时配置失败则回退到 SSOT（不打断编辑流程）
+            // If reading the live config fails, fall back to SSOT (without
+            // interrupting editing)
             if (!cancelled) {
               setLiveSettings(null);
               setHasLoadedLive(true);
@@ -252,14 +262,15 @@ export function EditProviderDialog({
     return () => {
       cancelled = true;
     };
-  }, [open, provider?.id, appId, hasLoadedLive, isProxyTakeover]); // 只依赖 provider.id，不依赖整个 provider 对象
+  }, [open, provider?.id, appId, hasLoadedLive, isProxyTakeover]); // Depends only on provider.id, not the whole provider object
 
   const initialSettingsConfig = useMemo(
     () => liveSettings ?? asRecord(provider?.settingsConfig) ?? {},
     [liveSettings, provider?.settingsConfig],
-  ); // 只依赖表单初始化所需字段，不依赖整个 provider
+  ); // Depends only on the fields needed to initialize the form, not the whole provider
 
-  // 固定 initialData，防止 provider 对象更新时重置表单
+  // Fix initialData, to prevent the form from resetting when the provider
+  // object updates
   const initialData = useMemo(() => {
     if (!provider) return null;
     return {
@@ -273,9 +284,9 @@ export function EditProviderDialog({
       iconColor: provider.iconColor,
     };
   }, [
-    open, // 修复：编辑保存后再次打开显示旧数据，依赖 open 确保每次打开时重新读取最新 provider 数据
-    provider?.id, // 只依赖 ID，provider 对象更新不会触发重新计算
-    provider?.meta, // 供应商元数据变化时重新初始化表单
+    open, // Fix: old data shown when reopening after edit and save; depend on open to ensure the latest provider data is reread on every open
+    provider?.id, // Depends only on ID; provider object updates do not trigger recomputation
+    provider?.meta, // Reinitialize the form when provider metadata changes
     initialSettingsConfig,
   ]);
 
@@ -283,8 +294,9 @@ export function EditProviderDialog({
     async (values: ProviderFormValues) => {
       if (!provider) return;
 
-      // 注意：values.settingsConfig 已经是最终的配置字符串
-      // ProviderForm 已经为不同的 app 类型（Claude/Codex/Gemini）正确组装了配置
+      // Note: values.settingsConfig is already the final config string.
+      // ProviderForm has already assembled the config correctly for the
+      // different app types (Claude/Codex/Gemini)
       const parsedConfig = JSON.parse(values.settingsConfig) as Record<
         string,
         unknown
@@ -305,7 +317,7 @@ export function EditProviderDialog({
         icon: values.icon?.trim() || undefined,
         iconColor: values.iconColor?.trim() || undefined,
         ...(values.presetCategory ? { category: values.presetCategory } : {}),
-        // 保留或更新 meta 字段
+        // Keep or update the meta fields
         ...(values.meta ? { meta: values.meta } : {}),
       };
 

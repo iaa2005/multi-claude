@@ -21,11 +21,13 @@ vi.mock("@/components/providers/forms/hooks/useCodexOauth", () => ({
 vi.mock("@/components/providers/forms/hooks/useXaiOauth", () => ({
   useXaiOauth: mocks.useXaiOauth,
 }));
-// 「N 个供应商在用」要读供应商列表（React Query）；这里不关心，给空
+// "In use by N providers" reads the provider list (React Query); not relevant
+// here, give an empty one
 vi.mock("@/components/providers/forms/hooks/useManagedAccountUsers", () => ({
   useManagedAccountUsers: () => () => [],
 }));
-// 额度各自走 React Query；这里只看账号区本身
+// Each quota goes through React Query on its own; here only the account area
+// itself is looked at
 vi.mock("@/components/settings/auth/AccountQuota", async (importOriginal) => {
   const actual =
     await importOriginal<
@@ -105,7 +107,8 @@ describe("Auth Center account groups", () => {
     mocks.useCopilotAuth.mockReturnValue(auth);
     render(<CopilotAuthSection />);
 
-    // 第二行写部署位置；企业版带「Enterprise Server」
+    // The second line writes the deployment location; the enterprise edition
+    // includes "Enterprise Server"
     expect(
       screen.getByText(/ghe\.example\.com · Enterprise Server/),
     ).toBeInTheDocument();
@@ -117,7 +120,8 @@ describe("Auth Center account groups", () => {
       within(deploy).getByRole("button", { name: "GitHub Enterprise Server" }),
     );
 
-    // 企业域名没填：不登录，字段下面写怎么改
+    // Enterprise domain not filled: don't log in, write how to change it below
+    // the field
     await user.click(screen.getByRole("button", { name: "使用 GitHub 登录" }));
     expect(auth.addAccount).not.toHaveBeenCalled();
     expect(
@@ -143,7 +147,7 @@ describe("Auth Center account groups", () => {
     });
     render(<CopilotAuthSection />);
 
-    // 只有一个账号时没有「删除全部」的 ⋯
+    // No "Delete all" ⋯ when there is only one account
     expect(
       screen.queryByRole("button", { name: "GitHub Copilot 的更多操作" }),
     ).not.toBeInTheDocument();
@@ -170,7 +174,7 @@ describe("Auth Center account groups", () => {
     expect(
       screen.getByText("无法加载 GitHub Copilot 账号状态，请重试。"),
     ).toBeInTheDocument();
-    // 页面一打开就在的提示不用 role=alert
+    // Notices present as soon as the page opens don't use role=alert
     expect(screen.queryByRole("alert")).not.toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: "重试" }));
     expect(auth.refetchStatus).toHaveBeenCalledTimes(1);
@@ -216,7 +220,8 @@ describe("Auth Center account groups", () => {
       screen.getByText("登录凭据已失效，用到它的供应商无法使用"),
     ).toBeInTheDocument();
 
-    // xAI 不能指定账号重新登录：发起一次普通登录（同一个账号登录会替换旧凭据）
+    // xAI can't re-login a specific account: start an ordinary login (logging
+    // in with the same account replaces the old credentials)
     await user.click(screen.getByRole("button", { name: "重新登录" }));
     expect(auth.addAccount).toHaveBeenCalledTimes(1);
   });

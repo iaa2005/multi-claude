@@ -1,41 +1,47 @@
-//! 会话阅读页的统一数据模型。
+//! Unified data model of the session reading page.
 //!
-//! 各 provider 解析器把源记录转成 [`SessionMessage`]：结构化内容放 `blocks`，
-//! `content` 是由 blocks 派生的纯文本投影（[`project_content`]），供旧的搜索 /
-//! 复制 / 目录逻辑继续使用。前端类型在 `src/types.ts`，两边字段一一对应；
-//! `tests/fixtures/sessions/*.messages.json` 是两边共用的契约样例。
+//! Each provider parser converts source records into [`SessionMessage`]: structured content goes
+//! into `blocks`, and `content` is a plain-text projection derived from blocks
+//! ([`project_content`]), for the old search / copy / outline logic to keep using. The frontend
+//! types are in `src/types.ts`, with fields corresponding one to one;
+//! `tests/fixtures/sessions/*.messages.json` are contract samples shared by both sides.
 
 use serde::{Deserialize, Serialize, Serializer};
 
-/// 序列化规则见下方手写的 [`Serialize`] 实现：有 blocks 时不下发 `content`。
+/// For serialization rules see the handwritten [`Serialize`] impl below: `content` is not sent
+/// when there are blocks.
 #[derive(Debug, Clone, Default, PartialEq, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SessionMessage {
-    /// user | assistant | tool | system（保持旧值，前端已有 roleLabel）
+    /// user | assistant | tool | system (keeps the old values, the frontend already has roleLabel)
     pub role: String,
-    /// 纯文本投影（规则见 [`project_content`]），后端内部（目录预览等）使用；
-    /// blocks 非空时不序列化，前端从 blocks 推导，旧后端（无 blocks）才靠它兜底
+    /// Plain-text projection (rules in [`project_content`]), used inside the backend (outline
+    /// preview etc.); not serialized when blocks is non-empty, the frontend derives it from
+    /// blocks, and only the old backend (without blocks) relies on it as a fallback
     #[serde(default)]
     pub content: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ts: Option<i64>,
-    /// 源记录 id（Claude uuid / Codex payload.id / OpenCode message id / Pi entry id）
+    /// Source record id (Claude uuid / Codex payload.id / OpenCode message id / Pi entry id)
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub id: Option<String>,
-    /// 同一轮（turn）的标识：Codex turn_id、其余由解析器按 user 消息递增生成 `t{n}`
+    /// Identifier of the same turn: Codex turn_id; for the rest, the parser generates `t{n}`
+    /// incrementing by user message
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub turn_id: Option<String>,
-    /// 注入型内容（AGENTS.md、environment_context、system-reminder、developer 角色…）
+    /// Injected content (AGENTS.md, environment_context, system-reminder, developer role...)
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub injected: bool,
-    /// 为空表示解析器尚未输出结构化内容，前端按 `content` 兜底
+    /// Empty means the parser does not output structured content yet, and the frontend falls back
+    /// to `content`
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub blocks: Vec<SessionBlock>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub meta: Option<MessageMeta>,
 }
 
-/// 有 blocks 时省略 `content`（它只是 blocks 的投影，大会话里约占 payload 的四分之一）。
+/// Omit `content` when there are blocks (it is only a projection of blocks and makes up about a
+/// quarter of the payload in large sessions).
 impl Serialize for SessionMessage {
     fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         #[derive(Serialize)]
@@ -72,7 +78,7 @@ impl Serialize for SessionMessage {
 }
 
 impl SessionMessage {
-    /// 由 blocks 构造消息，`content` 按 [`project_content`] 派生。
+    /// Build a message from blocks, with `content` derived by [`project_content`].
     pub fn from_blocks(
         role: impl Into<String>,
         ts: Option<i64>,
@@ -87,7 +93,8 @@ impl SessionMessage {
         }
     }
 
-    /// 是否没有任何可显示内容（替代旧的 `content.trim().is_empty()` 判断）
+    /// Whether there is nothing at all to display (replaces the old `content.trim().is_empty()`
+    /// check)
     pub fn is_empty(&self) -> bool {
         self.blocks.is_empty() && self.content.trim().is_empty()
     }
@@ -116,7 +123,8 @@ pub struct MessageMeta {
     pub stop_reason: Option<String>,
 }
 
-/// 消息内容块。`type` 标签用 snake_case，块内字段用 camelCase（与前端一致）。
+/// Message content block. The `type` tag uses snake_case, and fields inside a block use camelCase
+/// (consistent with the frontend).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(
     tag = "type",
@@ -125,58 +133,64 @@ pub struct MessageMeta {
 )]
 pub enum SessionBlock {
     Text {
-        /// 正文；带 `full` 时只是预览（超大注入文本，见 `blocks::text_block`）
+        /// Body text; when `full` is present it is only a preview (very large injected text, see
+        /// `blocks::text_block`)
         text: String,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         full: Option<ContentRef>,
     },
     Thinking {
-        /// 可见正文的预览（可能为空：Claude 只有 signature / Codex 只有 encrypted_content）
+        /// Preview of the visible body (may be empty: Claude has only a signature / Codex only
+        /// encrypted_content)
         text: String,
-        /// Codex summary_text、Gemini thoughts.subject 之类的短摘要
+        /// Short summaries such as Codex summary_text and Gemini thoughts.subject
         #[serde(default, skip_serializing_if = "Option::is_none")]
         summary: Option<String>,
-        /// 正文不可见（加密/只留签名）
+        /// Body not visible (encrypted / only a signature kept)
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         redacted: bool,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         duration_ms: Option<u64>,
-        /// 正文超过预览长度时给引用，按需取全文
+        /// Gives a reference when the body exceeds the preview length, to fetch the full text on
+        /// demand
         #[serde(default, skip_serializing_if = "Option::is_none")]
         full: Option<ContentRef>,
     },
     ToolCall {
-        /// 配对键：Claude tool_use.id / Codex call_id / OpenCode callID / Pi toolCall.id
+        /// Pairing key: Claude tool_use.id / Codex call_id / OpenCode callID / Pi toolCall.id
         id: String,
         raw_name: String,
         kind: ToolKind,
-        /// 标题主体（命令、路径、搜索词、URL、问题…），已按 kind 提炼，≤ 200 字符
+        /// Main part of the title (command, path, search term, URL, question...), already
+        /// distilled by kind, ≤ 200 characters
         title: String,
-        /// 次要信息（workdir、行范围、description、agent 描述…）
+        /// Secondary information (workdir, line range, description, agent description...)
         #[serde(default, skip_serializing_if = "Option::is_none")]
         detail: Option<String>,
-        /// MCP 服务器名（kind = mcp 时）
+        /// MCP server name (when kind = mcp)
         #[serde(default, skip_serializing_if = "Option::is_none")]
         server: Option<String>,
-        /// 参数的预览（≤ 1200 字符）与全文引用；`input_total_len` 为全文字符数
+        /// Argument preview (≤ 1200 characters) and full text reference; `input_total_len` is the
+        /// number of characters of the full text
         input_preview: String,
         input_total_len: u32,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         input_full: Option<ContentRef>,
-        /// 文件改动摘要（Edit/Write/apply_patch/FileChange）
+        /// File change summary (Edit/Write/apply_patch/FileChange)
         #[serde(default, skip_serializing_if = "Option::is_none")]
         diff: Option<DiffSummary>,
-        /// 用户自己运行的命令（Pi bashExecution、Codex "You ran"）
+        /// Commands run by the user themselves (Pi bashExecution, Codex "You ran")
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         by_user: bool,
     },
     ToolResult {
-        /// 对应 ToolCall.id；为空表示源数据没有配对信息（前端显示为通用「工具输出」步骤）
+        /// Corresponds to ToolCall.id; empty means the source data has no pairing information (the
+        /// frontend shows a generic "tool output" step)
         call_id: String,
         status: ToolStatus,
-        /// 预览：前 12 行且 ≤ 1200 字符
+        /// Preview: the first 12 lines and ≤ 1200 characters
         preview: String,
-        /// 全文字符数与行数
+        /// Number of characters and lines of the full text
         total_len: u32,
         line_count: u32,
         truncated: bool,
@@ -186,10 +200,11 @@ pub enum SessionBlock {
         exit_code: Option<i32>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         duration_ms: Option<u64>,
-        /// 结果里夹带的图片（MCP 截图、Read 图片）
+        /// Images carried in the result (MCP screenshots, Read images)
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         images: Vec<ImageRef>,
-        /// 工具落盘的完整输出路径（Claude persistedOutputPath / Pi fullOutputPath）
+        /// Path of the complete output the tool saved to disk (Claude persistedOutputPath / Pi
+        /// fullOutputPath)
         #[serde(default, skip_serializing_if = "Option::is_none")]
         saved_path: Option<String>,
     },
@@ -198,7 +213,8 @@ pub enum SessionBlock {
     },
     Event {
         kind: EventKind,
-        /// 说明文字；带 `full` 时只是预览（压缩摘要等长文本）
+        /// Description text; when `full` is present it is only a preview (long text such as
+        /// compaction summaries)
         #[serde(default, skip_serializing_if = "Option::is_none")]
         text: Option<String>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -206,7 +222,7 @@ pub enum SessionBlock {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         full: Option<ContentRef>,
     },
-    /// OpenCode step-start / step-finish；其他 Agent 不产生
+    /// OpenCode step-start / step-finish; other Agents do not produce it
     Step {
         phase: StepPhase,
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -219,7 +235,7 @@ pub enum SessionBlock {
 }
 
 impl SessionBlock {
-    /// 完整正文的 Text 块
+    /// Text block with the complete body
     pub fn text(text: impl Into<String>) -> Self {
         Self::Text {
             text: text.into(),
@@ -227,7 +243,7 @@ impl SessionBlock {
         }
     }
 
-    /// 不带引用的 Event 块
+    /// Event block without a reference
     pub fn event(kind: EventKind, text: Option<String>, url: Option<String>) -> Self {
         Self::Event {
             kind,
@@ -267,15 +283,15 @@ pub enum ToolStatus {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum EventKind {
-    /// 用户中断 / turn_aborted
+    /// User interrupt / turn_aborted
     Aborted,
-    /// 上下文压缩（Codex compaction/compacted、Pi compaction、Claude /compact）
+    /// Context compaction (Codex compaction/compacted, Pi compaction, Claude /compact)
     Compaction,
     /// Pi model_change、Codex thread_settings_applied
     ModelChange,
     /// Pi thinking_level_change
     ThinkingLevel,
-    /// Claude system.stop_hook_summary（有错误时才产出）
+    /// Claude system.stop_hook_summary (produced only when there are errors)
     Hook,
     /// Claude pr-link
     PrLink,
@@ -303,7 +319,7 @@ pub struct DiffSummary {
     pub files: Vec<DiffFile>,
     pub added: u32,
     pub removed: u32,
-    /// 完整 unified diff 的引用（有则可展开看 diff）
+    /// Reference to the complete unified diff (if present, the diff can be expanded)
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub full: Option<ContentRef>,
 }
@@ -326,7 +342,8 @@ pub enum DiffOp {
     Rename,
 }
 
-/// 大内容的「按需取」引用。前端原样回传，后端校验后读取。
+/// "Fetch on demand" reference to large content. The frontend sends it back unchanged, and the
+/// backend reads after validating.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(
     tag = "kind",
@@ -334,22 +351,25 @@ pub enum DiffOp {
     rename_all_fields = "camelCase"
 )]
 pub enum ContentRef {
-    /// JSONL：行的字节区间 + 行内 JSON Pointer（RFC 6901）
+    /// JSONL: byte range of the line + JSON Pointer within the line (RFC 6901)
     Jsonl {
         offset: u64,
         len: u32,
         pointer: String,
     },
-    /// SQLite：表 + 主键 + 列 + 列内 JSON Pointer（空串表示整列，列本身不是 JSON 时用）
+    /// SQLite: table + primary key + column + JSON Pointer within the column (empty string means
+    /// the whole column, used when the column itself is not JSON)
     Sqlite {
         table: String,
         id: String,
         column: String,
         pointer: String,
     },
-    /// 独立 JSON 文件（OpenCode 文件存储 part）：相对于会话 sourcePath 所属 storage 根的路径
+    /// Standalone JSON file (OpenCode file storage part): path relative to the storage root that
+    /// the session sourcePath belongs to
     File { rel_path: String, pointer: String },
-    /// 工具落盘的完整输出文件（只允许会话附属目录内）
+    /// Complete output file the tool saved to disk (only allowed inside the session attachment
+    /// directory)
     Sidecar { rel_path: String },
 }
 
@@ -358,7 +378,8 @@ pub enum ContentRef {
 pub struct ImageRef {
     pub source: ImageSource,
     pub media_type: String,
-    /// 解码后的字节数估算（base64 长度 × 3/4）；本地文件为文件大小，未知为 0
+    /// Estimated number of bytes after decoding (base64 length × 3/4); file size for local files,
+    /// 0 when unknown
     pub size: u32,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub alt: Option<String>,
@@ -371,13 +392,14 @@ pub struct ImageRef {
     rename_all_fields = "camelCase"
 )]
 pub enum ImageSource {
-    /// base64 内联在源记录里（Claude image / tool_result image、Codex input_image data URL、Pi toolResult image）
+    /// base64 inlined in the source record (Claude image / tool_result image, Codex input_image
+    /// data URL, Pi toolResult image)
     Inline { content: ContentRef },
-    /// 本地文件（Codex ImageView、Claude tool-results/*.jpg、Markdown 里的 file://）
+    /// Local file (Codex ImageView, Claude tool-results/*.jpg, file:// in Markdown)
     LocalFile { path: String },
 }
 
-/// 分块传输（§5）：`stream_session_messages` 通过 Channel 依次发送。
+/// Chunked transfer (§5): `stream_session_messages` sends these in order over a Channel.
 #[derive(Debug, Clone, Serialize)]
 #[serde(
     tag = "type",
@@ -385,7 +407,7 @@ pub enum ImageSource {
     rename_all_fields = "camelCase"
 )]
 pub enum TranscriptChunk {
-    /// 第一包：总数与轮次索引，让前端先画骨架
+    /// First packet: total count and turn index, so the frontend can draw the skeleton first
     Header {
         total: usize,
         turns: Vec<TurnIndex>,
@@ -410,7 +432,7 @@ pub struct TurnIndex {
     pub turn_id: String,
     pub first_message_index: usize,
     pub last_message_index: usize,
-    /// ≤ 80 字符
+    /// ≤ 80 characters
     pub question_preview: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub ts: Option<i64>,
@@ -420,16 +442,17 @@ pub struct TurnIndex {
     pub aborted: bool,
 }
 
-/// 由 blocks 派生纯文本 `content`（§3.4）：
+/// Derive the plain-text `content` from blocks (§3.4):
 ///
-/// - `Text` → 原文
-/// - `ToolCall` → `[Tool: {raw_name}] {title}`（保留旧前缀，旧前端仍能识别为工具行）
-/// - `ToolResult` → 预览（不是全文）
+/// - `Text` → as is
+/// - `ToolCall` → `[Tool: {raw_name}] {title}` (keeps the old prefix so the old frontend still
+///   recognizes it as a tool line)
+/// - `ToolResult` → preview (not the full text)
 /// - `Image` → `[Image: {media_type} {size}]`
-/// - `Event` → `text`（没有则跳过）
-/// - `Thinking` / `Step` → 不进入
+/// - `Event` → `text` (skipped if absent)
+/// - `Thinking` / `Step` → not included
 ///
-/// 各部分之间以空行连接；空部分跳过。
+/// Parts are joined with blank lines; empty parts are skipped.
 pub fn project_content(blocks: &[SessionBlock]) -> String {
     let mut parts: Vec<String> = Vec::new();
     for block in blocks {
@@ -602,8 +625,10 @@ mod tests {
         assert!(legacy("  ").is_empty());
     }
 
-    /// 前后端共用的 fixture 必须能被 Rust 类型无损往返（含「有 blocks 不带 content」的省略规则）。
-    /// 注意：f64 字段（costUsd）在 fixture 里不要写成整数，否则往返后变成 `x.0` 导致不相等。
+    /// The fixtures shared by frontend and backend must round-trip losslessly through the Rust
+    /// types (including the omission rule "blocks present, no content"). Note: do not write f64
+    /// fields (costUsd) as integers in fixtures, otherwise they become `x.0` after the round trip
+    /// and compare unequal.
     #[test]
     fn shared_fixtures_round_trip() {
         let fixtures = [
@@ -639,7 +664,8 @@ mod tests {
             let round_trip = serde_json::to_value(&messages).unwrap();
             assert_eq!(round_trip, original, "{name}: fixture 往返后不一致");
 
-            // 有 blocks 的消息不带 content（前端从 blocks 推导），只有旧格式消息才带
+            // Messages with blocks carry no content (the frontend derives it from blocks); only
+            // old-format messages carry it
             for (i, msg) in original.as_array().unwrap().iter().enumerate() {
                 let has_blocks = msg.get("blocks").is_some();
                 assert_eq!(

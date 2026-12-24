@@ -21,7 +21,7 @@ interface RouteSettingsSheetProps {
   onOpenSettings: () => void;
 }
 
-/** 路由页签上的「路由设置 ›」：当前应用的超时、重试、熔断；更多在设置 → 本地路由。 */
+/** "Route settings ›" on the routing tab: timeouts, retries and circuit breaking for the current app; more in Settings → Local routing. */
 export function RouteSettingsSheet({
   app,
   open,

@@ -1,8 +1,8 @@
-//! Skills 命令层
+//! Skills command layer
 //!
-//! v3.10.0+ 统一管理架构：
-//! - 支持三应用开关（Claude/Codex/Gemini）
-//! - SSOT 存储在 ~/.cc-switch/skills/
+//! v3.10.0+ unified management architecture:
+//! - Supports per-app switches for three apps (Claude/Codex/Gemini)
+//! - SSOT stored in ~/.cc-switch/skills/
 
 use crate::app_config::{AppType, InstalledSkill, UnmanagedSkill};
 use crate::error::format_skill_error;
@@ -17,17 +17,17 @@ use std::sync::Arc;
 use tauri::{AppHandle, State};
 use tauri_plugin_opener::OpenerExt;
 
-/// SkillService 状态包装
+/// SkillService state wrapper
 pub struct SkillServiceState(pub Arc<SkillService>);
 
-/// 解析 app 参数为 AppType
+/// Parse the app argument into AppType
 fn parse_app_type(app: &str) -> Result<AppType, String> {
     AppType::from_str(app).map_err(|e| e.to_string())
 }
 
-// ========== 统一管理命令 ==========
+// ========== Unified management commands ==========
 
-/// 获取所有已安装的 Skills
+/// Get all installed Skills
 #[tauri::command]
 pub fn get_installed_skills(app_state: State<'_, AppState>) -> Result<Vec<InstalledSkill>, String> {
     SkillService::get_all_installed(&app_state.db).map_err(|e| e.to_string())
@@ -44,11 +44,11 @@ pub fn delete_skill_backup(backup_id: String) -> Result<bool, String> {
     Ok(true)
 }
 
-/// 安装 Skill（新版统一安装）
+/// Install a Skill (new unified install)
 ///
-/// 参数：
-/// - skill: 从发现列表获取的技能信息
-/// - current_app: 当前选中的应用，安装后默认启用该应用
+/// Parameters:
+/// - skill: skill info obtained from the discovery list
+/// - current_app: the currently selected app, enabled for it by default after install
 #[tauri::command]
 pub async fn install_skill_unified(
     skill: DiscoverableSkill,
@@ -65,7 +65,7 @@ pub async fn install_skill_unified(
         .map_err(|e| e.to_string())
 }
 
-/// 卸载 Skill（新版统一卸载）
+/// Uninstall a Skill (new unified uninstall)
 #[tauri::command]
 pub fn uninstall_skill_unified(
     id: String,
@@ -85,7 +85,7 @@ pub fn restore_skill_backup(
         .map_err(|e| e.to_string())
 }
 
-/// 切换 Skill 的应用启用状态
+/// Toggle a Skill's enabled state for an app
 #[tauri::command]
 pub fn toggle_skill_app(
     id: String,
@@ -98,7 +98,7 @@ pub fn toggle_skill_app(
     Ok(true)
 }
 
-/// 扫描未管理的 Skills
+/// Scan for unmanaged Skills
 #[tauri::command]
 pub fn scan_unmanaged_skills(
     app_state: State<'_, AppState>,
@@ -106,7 +106,7 @@ pub fn scan_unmanaged_skills(
     SkillService::scan_unmanaged(&app_state.db).map_err(|e| e.to_string())
 }
 
-/// 从应用目录导入 Skills
+/// Import Skills from app directories
 #[tauri::command]
 pub fn import_skills_from_apps(
     imports: Vec<ImportSkillSelection>,
@@ -115,9 +115,10 @@ pub fn import_skills_from_apps(
     SkillService::import_from_apps(&app_state.db, imports).map_err(|e| e.to_string())
 }
 
-// ========== 发现功能命令 ==========
+// ========== Discovery commands ==========
 
-/// 发现可安装的 Skills（从仓库获取），并逐仓库报告没读到的仓库
+/// Discover installable Skills (fetched from repos), and report per repo the ones that couldn't be
+/// read
 #[tauri::command]
 pub async fn discover_available_skills(
     service: State<'_, SkillServiceState>,
@@ -131,7 +132,7 @@ pub async fn discover_available_skills(
         .map_err(|e| e.to_string())
 }
 
-/// 检查 Skills 更新，并逐仓库报告没读到的仓库
+/// Check for Skills updates, and report per repo the ones that couldn't be read
 #[tauri::command]
 pub async fn check_skill_updates(
     service: State<'_, SkillServiceState>,
@@ -144,8 +145,9 @@ pub async fn check_skill_updates(
         .map_err(|e| e.to_string())
 }
 
-/// 立即重新同步：按数据库里的开关和当前同步方式，把 Skill 重新投影到各应用目录，
-/// 逐应用返回结果。只动 Skills 目录，不碰各应用的配置文件。
+/// Resync now: according to the switches in the database and the current sync method, project
+/// Skills into each app directory again, returning results per app. Only touches Skills
+/// directories, not the apps' config files.
 #[tauri::command]
 pub async fn resync_skills_to_apps(
     app_state: State<'_, AppState>,
@@ -156,7 +158,7 @@ pub async fn resync_skills_to_apps(
         .map_err(|e| format!("重新同步 Skill 失败: {e}"))
 }
 
-/// 更新单个 Skill
+/// Update a single Skill
 #[tauri::command]
 pub async fn update_skill(
     id: String,
@@ -170,7 +172,7 @@ pub async fn update_skill(
         .map_err(|e| e.to_string())
 }
 
-/// 迁移 Skill 存储位置
+/// Migrate the Skill storage location
 #[tauri::command]
 pub async fn migrate_skill_storage(
     target: SkillStorageLocation,
@@ -179,18 +181,20 @@ pub async fn migrate_skill_storage(
     SkillService::migrate_storage(&app_state.db, target).map_err(|e| e.to_string())
 }
 
-/// MultiClaude 目录下放 Skill 主副本的位置（改过配置目录就是改后的）
+/// Where the master copies of Skills live under the MultiClaude directory (the changed one if the
+/// config directory was changed)
 fn cc_switch_skills_dir() -> std::path::PathBuf {
     crate::config::get_app_config_dir().join("skills")
 }
 
-/// 「存储与同步」里显示的 MultiClaude 目录路径
+/// The MultiClaude directory path shown in "Storage and sync"
 #[tauri::command]
 pub async fn get_cc_switch_skills_dir() -> Result<String, String> {
     Ok(cc_switch_skills_dir().to_string_lossy().to_string())
 }
 
-/// 在系统文件管理器里打开 MultiClaude 目录下的 Skills 目录（不存在就先建）
+/// Open the Skills directory under the MultiClaude directory in the system file manager (create it
+/// first if it doesn't exist)
 #[tauri::command]
 pub async fn open_cc_switch_skills_dir(handle: AppHandle) -> Result<bool, String> {
     let dir = cc_switch_skills_dir();
@@ -204,7 +208,7 @@ pub async fn open_cc_switch_skills_dir(handle: AppHandle) -> Result<bool, String
     Ok(true)
 }
 
-/// 搜索 skills.sh 公共目录
+/// Search the skills.sh public catalog
 #[tauri::command]
 pub async fn search_skills_sh(
     query: String,
@@ -216,9 +220,9 @@ pub async fn search_skills_sh(
         .map_err(|e| e.to_string())
 }
 
-// ========== 兼容旧 API 的命令 ==========
+// ========== Commands compatible with the old API ==========
 
-/// 获取技能列表（兼容旧 API）
+/// Get the skill list (old API compatibility)
 #[tauri::command]
 pub async fn get_skills(
     service: State<'_, SkillServiceState>,
@@ -232,19 +236,19 @@ pub async fn get_skills(
         .map_err(|e| e.to_string())
 }
 
-/// 获取指定应用的技能列表（兼容旧 API）
+/// Get the skill list of the given app (old API compatibility)
 #[tauri::command]
 pub async fn get_skills_for_app(
     app: String,
     service: State<'_, SkillServiceState>,
     app_state: State<'_, AppState>,
 ) -> Result<Vec<Skill>, String> {
-    // 新版本不再区分应用，统一返回所有技能
-    let _ = parse_app_type(&app)?; // 验证 app 参数有效
+    // The new version no longer distinguishes apps and returns all skills
+    let _ = parse_app_type(&app)?; // Validate that the app argument is valid
     get_skills(service, app_state).await
 }
 
-/// 安装技能（兼容旧 API）
+/// Install a skill (old API compatibility)
 #[tauri::command]
 pub async fn install_skill(
     directory: String,
@@ -254,7 +258,7 @@ pub async fn install_skill(
     install_skill_for_app("claude".to_string(), directory, service, app_state).await
 }
 
-/// 安装指定应用的技能（兼容旧 API）
+/// Install a skill for the given app (old API compatibility)
 #[tauri::command]
 pub async fn install_skill_for_app(
     app: String,
@@ -264,7 +268,7 @@ pub async fn install_skill_for_app(
 ) -> Result<bool, String> {
     let app_type = parse_app_type(&app)?;
 
-    // 先获取技能信息
+    // Get the skill info first
     let repos = app_state.db.get_skill_repos().map_err(|e| e.to_string())?;
     let skills = service
         .0
@@ -299,7 +303,7 @@ pub async fn install_skill_for_app(
     Ok(true)
 }
 
-/// 卸载技能（兼容旧 API）
+/// Uninstall a skill (old API compatibility)
 #[tauri::command]
 pub fn uninstall_skill(
     directory: String,
@@ -308,16 +312,16 @@ pub fn uninstall_skill(
     uninstall_skill_for_app("claude".to_string(), directory, app_state)
 }
 
-/// 卸载指定应用的技能（兼容旧 API）
+/// Uninstall a skill from the given app (old API compatibility)
 #[tauri::command]
 pub fn uninstall_skill_for_app(
     app: String,
     directory: String,
     app_state: State<'_, AppState>,
 ) -> Result<SkillUninstallResult, String> {
-    let _ = parse_app_type(&app)?; // 验证参数
+    let _ = parse_app_type(&app)?; // Validate the arguments
 
-    // 通过 directory 找到对应的 skill id
+    // Find the corresponding skill id by directory
     let skills = SkillService::get_all_installed(&app_state.db).map_err(|e| e.to_string())?;
 
     let skill = skills
@@ -328,19 +332,20 @@ pub fn uninstall_skill_for_app(
     SkillService::uninstall(&app_state.db, &skill.id).map_err(|e| e.to_string())
 }
 
-// ========== 仓库管理命令 ==========
+// ========== Repo management commands ==========
 
-/// 获取技能仓库列表
+/// Get the skill repo list
 #[tauri::command]
 pub fn get_skill_repos(app_state: State<'_, AppState>) -> Result<Vec<SkillRepo>, String> {
     app_state.db.get_skill_repos().map_err(|e| e.to_string())
 }
 
-/// 添加技能仓库
+/// Add a skill repo
 #[tauri::command]
 pub fn add_skill_repo(repo: SkillRepo, app_state: State<'_, AppState>) -> Result<bool, String> {
-    // 整个结构体由前端反序列化而来，owner/name/branch 会被拼进归档下载 URL。
-    // 主防线在 download_repo，这里让非法值当场报错而不是沉淀进表。
+    // The whole struct is deserialized from the frontend, and owner/name/branch get concatenated
+    // into the archive download URL. The main line of defense is in download_repo; here an
+    // invalid value errors immediately instead of settling into the table.
     SkillService::validate_repo_ref(&repo.owner, &repo.name, &repo.branch)
         .map_err(|e| e.to_string())?;
     app_state
@@ -350,7 +355,7 @@ pub fn add_skill_repo(repo: SkillRepo, app_state: State<'_, AppState>) -> Result
     Ok(true)
 }
 
-/// 删除技能仓库
+/// Delete a skill repo
 #[tauri::command]
 pub fn remove_skill_repo(
     owner: String,
@@ -364,7 +369,8 @@ pub fn remove_skill_repo(
     Ok(true)
 }
 
-/// 从 ZIP 文件安装 Skills；目录名已被占用的如实列在 `skipped` 里（#3749）
+/// Install Skills from a ZIP file; directory names already taken are listed truthfully in
+/// `skipped` (#3749)
 #[tauri::command]
 pub fn install_skills_from_zip(
     file_path: String,

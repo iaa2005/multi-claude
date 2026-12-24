@@ -80,8 +80,12 @@ export function isProxyAppId(appId: string): appId is ProxyAppId {
   return (PROXY_APP_IDS as string[]).includes(appId);
 }
 
-/** 支持 Stack 模式的应用（后端 `mode::stack::supports_stack` 的镜像）。
- * claude-desktop 是聚合的主要受益者：一次看到所有成员的模型，增删成员不用重启。 */
+/**
+ * Apps that support Stack mode (a mirror of the backend's
+ * `mode::stack::supports_stack`). claude-desktop is the main beneficiary of
+ * aggregation: it sees the models of all members at once, and adding or
+ * removing members needs no restart.
+ */
 export type StackAppId = Extract<
   AppId,
   "claude" | "codex" | "claude-desktop" | "claude-science"
@@ -116,8 +120,9 @@ export function isAdditiveAppId(appId: string): appId is AdditiveAppId {
 }
 
 /**
- * 切换只替换关键字段的应用：供应商编辑器显示「切到这个供应商之后配置文件的样子」，由后端
- * `ProviderService::editor_view` 投影。
+ * Apps where switching replaces only key fields: the provider editor shows
+ * "what the config file looks like after switching to this provider", projected
+ * by the backend's `ProviderService::editor_view`.
  */
 export const EDITOR_VIEW_APP_IDS: AppId[] = [
   "claude",
@@ -130,7 +135,7 @@ export function usesEditorView(appId: AppId): boolean {
   return EDITOR_VIEW_APP_IDS.includes(appId);
 }
 
-/** Claude Desktop、OpenClaw 不由 MultiClaude 管理 MCP；Pi 1.0 起内置 MCP（`~/.pi/agent/mcp.json`） */
+/** MCP for Claude Desktop and OpenClaw is not managed by MultiClaude; Pi has had built-in MCP since 1.0 (`~/.pi/agent/mcp.json`) */
 export type McpAppId = Exclude<
   AppId,
   "claude-desktop" | "claude-science" | "openclaw"

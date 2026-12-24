@@ -24,13 +24,13 @@ interface UsageFooterProps {
   provider: Provider;
   providerId: string;
   appId: AppId;
-  usageEnabled: boolean; // 是否启用了用量查询
-  isCurrent: boolean; // 是否为当前激活的供应商
-  isInConfig?: boolean; // OpenCode: 是否已添加到配置
-  inline?: boolean; // 是否内联显示（在按钮左侧）
+  usageEnabled: boolean; // Whether usage query is enabled
+  isCurrent: boolean; // Whether it is the currently active provider
+  isInConfig?: boolean; // OpenCode: whether it has been added to the config
+  inline?: boolean; // Whether to display inline (to the left of the buttons)
 }
 
-/** UsageData → QuotaTier 转换（Token Plan 使用） */
+/** UsageData → QuotaTier conversion (used by Token Plan) */
 function toQuotaTier(data: UsageData): QuotaTier {
   const extra = data.extra;
   if (extra && extra.startsWith("{")) {
@@ -55,7 +55,7 @@ function toQuotaTier(data: UsageData): QuotaTier {
   };
 }
 
-/** 脚本用量的一个套餐 → 一行（名字和明细进悬停说明） */
+/** One plan of script usage → one row (name and details go into the hover text) */
 function planLine(
   t: TFunction,
   data: UsageData,
@@ -111,8 +111,9 @@ const UsageFooter: React.FC<UsageFooterProps> = ({
   const isTokenPlan =
     provider.meta?.usage_script?.templateType === "token_plan";
 
-  // 统一的用量查询（自动查询仅对当前激活的供应商启用）
-  // 累加模式：使用 isInConfig 代替 isCurrent
+  // Unified usage query (auto query is enabled only for the currently active
+  // provider)
+  // Additive mode: use isInConfig instead of isCurrent
   const shouldAutoQuery = isAdditiveAppId(appId) ? isInConfig : isCurrent;
   const autoQueryInterval = shouldAutoQuery
     ? provider.meta?.usage_script?.autoQueryInterval || 0
@@ -130,12 +131,16 @@ const UsageFooter: React.FC<UsageFooterProps> = ({
   });
   const refresh = () => refetch();
 
-  // 只在启用用量查询且有数据时显示。后端把瞬时传输失败转成了 reject：有缓存
-  // 成功值时 react-query 保留 data 照常展示；首次查询就失败则 data 为空——
-  // 此时（isError）仍要渲染失败态给出重试入口，否则 footer 整体消失、无从重查。
+  // Shown only when usage query is enabled and there is data. The backend turns
+  // transient transport failures into a reject: with a cached successful value
+  // react-query keeps data and shows it as usual; if the very first query
+  // fails, data is empty, and then (isError) the failed state must still be
+  // rendered to offer a retry entry, otherwise the whole footer disappears with
+  // no way to query again.
   if (!usageEnabled || (!usage && !isError)) return null;
 
-  // 错误状态（业务失败，或无缓存成功值的 reject）
+  // Error state (business failure, or a reject without a cached successful
+  // value)
   if (!usage || !usage.success) {
     const reason = usage?.error || t("usage.queryFailed");
     if (inline) {
@@ -170,7 +175,7 @@ const UsageFooter: React.FC<UsageFooterProps> = ({
   const usageDataList = usage.data || [];
   if (usageDataList.length === 0) return null;
 
-  // Token Plan：按档写剩余（或已用）百分比
+  // Token Plan: write the remaining (or used) percentage per tier
   if (isTokenPlan) {
     const tiers = usageDataList.map((d) => toQuotaTier(d));
     const planLabel = tiers[0]?.planLabel;

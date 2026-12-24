@@ -15,7 +15,7 @@ import {
 import { fieldClass } from "@/components/ui/input";
 import { cn } from "@/lib/utils";
 
-/** v7 对话框外壳：宽 480（或传入）、padding 24、圆角 14。 */
+/** v7 dialog shell: width 480 (or passed in), padding 24, radius 14. */
 export function V7Dialog({
   open,
   onOpenChange,
@@ -29,7 +29,7 @@ export function V7Dialog({
   width?: number;
   className?: string;
   children: React.ReactNode;
-  /** 没有 DialogDescription 时传 undefined 关掉 Radix 的提示 */
+  /** Pass undefined when there is no DialogDescription to turn off Radix's warning */
   describedBy?: string;
 }) {
   return (
@@ -51,8 +51,12 @@ export function V7Dialog({
   );
 }
 
-/** 确认框：后果写在正文里，取消默认聚焦；不可撤销的操作（danger）确认键用红底，可恢复的传 danger={false}。
- *  details 放在正文下面（正文是 <p>，列表这类块级内容放这里）。 */
+/**
+ * Confirmation dialog: consequences in the body, cancel focused by default;
+ * irreversible actions (danger) use a red confirm button, recoverable ones pass
+ * danger={false}. details go below the body (the body is a <p>; block content
+ * such as lists goes here).
+ */
 export function V7ConfirmDialog({
   open,
   title,
@@ -116,9 +120,9 @@ export function V7ConfirmDialog({
   );
 }
 
-/** MCP / Skills 抽屉和对话框里共用的小件（v7 表单字段：高 32、圆角 8、出错描边 --danger）。 */
+/** Small pieces shared by the MCP / Skills drawers and dialogs (v7 form fields: height 32, radius 8, error outline --danger). */
 
-/** 和 Input 同一套外观（ui/input.tsx 的 fieldClass），只读时换浅底 */
+/** Same look as Input (fieldClass in ui/input.tsx), with a light background when read-only */
 export const FIELD_CLASS = cn(
   fieldClass,
   "h-8 min-w-0 read-only:bg-subtle read-only:text-fg-2 dark:[color-scheme:dark]",
@@ -126,7 +130,7 @@ export const FIELD_CLASS = cn(
 
 export const MONO_FIELD_CLASS = cn(FIELD_CLASS, "font-mono text-caption");
 
-/** 原生勾选框 / 单选框的统一外观（index.css 的 ui-checkbox / ui-radio） */
+/** Unified look of native checkboxes / radios (ui-checkbox / ui-radio in index.css) */
 export const CHECKBOX_CLASS = "ui-checkbox";
 export const RADIO_CLASS = "ui-radio";
 
@@ -165,7 +169,7 @@ export function RequiredMark({ srText }: { srText: string }) {
   );
 }
 
-/** 折叠区的展开按钮（R 展开写法：aria-expanded + aria-controls） */
+/** Expand button of a collapsible section (R expand style: aria-expanded + aria-controls) */
 export function DisclosureButton({
   open,
   controls,
@@ -197,7 +201,7 @@ export function DisclosureButton({
   );
 }
 
-/** 小号分段（高 28，用在批量粘贴的「跳过 / 覆盖」） */
+/** Small segmented control (height 28, used for "跳过 / 覆盖" (Skip / Overwrite) in batch paste) */
 export function MiniSegmented<T extends string>({
   items,
   value,

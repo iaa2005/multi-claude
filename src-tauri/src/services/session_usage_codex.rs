@@ -1,17 +1,19 @@
-//! Codex 会话日志使用追踪
+//! Codex session log usage tracking
 //!
-//! 从 ~/.codex/sessions/ 下的 JSONL 会话文件中提取精确 token 使用数据，
-//! 替代原有的 state_5.sqlite 估算方案。
+//! Extracts precise token usage data from the JSONL session files under ~/.codex/sessions/,
+//! replacing the previous state_5.sqlite estimation approach.
 //!
-//! ## 数据流
+//! ## Data flow
 //! ```text
-//! ~/.codex/sessions/YYYY/MM/DD/*.jsonl → 增量解析 → delta 计算 → 费用计算 → proxy_request_logs 表
+//! ~/.codex/sessions/YYYY/MM/DD/*.jsonl → incremental parsing → delta computation → cost
+//! calculation → proxy_request_logs table
 //! ```
 //!
-//! ## 解析的事件类型
-//! - `session_meta` → 提取唯一 thread_id（子代理的 session_id 指向父线程）
-//! - `turn_context` / `event_msg` (type=thread_settings_applied) → 提取当前 model
-//! - `event_msg` (type=token_count) → 提取累计 token 用量，计算 delta
+//! ## Parsed event types
+//! - `session_meta` → extract the unique thread_id (a subagent's session_id points to the parent
+//!   thread)
+//! - `turn_context` / `event_msg` (type=thread_settings_applied) → extract the current model
+//! - `event_msg` (type=token_count) → extract cumulative token usage and compute the delta
 
 use crate::codex_config::get_codex_config_dir;
 use crate::codex_rollout_file;
@@ -47,7 +49,7 @@ use windows_sys::Win32::Storage::FileSystem::{
 
 const CODEX_THREAD_REQUEST_ID_PREFIX: &str = "codex_session:thread-v1";
 
-/// 累计 token 用量（跟踪 total_token_usage 字段）
+/// Cumulative token usage (tracks the total_token_usage field)
 #[derive(Debug, Clone, Default)]
 struct CumulativeTokens {
     input: u64,
@@ -56,7 +58,7 @@ struct CumulativeTokens {
     output: u64,
 }
 
-/// 单次 API 调用的 token 增量
+/// Token increment of a single API call
 #[derive(Debug)]
 struct DeltaTokens {
     input: u32,
@@ -206,12 +208,14 @@ struct ParsedTokenEvent {
     event_index: Option<u32>,
     model: String,
     timestamp: Option<String>,
-    /// 按事件时间戳估出来的请求耗时（含首字等待）和首字时间；估不出来为 None。
+    /// Request duration (including time to first token) and time to first token estimated from
+    /// event timestamps; None when they can't be estimated.
     timing: Option<EstimatedTiming>,
 }
 
-/// 只看每行开头这么多字节来判断行的种类：时间戳、类型、角色都在行头，
-/// 后面的正文（工具输出可能上百 KB）不用解析。
+/// Only look at this many bytes at the start of each line to determine the line's kind: timestamp,
+/// type and role are at the line head, and the body after it (tool output can be hundreds of KB)
+/// needn't be parsed.
 const LINE_HEAD_BYTES: usize = 512;
 
 fn find_bytes(haystack: &[u8], needle: &[u8]) -> Option<usize> {
@@ -220,7 +224,8 @@ fn find_bytes(haystack: &[u8], needle: &[u8]) -> Option<usize> {
         .position(|window| window == needle)
 }
 
-/// 从行头里取 `"key":"value"` 的值。只用于时间戳、类型名、角色这类不含转义的短值。
+/// Take the value of `"key":"value"` from the line head. Only for short values without escapes,
+/// such as timestamp, type name and role.
 fn head_str<'a>(head: &'a [u8], key: &str) -> Option<&'a str> {
     let needle = format!("\"{key}\":\"");
     let start = find_bytes(head, needle.as_bytes())? + needle.len();
@@ -230,19 +235,21 @@ fn head_str<'a>(head: &'a [u8], key: &str) -> Option<&'a str> {
 
 #[derive(Debug, PartialEq, Eq)]
 enum TimingLine {
-    /// 下一次请求只会在它之后发出：用户消息、`turn_context`
+    /// The next request is only sent after it: user message, `turn_context`
     Boundary,
-    /// 工具结果，同样是下一次请求的起点
+    /// Tool result, likewise the start of the next request
     ToolOutput,
-    /// 模型输出的一项（思考、回复、工具调用），写在这一项生成完的时刻
+    /// One item of model output (thinking, reply, tool call), written at the moment the item
+    /// finishes generating
     ModelOutput,
-    /// `token_usage_record`：响应结束时写的用量记录（新版 Codex 才有）
+    /// `token_usage_record`: the usage record written when a response ends (only in newer Codex)
     UsageRecord,
-    /// 一轮开始（`task_started`）或被中断（`turn_aborted`）：没等到 `token_count`
-    /// 的那次请求到此作废
+    /// A turn starts (`task_started`) or is interrupted (`turn_aborted`): a request that never got
+    /// a `token_count` is voided here
     TurnReset,
-    /// 新版 Codex 的 `item_completed`，而且是模型输出的思考或回复：带这一项开始
-    /// 生成的时刻（`started_at_ms`，即上游开始输出这一项），一次响应里最早的那项就是首字
+    /// `item_completed` of newer Codex, when it is a model-output thinking or reply: carries the
+    /// time the item started generating (`started_at_ms`, i.e. when the upstream started
+    /// outputting this item); the earliest item in a response is the first token
     OutputItemStarted(i64),
 }
 
@@ -277,9 +284,10 @@ fn classify_timing_line(line: &str) -> Option<(i64, TimingLine)> {
     Some((timestamp_ms, kind))
 }
 
-/// `item_completed` 行里模型输出项（思考、回复）的开始时刻。工具执行、用户消息
-/// 这类项不是模型输出，不看。`started_at_ms` 写在 `item` 之后、可能超出行头，
-/// 要解析整行；这类行很短（实测中位数约 400 字节）。
+/// The start time of a model output item (thinking, reply) in an `item_completed` line. Items such
+/// as tool execution and user messages aren't model output and are ignored. `started_at_ms` is
+/// written after `item` and may be beyond the line head, so the whole line must be parsed; these
+/// lines are short (measured median about 400 bytes).
 fn output_item_started_ms(line: &str, payload_head: &[u8]) -> Option<TimingLine> {
     let item_at = find_bytes(payload_head, b"\"item\":{")?;
     match head_str(&payload_head[item_at..], "type")? {
@@ -291,44 +299,52 @@ fn output_item_started_ms(line: &str, payload_head: &[u8]) -> Option<TimingLine>
     Some(TimingLine::OutputItemStarted(started_at_ms))
 }
 
-/// 按事件顺序估每次请求的耗时。Codex 日志没有请求级计时，而且各版本的
-/// 事件顺序不一样：
+/// Estimate the duration of each request from the order of events. Codex logs have no
+/// request-level timing, and event order differs between versions:
 ///
-/// - 结束时刻：新版在响应结束时写 `token_usage_record`，直接用它。旧版只有
-///   `token_count`，有的版本在响应结束时写，有的要等工具跑完才写；后一种
-///   表现为「最后一个输出项之后先出现工具结果，`token_count` 紧跟着工具结果
-///   写出」，这时改用最后一个输出项的时刻（略早于真正结束，速度会略偏高）。
-/// - 开始时刻：看到这次请求第一个输出项时，在它之前最近的一个起点行
-///   （上一次的 `token_count`、工具结果、用户消息、`turn_context`）。不直接取
-///   结束前最近的起点行，是因为工具结果可能在响应还没结束时就写进来了。
+/// - End time: newer versions write `token_usage_record` when the response ends, so use it
+///   directly. Older versions only have `token_count`; some write it when the response ends and
+///   some only after the tools finish running. The latter shows as "a tool result appears after
+///   the last output item, and `token_count` is written right after the tool result", in which
+///   case the time of the last output item is used instead (slightly earlier than the real end, so
+///   the speed is slightly high).
+/// - Start time: on seeing the first output item of this request, the nearest start line before it
+///   (the previous `token_count`, a tool result, a user message, `turn_context`). The nearest
+///   start line before the end isn't used directly, because tool results can be written before the
+///   response ends.
 ///
-/// 2025 年的旧布局把上一次响应的输出项补写在它的 `token_count` 之后（时间戳
-/// 和那个 `token_count` 一样）。这些输出项不属于下一次请求，直接忽略；否则
-/// 下一次请求的起点会被钉在上一次响应结束的时刻，用户隔很久才发下一条消息时
-/// 算出来的耗时就长得离谱。
+/// The 2025 old layout writes the previous response's output items after its `token_count` (with
+/// the same timestamp as that `token_count`). These output items don't belong to the next request
+/// and are ignored outright; otherwise the next request's start would be pinned to the moment the
+/// previous response ended, and when the user sends the next message much later the computed
+/// duration would be absurdly long.
 ///
-/// 首字时间：新版 Codex 给每个模型输出项记了开始生成的时刻（`item_completed` 的
-/// `started_at_ms`），取这次请求里最早的一项减去起点。响应一开头就是工具调用、
-/// 没有思考和回复项时推不出来。
+/// Time to first token: newer Codex records the start-of-generation time for each model output
+/// item (`started_at_ms` of `item_completed`); take the earliest item of this request minus the
+/// start. When the response starts directly with a tool call, without thinking or reply items, it
+/// can't be derived.
 ///
-/// 请求被中断或出错时等不到 `token_count`，它留下的起点要在下一轮开始时清掉，
-/// 否则会被下一次请求沿用。只在 `task_started` / `turn_aborted` 上清，不在用户
-/// 消息上清：Codex 会在响应中途插入 developer 消息，在那里清会把起点挪晚。
+/// When a request is interrupted or errors, no `token_count` ever arrives, and the start it left
+/// behind must be cleared when the next turn begins, or the next request would reuse it. Clear
+/// only on `task_started` / `turn_aborted`, not on user messages: Codex inserts developer messages
+/// midway through a response, and clearing there would move the start later.
 #[derive(Debug, Default)]
 struct RequestTimer {
     last_boundary_ms: Option<i64>,
     last_token_count_ms: Option<i64>,
     request_start_ms: Option<i64>,
     last_model_output_ms: Option<i64>,
-    /// 最后一个输出项之后出现的工具结果里最晚的一个；之后再有输出项就清空。
+    /// The latest of the tool results that appear after the last output item; cleared when another
+    /// output item follows.
     tool_output_after_model_output_ms: Option<i64>,
     usage_record: Option<(i64, CumulativeTokens)>,
-    /// 这次请求里最早开始生成的输出项的时刻，即首字。
+    /// The time of the output item that started generating earliest in this request, i.e. the
+    /// first token.
     first_output_ms: Option<i64>,
 }
 
-/// 两行的时间戳相差不超过这个毫秒数，就算是同一批写出的（实测相差 0–1 毫秒，
-/// 而一次真实的请求不可能这么快）。
+/// Two lines whose timestamps differ by no more than this many milliseconds count as written in
+/// the same batch (measured difference 0-1 ms, while a real request can't be that fast).
 const SAME_FLUSH_SLACK_MS: i64 = 100;
 
 impl RequestTimer {
@@ -361,7 +377,8 @@ impl RequestTimer {
                 self.tool_output_after_model_output_ms = None;
             }
             TimingLine::UsageRecord => {
-                // 行头只够判断种类，用量要解析整行；这类行很短
+                // The line head only suffices to determine the kind; usage requires parsing the
+                // whole line; these lines are short
                 let usage = serde_json::from_str::<serde_json::Value>(line)
                     .ok()
                     .and_then(|value| {
@@ -388,9 +405,9 @@ impl RequestTimer {
         }
     }
 
-    /// 遇到一次有用量的 `token_count`：结算这次请求的耗时和首字，并把它记成下一次
-    /// 请求的起点。`last` 是这次请求自己的用量，用来确认 `token_usage_record`
-    /// 说的是同一次请求。
+    /// On meeting a `token_count` with usage: settle this request's duration and time to first
+    /// token, and record it as the start of the next request. `last` is this request's own usage,
+    /// used to confirm that `token_usage_record` refers to the same request.
     fn finish_request(
         &mut self,
         token_count_ms: Option<i64>,
@@ -449,8 +466,9 @@ enum ParentResolution {
 #[derive(Debug)]
 struct ParsedCodexFile {
     root_thread_id: Option<String>,
-    /// root `session_meta` 的线程 ID（稳定逻辑线程）：单段文件名与文件名
-    /// UUID 一致，revert/resume 的双段文件名对应前置 UUID。
+    /// Thread ID of the root `session_meta` (the stable logical thread): for single-segment file
+    /// names it matches the file name UUID, and for the two-segment file names of revert/resume it
+    /// corresponds to the leading UUID.
     meta_thread_id: Option<String>,
     root_meta_seen: bool,
     root_timestamp: Option<DateTime<Utc>>,
@@ -501,7 +519,8 @@ fn replay_caches() -> &'static Mutex<CodexReplayCaches> {
 }
 
 pub(crate) fn clear_codex_replay_caches() {
-    // 清空即丢弃持锁 panic 时可能写了一半的内容，所以顺带解除中毒。
+    // Clearing discards whatever may have been half written when a lock holder panicked, so
+    // unpoison it along the way.
     let mut caches = replay_caches()
         .lock()
         .unwrap_or_else(PoisonError::into_inner);
@@ -532,8 +551,9 @@ fn is_codex_cursor_path(file_path: &str, codex_dir: &Path) -> bool {
         return true;
     }
 
-    // 兼容用户改过 CODEX_HOME 后遗留、且源文件已不存在的 cursor。只接受
-    // 明确目录段 + Codex rollout UUID 文件名，避免宽 codex_dir 误删其他 importer。
+    // Accommodates cursors left behind after the user changed CODEX_HOME whose source files no
+    // longer exist. Only accepts explicit directory segments + Codex rollout UUID file names, to
+    // avoid a broad codex_dir wrongly deleting other importers' entries.
     file_path
         .replace('\\', "/")
         .split('/')
@@ -658,18 +678,18 @@ fn thread_id_from_filename(path: &Path) -> Option<String> {
         .map(|value| value.hyphenated().to_string())
 }
 
-/// 双段文件名（`rollout-…-<threadId>_<rolloutId>.jsonl`）里下划线前的线程
-/// 本体 UUID；单段文件名返回 `None`。
+/// The thread's own UUID before the underscore in a two-segment file name
+/// (`rollout-…-<threadId>_<rolloutId>.jsonl`); returns `None` for single-segment file names.
 ///
-/// `thread/revert` 为同一线程新建替换 rollout 时产生这种文件名（见
-/// openai/codex#38127）：末段是新生成的 rollout ID，其后的 resume 继续
-/// 向该文件追加。root meta 的 `id` 始终是原线程 ID，一致性校验需同时
-/// 接受两个 UUID。
+/// This file name is produced when `thread/revert` creates a replacement rollout for the same
+/// thread (see openai/codex#38127): the last segment is the newly generated rollout ID, and later
+/// resumes keep appending to this file. The root meta's `id` is always the original thread ID, and
+/// the consistency check needs to accept both UUIDs.
 fn leading_thread_id_from_filename(path: &Path) -> Option<String> {
     let logical = codex_rollout_file::logical_path(path);
     let stem = logical.file_stem()?.to_str()?;
     let len = stem.len();
-    // 布局尾部：…<uuidA>_<uuidB>。uuidB 占 36 字符，其前是 '_'（共 37）
+    // Layout tail: …<uuidA>_<uuidB>. uuidB takes 36 characters, preceded by '_' (37 in total)
     if !stem.get(len.checked_sub(37)?..)?.starts_with('_') {
         return None;
     }
@@ -741,18 +761,20 @@ fn token_snapshot_source(payload: &serde_json::Value) -> Option<String> {
         .map(str::to_owned)
 }
 
-/// 单个同步 pass 的共享状态。
+/// Shared state of a single sync pass.
 ///
-/// - `cursors`：pass 开始时一次性预载的 `session_log_sync` 快照，替代逐文件
-///   SELECT（尤其是游标继承要按文件名查同一 rollout 的其他路径，逐文件跑等于
-///   每 pass 全表扫 N 次）。快照语义：同 pass 内其他文件刚写入的游标对后续
-///   游标继承不可见——影响仅是多一轮由 request_id 去重兜底的重扫，
-///   不丢数据、不双算。
-/// - `pricing`：模型定价 pass 级缓存。定价表在 pass 进行中被修改时本 pass
-///   仍用旧价，下一个同步 pass 生效。
+/// - `cursors`: a snapshot of `session_log_sync` preloaded once at the start of the pass,
+///   replacing per-file SELECTs (cursor inheritance in particular looks up other paths of the same
+///   rollout by file name, and doing that per file amounts to N full table scans per pass).
+///   Snapshot semantics: cursors just written by other files in the same pass are invisible to
+///   later cursor inheritance. The only effect is one extra rescan covered by request_id dedup,
+///   with no data loss and no double counting.
+/// - `pricing`: a pass-level cache of model pricing. If the pricing table changes during a pass,
+///   this pass still uses the old prices, and the next sync pass picks them up.
 struct CodexSyncPass {
     cursors: HashMap<String, (i64, i64)>,
-    /// rollout 逻辑文件名（去掉 `.zst`）→ 记过游标的路径，供游标继承按名查找
+    /// Rollout logical file name (without `.zst`) → paths that have a recorded cursor, for looking
+    /// up by name in cursor inheritance
     rollout_cursor_paths: HashMap<String, Vec<String>>,
     byte_offsets: HashMap<String, Option<i64>>,
     pricing: HashMap<String, Option<ModelPricing>>,
@@ -798,12 +820,14 @@ impl CodexSyncPass {
     }
 }
 
-/// 读游标；同一个 rollout 记在别的路径下的游标读得更远时继承它。
+/// Read the cursor; inherit a cursor of the same rollout recorded under another path when it has
+/// read further.
 ///
-/// 路径会变的情况：Codex 归档 / 取消归档会移动文件，压缩成 `.jsonl.zst`
-/// 或恢复对话时解压回 `.jsonl` 会换后缀。行号只看内容，各形态通用。
-/// 🔴 这是压缩文件不被重复计费的唯一屏障：request_id 去重只覆盖明细保留的
-/// 30 天，而被压缩的文件至少 7 天没动、往往更老。
+/// Cases where the path changes: Codex moves files on archive / unarchive, and compressing to
+/// `.jsonl.zst` or decompressing back to `.jsonl` when resuming a conversation changes the suffix.
+/// Line numbers only depend on content and work across all forms. 🔴 This is the only barrier
+/// against billing compressed files twice: request_id dedup only covers the 30 days of retained
+/// details, while compressed files haven't been touched for at least 7 days and are often older.
 fn get_codex_sync_state(
     db: &Database,
     file_path: &Path,
@@ -815,8 +839,8 @@ fn get_codex_sync_state(
     let Some(paths) = pass.rollout_cursor_paths.get(logical_name) else {
         return Ok(state);
     };
-    // 与原 SQL 等价：ORDER BY last_line_offset DESC, last_modified DESC LIMIT 1
-    // → 在快照上按 (offset, modified) 取最大。
+    // Equivalent to the original SQL: ORDER BY last_line_offset DESC, last_modified DESC LIMIT 1
+    // → take the maximum by (offset, modified) on the snapshot.
     let inherited = paths
         .iter()
         .filter(|path| path.as_str() != file_path_str)
@@ -833,23 +857,23 @@ fn get_codex_sync_state(
     }
 }
 
-/// 归一化 Codex 模型名
+/// Normalize Codex model names
 ///
-/// 处理规则（按顺序）：
-/// 1. 转小写：`GLM-4.6` → `glm-4.6`
-/// 2. 剥离 provider 前缀：`openai/gpt-5.4` → `gpt-5.4`
-/// 3. 剥离 ISO 日期后缀：`gpt-5.4-2026-03-05` → `gpt-5.4`
-/// 4. 剥离紧凑日期后缀：`gpt-5.4-20260305` → `gpt-5.4`
+/// Rules (in order):
+/// 1. Lowercase: `GLM-4.6` → `glm-4.6`
+/// 2. Strip the provider prefix: `openai/gpt-5.4` → `gpt-5.4`
+/// 3. Strip the ISO date suffix: `gpt-5.4-2026-03-05` → `gpt-5.4`
+/// 4. Strip the compact date suffix: `gpt-5.4-20260305` → `gpt-5.4`
 fn normalize_codex_model(raw: &str) -> String {
-    // Step 1: 小写
+    // Step 1: lowercase
     let mut name = raw.to_lowercase();
 
-    // Step 2: 剥离 "provider/" 前缀（如 openai/, azure/）
+    // Step 2: strip the "provider/" prefix (such as openai/, azure/)
     if let Some(pos) = name.rfind('/') {
         name = name[pos + 1..].to_string();
     }
 
-    // Step 3: 剥离 ISO 日期后缀 -YYYY-MM-DD（正好 11 字符）
+    // Step 3: strip the ISO date suffix -YYYY-MM-DD (exactly 11 characters)
     if name.len() > 11 && name.is_char_boundary(name.len() - 11) {
         let suffix = &name[name.len() - 11..];
         if suffix.is_ascii()
@@ -864,7 +888,7 @@ fn normalize_codex_model(raw: &str) -> String {
         }
     }
 
-    // Step 4: 剥离紧凑日期后缀 -YYYYMMDD（正好 9 字符）
+    // Step 4: strip the compact date suffix -YYYYMMDD (exactly 9 characters)
     if name.len() > 9 {
         let parts: Vec<&str> = name.rsplitn(2, '-').collect();
         if parts.len() == 2 {
@@ -879,7 +903,7 @@ fn normalize_codex_model(raw: &str) -> String {
     name
 }
 
-/// 计算两次累计值之间的 delta
+/// Compute the delta between two cumulative values
 fn compute_delta(prev: &Option<CumulativeTokens>, current: &CumulativeTokens) -> DeltaTokens {
     match prev {
         None => DeltaTokens {
@@ -906,7 +930,7 @@ fn update_high_water(high_water: &mut CumulativeTokens, current: &CumulativeToke
     high_water.output = high_water.output.max(current.output);
 }
 
-/// 从 JSON Value 中提取累计 token 用量
+/// Extract cumulative token usage from a JSON Value
 fn parse_cumulative_tokens(total_usage: &serde_json::Value) -> Option<CumulativeTokens> {
     let fields = total_usage.as_object()?;
     if ![
@@ -953,7 +977,7 @@ struct CodexFileSyncResult {
     deferred: bool,
 }
 
-/// 同步 Codex 使用数据（从 JSONL 会话日志）
+/// Sync Codex usage data (from JSONL session logs)
 pub fn sync_codex_usage(db: &Database) -> Result<SessionSyncResult, AppError> {
     let codex_dir = get_codex_config_dir();
     let files = collect_codex_session_files(&codex_dir);
@@ -1002,17 +1026,17 @@ pub fn sync_codex_usage(db: &Database) -> Result<SessionSyncResult, AppError> {
     Ok(result)
 }
 
-/// 收集所有 Codex 会话 JSONL 文件
+/// Collect all Codex session JSONL files
 fn collect_codex_session_files(codex_dir: &Path) -> Vec<PathBuf> {
     let mut files = Vec::new();
 
-    // 1. 扫描 sessions/YYYY/MM/DD/*.jsonl（日期分区目录）
+    // 1. Scan sessions/YYYY/MM/DD/*.jsonl (date-partitioned directories)
     let sessions_dir = codex_dir.join("sessions");
     if sessions_dir.is_dir() {
         collect_jsonl_recursive(&sessions_dir, &mut files, 0, 3);
     }
 
-    // 2. 扫描 archived_sessions/*.jsonl（扁平归档目录）
+    // 2. Scan archived_sessions/*.jsonl (flat archive directory)
     let archived_dir = codex_dir.join("archived_sessions");
     if archived_dir.is_dir() {
         if let Ok(entries) = fs::read_dir(&archived_dir) {
@@ -1026,7 +1050,8 @@ fn collect_codex_session_files(codex_dir: &Path) -> Vec<PathBuf> {
     }
 
     files.sort();
-    // 压缩 / 解压的瞬间两种形态并存时只读普通形态，避免同一线程出现两个候选
+    // When both forms exist at the moment of compression / decompression, only read the plain
+    // form, to avoid two candidates for the same thread
     codex_rollout_file::dedupe_siblings(files)
 }
 
@@ -1036,9 +1061,9 @@ fn build_rollout_index(files: &[PathBuf]) -> RolloutIndex {
         if let Some(thread_id) = thread_id_from_filename(path) {
             index.entry(thread_id).or_default().push(path.clone());
         }
-        // paginated / resume 的续写页（`<threadId>_<rolloutId>`）同时登记在线程
-        // 本体 UUID 下：子代理的 forked_from_id 指向线程本体，解析父时间线时
-        // 必须能看到首页之后的分段。
+        // Continuation pages of paginated / resume (`<threadId>_<rolloutId>`) are also registered
+        // under the thread's own UUID: a subagent's forked_from_id points to the thread itself,
+        // and resolving the parent timeline must see the segments after the first page.
         if let Some(thread_id) = leading_thread_id_from_filename(path) {
             index.entry(thread_id).or_default().push(path.clone());
         }
@@ -1050,7 +1075,7 @@ fn build_rollout_index(files: &[PathBuf]) -> RolloutIndex {
     index
 }
 
-/// 递归扫描目录下的 .jsonl 文件（限制最大深度）
+/// Recursively scan .jsonl files under a directory (with a maximum depth limit)
 fn collect_jsonl_recursive(dir: &Path, files: &mut Vec<PathBuf>, depth: u32, max_depth: u32) {
     let entries = match fs::read_dir(dir) {
         Ok(e) => e,
@@ -1075,8 +1100,9 @@ fn parse_codex_file(
     tests::record_codex_parse(file_path);
     let file =
         fs::File::open(file_path).map_err(|e| AppError::Config(format!("无法打开文件: {e}")))?;
-    // 压缩文件（`.jsonl.zst`）的 observed_bytes 记磁盘上的压缩大小：
-    // 它只用来和下轮的文件大小比对，记解压后长度会让每轮都重新解压。
+    // The observed_bytes of compressed files (`.jsonl.zst`) records the compressed size on disk:
+    // it is only used to compare with the file size next round, and recording the decompressed
+    // length would decompress again every round.
     let compressed_size = if codex_rollout_file::is_compressed(file_path) {
         Some(
             file.metadata()
@@ -1327,7 +1353,8 @@ fn parse_codex_file(
                     .get("timestamp")
                     .and_then(serde_json::Value::as_str)
                     .map(str::to_owned);
-                // 重复快照（限额刷新时重发的）不是一次请求，不参与计时
+                // A duplicate snapshot (resent on rate limit refresh) isn't a request and doesn't
+                // take part in timing
                 let timing = nonzero_index.and_then(|_| {
                     timer.finish_request(
                         timestamp.as_deref().and_then(parse_timestamp_millis),
@@ -1396,7 +1423,7 @@ fn parent_signatures_before(
         .map_err(ParentSignatureError::content)
 }
 
-/// 读取（或命中缓存）父 rollout 单个文件的完整 token 时间线。
+/// Read (or get from cache) the complete token timeline of a single parent rollout file.
 fn load_parent_timeline(
     parent_path: &Path,
 ) -> Result<Arc<ParentTokenTimeline>, ParentSignatureError> {
@@ -1424,8 +1451,9 @@ fn load_parent_timeline(
     let mut max_timestamp: Option<DateTime<Utc>> = None;
     let mut has_token_without_timestamp = false;
 
-    // 必须扫描完整父文件，不能在首个未来时间戳处 break：rollout 写入顺序
-    // 不承诺时间戳严格单调。缓存完整时间线后，不同 child cutoff 只需内存过滤。
+    // The whole parent file must be scanned; don't break at the first future timestamp: the
+    // rollout write order doesn't promise strictly monotonic timestamps. After caching the
+    // complete timeline, different child cutoffs only need in-memory filtering.
     let reader = codex_rollout_file::reader_from_file(parent_path, file).map_err(|error| {
         ParentSignatureError::transient(format!(
             "无法打开父 rollout {}: {error}",
@@ -1494,11 +1522,12 @@ fn load_parent_timeline(
     Ok(timeline)
 }
 
-/// 父线程的一个分段（首页或某个续写页），可能有多份内容一致的副本。
+/// One segment of the parent thread (the first page or a continuation page), which may have
+/// several copies with identical content.
 struct ParentSegment {
     rollout_id: Option<String>,
     timeline: Arc<ParentTokenTimeline>,
-    /// 各副本中最早的末尾时间。
+    /// The earliest end time among the copies.
     max_timestamp: Option<DateTime<Utc>>,
 }
 
@@ -1513,10 +1542,12 @@ fn resolve_parent_signatures(
         )));
     };
 
-    // 同一线程 UUID 可能对应多个文件：同一 rollout 的副本（如 sessions/ 与
-    // archived_sessions/ 各一份）必须内容一致；paginated / resume 的续写页
-    // （`<parent_id>_<rolloutId>`）则是该线程的后续分段——翻页后首页不再增长，
-    // 必须按文件名时间前缀顺序拼成一条时间线，再判断是否已写到 child fork 时刻。
+    // The same thread UUID may correspond to several files: copies of the same rollout (such as
+    // one each in sessions/ and archived_sessions/) must have identical content; continuation
+    // pages of paginated / resume (`<parent_id>_<rolloutId>`) are later segments of the thread.
+    // After paging, the first page no longer grows, so they must be concatenated into one
+    // timeline in file-name time-prefix order before judging whether it has been written up to
+    // the child fork time.
     let mut ordered = candidates.iter().collect::<Vec<_>>();
     ordered.sort_by(|left, right| left.file_name().cmp(&right.file_name()));
 
@@ -1529,7 +1560,8 @@ fn resolve_parent_signatures(
     let mut latest_path: Option<&Path> = None;
     for candidate in ordered {
         let timeline = load_parent_timeline(candidate)?;
-        // 无论是否为重复副本，只要任一候选存在无时间戳错误标志，必须合入以保留防御校验
+        // Regardless of whether it is a duplicate copy, if any candidate has the
+        // missing-timestamp error flag it must be merged in to keep the defensive check
         merged.has_token_without_timestamp |= timeline.has_token_without_timestamp;
         let rollout_id = thread_id_from_filename(candidate);
         if let Some(segment) = segments
@@ -1541,8 +1573,9 @@ fn resolve_parent_signatures(
                     "父 rollout UUID {parent_id} 对应多个内容不一致的文件"
                 )));
             }
-            // 同一 rollout 的每份副本都必须写到 fork 时刻：该段取各副本中最早的
-            // 末尾时间，结果不随副本顺序变化。
+            // Every copy of the same rollout must have been written up to the fork time: for this
+            // segment take the earliest end time among the copies, so the result doesn't depend
+            // on copy order.
             segment.max_timestamp = match (segment.max_timestamp, timeline.max_timestamp) {
                 (Some(current), Some(other)) => Some(current.min(other)),
                 _ => None,
@@ -1641,9 +1674,10 @@ fn mark_deferred(
     }
 }
 
-/// 单文件批量插入的事务粒度。批内 UI 查询会被连接互斥锁挡住约几毫秒，
-/// 批间释放锁让读侧插队——兼顾吞吐（避免逐行 autocommit 的每行 fsync）
-/// 与大文件重导期间面板的响应性。
+/// Transaction granularity of single-file batch inserts. UI queries during a batch are blocked by
+/// the connection mutex for a few milliseconds, and releasing the lock between batches lets the
+/// read side cut in. Balances throughput (avoiding a per-row autocommit fsync) with panel
+/// responsiveness during large file reimports.
 const CODEX_INSERT_BATCH_SIZE: usize = 1000;
 
 fn update_codex_sync_state_on_conn(
@@ -1673,7 +1707,7 @@ fn update_codex_sync_state(
     Ok(())
 }
 
-/// 同步单个 Codex JSONL 文件。
+/// Sync a single Codex JSONL file.
 fn sync_single_codex_file(
     db: &Database,
     file_path: &Path,
@@ -1682,13 +1716,13 @@ fn sync_single_codex_file(
 ) -> Result<CodexFileSyncResult, AppError> {
     let file_path_str = file_path.to_string_lossy().to_string();
 
-    // 获取文件元数据
+    // Get file metadata
     let metadata = fs::metadata(file_path)
         .map_err(|e| AppError::Config(format!("无法读取文件元数据: {e}")))?;
     let file_modified = metadata_modified_nanos(&metadata);
     let file_size = metadata.len();
 
-    // 检查同步状态
+    // Check the sync state
     let (last_modified, last_offset) = get_codex_sync_state(db, file_path, pass)?;
 
     // Windows may keep mtime unchanged while Codex holds its write handle open.
@@ -1777,9 +1811,10 @@ fn sync_single_codex_file(
                     ),
                 ));
             };
-            // 先把查询结果拷出来再释放锁：Rust 2021 下 `if let .. else` 的临时值活到
-            // else 分支结束，锁中毒时 Err 里仍攥着 guard，else 里再加锁会自锁。
-            // None = 锁已中毒（不走缓存），Some(None) = 未命中。
+            // Copy the query result out before releasing the lock: under Rust 2021 the
+            // temporaries of `if let .. else` live until the end of the else branch, and when the
+            // lock is poisoned Err still holds the guard, so locking again in else would
+            // self-deadlock. None = lock poisoned (don't use the cache), Some(None) = cache miss.
             let cached_prefix = replay_caches().lock().ok().map(|caches| {
                 caches
                     .replay_prefixes
@@ -1862,15 +1897,17 @@ fn sync_single_codex_file(
         to_insert.push((event, event_index));
     }
 
-    // 分批事务写库：逐行 autocommit（journal_mode=delete 下每行一整套
-    // journal 建立/fsync/删除）是全量重导的最大耗时项。批内单条插入失败
-    // 沿用旧行为跳过该条继续；某批 commit 失败则该批整体回滚且游标不推进，
-    // 下一 pass 重扫时由 request_id 主键 + 指纹去重兜底，不会双算。
+    // Write in batched transactions: per-row autocommit (under journal_mode=delete each row does
+    // a full journal create/fsync/delete) is the biggest time cost of a full reimport. A single
+    // failed insert within a batch skips that row and continues as before; if a batch commit
+    // fails, the whole batch is rolled back and the cursor doesn't advance, and the rescan in the
+    // next pass is covered by the request_id primary key + fingerprint dedup, without double
+    // counting.
     //
-    // session_id 记 root meta 的线程 ID：双段文件名（thread/revert 的替换
-    // rollout）下是前置 UUID，与会话管理器侧的会话身份同口径；尾部 rollout
-    // ID 只承担 request_id 去重键（event_index 按物理文件计数，不能改用
-    // 前置 ID）。
+    // session_id records the thread ID of the root meta: for two-segment file names (the
+    // replacement rollout of thread/revert) it is the leading UUID, matching the session identity
+    // on the session manager side; the trailing rollout ID only serves as the request_id dedup
+    // key (event_index is counted per physical file, so the leading ID can't be used).
     let session_thread_id = parsed.meta_thread_id.as_deref().unwrap_or(root_thread_id);
     let batch_count = to_insert.len().div_ceil(CODEX_INSERT_BATCH_SIZE);
     for (batch_index, batch) in to_insert.chunks(CODEX_INSERT_BATCH_SIZE).enumerate() {
@@ -1906,8 +1943,9 @@ fn sync_single_codex_file(
             }
         }
         if is_last_batch {
-            // 游标推进与最后一批数据同事务提交：中途崩溃时两者一起回滚，
-            // 不会出现"游标已推进但数据缺失"的丢数据窗口。
+            // Cursor advancement commits in the same transaction as the last batch of data: a
+            // crash midway rolls both back together, so there is no data loss window where "the
+            // cursor advanced but data is missing".
             update_codex_sync_state_on_conn(&tx, &file_path_str, file_modified, &parsed)?;
         }
         tx.commit()
@@ -1924,8 +1962,9 @@ fn sync_single_codex_file(
     Ok(result)
 }
 
-/// 插入单条 Codex 会话记录到 proxy_request_logs（自取锁的便捷包装，测试专用；
-/// 生产路径走 [`insert_codex_session_entry_on_conn`] 以复用批量事务与定价缓存）
+/// Insert a single Codex session record into proxy_request_logs (a convenience wrapper that takes
+/// the lock itself, test only; the production path uses [`insert_codex_session_entry_on_conn`] to
+/// reuse batch transactions and the pricing cache)
 #[cfg(test)]
 fn insert_codex_session_entry(
     db: &Database,
@@ -1950,12 +1989,13 @@ fn insert_codex_session_entry(
     )
 }
 
-/// 插入单条 Codex 会话记录到 proxy_request_logs。
+/// Insert a single Codex session record into proxy_request_logs.
 ///
-/// 调用方负责持锁/事务；`pricing_cache` 按原始 model 字符串键控（
-/// `find_codex_pricing` 是纯函数式查找，同串必同结果），全量重导时把
-/// 每事件一次的定价 SELECT 降为每模型一次。`timing` 是按事件时间戳估出来的
-/// 请求耗时和首字时间（见 [`RequestTimer`]），估不出来传 None。
+/// The caller is responsible for the lock/transaction; `pricing_cache` is keyed by the raw model
+/// string (`find_codex_pricing` is a pure lookup, so the same string always gives the same
+/// result), reducing the once-per-event pricing SELECT to once per model during a full reimport.
+/// `timing` is the request duration and time to first token estimated from event timestamps (see
+/// [`RequestTimer`]); pass None when they can't be estimated.
 #[allow(clippy::too_many_arguments)]
 fn insert_codex_session_entry_on_conn(
     conn: &rusqlite::Connection,
@@ -2003,7 +2043,7 @@ fn insert_codex_session_entry_on_conn(
         );
     }
 
-    // 计算费用
+    // Compute the cost
     let usage = TokenUsage {
         input_tokens: delta.input,
         output_tokens: delta.output,
@@ -2065,8 +2105,8 @@ fn insert_codex_session_entry_on_conn(
                 cache_read_cost,
                 cache_creation_cost,
                 total_cost,
-                timing.map_or(0, |t| t.latency_ms), // latency_ms: 按时间戳估算，0 = 没有计时
-                timing.and_then(|t| t.first_token_ms), // first_token_ms: 按时间戳估算，推不出来为 NULL
+                timing.map_or(0, |t| t.latency_ms), // latency_ms: estimated from timestamps, 0 = no timing
+                timing.and_then(|t| t.first_token_ms), // first_token_ms: estimated from timestamps, NULL when it can't be derived
                 200i64,              // status_code
                 Option::<String>::None, // error_message
                 session_id.map(|s| s.to_string()),
@@ -2075,14 +2115,14 @@ fn insert_codex_session_entry_on_conn(
                 "1.0",               // cost_multiplier
                 created_at,
                 "codex_session",     // data_source
-                INPUT_TOKEN_SEMANTICS_TOTAL, // input_tokens 含缓存读写
+                INPUT_TOKEN_SEMANTICS_TOTAL, // input_tokens includes cache reads and writes
             ]))
         .map_err(|e| AppError::Database(format!("插入 Codex 会话日志失败: {e}")))?;
 
     Ok(inserted_rows > 0)
 }
 
-/// 查找 Codex 模型定价（带归一化）
+/// Look up Codex model pricing (with normalization)
 fn find_codex_pricing(conn: &rusqlite::Connection, model_id: &str) -> Option<ModelPricing> {
     find_model_pricing(conn, &normalize_codex_model(model_id))
 }
@@ -2471,10 +2511,10 @@ mod tests {
         Ok(())
     }
 
-    /// revert 产生的替换 rollout 是 `<threadId>_<rolloutId>` 双段文件名，
-    /// root meta 的 id 是原线程 ID（第一个 UUID）、forked_from_id 为空。
-    /// 旧校验只认末尾 UUID，会把这类文件永久 deferred，其后 resume 追加
-    /// 的用量全部丢失。
+    /// The replacement rollout produced by revert has a `<threadId>_<rolloutId>` two-segment file
+    /// name, the root meta's id is the original thread ID (the first UUID) and forked_from_id is
+    /// empty. The old check only accepted the trailing UUID, leaving such files permanently
+    /// deferred and losing all usage appended by later resumes.
     #[test]
     fn test_resumed_rollout_meta_id_matching_leading_uuid_is_not_deferred() -> Result<(), AppError>
     {
@@ -2493,7 +2533,7 @@ mod tests {
 
         let parsed = parse_codex_file(&file, thread_id_from_filename(&file))?;
 
-        // 恢复会话没有显式 parent，不应因 ID 不一致被拒
+        // A resumed session has no explicit parent and shouldn't be rejected for an ID mismatch
         assert!(
             !matches!(parsed.parent, ParentResolution::Deferred(_)),
             "恢复会话不应被 deferred，实际: {:?}",
@@ -2504,9 +2544,10 @@ mod tests {
         Ok(())
     }
 
-    /// 完整同步链路下双段 rollout 的两个 UUID 分工：request_id 用尾部
-    /// rollout ID（event_index 按物理文件计数，去重键不能换），库里
-    /// session_id 记前置线程 ID，与会话管理器侧的会话身份同口径。
+    /// The division of labor between the two UUIDs of a two-segment rollout over the full sync
+    /// chain: request_id uses the trailing rollout ID (event_index is counted per physical file,
+    /// so the dedup key can't be swapped), and session_id in the database records the leading
+    /// thread ID, matching the session identity on the session manager side.
     #[test]
     fn test_resumed_rollout_session_id_uses_leading_thread_id() -> Result<(), AppError> {
         let db = Database::memory()?;
@@ -2542,12 +2583,13 @@ mod tests {
         Ok(())
     }
 
-    /// 单段文件名的不一致仍要拒收。
+    /// A mismatch in a single-segment file name must still be rejected.
     #[test]
     fn test_single_uuid_filename_meta_mismatch_still_deferred() -> Result<(), AppError> {
         let dir = tempdir().unwrap();
         let file = rollout_path(dir.path(), PARENT_ID);
-        // meta 里写的是另一个线程的 ID —— 这不是 revert 双段文件名能解释的形态
+        // The meta names another thread's ID, a form the revert two-segment file name can't
+        // explain
         write_jsonl(
             &file,
             &[
@@ -2606,7 +2648,7 @@ mod tests {
             cache_write_input: 0,
             output: 1045,
         });
-        // task 边界：相同的累计值
+        // task boundary: the same cumulative values
         let current = CumulativeTokens {
             input: 58346,
             cached_input: 46976,
@@ -2619,7 +2661,8 @@ mod tests {
 
     #[test]
     fn test_delta_saturating_sub() {
-        // 异常情况：当前值小于前值（不应发生，但需防护）
+        // Abnormal case: the current value is less than the previous one (shouldn't happen, but
+        // guard against it)
         let prev = Some(CumulativeTokens {
             input: 100,
             cached_input: 50,
@@ -3309,7 +3352,7 @@ mod tests {
 
     #[test]
     fn test_parse_cumulative_tokens_alt_field_names() {
-        // 某些版本可能使用 cache_read_input_tokens 而非 cached_input_tokens
+        // Some versions may use cache_read_input_tokens instead of cached_input_tokens
         let json: serde_json::Value = serde_json::json!({
             "input_tokens": 1000,
             "cache_read_input_tokens": 500,
@@ -3372,7 +3415,7 @@ mod tests {
     #[serial_test::serial]
     fn test_poisoned_replay_cache_does_not_deadlock_parented_sync() -> Result<(), AppError> {
         clear_codex_replay_caches();
-        // 模拟持锁断言失败把缓存锁弄中毒。
+        // Simulate poisoning the cache lock with a failed assertion while holding it.
         let _ = std::thread::spawn(|| {
             let _guard = replay_caches().lock().unwrap();
             panic!("poison the replay cache");
@@ -3402,7 +3445,8 @@ mod tests {
             ],
         );
 
-        // 放到子线程里跑：一旦回归成自锁，测试按超时失败而不是挂住整个测试进程。
+        // Run it in a child thread: if it regresses into a self-deadlock, the test fails by
+        // timeout instead of hanging the whole test process.
         let (tx, rx) = std::sync::mpsc::channel();
         std::thread::spawn(move || {
             let result = sync_test_file(&db, &child, &[&parent, &child])
@@ -3453,8 +3497,9 @@ mod tests {
         Ok(())
     }
 
-    /// 文件系统给不出文件身份时（如 Windows 访问 \\wsl.localhost）父时间线按设计不进缓存，
-    /// 这类环境只校验结果、不校验缓存复用。
+    /// When the filesystem can't give a file identity (such as Windows accessing \\wsl.localhost),
+    /// parent timelines are by design not cached, and in such environments only the result is
+    /// checked, not cache reuse.
     fn parent_cache_supported(path: &Path) -> bool {
         let supported = ParentFileStamp::from_file(&fs::File::open(path).unwrap()).is_some();
         if !supported {
@@ -3804,9 +3849,11 @@ mod tests {
         Ok(())
     }
 
-    /// paginated 线程翻页后，续写页是 `<threadId>_<rolloutId>` 双段文件名，
-    /// 首页从此不再增长。之后 spawn 的子代理 fork 时刻晚于首页最后事件，
-    /// 父时间线必须把首页与续写页拼起来看，否则子代理会被永久 deferred。
+    /// After a paginated thread turns a page, continuation pages are `<threadId>_<rolloutId>`
+    /// two-segment file names and the first page stops growing. A subagent spawned afterwards has
+    /// a fork time later than the first page's last event, and the parent timeline must be viewed
+    /// by concatenating the first and continuation pages, otherwise the subagent would be deferred
+    /// forever.
     #[test]
     #[serial_test::serial]
     fn test_paginated_parent_pages_are_merged_before_fork_cutoff() -> Result<(), AppError> {
@@ -4319,8 +4366,9 @@ mod tests {
         Ok(())
     }
 
-    /// Codex 压缩冷 rollout、恢复对话时再解压回来：两次换路径都靠游标继承防重复，
-    /// 中间把明细删掉（模拟 30 天裁剪），request_id 去重兜不住。
+    /// Codex compresses a cold rollout and decompresses it again when the conversation is resumed:
+    /// both path changes rely on cursor inheritance to prevent duplicates; the details are deleted
+    /// in between (simulating the 30-day pruning), so request_id dedup can't cover it.
     #[test]
     fn test_compressed_rollout_round_trip_never_double_counts() -> Result<(), AppError> {
         let db = Database::memory()?;
@@ -4336,7 +4384,7 @@ mod tests {
         write_jsonl(&plain, &lines);
         assert_eq!(sync_test_file(&db, &plain, &[&plain])?.imported, 1);
 
-        // MultiClaude 没赶上第二条用量，文件就被压缩了
+        // MultiClaude didn't catch the second usage entry before the file was compressed
         lines.push(token_count(200, 100, 20));
         write_jsonl(&plain, &lines);
         let compressed = compress_rollout(&plain);
@@ -4347,7 +4395,8 @@ mod tests {
         );
         assert_unchanged_codex_file_is_skipped(&db, &compressed)?;
 
-        // 恢复对话：解压回普通形态并追加；普通形态的旧游标落后于压缩形态
+        // Resume the conversation: decompress back to the plain form and append; the plain form's
+        // old cursor lags behind the compressed form's
         prune_detail_rows(&db)?;
         let plain = decompress_rollout(&compressed);
         lines.push(token_count(300, 150, 30));
@@ -4459,8 +4508,9 @@ mod tests {
 
     #[test]
     fn test_codex_session_cache_writes_dedup_against_legacy_proxy_log() -> Result<(), AppError> {
-        // v3.17.0 之前的代理不记录 Codex 缓存写入（legacy 语义行写入量恒为 0）。
-        // 重建时带写入量的 session 行仍是同一请求；新语义代理行保持精确匹配。
+        // Proxies before v3.17.0 didn't record Codex cache writes (legacy-semantics rows always
+        // have 0 writes). A session row carrying a write amount at rebuild is still the same
+        // request; new-semantics proxy rows keep exact matching.
         let db = Database::memory()?;
         {
             let conn = lock_conn!(db.conn);
@@ -4613,7 +4663,7 @@ mod tests {
         Ok(())
     }
 
-    // ── 模型名归一化测试 ──
+    // ── Model name normalization tests ──
 
     #[test]
     fn test_normalize_codex_model_lowercase() {
@@ -4671,7 +4721,7 @@ mod tests {
 
     #[test]
     fn test_cached_clamped_to_input() {
-        // cached > input 的异常场景应被 min() 钳制
+        // The abnormal case of cached > input should be clamped by min()
         let prev = Some(CumulativeTokens {
             input: 100,
             cached_input: 0,
@@ -4680,24 +4730,25 @@ mod tests {
         });
         let current = CumulativeTokens {
             input: 110,       // delta = 10
-            cached_input: 80, // delta = 80（异常：大于 input delta）
+            cached_input: 80, // delta = 80 (abnormal: greater than the input delta)
             cache_write_input: 0,
             output: 60,
         };
         let delta = compute_delta(&prev, &current);
-        // 钳制前：cached_input = 80, input = 10
+        // Before clamping: cached_input = 80, input = 10
         assert_eq!(delta.cached_input, 80);
         assert_eq!(delta.input, 10);
-        // 实际钳制在调用侧：delta.cached_input.min(delta.input)
+        // The actual clamping is on the caller side: delta.cached_input.min(delta.input)
         let clamped = delta.cached_input.min(delta.input);
         assert_eq!(clamped, 10);
     }
 
-    /// 真实语料回放验收 harness（仅手动运行，勿在 CI 跑）。
+    /// Acceptance harness replaying a real corpus (run manually only, don't run in CI).
     ///
-    /// 把真实 `~/.codex/sessions` 语料在内存库上做一次全量重导，输出计时与
-    /// 结果快照。用于性能改动的行为等价验证：改动前后各跑一次，两侧
-    /// `CODEX_REPLAY_OUT` 文件必须逐字节相同。
+    /// Does a full reimport of the real `~/.codex/sessions` corpus into an in-memory database, and
+    /// outputs timing and a result snapshot. Used to verify behavioral equivalence of performance
+    /// changes: run once before and once after the change, and the `CODEX_REPLAY_OUT` files on
+    /// both sides must be byte-for-byte identical.
     ///
     /// ```bash
     /// CODEX_REPLAY_OUT=/tmp/replay.tsv \
@@ -4716,8 +4767,8 @@ mod tests {
             return Ok(());
         }
 
-        // 临时 HOME 里只放一个指向真实语料的只读 symlink，避免测试
-        // 触碰真实 ~/.cc-switch / ~/.codex 下的任何其他内容。
+        // The temporary HOME holds only a read-only symlink pointing to the real corpus, so the
+        // test doesn't touch anything else under the real ~/.cc-switch / ~/.codex.
         let temp = tempfile::tempdir().expect("create temp home");
         fs::create_dir_all(temp.path().join(".codex")).expect("mkdir .codex");
         #[cfg(unix)]
@@ -4727,8 +4778,9 @@ mod tests {
         std::env::set_var("CC_SWITCH_TEST_HOME", temp.path());
 
         clear_codex_replay_caches();
-        // CODEX_REPLAY_DISK=1 时用临时 HOME 下的磁盘库：逐行 autocommit 的
-        // 主要成本是磁盘 journal fsync，内存库测不出真实写库开销。
+        // With CODEX_REPLAY_DISK=1 use a disk database under the temporary HOME: the main cost of
+        // per-row autocommit is the disk journal fsync, and an in-memory database can't measure
+        // the real write overhead.
         let db = if std::env::var("CODEX_REPLAY_DISK").is_ok() {
             Database::init()?
         } else {
@@ -4806,8 +4858,9 @@ mod tests {
         Ok(())
     }
 
-    /// 按 Codex 实际写出的键顺序（timestamp、type、payload）拼一行；`json!` 会把键
-    /// 按字母排序，行头判断种类靠的是真实顺序
+    /// Assemble a line in the key order Codex actually writes (timestamp, type, payload); `json!`
+    /// sorts keys alphabetically, and determining the kind from the line head relies on the real
+    /// order
     fn raw_line(timestamp: &str, kind: &str, payload: &str) -> String {
         format!(r#"{{"timestamp":"{timestamp}","type":"{kind}","payload":{payload}}}"#)
     }
@@ -4823,7 +4876,7 @@ mod tests {
         )
     }
 
-    /// `total` 是累计用量，`last` 是这一次请求的用量
+    /// `total` is the cumulative usage, `last` is this request's usage
     fn raw_token_count(timestamp: &str, total: (u64, u64), last: (u64, u64)) -> String {
         raw_line(
             timestamp,
@@ -4863,7 +4916,7 @@ mod tests {
             .collect()
     }
 
-    /// 新版 Codex 的 `item_completed`，键顺序照实际日志
+    /// `item_completed` of newer Codex, with key order as in real logs
     fn raw_item_completed(timestamp: &str, item_type: &str, started_at_ms: i64) -> String {
         raw_line(
             timestamp,
@@ -4891,7 +4944,7 @@ mod tests {
             raw_item("2026-10-02T03:00:01.000Z", USER_MESSAGE),
             raw_item("2026-10-02T03:00:05.000Z", REASONING),
             raw_item("2026-10-02T03:00:09.000Z", TOOL_CALL),
-            // 响应在这里结束；token_count 要等工具跑完才写
+            // The response ends here; token_count is only written after the tool finishes
             raw_line(
                 "2026-10-02T03:00:09.500Z",
                 "token_usage_record",
@@ -4899,7 +4952,8 @@ mod tests {
             ),
             raw_item("2026-10-02T03:00:20.000Z", TOOL_OUTPUT),
             raw_token_count("2026-10-02T03:00:20.001Z", (100, 600), (100, 600)),
-            // 第二次请求：用量记录对不上这次请求，不采信，退回 token_count 的时刻
+            // Second request: the usage record doesn't match this request, so don't trust it and
+            // fall back to the token_count time
             raw_item("2026-10-02T03:00:25.000Z", REASONING),
             raw_item("2026-10-02T03:00:30.000Z", ASSISTANT_MESSAGE),
             raw_line(
@@ -4912,7 +4966,7 @@ mod tests {
 
         assert_eq!(parsed_latencies(&lines), vec![Some(8_500), Some(10_299)]);
 
-        // 估出来的耗时要落进库里
+        // The estimated duration must be saved to the database
         let dir = tempdir().unwrap();
         let file = rollout_path(dir.path(), PARENT_ID);
         let mut contents = session_meta(PARENT_ID).to_string();
@@ -4936,7 +4990,7 @@ mod tests {
 
     #[test]
     fn test_first_token_is_the_earliest_model_output_item_start() -> Result<(), AppError> {
-        // 2026-10-02T03:00:00Z 的毫秒时间戳
+        // Millisecond timestamp of 2026-10-02T03:00:00Z
         let base = 1_790_910_000_000;
         let lines = vec![
             raw_line(
@@ -4945,7 +4999,8 @@ mod tests {
                 r#"{"model":"gpt-5"}"#,
             ),
             raw_item("2026-10-02T03:00:01.000Z", USER_MESSAGE),
-            // 第一次请求：思考从 3.2 秒开始，回复晚一些；工具执行项不算模型输出
+            // First request: thinking starts at 3.2 seconds and the reply a bit later; the tool
+            // execution item doesn't count as model output
             raw_item_completed("2026-10-02T03:00:05.000Z", "Reasoning", base + 3_200),
             raw_item("2026-10-02T03:00:05.001Z", REASONING),
             raw_item_completed("2026-10-02T03:00:06.000Z", "AgentMessage", base + 5_500),
@@ -4956,7 +5011,8 @@ mod tests {
                 &format!(r#"{{"turn_id":"t1","usage":{}}}"#, raw_usage(100, 600)),
             ),
             raw_token_count("2026-10-02T03:00:06.101Z", (100, 600), (100, 600)),
-            // 第二次请求一开头就是工具调用，没有思考和回复项，推不出首字
+            // The second request starts directly with a tool call, with no thinking or reply
+            // item, so the first token can't be derived
             raw_item_completed("2026-10-02T03:00:07.000Z", "CommandExecution", base + 6_500),
             raw_item("2026-10-02T03:00:09.000Z", TOOL_CALL),
             raw_line(
@@ -4965,7 +5021,8 @@ mod tests {
                 &format!(r#"{{"turn_id":"t1","usage":{}}}"#, raw_usage(200, 700)),
             ),
             raw_token_count("2026-10-02T03:00:09.101Z", (300, 1300), (200, 700)),
-            // 第三次请求：开始时刻比起点还早，说明对不上，不要
+            // Third request: the start time is even earlier than the start point, showing they
+            // don't match, so discard
             raw_item_completed("2026-10-02T03:00:11.000Z", "AgentMessage", base + 9_000),
             raw_item("2026-10-02T03:00:11.001Z", ASSISTANT_MESSAGE),
             raw_line(
@@ -4982,7 +5039,7 @@ mod tests {
         );
         assert_eq!(parsed_first_tokens(&lines), vec![Some(2_200), None, None]);
 
-        // 推出来的首字要落进库里
+        // The derived time to first token must be saved to the database
         let dir = tempdir().unwrap();
         let file = rollout_path(dir.path(), PARENT_ID);
         let mut contents = session_meta(PARENT_ID).to_string();
@@ -5009,10 +5066,12 @@ mod tests {
         let lines = vec![
             raw_item("2026-08-03T03:00:01.000Z", USER_MESSAGE),
             raw_item("2026-08-03T03:00:06.000Z", TOOL_CALL),
-            // 工具跑了 10 秒，token_count 紧跟着工具结果写出
+            // The tool ran for 10 seconds, and token_count was written right after the tool
+            // result
             raw_item("2026-08-03T03:00:16.000Z", TOOL_OUTPUT),
             raw_token_count("2026-08-03T03:00:16.001Z", (100, 600), (100, 600)),
-            // 限额刷新时重发的快照不是一次请求，不能把下一次请求的起点往后挪
+            // The snapshot resent on rate limit refresh isn't a request and must not move the
+            // next request's start later
             raw_token_count("2026-08-03T03:00:17.000Z", (100, 600), (100, 600)),
             raw_item("2026-08-03T03:00:20.000Z", REASONING),
             raw_item("2026-08-03T03:00:22.000Z", ASSISTANT_MESSAGE),
@@ -5024,7 +5083,8 @@ mod tests {
 
     #[test]
     fn test_latency_ignores_items_written_after_their_token_count() {
-        // 2025 年的布局：输出项和工具结果补写在它们那次响应的 token_count 之后
+        // 2025 layout: output items and tool results are written after the token_count of their
+        // response
         let lines = vec![
             raw_item("2025-10-30T08:00:01.000Z", USER_MESSAGE),
             raw_token_count("2025-10-30T08:00:08.000Z", (100, 600), (100, 600)),
@@ -5036,7 +5096,8 @@ mod tests {
                 "turn_context",
                 r#"{"model":"gpt-5"}"#,
             ),
-            // 用户隔了一分多钟才发下一条消息，这段空闲不算进请求耗时
+            // The user sent the next message more than a minute later; this idle time doesn't
+            // count towards the request duration
             raw_item("2025-10-30T08:01:40.000Z", USER_MESSAGE),
             raw_token_count("2025-10-30T08:01:50.000Z", (300, 1300), (200, 700)),
         ];
@@ -5054,7 +5115,8 @@ mod tests {
             classify_timing_line(&raw_item("2026-10-02T03:00:00.250Z", &long_output)),
             Some((1_790_910_000_250, TimingLine::ToolOutput))
         );
-        // 正文里出现的字样不影响判断：种类只看信封上的 type
+        // Words appearing in the body don't affect the judgment: the kind only looks at the type
+        // on the envelope
         let quoted =
             r#"{"type":"message","role":"user","content":"\"type\":\"token_usage_record\""}"#;
         assert_eq!(
@@ -5085,7 +5147,8 @@ mod tests {
         const DEVELOPER_MESSAGE: &str = r#"{"type":"message","role":"developer","content":[]}"#;
         let lines = vec![
             raw_item("2026-10-02T03:00:01.000Z", USER_MESSAGE),
-            // 这次请求出了一段思考就被用户中断，等不到 token_count
+            // This request output a bit of thinking and was interrupted by the user, so no
+            // token_count arrives
             raw_item("2026-10-02T03:00:10.000Z", REASONING),
             raw_line(
                 "2026-10-02T03:00:20.000Z",
@@ -5101,7 +5164,8 @@ mod tests {
             raw_item("2026-10-02T03:02:20.000Z", REASONING),
             raw_item("2026-10-02T03:02:30.000Z", ASSISTANT_MESSAGE),
             raw_token_count("2026-10-02T03:02:30.100Z", (100, 600), (100, 600)),
-            // 响应中途插进来的 developer 消息不是新一轮，起点不动
+            // A developer message inserted midway through a response isn't a new turn, and the
+            // start stays put
             raw_item("2026-10-02T03:02:35.000Z", REASONING),
             raw_item("2026-10-02T03:02:36.000Z", DEVELOPER_MESSAGE),
             raw_item("2026-10-02T03:02:40.000Z", ASSISTANT_MESSAGE),

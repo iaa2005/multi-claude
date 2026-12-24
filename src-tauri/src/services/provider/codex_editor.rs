@@ -1,17 +1,23 @@
-//! Codex 供应商编辑器：底部的 config.toml 就是「切到这个供应商之后 config.toml 的样子」。
+//! Codex provider editor: the config.toml at the bottom is "what config.toml looks like after
+//! switching to this provider".
 //!
-//! - 显示：在内存里对当前 live 做一次切换投影（和切换用同一个补丁），关键字段、独有字段
-//!   换成这个供应商的，其余部分是 live 原样。Key 显示在 API Key 输入框里（行的 `auth`），
-//!   不在 TOML 里重复。
-//! - 保存：关键字段、独有字段写回这个供应商的行（行里其余内容原样保留）；其余部分的改动
-//!   是 Codex 的全局设置，经引擎写进 live，只改用户动过的键。编辑的是直连模式下的当前
-//!   供应商时，关键字段和独有字段在同一次写入里也换进 live。
-//! - 三方比较：每个改动都带着打开编辑器时的原值，live 里这个键已经被别的程序改成了第三个
-//!   值就算冲突，由用户选保留哪一边。
+//! - Display: a switch projection applied to the current live in memory (using the same patch as
+//!   switching), with the key fields and exclusive fields replaced by this provider's and the rest
+//!   as in live. The Key is shown in the API Key input (the row's `auth`) and is not repeated in
+//!   the TOML.
+//! - Save: key fields and exclusive fields are written back to this provider's row (the rest of
+//!   the row is kept as is); changes to the other parts are Codex global settings, written into
+//!   live through the engine, changing only keys the user touched. When editing the current
+//!   provider in direct mode, the key fields and exclusive fields are also swapped into live in
+//!   the same write.
+//! - Three-way comparison: every change carries the original value from when the editor was
+//!   opened; if this key in live has been changed to a third value by another program, it is a
+//!   conflict, and the user chooses which side to keep.
 //!
-//! 改动的粒度：顶层的值；顶层表里的每个键（`[mcp_servers.fs]` 这类子表按整张算）；
-//! `[model_providers]` 下 MultiClaude 路由表以外的每张表。嵌在用户表里的模型名是关键字段，
-//! 不算全局改动。
+//! Granularity of changes: top-level values; each key in top-level tables (sub-tables like
+//! `[mcp_servers.fs]` count as a whole); each table under `[model_providers]` other than
+//! MultiClaude's route table. Model names embedded in user tables are key fields and do not count
+//! as global changes.
 
 use std::sync::Arc;
 
@@ -48,8 +54,10 @@ fn is_nested_floor(parent: &str, key: &str) -> bool {
         .any(|segments| segments.len() == 2 && segments[0] == parent && segments[1] == key)
 }
 
-/// 全局设置的每个位置：关键字段、独有字段、MultiClaude 的路由表不算。`skip_routes` 是
-/// 配置选中的路由表：它归供应商（投影时按内容收成 custom 表），也不算。
+/// Every location of global settings: key fields, exclusive fields and MultiClaude's route table
+/// do not count. `skip_routes` is the route table selected by the config: it belongs to the
+/// provider (collapsed into the custom table by content during projection) and does not count
+/// either.
 fn entries(doc: &DocumentMut, skip_routes: &[&str]) -> Vec<Entry> {
     let mut entries = Vec::new();
     for (key, item) in doc.as_table().iter() {
@@ -100,7 +108,8 @@ fn selected_route(doc: &DocumentMut) -> Option<&str> {
     doc.get("model_provider").and_then(Item::as_str)
 }
 
-/// 编辑器显示的内容。`settings_config` 是这个供应商的行（新增时是空对象）。
+/// What the editor displays. `settings_config` is this provider's row (an empty object when
+/// adding).
 pub fn view(
     state: &AppState,
     settings_config: &Value,
@@ -119,7 +128,7 @@ pub fn view(
     let planned = plan_for_view(&state.db, &live_owner.owner(), &provider)?;
     planned.config().apply_to(&path, &mut doc)?;
 
-    // Key 在 API Key 输入框里（行的 auth），TOML 里不再重复显示。
+    // The Key is in the API Key input (the row's auth) and is not repeated in the TOML.
     let row_key = settings_config
         .get("auth")
         .and_then(crate::codex_config::extract_codex_auth_api_key);
@@ -153,11 +162,12 @@ pub fn view(
     })
 }
 
-/// 还没填 Key 的行按「填了 Key」投影时用的占位 Key。只出现在内存里的投影中：显示前、存行
-/// 前都去掉，从不写盘。
+/// Placeholder Key used when a row without a Key is projected as "Key filled in". It appears only
+/// in in-memory projections: removed before display and before saving the row, never written to
+/// disk.
 const PENDING_KEY: &str = "cc-switch-editor-pending-key";
 
-/// `settings` 换上占位 Key（没有 `auth` 就补一个）。
+/// Puts the placeholder Key into `settings` (adding an `auth` if missing).
 fn with_pending_key(settings: &Value) -> Option<Value> {
     let mut settings = settings.clone();
     let auth = settings
@@ -172,11 +182,14 @@ fn with_pending_key(settings: &Value) -> Option<Value> {
     Some(settings)
 }
 
-/// 编辑器显示用的投影。新增对话框一打开就投影自定义模板，选第三方预设也会投影，这时 Key
-/// 还没填：行里的 `requires_openai_auth = true`（或顶层 `openai_base_url`）会被切换的
-/// 安全闸拒绝。显示不该拒：Key 本来就不在 TOML 里显示，填没填显示都一样。只对这一个错误
-/// 按占位 Key 再投影一次；再投影也不行就报原来的错。安全闸留在写 live 的地方（切换、编辑
-/// 当前供应商、重写代理契约），它们用的都是真实的行。
+/// Projection for editor display. The add dialog projects the custom template as soon as it opens,
+/// and choosing a third-party preset also projects, when the Key is not yet filled in:
+/// `requires_openai_auth = true` in the row (or a top-level `openai_base_url`) would be rejected
+/// by the switching safety gate. Display should not refuse: the Key is not shown in the TOML
+/// anyway, so it looks the same whether filled or not. Only for this one error, project once more
+/// with the placeholder Key; if that still fails, report the original error. The safety gate stays
+/// where live is written (switching, editing the current provider, rewriting the proxy contract),
+/// all of which use the real rows.
 fn plan_for_view(
     db: &Database,
     owner: &Owner<'_>,
@@ -202,9 +215,11 @@ fn plan_for_view(
     plan(&pending).map_err(|_| error)
 }
 
-/// 保存时拆行用的投影。没填 Key 的行照样能存（和不经编辑器的新增一样，表单会先确认一次）：
-/// 存行不写 live。行要进 live 时（编辑直连的当前供应商、新增第一个供应商、它是代理路由那
-/// 家）写入按真实的行再投影一次，安全闸在那里拦，行跟着撤回。
+/// Projection used to split the row on save. A row without a Key can still be saved (same as
+/// adding without the editor, the form confirms once first): saving the row does not write live.
+/// When the row goes into live (editing the direct current provider, adding the first provider, it
+/// being the proxy route provider), the write projects once more from the real row, the safety
+/// gate blocks there, and the row is rolled back.
 fn project_for_save(input: &RowInput<'_>) -> Result<CodexProjection, AppError> {
     let error = match CodexProjection::of(input) {
         Err(error) if is_keyless_fallback(&error) => error,
@@ -231,7 +246,7 @@ fn project_for_save(input: &RowInput<'_>) -> Result<CodexProjection, AppError> {
     Ok(projection)
 }
 
-/// 行里保存着、但不随切换生效的全局设置。
+/// Global settings stored in the row that do not take effect with switching.
 fn inactive_fields(row_text: &str, display: &DocumentMut) -> Vec<InactiveField> {
     let Ok(row) = row_text.parse::<DocumentMut>() else {
         return Vec::new();
@@ -239,13 +254,14 @@ fn inactive_fields(row_text: &str, display: &DocumentMut) -> Vec<InactiveField> 
     editor_toml::inactive_fields(entries(&row, selected_route(&row).as_slice()), display)
 }
 
-/// 一次编辑器保存：存进行的内容，和要写进 live 的全局改动。
+/// One editor save: the content stored into the row, and the global changes to write into live.
 pub(crate) struct CodexEditorPlan {
     pub row_settings: Value,
     pub edits: TomlEdits,
 }
 
-/// live 现在归谁：接上代理时是契约，否则是直连指针那家。
+/// Who live belongs to now: the contract when the proxy is attached, otherwise the direct
+/// pointer's provider.
 struct LiveOwner {
     mode: crate::mode::state::ModeState,
     direct: Option<Provider>,
@@ -270,11 +286,13 @@ impl LiveOwner {
     }
 }
 
-/// live 里用户自己的独有字段：live 现在对应的那家带进来的（值还相同的）不算。只给不知道
-/// 草稿的新增用（见 [`Origin::Live`]）。
+/// The user's own exclusive fields in live: those brought in by the provider live currently
+/// corresponds to (with the same value) do not count. Only for adding where the draft is unknown
+/// (see [`Origin::Live`]).
 ///
-/// 只读 live、按值去掉那一家的，不走投影：投影会校验生效的 profile，而空行不写
-/// `model_provider`，profile 选了路由表就会被当成覆盖路由拒绝。
+/// Only reads live and removes that provider's by value, without projecting: projection validates
+/// the effective profile, while an empty row writes no `model_provider`, so a profile selecting
+/// the route table would be rejected as overriding the route.
 pub(crate) fn live_exclusive(state: &AppState) -> Result<Vec<Entry>, AppError> {
     let path = get_codex_config_path();
     let pre = read_current(&path)?;
@@ -302,30 +320,35 @@ fn exclusive_entries(doc: &DocumentMut) -> Vec<Entry> {
         .collect()
 }
 
-/// 编辑器显示里的独有字段是从哪来的：显示的是某份配置投影到 live 上的样子，这份配置里没有
-/// 的独有字段就是从 live 带进来的。
+/// Where the exclusive fields in the editor display come from: what is shown is a config projected
+/// onto live, and exclusive fields not in that config were brought in from live.
 pub(crate) enum Origin {
-    /// 投影成底的那份配置：编辑已有供应商时是它的行，新增时是预设草稿。
+    /// The config used as the base of the projection: its row when editing an existing provider,
+    /// the preset draft when adding.
     Row(DocumentMut),
-    /// 新增时不知道草稿（旧的调用方）：和 live 里用户自己的独有字段比值，打开之后 live 被
-    /// 改过就分不准。
+    /// The draft is unknown when adding (old callers): compare with the values of the user's own
+    /// exclusive fields in live; if live was modified after opening, they cannot be told apart
+    /// reliably.
     Live(Vec<Entry>),
 }
 
 impl Origin {
-    /// `settings` 是行或草稿的 `settings_config`。
+    /// `settings` is the `settings_config` of the row or draft.
     pub(crate) fn row(settings: &Value) -> Result<Self, AppError> {
         Ok(Self::Row(parse_text(config_text(settings), "origin")?))
     }
 }
 
-/// 把编辑器里的完整配置拆开：关键字段、独有字段换进行（行里其余内容原样保留），其余部分
-/// 和 `base` 比，得出用户改过的全局设置。行本身解析不了在这里报错；没填 Key 不拦（见
-/// [`project_for_save`]）。
+/// Splits the full config in the editor: key fields and exclusive fields are swapped into the row
+/// (the rest of the row is kept as is), and the other parts are compared with `base` to get the
+/// global settings the user changed. A row that cannot be parsed errors here; a missing Key does
+/// not block (see [`project_for_save`]).
 ///
-/// 从 live 带进来的独有字段不归这个供应商：用户没动就不收进行、也不写（否则切走时会把
-/// 用户自己的设置删掉，打开编辑器之后客户端改的值也会被盖回去），用户删了就从 live 删。
-/// 哪些是从 live 带进来的见 [`Origin`]。
+/// Exclusive fields brought in from live do not belong to this provider: if the user did not touch
+/// them, they are neither collected into the row nor written (otherwise switching away would
+/// delete the user's own settings, and values changed by the client after the editor opened would
+/// be overwritten); if the user deleted them, they are deleted from live. See [`Origin`] for which
+/// were brought in from live.
 pub(crate) fn plan_save(
     stored_row: Option<&Value>,
     edited: &Value,
@@ -361,8 +384,9 @@ pub(crate) fn plan_save(
         .into_iter()
         .filter(|entry| edited_doc.get(&entry.path[0]).is_none());
 
-    // 打开时和保存时选中的路由表都归供应商：用户在编辑器里把 custom 改名成别的表，那张表
-    // 连同里面的 Key 不能当成全局设置留在 live 里。
+    // The route tables selected at open and at save both belong to the provider: if the user
+    // renames custom to another table in the editor, that table, with the Key in it, must not be
+    // left in live as a global setting.
     let routes: Vec<&str> = [selected_route(&base_doc), selected_route(&edited_doc)]
         .into_iter()
         .flatten()
@@ -375,8 +399,10 @@ pub(crate) fn plan_save(
     })
 }
 
-/// 把编辑器里的关键字段、独有字段存回行：行的 `config` 里这两类键换成编辑器的，其余内容
-/// 原样保留（降级后旧版会整份使用这些行）；`auth`、模型目录等表单字段取编辑器的。
+/// Stores the editor's key fields and exclusive fields back into the row: these two kinds of keys
+/// in the row's `config` are replaced by the editor's and the rest is kept as is (old versions use
+/// these rows whole after a downgrade); form fields such as `auth` and the model catalog are taken
+/// from the editor.
 fn store_into_row(
     stored_row: Option<&Value>,
     edited: &Value,
@@ -460,11 +486,12 @@ fn store_into_row(
     Ok(row)
 }
 
-/// 编辑器改动之外，同一次写入里要不要把关键字段也换进 live。
+/// Besides the editor's changes, whether to also swap the key fields into live in the same write.
 pub(crate) enum KeyFields<'a> {
-    /// 只写全局改动。
+    /// Write only the global changes.
     None,
-    /// 直连模式下编辑当前供应商：`prev` 是编辑前的行，`set_pointer` 为新增第一个供应商。
+    /// Editing the current provider in direct mode: `prev` is the row before editing,
+    /// `set_pointer` is for adding the first provider.
     Direct {
         prev: Option<&'a Provider>,
         target: &'a Provider,
@@ -472,7 +499,7 @@ pub(crate) enum KeyFields<'a> {
     },
 }
 
-/// 把编辑器保存的改动写进 live。没有要写的就什么都不做。
+/// Writes the changes saved by the editor into live. Does nothing if there is nothing to write.
 pub(crate) fn write_live(
     db: &Database,
     manager: &Arc<CodexOAuthManager>,
@@ -555,14 +582,14 @@ mod tests {
         let base = doc(LIVE);
         let edited = doc(&LIVE.replace("on-request", "never"));
         let edits = global_changes(&base, &edited);
-        // 编辑期间别的程序把它改成了第三个值。
+        // Another program changed it to a third value while editing.
         let mut live = doc(&LIVE.replace("on-request", "untrusted"));
         let err = edits
             .apply_to(Path::new("config.toml"), &mut live)
             .expect_err("conflict");
         assert!(matches!(err, LiveWriteError::EditConflict { .. }));
 
-        // 没被别人改过：照写，其余字节不动。
+        // Not changed by anyone else: write as is, leaving other bytes untouched.
         let mut live = doc(LIVE);
         edits.apply_to(Path::new("config.toml"), &mut live).unwrap();
         assert_eq!(live.to_string(), LIVE.replace("on-request", "never"));
@@ -613,7 +640,8 @@ mod tests {
         );
     }
 
-    /// #8039：顶层 base_url 的旧形态行原样保存，地址不能丢，归一成 custom 表。
+    /// #8039: rows in the old shape with a top-level base_url are saved as is; the address must
+    /// not be lost, so it is normalized into the custom table.
     #[test]
     fn saving_a_top_level_base_url_row_keeps_the_address() {
         let stored = json!({

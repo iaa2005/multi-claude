@@ -1,29 +1,34 @@
 /**
- * 用户上传的供应商图标。
+ * Provider icons uploaded by the user.
  *
- * 图片在这里统一重新编码成 96×96 的 PNG，以 data URI 存进 `provider.icon`，
- * 随行数据一起同步、复制。原始文件（SVG、带 EXIF 的 JPEG 等）永远不进库：
- * SVG 只经 <img> 加载（不执行脚本、不加载外部资源），再画到 canvas 上转成像素。
- * 后端 `services/provider/icon.rs` 按同样的前缀和长度上限再校验一次。
+ * Images are uniformly re-encoded here into 96×96 PNG and stored as a data URI
+ * in `provider.icon`, syncing and copying along with the row data. The original
+ * files (SVG, JPEG with EXIF, etc.) never go into the database:
+ * SVG is only loaded through <img> (no script execution, no external
+ * resources), then drawn onto a canvas and turned into pixels.
+ * The backend `services/provider/icon.rs` validates again with the same prefix
+ * and length limit.
  */
 
 export const CUSTOM_ICON_PREFIX = "data:image/png;base64,";
 
-/** 整个 data URI 的长度上限，和后端的 `MAX_CUSTOM_ICON_LENGTH` 一致 */
+/** Length limit of the whole data URI, matching the backend's `MAX_CUSTOM_ICON_LENGTH` */
 export const MAX_CUSTOM_ICON_LENGTH = 64 * 1024;
 
-/** 上传文件的体积上限 */
+/** Size limit of the uploaded file */
 export const MAX_UPLOAD_BYTES = 2 * 1024 * 1024;
 
-/** 解码后的宽高上限，挡住体积很小、声明尺寸巨大的图片把内存撑爆 */
+/** Width/height limit after decoding, stopping images that are tiny in bytes but declare huge dimensions from blowing up memory */
 const MAX_SOURCE_DIMENSION = 4096;
 
-/** 输出尺寸：32px 图标框在 3 倍屏上的像素数 */
+/** Output size: the pixel count of a 32px icon box on a 3x screen */
 const OUTPUT_SIZE = 96;
 
 /**
- * 透明 logo 占输出画布的比例，和 ProviderIconBox 里透明 logo（22px）在 32px 框里的比例一致。
- * 自定义图标一律按铺满整框渲染，留白直接画进像素里。
+ * The share of the output canvas a transparent logo occupies, matching the
+ * ratio of a transparent logo (22px) in the 32px box in ProviderIconBox.
+ * Custom icons are always rendered filling the whole box, with the padding
+ * drawn straight into the pixels.
  */
 const GLYPH_RATIO = 22 / 32;
 
@@ -34,7 +39,7 @@ const ACCEPTED_TYPES: Record<string, string> = {
   "image/svg+xml": "svg",
 };
 
-/** 给 <input type="file"> 的 accept */
+/** The accept for <input type="file"> */
 export const CUSTOM_ICON_ACCEPT = Object.keys(ACCEPTED_TYPES).join(",");
 
 export type CustomIconErrorCode =
@@ -50,18 +55,20 @@ export class CustomIconError extends Error {
   }
 }
 
-/** 宽高上限，和后端的 `MAX_CUSTOM_ICON_DIMENSION` 一致 */
+/** Width/height limit, matching the backend's `MAX_CUSTOM_ICON_DIMENSION` */
 const MAX_CUSTOM_ICON_DIMENSION = 256;
 
-/** PNG 签名 + IHDR 块长度（固定 13）+ 块类型，共 16 字节 */
+/** PNG signature + IHDR chunk length (fixed 13) + chunk type, 16 bytes in total */
 const PNG_HEADER_PREFIX = "\x89PNG\r\n\x1a\n\x00\x00\x00\x0dIHDR";
 
 /**
- * 能不能当自定义图标渲染。
+ * Whether it can be rendered as a custom icon.
  *
- * 渲染前的兜底：SQL 导入、云同步、旧版写入都可能绕过保存时的校验，这里按同样的
- * 长度上限检查，再从 PNG 文件头读出宽高，挡住「体积小、声明尺寸巨大」的图片。
- * 不合格的值当作没有图标，显示首字母。
+ * A safety net before rendering: SQL import, cloud sync and writes by old
+ * versions can all bypass validation on save, so check here with the same
+ * length limit, then read width and height from the PNG header to stop images
+ * that are "small in bytes, huge in declared dimensions".
+ * Invalid values are treated as no icon and show the first letter.
  */
 export function isCustomIcon(icon?: string | null): icon is string {
   if (
@@ -71,7 +78,8 @@ export function isCustomIcon(icon?: string | null): icon is string {
   ) {
     return false;
   }
-  // PNG 前 24 字节：签名 8 + IHDR 块长度 4 + 类型 4 + 宽 4 + 高 4，正好 32 个 base64 字符
+  // First 24 bytes of a PNG: signature 8 + IHDR chunk length 4 + type 4 + width
+  // 4 + height 4, exactly 32 base64 characters
   let header: string;
   try {
     header = atob(
@@ -80,8 +88,10 @@ export function isCustomIcon(icon?: string | null): icon is string {
   } catch {
     return false;
   }
-  // 浏览器按内容识别图片格式，不看 data URI 声明的类型：签名不对的内容（比如伪装的 GIF）
-  // 会按它真实的格式解码，下面从 IHDR 读出的宽高就不算数了
+  // Browsers identify the image format by content, ignoring the type declared
+  // in the data URI: content with the wrong signature (e.g. a disguised GIF) is
+  // decoded in its real format, and then the width and height read from IHDR
+  // below don't count
   if (header.length < 24 || !header.startsWith(PNG_HEADER_PREFIX)) return false;
   const readU32 = (offset: number) =>
     ((header.charCodeAt(offset) << 24) |
@@ -99,7 +109,7 @@ export function isCustomIcon(icon?: string | null): icon is string {
   );
 }
 
-/** 按扩展名补 MIME：部分系统选 SVG 时 file.type 为空 */
+/** Fill in MIME by extension: on some systems file.type is empty when selecting SVG */
 function resolveMimeType(file: File): string | undefined {
   if (file.type && ACCEPTED_TYPES[file.type]) return file.type;
   const ext = file.name.split(".").pop()?.toLowerCase();
@@ -123,7 +133,8 @@ function readAsDataUrl(file: File, mimeType: string): Promise<string> {
     const reader = new FileReader();
     reader.onload = () => {
       const result = String(reader.result ?? "");
-      // 用核对过的 MIME 重写前缀，不信浏览器给的 file.type
+      // Rewrite the prefix with the verified MIME, don't trust the file.type
+      // given by the browser
       const comma = result.indexOf(",");
       if (comma < 0) {
         reject(new CustomIconError("decodeFailed"));
@@ -142,7 +153,7 @@ function loadImage(src: string): Promise<HTMLImageElement> {
     img.decoding = "async";
     img.onload = () => resolve(img);
     img.onerror = () => reject(new CustomIconError("decodeFailed"));
-    // CSP 的 img-src 允许 data:，不允许 blob:，所以走 data URI
+    // CSP img-src allows data: but not blob:, so go through a data URI
     img.src = src;
   });
 }
@@ -158,7 +169,7 @@ function createCanvas(size: number): CanvasRenderingContext2D {
   return ctx;
 }
 
-/** 四个角都不透明且接近正方形：当作自带底色的方块图标，铺满整框 */
+/** All four corners opaque and close to square: treat as a tile icon with its own background and fill the whole box */
 function looksLikeTile(img: HTMLImageElement, w: number, h: number): boolean {
   const aspect = w / h;
   if (aspect < 0.9 || aspect > 1.1) return false;
@@ -174,8 +185,10 @@ function looksLikeTile(img: HTMLImageElement, w: number, h: number): boolean {
 }
 
 /**
- * 把用户选的图片转成可以存进 `provider.icon` 的 PNG data URI。
- * 失败时抛 {@link CustomIconError}，调用方按 code 提示。
+ * Convert the image the user picked into a PNG data URI that can be stored in
+ * `provider.icon`.
+ * Throws {@link CustomIconError} on failure, and the caller shows a message by
+ * code.
  */
 export async function normalizeIconFile(file: File): Promise<string> {
   const mimeType = resolveMimeType(file);
@@ -185,12 +198,13 @@ export async function normalizeIconFile(file: File): Promise<string> {
   return rasterize(await readAsDataUrl(file, mimeType));
 }
 
-/** 后端下载的图标最大 256 KB，base64 之后再留一点前缀的余量 */
+/** Icons downloaded by the backend are at most 256 KB; leave a little headroom for the prefix after base64 */
 const MAX_DOWNLOADED_DATA_URI_LENGTH = Math.ceil((256 * 1024 * 4) / 3) + 64;
 
 /**
- * 把深链接 `iconUrl` 下载回来的图片（后端 `fetch_deeplink_icon` 核对过类型的 data URI）
- * 转成可以存进 `provider.icon` 的 PNG data URI，流程和上传一样。
+ * Convert the image downloaded from a deep link `iconUrl` (a data URI whose
+ * type the backend `fetch_deeplink_icon` verified) into a PNG data URI that can
+ * be stored in `provider.icon`, with the same flow as uploading.
  */
 export async function normalizeIconDataUri(dataUri: string): Promise<string> {
   const accepted = Object.keys(ACCEPTED_TYPES).some((type) =>
@@ -203,11 +217,11 @@ export async function normalizeIconDataUri(dataUri: string): Promise<string> {
   return rasterize(dataUri);
 }
 
-/** 加载图片并画成 96×96 PNG data URI */
+/** Load the image and draw it into a 96×96 PNG data URI */
 async function rasterize(src: string): Promise<string> {
   const img = await loadImage(src);
 
-  // 没写宽高的 SVG 可能报 0，按正方形处理
+  // SVG without width and height may report 0; treat it as square
   const width = img.naturalWidth || OUTPUT_SIZE;
   const height = img.naturalHeight || OUTPUT_SIZE;
   if (width > MAX_SOURCE_DIMENSION || height > MAX_SOURCE_DIMENSION) {
@@ -217,7 +231,7 @@ async function rasterize(src: string): Promise<string> {
   const ctx = createCanvas(OUTPUT_SIZE);
   try {
     if (looksLikeTile(img, width, height)) {
-      // 居中裁成正方形铺满
+      // Crop to a centered square and fill
       const side = Math.min(width, height);
       ctx.drawImage(
         img,
@@ -231,7 +245,7 @@ async function rasterize(src: string): Promise<string> {
         OUTPUT_SIZE,
       );
     } else {
-      // 等比缩进中间的 logo 区域，四周透明
+      // Scale proportionally into the middle logo area, transparent around
       const box = OUTPUT_SIZE * GLYPH_RATIO;
       const scale = box / Math.max(width, height);
       const w = width * scale;
@@ -245,7 +259,8 @@ async function rasterize(src: string): Promise<string> {
     return dataUri;
   } catch (error) {
     if (error instanceof CustomIconError) throw error;
-    // WebKit 画某些 SVG 后 canvas 会被标记为不可读，toDataURL 抛 SecurityError
+    // After WebKit draws some SVGs the canvas is marked unreadable and
+    // toDataURL throws SecurityError
     throw new CustomIconError("decodeFailed");
   }
 }

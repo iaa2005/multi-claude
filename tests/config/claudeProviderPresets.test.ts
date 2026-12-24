@@ -24,7 +24,8 @@ describe("Kimi For Coding Provider Preset", () => {
     });
   });
 
-  // 预设直接钉值，不再暴露表单输入框；要调整的用户直接改 JSON 编辑框
+  // The preset pins the value directly and no longer exposes a form input;
+  // users who want to adjust it edit the JSON box
   it("should pin the 256K context envs without exposing form fields", () => {
     const env = (kimiForCoding!.settingsConfig as any).env;
     expect(env.CLAUDE_CODE_MAX_CONTEXT_TOKENS).toBe("262144");
@@ -40,7 +41,8 @@ describe("Codex Provider Preset", () => {
     expect(codex).toBeDefined();
   });
 
-  // 预设直接钉 Codex 目录的 372K 窗口（openai/codex#31860），不暴露表单输入框
+  // The preset pins the Codex catalog's 372K window directly
+  // (openai/codex#31860), without exposing a form input
   it("should pin the Codex-catalog 372K window without exposing form fields", () => {
     const env = (codex!.settingsConfig as any).env;
     expect(env.CLAUDE_CODE_MAX_CONTEXT_TOKENS).toBe("372000");
@@ -64,9 +66,11 @@ describe("OpenCode Go Provider Preset", () => {
       ANTHROPIC_DEFAULT_SONNET_MODEL: "deepseek-v4-flash",
       ANTHROPIC_DEFAULT_OPUS_MODEL: "deepseek-v4-flash",
     });
-    // /messages 只认 x-api-key，Bearer 被网关静默忽略——勿换回 AUTH_TOKEN
+    // /messages only accepts x-api-key, and Bearer is silently ignored by the
+    // gateway. Don't change back to AUTH_TOKEN
     expect(env).not.toHaveProperty("ANTHROPIC_AUTH_TOKEN");
-    // 原生 anthropic 直连的预设不写 apiFormat（缺省即免路由）
+    // Presets with native anthropic direct don't write apiFormat (the default
+    // means no routing needed)
     expect(openCodeGo!.apiFormat).toBeUndefined();
     expect(openCodeGo!.apiKeyField).toBe("ANTHROPIC_API_KEY");
   });
@@ -96,11 +100,12 @@ describe("OpenCode Zen Provider Preset", () => {
 
     const env = (openCodeZen!.settingsConfig as any).env;
     expect(env.ANTHROPIC_BASE_URL).toBe("https://opencode.ai/zen");
-    // 和 Go 同一套网关：/messages 只认 x-api-key
+    // Same gateway as Go: /messages only accepts x-api-key
     expect(env).not.toHaveProperty("ANTHROPIC_AUTH_TOKEN");
     expect(openCodeZen!.apiKeyField).toBe("ANTHROPIC_API_KEY");
     expect(openCodeZen!.apiFormat).toBeUndefined();
-    // 免费模型外部调用会被 403，默认模型不能是 *-free / big-pickle
+    // Free models get 403 on external calls, so the default model can't be
+    // *-free / big-pickle
     for (const key of [
       "ANTHROPIC_MODEL",
       "ANTHROPIC_DEFAULT_HAIKU_MODEL",
@@ -162,7 +167,8 @@ describe("AWS Bedrock Provider Presets", () => {
     expect(bedrockApiKey).toBeDefined();
   });
 
-  // Claude Code 只从 AWS_BEARER_TOKEN_BEDROCK 读 Bedrock API Key，顶层 apiKey 不生效
+  // Claude Code only reads the Bedrock API Key from AWS_BEARER_TOKEN_BEDROCK;
+  // the top-level apiKey doesn't take effect
   it("API Key preset should carry the key in AWS_BEARER_TOKEN_BEDROCK", () => {
     const config = bedrockApiKey!.settingsConfig as any;
     expect(config).not.toHaveProperty("apiKey");
@@ -201,7 +207,7 @@ describe("Microsoft Foundry Provider Preset", () => {
     );
   });
 
-  // 官方文档的 API Key 走 x-api-key
+  // The official documentation's API Key goes through x-api-key
   it("sends the key as x-api-key", () => {
     const env = (foundry!.settingsConfig as any).env;
     expect(foundry!.apiKeyField).toBe("ANTHROPIC_API_KEY");

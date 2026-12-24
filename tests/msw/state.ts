@@ -211,7 +211,8 @@ let mcpConfigs: McpConfigState = {
 const cloneProviders = (value: ProvidersByApp) =>
   deepClone(value) as ProvidersByApp;
 
-// 后端暂存、等前端处理的深链接：peek 不清除，ack 按编号清除
+// Deep links stashed by the backend waiting for the frontend to handle: peek
+// doesn't clear, ack clears by number
 let pendingDeepLink: { id: number; link: unknown } | null = null;
 let nextPendingDeepLinkId = 1;
 
@@ -240,7 +241,7 @@ export const setCustomIcons = (icons: CustomIconFixture[]) => {
   customIconsState = deepClone(icons);
 };
 
-/** 和后端一样：同一张图不重复存，新的排最前面 */
+/** Same as the backend: the same image isn't stored twice, and the newest goes first */
 export const addCustomIcon = (name: string, data: string) => {
   const existing = customIconsState.find((icon) => icon.data === data);
   if (existing) return { icon: deepClone(existing), existed: true };

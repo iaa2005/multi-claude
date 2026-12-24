@@ -1,18 +1,20 @@
-//! 供应商余额查询服务
+//! Provider balance query service
 //!
-//! 支持 DeepSeek、StepFun、SiliconFlow、OpenRouter、Novita AI 的账户余额查询。
-//! 返回 UsageResult 格式，与现有用量系统无缝对接。
+//! Supports account balance queries for DeepSeek, StepFun, SiliconFlow, OpenRouter and Novita AI.
+//! Returns the UsageResult format, integrating seamlessly with the existing usage system.
 //!
-//! 错误通道语义（与 coding_plan / subscription 两个服务保持一致）：
-//! - `Err(String)` = 瞬时传输失败（网络不可达/超时/读体中断）。前端 invoke reject，
-//!   react-query 触发 retry 并保留上一次成功的 data（天然 keep-last-good）。
-//! - `Ok(success:false)` = 确定性失败（空 key/未知供应商/鉴权/非 2xx/响应体非法 JSON），
-//!   立即透出错误文案。判定按 reqwest 错误种类在折叠点完成，不依赖错误文案匹配。
+//! Error channel semantics (consistent with the coding_plan and subscription services):
+//! - `Err(String)` = transient transport failure (network unreachable/timeout/body read
+//!   interrupted). The frontend invoke rejects, and react-query triggers retry and keeps the last
+//!   successful data (natural keep-last-good).
+//! - `Ok(success:false)` = deterministic failure (empty key/unknown provider/auth/non-2xx/response
+//!   body is invalid JSON), and the error text is surfaced immediately. The classification is made
+//!   at the folding point by reqwest error kind and does not depend on matching error text.
 
 use crate::provider::{UsageData, UsageResult};
 use std::time::Duration;
 
-// ── 供应商检测 ──────────────────────────────────────────────
+// ── Provider detection ──────────────────────────────────────────────
 
 enum BalanceProvider {
     DeepSeek,
@@ -96,8 +98,10 @@ async fn query_deepseek(api_key: &str) -> Result<UsageResult, String> {
         return Ok(make_error(format!("API error (HTTP {status}): {body}")));
     }
 
-    // 先 bytes() 再解析：读体失败（超时/连接中断）是瞬时 → Err；拿到完整响应体
-    // 后解析失败才是确定性。reqwest 的 json() 把读体错误也包成 decode，无法区分。
+    // Call bytes() first, then parse: a failed body read (timeout/connection interrupted) is
+    // transient → Err; only a parse failure after receiving the full response body is
+    // deterministic. reqwest's json() also wraps body read errors as decode, so they cannot be
+    // distinguished.
     let raw = match resp.bytes().await {
         Ok(b) => b,
         Err(e) => return Err(format!("Failed to read response: {e}")),
@@ -174,8 +178,10 @@ async fn query_stepfun(api_key: &str) -> Result<UsageResult, String> {
         return Ok(make_error(format!("API error (HTTP {status}): {body}")));
     }
 
-    // 先 bytes() 再解析：读体失败（超时/连接中断）是瞬时 → Err；拿到完整响应体
-    // 后解析失败才是确定性。reqwest 的 json() 把读体错误也包成 decode，无法区分。
+    // Call bytes() first, then parse: a failed body read (timeout/connection interrupted) is
+    // transient → Err; only a parse failure after receiving the full response body is
+    // deterministic. reqwest's json() also wraps body read errors as decode, so they cannot be
+    // distinguished.
     let raw = match resp.bytes().await {
         Ok(b) => b,
         Err(e) => return Err(format!("Failed to read response: {e}")),
@@ -239,8 +245,10 @@ async fn query_siliconflow(api_key: &str, is_cn: bool) -> Result<UsageResult, St
         return Ok(make_error(format!("API error (HTTP {status}): {body}")));
     }
 
-    // 先 bytes() 再解析：读体失败（超时/连接中断）是瞬时 → Err；拿到完整响应体
-    // 后解析失败才是确定性。reqwest 的 json() 把读体错误也包成 decode，无法区分。
+    // Call bytes() first, then parse: a failed body read (timeout/connection interrupted) is
+    // transient → Err; only a parse failure after receiving the full response body is
+    // deterministic. reqwest's json() also wraps body read errors as decode, so they cannot be
+    // distinguished.
     let raw = match resp.bytes().await {
         Ok(b) => b,
         Err(e) => return Err(format!("Failed to read response: {e}")),
@@ -310,8 +318,10 @@ async fn query_openrouter(api_key: &str) -> Result<UsageResult, String> {
         return Ok(make_error(format!("API error (HTTP {status}): {body}")));
     }
 
-    // 先 bytes() 再解析：读体失败（超时/连接中断）是瞬时 → Err；拿到完整响应体
-    // 后解析失败才是确定性。reqwest 的 json() 把读体错误也包成 decode，无法区分。
+    // Call bytes() first, then parse: a failed body read (timeout/connection interrupted) is
+    // transient → Err; only a parse failure after receiving the full response body is
+    // deterministic. reqwest's json() also wraps body read errors as decode, so they cannot be
+    // distinguished.
     let raw = match resp.bytes().await {
         Ok(b) => b,
         Err(e) => return Err(format!("Failed to read response: {e}")),
@@ -359,7 +369,7 @@ fn parse_openrouter_balance(body: &serde_json::Value) -> UsageResult {
 // ── Novita AI ───────────────────────────────────────────────
 // GET https://api.novita.ai/v3/user/balance
 // Response: { availableBalance, cashBalance, creditLimit, outstandingInvoices }
-// 金额单位：0.0001 USD
+// Amount unit: 0.0001 USD
 
 async fn query_novita(api_key: &str) -> Result<UsageResult, String> {
     let client = crate::proxy::http_client::get();
@@ -386,8 +396,10 @@ async fn query_novita(api_key: &str) -> Result<UsageResult, String> {
         return Ok(make_error(format!("API error (HTTP {status}): {body}")));
     }
 
-    // 先 bytes() 再解析：读体失败（超时/连接中断）是瞬时 → Err；拿到完整响应体
-    // 后解析失败才是确定性。reqwest 的 json() 把读体错误也包成 decode，无法区分。
+    // Call bytes() first, then parse: a failed body read (timeout/connection interrupted) is
+    // transient → Err; only a parse failure after receiving the full response body is
+    // deterministic. reqwest's json() also wraps body read errors as decode, so they cannot be
+    // distinguished.
     let raw = match resp.bytes().await {
         Ok(b) => b,
         Err(e) => return Err(format!("Failed to read response: {e}")),
@@ -401,7 +413,7 @@ async fn query_novita(api_key: &str) -> Result<UsageResult, String> {
 }
 
 fn parse_novita_balance(body: &serde_json::Value) -> UsageResult {
-    // Novita 金额单位为 0.0001 USD，需除以 10000 转为 USD
+    // Novita amounts are in units of 0.0001 USD and must be divided by 10000 to get USD
     let Some(available) = parse_f64_field(body, "availableBalance")
         .map(|v| v / 10000.0)
         .filter(|v| v.is_finite())
@@ -417,8 +429,9 @@ fn parse_novita_balance(body: &serde_json::Value) -> UsageResult {
             total: None,
             used: None,
             unit: Some("USD".to_string()),
-            // 余额为 0 或负数不代表 key 失效：交给 UI 显示「余额已用完」，
-            // 而不是标成套餐已过期（同 OpenRouter，#8175）
+            // A balance of 0 or negative does not mean the key is invalid: let the UI show
+            // "余额已用完" (balance used up) instead of marking the plan as expired (same as
+            // OpenRouter, #8175)
             is_valid: Some(true),
             invalid_message: None,
             extra: None,
@@ -427,9 +440,9 @@ fn parse_novita_balance(body: &serde_json::Value) -> UsageResult {
     }
 }
 
-// ── 工具函数 ────────────────────────────────────────────────
+// ── Utility functions ────────────────────────────────────────────────
 
-/// 解析 JSON 字段为 f64，兼容数字和字符串格式
+/// Parse a JSON field as f64, accepting both number and string formats
 fn parse_f64_field(obj: &serde_json::Value, field: &str) -> Option<f64> {
     obj.get(field).and_then(|v| {
         v.as_f64()
@@ -437,10 +450,11 @@ fn parse_f64_field(obj: &serde_json::Value, field: &str) -> Option<f64> {
     })
 }
 
-// ── 公开入口 ────────────────────────────────────────────────
+// ── Public entry ────────────────────────────────────────────────
 
-/// 查询余额。瞬时传输失败返回 `Err`（前端 reject → retry + 保留上次成功值），
-/// 确定性失败返回 `Ok(success:false)`（见模块级文档）。
+/// Query the balance. A transient transport failure returns `Err` (frontend reject → retry + keep
+/// the last successful value); a deterministic failure returns `Ok(success:false)` (see the
+/// module-level docs).
 pub async fn get_balance(base_url: &str, api_key: &str) -> Result<UsageResult, String> {
     if api_key.trim().is_empty() {
         return Ok(UsageResult {

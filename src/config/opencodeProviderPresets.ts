@@ -10,7 +10,7 @@ export interface OpenCodeProviderPreset extends PresetFamilyFields {
   settingsConfig: OpenCodeProviderConfig;
   isOfficial?: boolean;
   isPartner?: boolean;
-  primePartner?: boolean; // 旧版的置顶合作伙伴标记；v7 起界面不再读取，新预设不写
+  primePartner?: boolean; // Pinned-partner marker of old versions; the UI no longer reads it from v7 on, and new presets don't write it
   partnerPromotionKey?: string;
   category?: ProviderCategory;
   templateValues?: Record<string, TemplateValueConfig>;
@@ -279,7 +279,9 @@ export const OPENCODE_PRESET_MODEL_VARIANTS: Record<
 };
 
 export const opencodeProviderPresets: OpenCodeProviderPreset[] = [
-  // ===== 赞助商预设：文件顺序与 README 赞助商表对齐（仅维护约定；应用内一律按显示名排序，不置顶）=====
+  // ===== Sponsor presets: file order matches the README sponsor table (a
+  // maintenance convention only; in the app everything is sorted by display
+  // name, nothing is pinned) =====
   {
     name: "Kimi",
     family: "kimi",
@@ -332,7 +334,8 @@ export const opencodeProviderPresets: OpenCodeProviderPreset[] = [
       },
     },
   },
-  // API 开放平台海外/Global 变体：platform.kimi.ai + api.moonshot.ai 端点
+  // Overseas / Global variant of the API open platform: platform.kimi.ai +
+  // api.moonshot.ai endpoints
   {
     name: "Kimi Global",
     family: "kimi",
@@ -421,7 +424,8 @@ export const opencodeProviderPresets: OpenCodeProviderPreset[] = [
       },
     },
   },
-  // 海外/Global 变体：kimi.ai/code + api.kimi.ai 端点，其余与国内版一致
+  // Overseas / Global variant: kimi.ai/code + api.kimi.ai endpoints, the rest
+  // identical to the domestic edition
   {
     name: "Kimi For Coding Global",
     family: "kimi",
@@ -935,17 +939,24 @@ export const opencodeProviderPresets: OpenCodeProviderPreset[] = [
     },
   },
   {
-    // FluxA AgentMarket 以合作价转售的百度智能云 TokenPlan：产品页写明
-    // "purchase it through AgentMarket, then use Baidu AI Cloud's endpoint and
-    // API key directly"，端点取其所链的百度国际站 Token Plan Enterprise 文档
-    // （2026-09-16 版）team 专属基址 —— 与国内个人版 qianfan.baidubce.com/
-    // .../personal 是两套部署，勿合并。阵容与窗口按 FluxA 产品页模型表
-    // （glm-5.2 500k ≠ 国内版千帆平台 1M，国际 team 部署口径，勿按国内预设
-    // "修正"）；标注 Coming soon 的 deepseek-v4-pro-0813 / glm-5.3 不收。
-    // Kimi K2.6 是定稿赞助文案点名的模型，FluxA 产品页模型表与百度国际站
-    // team 文档都没列它：id / 窗口取 FluxA baidu-ai-cloud 模型目录（categories
-    // 只有 text）与国内 Token Plan 预设（262144）双重印证，非臆造。
-    // 不开 setCacheKey：与仓库内其余 Token Plan 预设（腾讯/百度）保持一致
+    // Baidu AI Cloud TokenPlan resold by FluxA AgentMarket at a partner price:
+    // the product page states "purchase it through AgentMarket, then use Baidu
+    // AI Cloud's endpoint and API key directly", and the endpoint is the
+    // team-specific base address from the Baidu international site's Token Plan
+    // Enterprise docs it links to (2026-09-16 version). This is a different
+    // deployment from the domestic personal edition
+    // qianfan.baidubce.com/.../personal; do not merge them. The lineup and
+    // windows follow the model table on the FluxA product page (glm-5.2 500k ≠
+    // 1M on the domestic Qianfan platform; this is the international team
+    // deployment's figure, don't "fix" it to match the domestic preset);
+    // deepseek-v4-pro-0813 / glm-5.3, marked Coming soon, are not included.
+    // Kimi K2.6 is a model named in the final sponsorship copy, but neither the
+    // FluxA product page model table nor the Baidu international team docs list
+    // it: id / window are taken from the FluxA baidu-ai-cloud model directory
+    // (categories contain only text) and double-checked against the domestic
+    // Token Plan preset (262144), not made up.
+    // setCacheKey is not enabled: consistent with the other Token Plan presets
+    // in this repository (Tencent / Baidu)
     name: "FluxA Token Plan",
     websiteUrl: "https://agentmarket.fluxapay.xyz/",
     apiKeyUrl: "https://agentmarket.fluxapay.xyz/marketplace/tokenplans",
@@ -1780,7 +1791,8 @@ export const opencodeProviderPresets: OpenCodeProviderPreset[] = [
       },
     },
   },
-  // ===== 非赞助商预设：应用内展示按显示名排序，此处文件顺序不影响展示 =====
+  // ===== Non-sponsor presets: the app displays them sorted by display name, so
+  // file order here doesn't affect display =====
   {
     name: "Tu-zi",
     nameKey: "providerForm.presets.tuzi",
@@ -2015,12 +2027,17 @@ export const opencodeProviderPresets: OpenCodeProviderPreset[] = [
     },
   },
   {
-    // 腾讯云 Token Plan 个人版（1823/130060，2026-08-21 版）：通用 + Hy 两
-    // 系列共用同一端点与 API Key，模型合并两系列；Auto 智能路由的调用 ID
-    // 是 tc-code-latest。端点 OpenAI 兼容（官方快速入门 1823/130119 未发
-    // OpenCode 专属接入页，按工具无关的 /plan/v3 + 阵容照文档收录）。
-    // kimi-k2.5 官方标注 2026-08-31 下线不收；minimax-m2.5 不在套餐文档
-    // 表内、但 /plan/v3/models 收录且真 Key 实测可用（2026-08-31），照实收
+    // Tencent Cloud Token Plan personal edition (1823/130060, 2026-08-21
+    // version): the General and Hy series share the same endpoint and API Key,
+    // and the models of both series are merged; the call ID of Auto smart
+    // routing is tc-code-latest. The endpoint is OpenAI compatible (the
+    // official quick start 1823/130119 publishes no OpenCode-specific
+    // integration page, so it is listed per the docs with the tool-agnostic
+    // /plan/v3 + lineup).
+    // kimi-k2.5 is not included since it is officially marked for retirement on
+    // 2026-08-31; minimax-m2.5 is not in the plan docs table, but
+    // /plan/v3/models lists it and it works when tested with a real key
+    // (2026-08-31), so it is included as observed
     name: "Tencent Token Plan",
     family: "tencent",
     planKey: "tokenPlan",
@@ -2067,10 +2084,12 @@ export const opencodeProviderPresets: OpenCodeProviderPreset[] = [
     },
   },
   {
-    // 国际站（新加坡地域）个人版（intl 1300/81315，2026-08-20 版）：Auto
-    // 调用 ID 是 auto（≠国内个人版 tc-code-latest），阵容与国内不同（无
-    // GLM-5/5.1/Hy3，多 GLM-5.2/MiniMax-M3）。端点用国际站文档钦定的
-    // tencentcloudmaas.com 域；Key 按站独立不跨站通用
+    // International site (Singapore region) personal edition (intl 1300/81315,
+    // 2026-08-20 version): the Auto call ID is auto (≠ tc-code-latest of the
+    // domestic personal edition), and the lineup differs from the domestic one
+    // (no GLM-5/5.1/Hy3, adds GLM-5.2/MiniMax-M3). The endpoint uses the
+    // tencentcloudmaas.com domain prescribed by the international site docs;
+    // keys are separate per site and not interchangeable
     name: "Tencent Token Plan (Intl)",
     family: "tencent",
     planKey: "tokenPlan",
@@ -2114,9 +2133,12 @@ export const opencodeProviderPresets: OpenCodeProviderPreset[] = [
     },
   },
   {
-    // Token Plan 企业版专业套餐（1823/130659，2026-08-25 版，广州地域）：
-    // kimi-k2.5 官方标注 2026-08-31 下线不收；minimax-m2.5 型号列表已除名
-    // 但真 Key 实测仍可用（2026-08-31），照实收录
+    // Token Plan enterprise edition professional plan (1823/130659, 2026-08-25
+    // version, Guangzhou region):
+    // kimi-k2.5 is not included since it is officially marked for retirement on
+    // 2026-08-31; minimax-m2.5 has been removed from the model list but still
+    // works when tested with a real key (2026-08-31), so it is included as
+    // observed
     name: "Tencent Token Plan Enterprise Pro",
     family: "tencent",
     planKey: "enterprisePro",
@@ -2183,8 +2205,10 @@ export const opencodeProviderPresets: OpenCodeProviderPreset[] = [
     },
   },
   {
-    // 国际站企业版专业套餐（intl 1300/81489，2026-08-26 版，新加坡地域）：
-    // 阵容为广州地域子集（无 GLM-5/5.1/5-Turbo、Kimi-K2.6、MiniMax-M2.7）
+    // International site enterprise edition professional plan (intl 1300/81489,
+    // 2026-08-26 version, Singapore region):
+    // the lineup is a subset of the Guangzhou region (no GLM-5/5.1/5-Turbo,
+    // Kimi-K2.6, MiniMax-M2.7)
     name: "Tencent Token Plan Enterprise Pro (Intl)",
     family: "tencent",
     planKey: "enterprisePro",
@@ -2246,7 +2270,8 @@ export const opencodeProviderPresets: OpenCodeProviderPreset[] = [
     },
   },
   {
-    // Token Plan 企业版轻享套餐（1823/131173，2026-08-28 版）：仅 Auto 模型
+    // Token Plan enterprise edition light plan (1823/131173, 2026-08-28
+    // version): only the Auto model
     name: "Tencent Token Plan Enterprise Lite",
     family: "tencent",
     planKey: "enterpriseLite",
@@ -2282,8 +2307,8 @@ export const opencodeProviderPresets: OpenCodeProviderPreset[] = [
     },
   },
   {
-    // 国际站企业版轻享套餐（intl 1300/81490）：新加坡地域（资源调度范围
-    // Global），仅 Auto 模型
+    // International site enterprise edition light plan (intl 1300/81490):
+    // Singapore region (resource scheduling scope Global), only the Auto model
     name: "Tencent Token Plan Enterprise Lite (Intl)",
     family: "tencent",
     planKey: "enterpriseLite",
@@ -2319,9 +2344,11 @@ export const opencodeProviderPresets: OpenCodeProviderPreset[] = [
     },
   },
   {
-    // 千帆 Token Plan 个人版（2026-07-13 起替代 Coding Plan 发售）：官方
-    // OpenCode 接入页确认 /v2/tokenplan/personal + @ai-sdk/openai-compatible；
-    // 阵容=Token Plan 主文档 2026-08-14 版六模型（ernie-5.1 8/20 下线不收）
+    // Qianfan Token Plan personal edition (sold in place of Coding Plan since
+    // 2026-07-13): the official OpenCode integration page confirms
+    // /v2/tokenplan/personal + @ai-sdk/openai-compatible;
+    // lineup = the six models in the 2026-08-14 version of the main Token Plan
+    // doc (ernie-5.1 retired 8/20, not included)
     name: "Baidu Qianfan Token Plan",
     websiteUrl: "https://cloud.baidu.com/product/codingplan.html",
     apiKeyUrl: "https://console.bce.baidu.com/qianfan/resource/token-plan",
@@ -2459,10 +2486,13 @@ export const opencodeProviderPresets: OpenCodeProviderPreset[] = [
       },
     },
   },
-  // ===== QwenCloud（DashScope 国际站）=====
-  // 与上面国内条目是两套独立站点：域名、控制台、密钥互不通用。
-  // 按量付费走 OpenAI 兼容层（/compatible-mode/v1）；Token Plan 官方给的是
-  // Anthropic 协议地址，且比 Claude Code 的多一段 /v1（AI SDK anthropic 惯例）。
+  // ===== QwenCloud (DashScope international site) =====
+  // This and the domestic entry above are two independent sites: domains,
+  // consoles and keys are not interchangeable.
+  // Pay-as-you-go goes through the OpenAI compatibility layer
+  // (/compatible-mode/v1); for Token Plan the official address is for the
+  // Anthropic protocol, with one more /v1 segment than Claude Code's (AI SDK
+  // anthropic convention).
   {
     name: "QwenCloud",
     family: "qwencloud",
@@ -3606,8 +3636,10 @@ export const opencodeProviderPresets: OpenCodeProviderPreset[] = [
         setCacheKey: true,
       },
       models: {
-        // OpenCode 以 limit.context 判断自动压缩；缺失会被当成 0 而跳过压缩，
-        // 故显式声明容量，取值与本 PR 的 Pi / OpenClaw 预设一致
+        // OpenCode decides auto-compaction by limit.context; a missing value is
+        // treated as 0 and compaction is skipped, so the capacity is declared
+        // explicitly, with values consistent with this PR's Pi / OpenClaw
+        // presets
         "deepseek-v4-flash-0731": {
           name: "DeepSeek V4 Flash",
           reasoning: true,

@@ -72,7 +72,8 @@ function renderPromptActions(initialAppId: AppId) {
 
 describe("usePromptActions reload concurrency", () => {
   beforeEach(() => {
-    // 提示词列表有本地缓存（先显示上次的结果），用例之间不能互相带过去
+    // The prompt list has a local cache (showing the last result first), which
+    // must not carry over between cases
     localStorage.clear();
     mocks.getPrompts.mockReset();
     mocks.getCurrentFileContent.mockReset();

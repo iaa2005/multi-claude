@@ -2,8 +2,10 @@ import { useTranslation } from "react-i18next";
 import type { ToolInstallation } from "@/lib/api/settings";
 
 /**
- * 单处工具安装的信息行：来源徽章 + 路径 + 版本（或「无法运行」）+「默认」标记。
- * 冲突诊断列表与升级确认对话框共用，确保两处的视觉与「默认」判定始终一致。
+ * Info row of a single tool install: source badge + path + version (or "无法运行"
+ * (cannot run)) + "默认" (default) mark. Shared by the conflict diagnosis list
+ * and the upgrade confirmation dialog, ensuring the visuals and the "默认"
+ * (default) judgment are always consistent in both places.
  */
 export function ToolInstallRow({ inst }: { inst: ToolInstallation }) {
   const { t } = useTranslation();

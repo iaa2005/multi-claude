@@ -1,8 +1,8 @@
 import { Fragment, type ReactNode } from "react";
 
 /**
- * 账号第二行的登录日期（「9月12日」；不是今年的带上年份）。
- * authenticated_at 是秒；0 / 缺失时不写。
+ * Login date on the account's second line ("9月12日" (Sep 12); with the year if
+ * not this year). authenticated_at is in seconds; omitted when 0 / missing.
  */
 export function signedInDate(
   authenticatedAt: number | null | undefined,
@@ -24,7 +24,7 @@ export function signedInDate(
   }
 }
 
-/** 文案里的标识符（id_token）用等宽字体 */
+/** Identifiers in copy (id_token) use a monospace font */
 export function withMonoToken(text: string, token: string): ReactNode {
   const parts = text.split(token);
   if (parts.length === 1) return text;

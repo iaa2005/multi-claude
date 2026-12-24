@@ -1,9 +1,9 @@
-//! Codex MCP 同步和导入模块
+//! Codex MCP sync and import module
 //!
-//! 包含 Codex 的 MCP 配置管理：
-//! - 从 ~/.codex/config.toml 导入
-//! - 同步到 ~/.codex/config.toml
-//! - JSON 到 TOML 的转换逻辑
+//! Contains Codex MCP configuration management:
+//! - Import from ~/.codex/config.toml
+//! - Sync to ~/.codex/config.toml
+//! - JSON to TOML conversion logic
 
 use serde_json::{json, Value};
 use std::collections::HashMap;
@@ -14,12 +14,13 @@ use crate::error::AppError;
 use super::validation::{extract_server_spec, validate_server_spec};
 
 fn should_sync_codex_mcp() -> bool {
-    // Codex 未安装/未初始化时：~/.codex 目录不存在。
-    // 按用户偏好：目录缺失时跳过写入/删除，不创建任何文件或目录。
+    // When Codex is not installed/initialized: the ~/.codex directory does not exist. Per user
+    // preference: skip writing/deleting when the directory is missing and create no files or
+    // directories.
     crate::codex_config::get_codex_config_dir().exists()
 }
 
-/// 返回已启用的 MCP 服务器（过滤 enabled==true）
+/// Return the enabled MCP servers (filtered by enabled==true)
 fn collect_enabled_servers(cfg: &McpConfig) -> HashMap<String, Value> {
     let mut out = HashMap::new();
     for (id, entry) in cfg.servers.iter() {
@@ -42,12 +43,12 @@ fn collect_enabled_servers(cfg: &McpConfig) -> HashMap<String, Value> {
     out
 }
 
-/// 推断 Codex `[mcp_servers.*]` 条目的传输类型。
+/// Infer the transport type of a Codex `[mcp_servers.*]` entry.
 ///
-/// Codex 没有 `type` 字段：传输方式由 `command`（stdio）或 `url`
-/// （streamable HTTP）推断。手写配置以及新版本工具写出的配置都可能只有
-/// `command`/`url`，因此显式 `type` 缺失时按 `url` 存在与否兜底，
-/// 避免 HTTP server 被误判成 stdio 而丢失 `url`。
+/// Codex has no `type` field: the transport is inferred from `command` (stdio) or `url`
+/// (streamable HTTP). Hand-written configurations and those written by newer tools may both have
+/// only `command`/`url`, so when an explicit `type` is missing, fall back based on whether `url`
+/// exists, to avoid an HTTP server being misjudged as stdio and losing its `url`.
 fn codex_entry_transport_type(entry_tbl: &toml::value::Table) -> &str {
     if let Some(explicit) = entry_tbl.get("type").and_then(|v| v.as_str()) {
         return explicit;
@@ -59,13 +60,13 @@ fn codex_entry_transport_type(entry_tbl: &toml::value::Table) -> &str {
     }
 }
 
-/// 从 ~/.codex/config.toml 导入 MCP 到统一结构（v3.7.0+）
+/// Import MCP from ~/.codex/config.toml into the unified structure (v3.7.0+)
 ///
-/// 格式支持：
-/// - 正确格式：[mcp_servers.*]（Codex 官方标准）
-/// - 错误格式：[mcp.servers.*]（容错读取，用于迁移错误写入的配置）
+/// Supported formats:
+/// - Correct format: [mcp_servers.*] (the official Codex standard)
+/// - Wrong format: [mcp.servers.*] (read tolerantly, to migrate wrongly written configurations)
 ///
-/// 已存在的服务器将启用 Codex 应用，不覆盖其他字段和应用状态
+/// Existing servers get the Codex app enabled, without overwriting other fields or app states
 pub fn import_from_codex(config: &mut MultiAppConfig) -> Result<usize, AppError> {
     let text = crate::codex_config::read_and_validate_codex_config_text()?;
     if text.trim().is_empty() {
@@ -75,12 +76,12 @@ pub fn import_from_codex(config: &mut MultiAppConfig) -> Result<usize, AppError>
     let root: toml::Table = toml::from_str(&text)
         .map_err(|e| AppError::McpValidation(format!("解析 ~/.codex/config.toml 失败: {e}")))?;
 
-    // 确保新结构存在
+    // Make sure the new structure exists
     let servers = config.mcp.servers.get_or_insert_with(HashMap::new);
 
     let mut changed_total = 0usize;
 
-    // helper：处理一组 servers 表
+    // helper: process one group of servers tables
     let mut import_servers_tbl = |servers_tbl: &toml::value::Table| {
         let mut changed = 0usize;
         for (id, entry_val) in servers_tbl.iter() {
@@ -88,23 +89,25 @@ pub fn import_from_codex(config: &mut MultiAppConfig) -> Result<usize, AppError>
                 continue;
             };
 
-            // 传输类型：显式 `type` 优先；缺失时由 command/url 推断（见 helper）
+            // Transport type: an explicit `type` takes priority; when missing, infer from
+            // command/url (see helper)
             let typ = codex_entry_transport_type(entry_tbl);
 
-            // 构建 JSON 规范
+            // Build the JSON spec
             let mut spec = serde_json::Map::new();
             spec.insert("type".into(), json!(typ));
 
-            // 核心字段（需要手动处理的字段）
+            // Core fields (fields that need manual handling)
             let core_fields = match typ {
                 "stdio" => vec!["type", "command", "args", "env", "cwd"],
-                // DB 中的统一规范使用 headers，Codex TOML 使用 http_headers。
-                // 两者都必须视为核心字段，避免鉴权值落入通用日志路径。
+                // The unified spec in the DB uses headers, while Codex TOML uses http_headers.
+                // Both must be treated as core fields, to keep auth values from falling into the
+                // generic logging path.
                 "http" | "sse" => vec!["type", "url", "headers", "http_headers"],
                 _ => vec!["type"],
             };
 
-            // 1. 处理核心字段（强类型）
+            // 1. Handle core fields (strongly typed)
             match typ {
                 "stdio" => {
                     if let Some(cmd) = entry_tbl.get("command").and_then(|v| v.as_str()) {
@@ -165,21 +168,22 @@ pub fn import_from_codex(config: &mut MultiAppConfig) -> Result<usize, AppError>
                 }
             }
 
-            // 2. 处理扩展字段和其他未知字段（通用 TOML → JSON 转换）
+            // 2. Handle extension fields and other unknown fields (generic TOML -> JSON
+            //    conversion)
             for (key, toml_val) in entry_tbl.iter() {
-                // 跳过已处理的核心字段
+                // Skip core fields already handled
                 if core_fields.contains(&key.as_str()) {
                     continue;
                 }
 
-                // 通用 TOML 值到 JSON 值转换
+                // Generic TOML value to JSON value conversion
                 let json_val = match toml_val {
                     toml::Value::String(s) => Some(json!(s)),
                     toml::Value::Integer(i) => Some(json!(i)),
                     toml::Value::Float(f) => Some(json!(f)),
                     toml::Value::Boolean(b) => Some(json!(b)),
                     toml::Value::Array(arr) => {
-                        // 只支持简单类型数组
+                        // Only arrays of simple types are supported
                         let json_arr: Vec<serde_json::Value> = arr
                             .iter()
                             .filter_map(|item| match item {
@@ -198,7 +202,8 @@ pub fn import_from_codex(config: &mut MultiAppConfig) -> Result<usize, AppError>
                         }
                     }
                     toml::Value::Table(tbl) => {
-                        // 浅层表转为 JSON 对象（仅支持字符串值）
+                        // Convert a shallow table to a JSON object (only string values are
+                        // supported)
                         let mut json_obj = serde_json::Map::new();
                         for (k, v) in tbl.iter() {
                             if let Some(s) = v.as_str() {
@@ -226,21 +231,21 @@ pub fn import_from_codex(config: &mut MultiAppConfig) -> Result<usize, AppError>
 
             let spec_v = serde_json::Value::Object(spec);
 
-            // 校验：单项失败继续处理
+            // Validation: continue when a single item fails
             if let Err(e) = validate_server_spec(&spec_v) {
                 log::warn!("跳过无效 Codex MCP 项 '{id}': {e}");
                 continue;
             }
 
             if let Some(existing) = servers.get_mut(id) {
-                // 已存在：仅启用 Codex 应用
+                // Already exists: only enable the Codex app
                 if !existing.apps.codex {
                     existing.apps.codex = true;
                     changed += 1;
                     log::info!("MCP 服务器 '{id}' 已启用 Codex 应用");
                 }
             } else {
-                // 新建服务器：默认仅启用 Codex
+                // New server: only Codex is enabled by default
                 servers.insert(
                     id.clone(),
                     McpServer {
@@ -270,7 +275,7 @@ pub fn import_from_codex(config: &mut MultiAppConfig) -> Result<usize, AppError>
         changed
     };
 
-    // 1) 处理 mcp.servers
+    // 1) Process mcp.servers
     if let Some(mcp_val) = root.get("mcp") {
         if let Some(mcp_tbl) = mcp_val.as_table() {
             if let Some(servers_val) = mcp_tbl.get("servers") {
@@ -281,7 +286,7 @@ pub fn import_from_codex(config: &mut MultiAppConfig) -> Result<usize, AppError>
         }
     }
 
-    // 2) 处理 mcp_servers
+    // 2) Process mcp_servers
     if let Some(servers_val) = root.get("mcp_servers") {
         if let Some(servers_tbl) = servers_val.as_table() {
             changed_total += import_servers_tbl(servers_tbl);
@@ -291,27 +296,29 @@ pub fn import_from_codex(config: &mut MultiAppConfig) -> Result<usize, AppError>
     Ok(changed_total)
 }
 
-/// 将 config.json 中 Codex 的 enabled==true 项以 TOML 形式写入 ~/.codex/config.toml
+/// Write the Codex items with enabled==true in config.json to ~/.codex/config.toml as TOML
 ///
-/// 格式策略：
-/// - 唯一正确格式：[mcp_servers] 顶层表（Codex 官方标准）
-/// - 自动清理错误格式：[mcp.servers]（如果存在）
-/// - 读取现有 config.toml；若语法无效则报错，不尝试覆盖
-/// - 仅更新 `mcp_servers` 表，保留其它键
-/// - 仅写入启用项；无启用项时清理 mcp_servers 表
+/// Format strategy:
+/// - The only correct format: the [mcp_servers] top-level table (the official Codex standard)
+/// - Automatically clean up the wrong format: [mcp.servers] (if present)
+/// - Read the existing config.toml; report an error if the syntax is invalid and do not try to
+///   overwrite
+/// - Update only the `mcp_servers` table, keeping other keys
+/// - Write only enabled items; clean up the mcp_servers table when there are none
 pub fn sync_enabled_to_codex(config: &MultiAppConfig) -> Result<(), AppError> {
     if !should_sync_codex_mcp() {
         return Ok(());
     }
     use toml_edit::{Item, Table};
 
-    // 1) 收集启用项（Codex 维度）
+    // 1) Collect enabled items (Codex dimension)
     let enabled = collect_enabled_servers(&config.mcp.codex);
 
-    // 2) 读取现有 config.toml 文本；保持无效 TOML 的错误返回（不覆盖文件）
+    // 2) Read the existing config.toml text; keep returning an error for invalid TOML (do not
+    // overwrite the file)
     let base_text = crate::codex_config::read_and_validate_codex_config_text()?;
 
-    // 3) 使用 toml_edit 解析（允许空文件）
+    // 3) Parse with toml_edit (an empty file is allowed)
     let mut doc = if base_text.trim().is_empty() {
         toml_edit::DocumentMut::default()
     } else {
@@ -320,7 +327,7 @@ pub fn sync_enabled_to_codex(config: &MultiAppConfig) -> Result<(), AppError> {
             .map_err(|e| AppError::McpValidation(format!("解析 config.toml 失败: {e}")))?
     };
 
-    // 4) 清理可能存在的错误格式 [mcp.servers]
+    // 4) Clean up the possibly existing wrong format [mcp.servers]
     if let Some(mcp_item) = doc.get_mut("mcp") {
         if let Some(tbl) = mcp_item.as_table_like_mut() {
             if tbl.contains_key("servers") {
@@ -330,18 +337,18 @@ pub fn sync_enabled_to_codex(config: &MultiAppConfig) -> Result<(), AppError> {
         }
     }
 
-    // 5) 构造目标 servers 表（稳定的键顺序）
+    // 5) Build the target servers table (stable key order)
     if enabled.is_empty() {
-        // 无启用项：移除 mcp_servers 表
+        // No enabled items: remove the mcp_servers table
         doc.as_table_mut().remove("mcp_servers");
     } else {
-        // 构建 servers 表
+        // Build the servers table
         let mut servers_tbl = Table::new();
         let mut ids: Vec<_> = enabled.keys().cloned().collect();
         ids.sort();
         for id in ids {
             let spec = enabled.get(&id).expect("spec must exist");
-            // 复用通用转换函数（已包含扩展字段支持）
+            // Reuse the generic conversion function (already includes extension field support)
             match json_server_to_toml_table(spec) {
                 Ok(table) => {
                     servers_tbl[&id[..]] = Item::Table(table);
@@ -351,25 +358,27 @@ pub fn sync_enabled_to_codex(config: &MultiAppConfig) -> Result<(), AppError> {
                 }
             }
         }
-        // 使用唯一正确的格式：[mcp_servers]
+        // Use the only correct format: [mcp_servers]
         doc["mcp_servers"] = Item::Table(servers_tbl);
     }
 
-    // 6) 写回（仅改 TOML，不触碰 auth.json）；toml_edit 会尽量保留未改区域的注释/空白/顺序
+    // 6) Write back (only TOML is changed, auth.json is not touched); toml_edit preserves
+    // comments/whitespace/order of unchanged areas as far as possible
     let new_text = doc.to_string();
     let path = crate::codex_config::get_codex_config_path();
     crate::config::write_text_file(&path, &new_text)?;
     Ok(())
 }
 
-/// 将单个 MCP 服务器同步到 Codex live 配置
-/// 始终使用 Codex 官方格式 [mcp_servers]，并清理可能存在的错误格式 [mcp.servers]
-/// 把单个 MCP server 表写入 `[mcp_servers]`，并保证该键是「表」。
+/// Sync a single MCP server to the Codex live configuration. Always use the official Codex format
+/// [mcp_servers] and clean up the possibly existing wrong format [mcp.servers].
+/// Write a single MCP server table into `[mcp_servers]`, making sure that key is a "table".
 ///
-/// `~/.codex/config.toml` 是用户可手改的：若 `mcp_servers` 存在但不是表
-/// （如 `mcp_servers = "x"` / `[]`），仅判 `contains_key` 会跳过重建，随后的
-/// `doc["mcp_servers"][id] = …` 会触发 toml_edit 的 `IndexMut` panic
-/// （panic 发生在 Tauri command 内、跨 FFI 展开）。这里统一归一化后再插入。
+/// `~/.codex/config.toml` can be edited by the user: if `mcp_servers` exists but is not a table
+/// (e.g. `mcp_servers = "x"` / `[]`), checking only `contains_key` would skip rebuilding it, and
+/// the subsequent `doc["mcp_servers"][id] = …` would trigger toml_edit's `IndexMut` panic (the
+/// panic happens inside a Tauri command, unwinding across FFI). Normalize it here before
+/// inserting.
 fn upsert_mcp_server_table(
     doc: &mut toml_edit::DocumentMut,
     id: &str,
@@ -380,8 +389,9 @@ fn upsert_mcp_server_table(
         .and_then(toml_edit::Item::as_table_like_mut)
         .is_none()
     {
-        // 键存在但不是表时，归一化会丢掉用户手写的那个值——必须留痕，
-        // 否则用户只会看到自己的改动凭空消失。
+        // When the key exists but is not a table, normalizing discards the value the user wrote
+        // by hand, so a trace must be left; otherwise the user only sees their change vanish for
+        // no reason.
         if doc.get("mcp_servers").is_some_and(|item| !item.is_none()) {
             log::warn!("config.toml 的 mcp_servers 不是表，已重置为空表");
         }
@@ -395,18 +405,22 @@ fn upsert_mcp_server_table(
     Ok(())
 }
 
-/// 从 `[mcp_servers]`（以及历史错误格式 `[mcp.servers]`）中删除单个 MCP server。
+/// Delete a single MCP server from `[mcp_servers]` (and the historical wrong format
+/// `[mcp.servers]`).
 ///
-/// 与 `upsert_mcp_server_table` 对称地使用 `as_table_like_mut`：用户若把配置写成
-/// inline table（`mcp_servers = { foo = {...} }`，TOML 合法），`as_table_mut` 会返回
-/// None 导致删除**静默失效**——界面提示已移除，条目却还在文件里，Codex 下次启动照样
-/// 加载。这比 panic 更隐蔽，因为用户往往正是发现某个 MCP 有问题才来关它的。
+/// Uses `as_table_like_mut`, symmetrically with `upsert_mcp_server_table`: if the user wrote the
+/// configuration as an inline table (`mcp_servers = { foo = {...} }`, valid TOML), `as_table_mut`
+/// returns None and the deletion **silently fails**: the UI says it was removed, but the entry is
+/// still in the file, and Codex loads it again on the next start. This is more hidden than a
+/// panic, because users often turn an MCP off precisely because they found something wrong with
+/// it.
 ///
-/// 与写入分离成纯 doc 级函数，使守卫可脱离真实 `~/.codex/config.toml` 单测。
+/// Separated from writing into a pure doc-level function, so the guard can be unit-tested without
+/// the real `~/.codex/config.toml`.
 fn remove_mcp_server_from_doc(doc: &mut toml_edit::DocumentMut, id: &str) {
     if let Some(item) = doc.get_mut("mcp_servers") {
-        // `Item::None` 是 toml_edit 的占位形态，不是用户写下的值——对它告警是噪音。
-        // 必须在取可变借用之前算出来。
+        // `Item::None` is toml_edit's placeholder form, not a value the user wrote, so warning
+        // about it is noise. It must be computed before taking the mutable borrow.
         let user_authored = !item.is_none();
         match item.as_table_like_mut() {
             Some(mcp_servers) => {
@@ -419,7 +433,7 @@ fn remove_mcp_server_from_doc(doc: &mut toml_edit::DocumentMut, id: &str) {
         }
     }
 
-    // 同时清理可能存在于错误位置的数据：[mcp.servers]（如果存在）
+    // Also clean up data that may exist in the wrong place: [mcp.servers] (if present)
     if let Some(mcp_table) = doc.get_mut("mcp").and_then(|t| t.as_table_like_mut()) {
         if let Some(servers) = mcp_table
             .get_mut("servers")
@@ -441,14 +455,15 @@ pub fn sync_single_server_to_codex(
         return Ok(());
     }
 
-    // 读取现有的 config.toml
+    // Read the existing config.toml
     let config_path = crate::codex_config::get_codex_config_path();
 
     let mut doc = if config_path.exists() {
         let content =
             std::fs::read_to_string(&config_path).map_err(|e| AppError::io(&config_path, e))?;
-        // 解析失败必须报错而不是用空文档顶替：写回空文档会把用户
-        // config.toml 里的其它段落（model/model_providers/注释等）整体清空
+        // A parse failure must be reported as an error rather than substituting an empty
+        // document: writing back an empty document would wipe out all the other sections of the
+        // user's config.toml (model/model_providers/comments, etc.)
         content
             .parse::<toml_edit::DocumentMut>()
             .map_err(|e| AppError::McpValidation(format!("解析 config.toml 失败: {e}")))?
@@ -456,7 +471,7 @@ pub fn sync_single_server_to_codex(
         toml_edit::DocumentMut::new()
     };
 
-    // 清理可能存在的错误格式 [mcp.servers]
+    // Clean up the possibly existing wrong format [mcp.servers]
     if let Some(mcp_item) = doc.get_mut("mcp") {
         if let Some(tbl) = mcp_item.as_table_like_mut() {
             if tbl.contains_key("servers") {
@@ -466,19 +481,19 @@ pub fn sync_single_server_to_codex(
         }
     }
 
-    // 将 JSON 服务器规范转换为 TOML 表
+    // Convert the JSON server spec to a TOML table
     let toml_table = json_server_to_toml_table(server_spec)?;
     upsert_mcp_server_table(&mut doc, id, toml_table)?;
 
-    // 写回文件
+    // Write back the file
     let new_text = doc.to_string();
     crate::config::write_text_file(&config_path, &new_text)?;
 
     Ok(())
 }
 
-/// 从 Codex live 配置中移除单个 MCP 服务器
-/// 从正确的 [mcp_servers] 表中删除，同时清理可能存在于错误位置 [mcp.servers] 的数据
+/// Remove a single MCP server from the Codex live configuration. Delete it from the correct
+/// [mcp_servers] table, and also clean up data that may exist in the wrong place [mcp.servers].
 pub fn remove_server_from_codex(id: &str) -> Result<(), AppError> {
     if !should_sync_codex_mcp() {
         return Ok(());
@@ -486,13 +501,14 @@ pub fn remove_server_from_codex(id: &str) -> Result<(), AppError> {
     let config_path = crate::codex_config::get_codex_config_path();
 
     if !config_path.exists() {
-        return Ok(()); // 文件不存在，无需删除
+        return Ok(()); // The file does not exist, nothing to delete
     }
 
     let content =
         std::fs::read_to_string(&config_path).map_err(|e| AppError::io(&config_path, e))?;
 
-    // 尝试解析现有配置，如果失败则直接返回（无法删除不存在的内容）
+    // Try to parse the existing configuration; if that fails, just return (you can't delete what
+    // doesn't exist)
     let mut doc = match content.parse::<toml_edit::DocumentMut>() {
         Ok(doc) => doc,
         Err(e) => {
@@ -503,7 +519,7 @@ pub fn remove_server_from_codex(id: &str) -> Result<(), AppError> {
 
     remove_mcp_server_from_doc(&mut doc, id);
 
-    // 写回文件
+    // Write back the file
     let new_text = doc.to_string();
     crate::config::write_text_file(&config_path, &new_text)?;
 
@@ -511,23 +527,23 @@ pub fn remove_server_from_codex(id: &str) -> Result<(), AppError> {
 }
 
 // ============================================================================
-// TOML 转换辅助函数
+// TOML conversion helper functions
 // ============================================================================
 
-/// 通用 JSON 值到 TOML 值转换器（支持简单类型和浅层嵌套）
+/// Generic JSON value to TOML value converter (supports simple types and shallow nesting)
 ///
-/// 支持的类型转换：
+/// Supported conversions:
 /// - String → TOML String
 /// - Number (i64) → TOML Integer
 /// - Number (f64) → TOML Float
 /// - Boolean → TOML Boolean
-/// - Array[简单类型] → TOML Array
-/// - Object → TOML Inline Table (仅字符串值)
+/// - Array[simple types] → TOML Array
+/// - Object → TOML Inline Table (string values only)
 ///
-/// 不支持的类型（返回 None）：
+/// Unsupported types (returns None):
 /// - null
-/// - 深度嵌套对象
-/// - 混合类型数组
+/// - Deeply nested objects
+/// - Mixed-type arrays
 fn json_value_to_toml_item(value: &Value, field_name: &str) -> Option<toml_edit::Item> {
     use toml_edit::{Array, InlineTable, Item};
 
@@ -548,7 +564,7 @@ fn json_value_to_toml_item(value: &Value, field_name: &str) -> Option<toml_edit:
         Value::Bool(b) => Some(toml_edit::value(*b)),
 
         Value::Array(arr) => {
-            // 只支持简单类型的数组（字符串、数字、布尔）
+            // Only arrays of simple types are supported (strings, numbers, booleans)
             let mut toml_arr = Array::default();
             let mut all_same_type = true;
 
@@ -588,13 +604,14 @@ fn json_value_to_toml_item(value: &Value, field_name: &str) -> Option<toml_edit:
         }
 
         Value::Object(obj) => {
-            // 只支持浅层对象（所有值都是字符串）→ TOML Inline Table
+            // Only shallow objects are supported (all values are strings) → TOML Inline Table
             let mut inline_table = InlineTable::new();
             let mut all_strings = true;
 
             for (k, v) in obj {
                 if let Some(s) = v.as_str() {
-                    // InlineTable 需要 Value 类型，toml_edit::value() 返回 Item，需要提取内部的 Value
+                    // InlineTable needs the Value type; toml_edit::value() returns an Item, so
+                    // the inner Value has to be extracted
                     inline_table.insert(k, s.into());
                 } else {
                     all_strings = false;
@@ -617,12 +634,14 @@ fn json_value_to_toml_item(value: &Value, field_name: &str) -> Option<toml_edit:
     }
 }
 
-/// 写出侧的传输类型，与导入侧 [`codex_entry_transport_type`] 对称。
+/// Transport type on the write side, symmetric with [`codex_entry_transport_type`] on the import
+/// side.
 ///
-/// 规范里可能没有 `type`（面板 JSON 模式粘贴 `{"url": …}`、deeplink 都不补），
-/// 此时不能一律当 stdio：那样会写出 `command = ""` 再带上 `url`，Codex 对这种
-/// 条目报 `url is not supported for stdio`，整份 config.toml 加载失败，其它
-/// 正常的 MCP 也跟着失效。显式写了 stdio 却只有 `url` 的规范同理。
+/// The spec may have no `type` (pasting `{"url": …}` in the panel's JSON mode and deeplinks don't
+/// add it), and it can't always be treated as stdio then: that would write `command = ""` along
+/// with `url`, for which Codex reports `url is not supported for stdio`; the whole config.toml
+/// fails to load and the other working MCPs stop working too. The same goes for a spec that
+/// explicitly says stdio but only has `url`.
 fn spec_transport_type(spec: &Value) -> &str {
     let has = |key: &str| {
         spec.get(key)
@@ -636,29 +655,31 @@ fn spec_transport_type(spec: &Value) -> &str {
     explicit.unwrap_or("stdio")
 }
 
-/// Helper: 将 JSON MCP 服务器规范转换为 toml_edit::Table
+/// Helper: convert a JSON MCP server spec into a toml_edit::Table
 ///
-/// 策略：
-/// 1. 核心字段（command, args, url, headers, env, cwd）使用强类型处理
-/// 2. 扩展字段（timeout、retry 等）通过白名单列表自动转换
-/// 3. 其他未知字段使用通用转换器尝试转换
+/// Strategy:
+/// 1. Core fields (command, args, url, headers, env, cwd) are handled with strong types
+/// 2. Extension fields (timeout, retry, etc.) are converted automatically via an allowlist
+/// 3. Other unknown fields are converted with the generic converter where possible
 ///
-/// 注意：**不向 Codex 写出 `type`**。`[mcp_servers.*]` 没有 `type` 字段，
-/// Codex 由 `command`（stdio）或 `url`（streamable HTTP）推断传输方式；
-/// 写出 `type = "stdio"` 会被 Codex 0.158+ 的配置校验当作未知字段告警
-/// （`unknown configuration field mcp_servers.<id>.type`）。DB 中仍保留 `type`
-/// 以便在各客户端之间共享同一份 server 规范。
+/// Note: **do not write `type` out to Codex**. `[mcp_servers.*]` has no `type` field; Codex infers
+/// the transport from `command` (stdio) or `url` (streamable HTTP). Writing `type = "stdio"` would
+/// be flagged as an unknown field by the configuration validation of Codex 0.158+ (`unknown
+/// configuration field mcp_servers.<id>.type`). The DB still keeps `type` so that the same server
+/// spec can be shared between clients.
 pub(super) fn json_server_to_toml_table(spec: &Value) -> Result<toml_edit::Table, AppError> {
     use toml_edit::{Array, Item, Table};
 
     let mut t = Table::new();
     let typ = spec_transport_type(spec);
 
-    // 不走通用转换的字段：本传输方式里已在下方强类型处理的（`type` 仅为兼容 DB
-    // 规范而跳过），加上另一种传输方式专属的。Codex 先按 `command` / `url` 定下
-    // 传输方式，再逐个检查对面的专属字段，命中任何一个就拒绝加载整份配置
-    // （`<field> is not supported for stdio|streamable_http`），所以只能写所选
-    // 传输的字段。两份名单按 Codex 0.160 实测；`scopes` 两边都接受，不在其中。
+    // Fields that don't go through generic conversion: those already handled with strong types
+    // below for this transport (`type` is skipped only for compatibility with the DB spec), plus
+    // those exclusive to the other transport. Codex first decides the transport from `command` /
+    // `url`, then checks each of the other side's exclusive fields, and refuses to load the whole
+    // configuration if any matches (`<field> is not supported for stdio|streamable_http`), so
+    // only the fields of the chosen transport may be written. Both lists were tested on Codex
+    // 0.160; `scopes` is accepted by both sides and is not in them.
     let skipped_fields: &[&str] = match typ {
         "stdio" => &[
             "type",
@@ -666,7 +687,7 @@ pub(super) fn json_server_to_toml_table(spec: &Value) -> Result<toml_edit::Table
             "args",
             "env",
             "cwd",
-            // 只属于 url 条目
+            // Belongs only to url entries
             "url",
             "headers",
             "http_headers",
@@ -680,7 +701,7 @@ pub(super) fn json_server_to_toml_table(spec: &Value) -> Result<toml_edit::Table
             "url",
             "headers",
             "http_headers",
-            // 只属于 stdio 条目
+            // Belongs only to stdio entries
             "command",
             "args",
             "env",
@@ -690,9 +711,9 @@ pub(super) fn json_server_to_toml_table(spec: &Value) -> Result<toml_edit::Table
         _ => &["type"],
     };
 
-    // 定义扩展字段白名单（Codex 常见可选字段）
+    // Define the extension field allowlist (common optional Codex fields)
     let extended_fields = [
-        // 通用字段
+        // Common fields
         "timeout",
         "timeout_ms",
         "startup_timeout_ms",
@@ -702,13 +723,13 @@ pub(super) fn json_server_to_toml_table(spec: &Value) -> Result<toml_edit::Table
         "debug",
         "log_level",
         "disabled",
-        // stdio 特有
+        // stdio-specific
         "shell",
         "encoding",
         "working_dir",
         "restart_on_exit",
         "max_restart_count",
-        // http/sse 特有
+        // http/sse-specific
         "retry_count",
         "max_retry_attempts",
         "retry_delay",
@@ -718,7 +739,7 @@ pub(super) fn json_server_to_toml_table(spec: &Value) -> Result<toml_edit::Table
         "proxy",
     ];
 
-    // 1. 处理核心字段（强类型）
+    // 1. Handle core fields (strongly typed)
     match typ {
         "stdio" => {
             let cmd = spec.get("command").and_then(|v| v.as_str()).unwrap_or("");
@@ -771,19 +792,19 @@ pub(super) fn json_server_to_toml_table(spec: &Value) -> Result<toml_edit::Table
         _ => {}
     }
 
-    // 2. 处理扩展字段和其他未知字段
+    // 2. Handle extension fields and other unknown fields
     if let Some(obj) = spec.as_object() {
         for (key, value) in obj {
-            // 跳过已处理的字段和另一种传输方式专属的字段
+            // Skip fields already handled and fields exclusive to the other transport
             if skipped_fields.contains(&key.as_str()) {
                 continue;
             }
 
-            // 尝试使用通用转换器
+            // Try the generic converter
             if let Some(toml_item) = json_value_to_toml_item(value, key) {
                 t[&key[..]] = toml_item;
 
-                // 只记录字段名：未知字段同样可能携带 token / secret。
+                // Log only the field name: unknown fields may also carry a token / secret.
                 if extended_fields.contains(&key.as_str()) {
                     log::debug!("已转换扩展字段 '{key}'（值已省略）");
                 } else {
@@ -802,8 +823,8 @@ mod tests {
 
     #[test]
     fn upsert_normalizes_non_table_mcp_servers_without_panicking() {
-        // 用户手改过的 config.toml：mcp_servers 是字符串而不是表。
-        // 修复前 `doc["mcp_servers"][id] = …` 会 panic。
+        // A config.toml the user edited by hand: mcp_servers is a string instead of a table.
+        // Before the fix, `doc["mcp_servers"][id] = …` would panic.
         for malformed in [
             "mcp_servers = \"x\"\n",
             "mcp_servers = []\n",
@@ -852,8 +873,9 @@ mod tests {
 
     #[test]
     fn remove_deletes_from_inline_table_form_too() {
-        // inline table 是合法 TOML，但 as_table_mut() 对它返回 None——用它做守卫
-        // 会让删除静默失效：界面说移除成功，条目却还在，Codex 下次启动照样加载。
+        // An inline table is valid TOML, but as_table_mut() returns None for it. Using it as the
+        // guard would make deletion silently fail: the UI says removal succeeded, but the entry
+        // is still there and Codex loads it again on the next start.
         let mut doc = "mcp_servers = { drop = { command = \"x\" }, keep = { command = \"y\" } }\n"
             .parse::<toml_edit::DocumentMut>()
             .expect("fixture parses");
@@ -873,7 +895,7 @@ mod tests {
 
     #[test]
     fn remove_is_a_noop_on_non_table_mcp_servers() {
-        // 既不能 panic，也不能把用户手写的值悄悄抹掉
+        // Must neither panic nor quietly erase the value the user wrote by hand
         let mut doc = "mcp_servers = 42\n"
             .parse::<toml_edit::DocumentMut>()
             .expect("fixture parses");
@@ -916,8 +938,8 @@ mod tests {
 
     #[test]
     fn codex_mcp_table_omits_type_field() {
-        // Codex 的 [mcp_servers.*] 没有 `type` 字段：传输方式由 command / url 推断。
-        // 写出 `type` 会被 Codex 0.158+ 当作未知配置字段告警。
+        // Codex's [mcp_servers.*] has no `type` field: the transport is inferred from command /
+        // url. Writing `type` would be flagged by Codex 0.158+ as an unknown configuration field.
         for spec in [
             json!({ "type": "stdio", "command": "echo", "args": ["hi"] }),
             json!({ "type": "http", "url": "https://mcp.example.com/mcp" }),
@@ -932,8 +954,9 @@ mod tests {
 
     #[test]
     fn spec_without_type_is_written_by_its_url_or_command() {
-        // 面板 JSON 模式粘贴的 `{"url": …}` 不带 type：必须按 url 写，
-        // 不能写成 `command = ""` + `url`（Codex 会拒绝加载整份配置）。
+        // `{"url": …}` pasted in the panel's JSON mode carries no type: it must be written as
+        // url, not as `command = ""` + `url` (Codex would refuse to load the whole
+        // configuration).
         let remote = json_server_to_toml_table(&json!({
             "url": "https://mcp.example.com/mcp",
             "headers": { "Authorization": "Bearer t" }
@@ -947,7 +970,7 @@ mod tests {
         assert!(remote.get("http_headers").is_some());
         assert!(remote.get("headers").is_none());
 
-        // 显式 stdio 却只有 url：同样按 url 写。
+        // Explicit stdio with only a url: likewise written as url.
         let mislabeled = json_server_to_toml_table(&json!({
             "type": "stdio",
             "command": "",
@@ -957,7 +980,7 @@ mod tests {
         assert!(mislabeled.get("command").is_none());
         assert!(mislabeled.get("url").is_some());
 
-        // 没有 type、只有 command：仍是 stdio。
+        // No type, only command: still stdio.
         let local =
             json_server_to_toml_table(&json!({ "command": "npx", "args": ["-y", "x"] })).unwrap();
         assert_eq!(
@@ -969,7 +992,8 @@ mod tests {
 
     #[test]
     fn codex_mcp_table_only_carries_the_chosen_transports_fields() {
-        // Codex 对同时带 command 和 url 的条目、带 args/env 的 url 条目都拒绝加载。
+        // Codex refuses to load entries that have both command and url, and url entries that have
+        // args/env.
         let stdio = json_server_to_toml_table(&json!({
             "type": "stdio",
             "command": "npx",
@@ -997,8 +1021,9 @@ mod tests {
 
     #[test]
     fn codex_only_fields_follow_their_transport() {
-        // 从 Codex 导入的专属字段原样存在规范里。传输方式被手改之后留下的那些，
-        // Codex 同样会拒绝加载整份配置；放在适用的传输方式下则必须照常写出。
+        // Exclusive fields imported from Codex are stored as is in the spec. Those left over
+        // after the transport was changed by hand would likewise make Codex refuse to load the
+        // whole configuration; under the applicable transport they must be written as usual.
         let stdio_only = json!({ "env_vars": ["TOKEN"] });
         let url_only = json!({
             "env_http_headers": { "X-Key": "TOKEN" },
@@ -1056,17 +1081,17 @@ mod tests {
 
     #[test]
     fn codex_entry_transport_type_infers_from_url() {
-        // 显式 type 优先
+        // An explicit type takes priority
         let explicit: toml::value::Table =
             toml::from_str("type = \"sse\"\nurl = \"https://x/sse\"\n").expect("fixture parses");
         assert_eq!(codex_entry_transport_type(&explicit), "sse");
 
-        // 无 type：有 url → http（否则 HTTP server 会被误判成 stdio）
+        // No type: has url → http (otherwise an HTTP server would be misjudged as stdio)
         let http: toml::value::Table =
             toml::from_str("url = \"https://x/mcp\"\n").expect("fixture parses");
         assert_eq!(codex_entry_transport_type(&http), "http");
 
-        // 无 type：只有 command → stdio
+        // No type: only command → stdio
         let stdio: toml::value::Table =
             toml::from_str("command = \"npx\"\nargs = [\"-y\", \"server\"]\n")
                 .expect("fixture parses");

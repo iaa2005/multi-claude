@@ -50,7 +50,7 @@ const header: TranscriptChunk = {
   parseMs: 1,
 };
 
-/** 让 streamMessages 依次推送 chunk，再按 outcome 结束 */
+/** Make streamMessages push chunks one by one, then end according to outcome */
 const streamOf =
   (chunks: TranscriptChunk[], outcome?: Error) =>
   async (
@@ -219,7 +219,7 @@ describe("useSessionTranscript", () => {
     await waitFor(() => expect(client.isFetching()).toBe(0));
     expect(result.current.isError).toBe(false);
 
-    // 后台刷新不推中间态
+    // Background refresh doesn't push intermediate states
     api.streamMessages.mockImplementation(
       streamOf([
         header,
@@ -407,7 +407,8 @@ describe("useSessionImage", () => {
       await waitFor(() => expect(hook.result.current.url).toBeTruthy());
       hook.unmount();
     }
-    // 第 33 张进来时淘汰最久未用且没人在用的（/0.png），正在用的 held 保留
+    // When the 33rd comes in, evict the least recently used one that nobody is
+    // using (/0.png), and keep the held one in use
     expect(revokeObjectURL).toHaveBeenCalledTimes(1);
     expect(revokeObjectURL).toHaveBeenCalledWith("blob:2");
     held.unmount();

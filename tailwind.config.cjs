@@ -4,7 +4,7 @@ module.exports = {
   darkMode: ["selector", ".dark"],
   theme: {
     extend: {
-      // v7 禁用态统一 0.45（tokens.css 的 [aria-disabled] 规则）
+      // v7: disabled elements always use 0.45 (the [aria-disabled] rule in tokens.css)
       opacity: { 45: "0.45" },
       colors: {
         background: "hsl(var(--background))",
@@ -40,7 +40,7 @@ module.exports = {
         border: "hsl(var(--border))",
         input: "hsl(var(--input))",
         ring: "hsl(var(--ring))",
-        // v7 设计 token（见 src/index.css）。纯 var() 颜色不支持 /50 这类透明度修饰。
+        // v7 design tokens (see src/index.css). Plain var() colours don't support opacity modifiers such as /50.
         app: "var(--bg-app)",
         sidebar: "var(--bg-sidebar)",
         subtle: "var(--bg-subtle)",
@@ -105,7 +105,7 @@ module.exports = {
           text: "var(--danger-text)",
           soft: "var(--danger-soft)",
         },
-        // 会话阅读页 Agent 主题色：text-agent-claude / bg-agent-codex / border-agent-gemini …
+        // Agent theme colours on the session reading page: text-agent-claude / bg-agent-codex / border-agent-gemini ...
         agent: {
           claude: "var(--agent-claude)",
           codex: "var(--agent-codex)",
@@ -158,12 +158,12 @@ module.exports = {
         sm: "0 1px 2px 0 rgb(0 0 0 / 0.05)",
         md: "0 4px 6px -1px rgb(0 0 0 / 0.1), 0 2px 4px -2px rgb(0 0 0 / 0.1)",
         lg: "0 10px 15px -3px rgb(0 0 0 / 0.1), 0 4px 6px -4px rgb(0 0 0 / 0.1)",
-        // v7：分段控件凸起、卡片悬停 / 菜单、弹层 / 对话框、抽屉
+        // v7: raised segmented control, card hover / menu, popover / dialog, drawer
         "v7-sm": "var(--shadow-sm)",
         "v7-md": "var(--shadow-md)",
         "v7-lg": "var(--shadow-lg)",
       },
-      // 只写 border / divide 不带颜色时用主题边框色；不设的话 Tailwind 默认是浅灰 #e4e4e7，深色下成了白线
+      // Used when border / divide is written without a colour. Without it Tailwind defaults to light grey #e4e4e7, which shows as white lines in dark mode
       borderColor: {
         DEFAULT: "hsl(var(--border))",
       },
@@ -172,13 +172,13 @@ module.exports = {
         md: "0.5rem",
         lg: "0.75rem",
         xl: "0.875rem",
-        // v7：按钮、小控件、侧栏行 / 卡片、分段控件、输入框、弹层、通知条 / 对话框、抽屉
+        // v7: buttons, small controls, sidebar rows / cards, segmented controls, inputs, popovers, notices / dialogs, drawers
         control: "6px",
         panel: "10px",
         dialog: "14px",
       },
       fontSize: {
-        // v7 字体角色（AUTHORING.md「颜色与字体」）
+        // v7 font roles (AUTHORING.md, colours and fonts)
         badge: ["11px", { lineHeight: "16px", fontWeight: "500" }],
         caption: ["12px", { lineHeight: "18px" }],
         body: ["13px", { lineHeight: "20px" }],
@@ -189,7 +189,7 @@ module.exports = {
         metric: ["24px", { lineHeight: "32px", fontWeight: "600" }],
       },
       fontFamily: {
-        // 使用与之前版本保持一致的系统字体栈
+        // Uses the same system font stack as earlier versions
         sans: [
           "-apple-system",
           "BlinkMacSystemFont",
@@ -283,6 +283,6 @@ module.exports = {
       },
     },
   },
-  // animate-in / fade-in-0 / zoom-in-95 …：Radix 浮层（菜单、弹层、对话框、提示）的进出场动画
+  // animate-in / fade-in-0 / zoom-in-95 ...: enter and exit animations for Radix overlays (menus, popovers, dialogs, tooltips)
   plugins: [require("tailwindcss-animate")],
 };

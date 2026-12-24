@@ -68,10 +68,11 @@ pub fn is_unsupported_image_error(error: &ProxyError) -> bool {
     let message = extract_error_text(body);
     let message = message.to_ascii_lowercase();
 
-    // 自证性表述：这类短语本身就断言了"仅接受文本"，属于模态拒绝，无需再要求
-    // 错误提到 image/media 等字样——火山方舟等网关的报错是
-    // "Model only support text input"，全程不出现 image（issue #5025）。
-    // 国产网关的英文常缺三单 s，因此带 s / 不带 s 两种形式都要列。
+    // Self-evident statements: phrases of this kind themselves assert "only text is accepted",
+    // which is a modality rejection, so there is no need to also require the error to mention
+    // image/media. The error from gateways such as Volcengine Ark is "Model only support text
+    // input", which never mentions image (issue #5025). The English of domestic (Chinese)
+    // gateways often lacks the third-person s, so both forms with and without s must be listed.
     const TEXT_ONLY_SELF_EVIDENT_HINTS: &[&str] = &["only support text", "only supports text"];
     if TEXT_ONLY_SELF_EVIDENT_HINTS
         .iter()
@@ -1170,8 +1171,9 @@ mod tests {
 
     #[test]
     fn detects_text_only_errors_without_image_mention() {
-        // 火山方舟真实报错（issue #5025）：不含 image/media 等字样，且英文缺
-        // 三单 s——旧逻辑的 mentions_image 门与 "only supports text" 提示都拦不住。
+        // Real Volcengine Ark error (issue #5025): it contains no words like image/media, and the
+        // English lacks the third-person s, so neither the old logic's mentions_image gate nor
+        // the "only supports text" hint could catch it.
         let error = ProxyError::UpstreamError {
             status: 400,
             body: Some(
@@ -1185,12 +1187,13 @@ mod tests {
 
     #[test]
     fn glm_52_is_classified_text_only() {
-        // issue #5025：火山 Coding Plan 的 GLM 5.2 是纯文本端点，
-        // 映射链 glm-5.2[1M] 归一化后尾部为 glm-5.2。
+        // issue #5025: GLM 5.2 on the Volcengine Coding Plan is a text-only endpoint, and the
+        // mapping chain glm-5.2[1M] normalizes to a tail of glm-5.2.
         assert!(confirmed_text_only_model("glm-5.2"));
         assert!(confirmed_text_only_model("GLM-5.2[1M]"));
         assert!(confirmed_text_only_model("zai-org/GLM-5.2"));
-        // 未来视觉版（智谱 4v/5v 命名惯例）不能被误判为纯文本。
+        // Future vision versions (Zhipu's 4v/5v naming convention) must not be misjudged as
+        // text-only.
         assert!(!confirmed_text_only_model("glm-5.2v"));
     }
 
@@ -1206,8 +1209,8 @@ mod tests {
 
     #[test]
     fn preserves_cache_control_when_replacing_image() {
-        // image block 可能承载 prompt cache 断点；替换成标记时必须把
-        // cache_control 迁移到新的 text block，否则会断掉缓存命中。
+        // An image block may carry a prompt cache breakpoint; when replacing it with a marker,
+        // cache_control must be moved to the new text block, otherwise cache hits are broken.
         let mut body = json!({
             "model": "deepseek-v4-pro",
             "messages": [{
@@ -1261,7 +1264,8 @@ mod tests {
 
     #[test]
     fn heuristic_disabled_keeps_images_for_listed_text_only_models() {
-        // allow_heuristic = false：内置列表不再预测性剥图，避免误判多模态模型时静默丢图。
+        // allow_heuristic = false: the built-in list no longer strips images predictively, to
+        // avoid silently dropping images when a multimodal model is misjudged.
         let provider = provider(json!({}));
         let mut body = json!({
             "model": "deepseek/deepseek-v4-pro",
@@ -1281,7 +1285,8 @@ mod tests {
 
     #[test]
     fn explicit_text_capability_replaces_even_when_heuristic_disabled() {
-        // 显式声明 text-only 是声明驱动、零误判，即使关掉启发式也应生效。
+        // An explicit text-only declaration is declaration-driven with zero false positives, and
+        // should take effect even with heuristics off.
         let provider = provider(json!({
             "models": [
                 { "id": "deepseek-v4-pro", "input": ["text"] }

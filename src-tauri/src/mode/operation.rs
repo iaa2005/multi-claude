@@ -1,19 +1,29 @@
-//! 一次写客户端文件的操作：按文件记录写前意图（pending），逐个发布，崩溃后前滚或丢弃。
+//! One operation writing client files: record the pre-write intent (pending) per file, publish one
+//! by one, and roll forward or discard after a crash.
 //!
-//! 把一次切换当成一个操作来提交：
-//! - 发布前的失败（解析失败、路由校验不通过、并发冲突）什么都不改；
-//! - 一旦开始发布，就以 pending 为准前滚补完。写到一半失败或进程崩溃，下次操作这个
-//!   应用或下次启动时按 pending 补完剩下的文件和状态（指针等）。
+//! A switch is committed as a single operation:
+//! - a failure before publishing (parse failure, route validation failure, concurrent conflict)
+//!   changes nothing;
+//! - once publishing starts, pending is authoritative and the operation is rolled forward. If the
+//!   write fails halfway or the process crashes, the remaining files and state (pointers etc.) are
+//!   completed from pending the next time this app is operated on or at the next startup.
 //!
-//! 只调换「先写文件、后改指针」的顺序不够：文件写成 B、指针更新失败，照样不一致。
-//! 恢复规则（按文件比对当前内容和写前、写后的 hash。文件按顺序发布，有一个是写后内容，
-//! 就说明已经开始发布了；换进第一个文件之前 pending 里还会先记下「已开始发布」，发布过的
-//! 文件之后又被客户端改掉——比如 Codex 刷新了刚写的 `auth.json`——也认得出来）：
-//! - 没有文件是写后内容：还没开始发布，丢弃。有文件被外部改过也一样，什么都不动；
-//! - 已经开始发布：用备好的临时文件补完还是写前内容的文件，再落定状态。被外部改过
-//!   （两者都不是）的文件以外部为准，不再动，状态照样落定：停在半路的话，已经发布的
-//!   文件和指针、模式就对不上了。比如 Codex 已经删了 `auth.json`、登录还没写进暂存，
-//!   指针还指着官方卡，下一次切换会当成用户在官方卡上登出了，把登录一起忘掉。
+//! Merely swapping the order of "write the files first, change the pointer later" is not enough:
+//! if the file is written as B and updating the pointer fails, things are still inconsistent.
+//! Recovery rules (compare each file's current content with the hashes before and after the write.
+//! Files are published in order, so if one has the post-write content, publishing has started;
+//! before swapping in the first file, pending also records "publishing started", so it is still
+//! recognized even if a published file is later changed by the client again, for example Codex
+//! refreshing the just-written `auth.json`):
+//! - no file has the post-write content: publishing hasn't started, so discard. The same applies
+//!   if files were changed externally; touch nothing;
+//! - publishing has started: complete the files that still have the pre-write content using the
+//!   prepared temp files, then settle the state. For files changed externally (neither content),
+//!   the external one wins and they are left alone, and the state is settled all the same:
+//!   stopping halfway would leave the published files inconsistent with the pointer and mode. For
+//!   example, Codex has deleted `auth.json`, the login hasn't been written into the stash yet, and
+//!   the pointer still points at the official card, so the next switch would take it as the user
+//!   having logged out on the official card and forget the login along with it.
 
 use std::fs;
 use std::path::PathBuf;
@@ -29,39 +39,43 @@ use crate::live::patch::{LivePatch, LiveWriteError};
 
 use super::state::{self, Pending, PendingFile, PendingTarget};
 
-/// 发布时发现文件被改过，最多以新内容为底重算几次。
+/// Maximum number of times to recompute on top of the new content when a file is found modified
+/// during publishing.
 const MAX_REPLANS: usize = 3;
 
-/// 操作里的一个文件：以当前内容为底，用 `patch` 算出新内容。
+/// A file in an operation: compute the new content with `patch` on top of the current content.
 pub struct FileChange<'a> {
     pub file: LiveFile,
     pub patch: &'a dyn LivePatch,
 }
 
-/// 文件都写完之后落定状态（比如改指针）。必须可以重复执行：崩溃恢复可能再跑一次。
+/// Settle the state after all files are written (such as changing the pointer). Must be safe to
+/// run repeatedly: crash recovery may run it again.
 pub type CommitTarget<'a> = &'a dyn Fn(&PendingTarget) -> Result<(), AppError>;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum RecoveryOutcome {
-    /// 还没开始发布，丢弃了。
+    /// Publishing hadn't started; discarded.
     Discarded,
-    /// 补完了剩下的文件和状态。
+    /// The remaining files and state were completed.
     RolledForward,
-    /// 补完了其余文件和状态；这些文件被外部改过（或临时文件不可用），保持原样。
+    /// The other files and state were completed; these files were changed externally (or the temp
+    /// file is unusable) and are left as they are.
     RolledForwardExcept { paths: Vec<PathBuf> },
-    /// 还没开始发布，这些文件就被外部改过了：丢弃这次操作，什么都没改。
+    /// These files were changed externally before publishing started: the operation is discarded
+    /// and nothing was changed.
     Abandoned { paths: Vec<PathBuf> },
 }
 
 #[derive(Debug, Default)]
 pub struct OperationReport {
-    /// 实际改动的文件。
+    /// The files actually changed.
     pub changed: Vec<PathBuf>,
-    /// 开始前补完或放弃的上一次未完成操作。
+    /// The previous unfinished operation completed or abandoned before starting.
     pub recovered: Option<RecoveryOutcome>,
 }
 
-/// 执行一次操作。调用方持有这个应用的写锁。
+/// Run one operation. The caller holds this app's write lock.
 pub fn run(
     store: &DeviceStore,
     guard: &AppWriteGuard,
@@ -75,7 +89,7 @@ pub fn run(
         ..OperationReport::default()
     };
 
-    // 1. 在内存里算好每个文件；任何一个解析失败都不写。
+    // 1. Compute every file in memory; if any one fails to parse, write nothing.
     let mut plans = Vec::with_capacity(changes.len());
     for change in changes {
         let planned = plan(&change.file, change.patch)?;
@@ -88,7 +102,8 @@ pub fn run(
         return Ok(report);
     }
 
-    // 2. 备好所有临时文件（要删的文件没有）；失败就清掉，什么都没改。
+    // 2. Prepare all temp files (none for files to be deleted); on failure clean them up, with
+    //    nothing changed.
     let mut staged = Vec::with_capacity(plans.len());
     for (planned, _) in &plans {
         match stage(planned) {
@@ -101,7 +116,8 @@ pub fn run(
     }
     failpoint::hit("staged")?;
 
-    // 3. 写下意图。从这里起，失败都留着 pending 等前滚。
+    // 3. Write down the intent. From here on, any failure leaves pending in place to await
+    //    roll-forward.
     let mut pending = Pending {
         op: op.to_string(),
         files: plans
@@ -118,7 +134,8 @@ pub fn run(
     }
     failpoint::hit("pending")?;
 
-    // 4. 逐个发布：rename 前最后重读一次，被改过就以新内容为底重算。
+    // 4. Publish one by one: re-read one last time before the rename, and if it was changed,
+    //    recompute on top of the new content.
     let mut published_any = false;
     for (index, (planned, patch)) in plans.iter().enumerate() {
         let mut current_planned = planned.clone();
@@ -128,9 +145,11 @@ pub fn run(
             let current = read_current(&current_planned.file.path)?;
             if digest(current.as_deref()) == current_planned.pre {
                 ensure_first_write_backup(store, &current_planned.file.path, current.as_deref())?;
-                // 换进第一个文件之前先记下「已开始发布」，记不下来就不发布：换进去之后才记的
-                // 话，中间崩溃、这个文件又被客户端改掉（Codex 刷新登录），恢复时就分不出发布
-                // 开始过没有，还没发布的登录暂存会被当成没用的丢掉。
+                // Record "publishing started" before swapping in the first file, and don't
+                // publish if it can't be recorded: if it were recorded after the swap, then after
+                // a crash in between, with this file changed again by the client (Codex
+                // refreshing the login), recovery couldn't tell whether publishing had started,
+                // and the not-yet-published login stash would be discarded as useless.
                 if !pending.published {
                     pending.published = true;
                     let marked = failpoint::hit("mark").and_then(|()| {
@@ -142,8 +161,9 @@ pub fn run(
                     }
                     failpoint::hit("marked")?;
                 }
-                // 替换失败（文件被占用、只读）时临时文件还在：已发布过就留着 pending 等前滚，
-                // 还没发布过就整体放弃（什么都没改）。
+                // When the replacement fails (file in use, read-only) the temp file is still
+                // there: if something was already published, keep pending to await roll-forward;
+                // if nothing was, abandon the whole operation (nothing changed).
                 if let Err(err) = publish(&pending.files[index]) {
                     if !published_any {
                         drop_unpublished(store, guard, &pending);
@@ -165,8 +185,9 @@ pub fn run(
                     &current_planned.file.path,
                 ));
             }
-            // 以新内容为底重算失败（新内容解析不了，或补丁拒绝在它上面改）：还没发布过
-            // 任何文件就整体放弃，已发布过就留着 pending 等前滚。
+            // Recomputing on top of the new content failed (the new content can't be parsed, or
+            // the patch refuses to change it): if no file has been published yet, abandon the
+            // whole operation; if some has, keep pending to await roll-forward.
             let replanned = match plan_from(&current_planned.file, *patch, current) {
                 Ok(replanned) => replanned,
                 Err(err) => {
@@ -177,7 +198,7 @@ pub fn run(
                 }
             };
             if replanned.is_noop() {
-                // 外部写入的结果恰好就是目标内容。
+                // The result of the external write happens to be exactly the target content.
                 discard_staged(&pending.files[index]);
                 pending.files[index] = pending_file(&replanned, None);
                 state::set_pending(store, guard.app(), Some(pending.clone()))?;
@@ -193,7 +214,7 @@ pub fn run(
         failpoint::hit(&format!("published:{index}"))?;
     }
 
-    // 5. 落定状态，再清掉意图。
+    // 5. Settle the state, then clear the intent.
     commit_target(&pending.target).map_err(|err| {
         AppError::Message(format!(
             "文件已写入，但状态更新失败，将在下次操作或启动时补完: {err}"
@@ -204,7 +225,8 @@ pub fn run(
     Ok(report)
 }
 
-/// 补完或放弃这个应用上一次未完成的操作。调用方持有这个应用的写锁。
+/// Complete or abandon this app's last unfinished operation. The caller holds this app's write
+/// lock.
 pub fn recover(
     store: &DeviceStore,
     guard: &AppWriteGuard,
@@ -275,7 +297,8 @@ pub fn recover(
     }
     failpoint::hit("recover:target")?;
     commit_target(&pending.target)?;
-    // 发布过的临时文件已经换进去了；剩下的（被外部改过、内容不对）不再有用。
+    // Published temp files have already been swapped in; the remaining ones (changed externally,
+    // wrong content) are no longer useful.
     discard_pending_files(&pending);
     state::set_pending(store, guard.app(), None)?;
     if skipped.is_empty() {
@@ -292,8 +315,10 @@ pub fn recover(
     }))
 }
 
-/// 这个应用有没有已经发布、还没落定的操作。写入失败后用来判断要不要撤回刚存的供应商行：
-/// 有的话下次操作或启动时会按它补完，行要留着。读不了状态文件按没有算。
+/// Whether this app has an operation that has been published but not yet settled. Used after a
+/// failed write to decide whether to withdraw the just-saved provider row: if there is one, it
+/// will be completed on the next operation or at startup, so the row must stay. If the state file
+/// can't be read, count it as none.
 pub(crate) fn has_pending(app: &str) -> bool {
     state::pending(&DeviceStore::for_device(), app)
         .ok()
@@ -301,15 +326,17 @@ pub(crate) fn has_pending(app: &str) -> bool {
         .is_some()
 }
 
-/// 这个应用上一次操作留下的 pending 是否已经开始发布：`Some(true)` 表示下次操作或启动时
-/// 会前滚补完，`Some(false)` 表示会被丢弃，`None` 表示没有 pending。操作返回错误后用来
-/// 判断是「什么都没改」还是「已部分写入、待补完」。
+/// Whether the pending left by this app's last operation has started publishing: `Some(true)`
+/// means it will be rolled forward on the next operation or at startup, `Some(false)` means it
+/// will be discarded, `None` means there is no pending. Used after an operation returns an error
+/// to decide between "nothing changed" and "partially written, awaiting completion".
 pub(crate) fn pending_published(store: &DeviceStore, app: &str) -> Result<Option<bool>, AppError> {
     Ok(state::pending(store, app)?.map(|pending| pending.published))
 }
 
-/// 读指针、模式或「live 现在归谁」之前调用：先补完这个应用上一次没做完的操作，读到的
-/// 才是落定过的状态。调用方不能持有这个应用的写锁（不可重入）；要拿代理切换锁时先拿它。
+/// Call before reading the pointer, the mode or "who live currently belongs to": first complete
+/// this app's last unfinished operation so that what is read is settled state. The caller must not
+/// hold this app's write lock (not reentrant); if the proxy switch lock is needed, take it first.
 pub fn settle(db: &Database, app: &str) -> Result<Option<RecoveryOutcome>, AppError> {
     let store = DeviceStore::for_device();
     let guard = crate::live::engine::lock_app(app);
@@ -318,19 +345,21 @@ pub fn settle(db: &Database, app: &str) -> Result<Option<RecoveryOutcome>, AppEr
     })
 }
 
-/// 应用的写入函数拿到写锁后、读任何文件之前调用。
+/// An app's write function calls this after taking the write lock and before reading any file.
 ///
-/// 调用方在拿锁之前按指针算好了 live 现在归谁、要删哪些独有字段。这时才补完上一次的
-/// 操作，指针、模式和文件可能已经变了，照旧写下去会留下上一家的独有字段、把刚补完的
-/// 文件当成外部修改。所以补完过就停下，让调用方按新状态重来（入口处先调 [`settle`]
-/// 的不会走到这一步）。
+/// The caller computed from the pointer, before taking the lock, who live currently belongs to and
+/// which exclusive fields to delete. If the previous operation is only completed now, the pointer,
+/// mode and files may have changed, and writing as planned would leave the previous provider's
+/// exclusive fields behind and treat the just-completed files as external modifications. So stop
+/// after having completed something and let the caller redo it with the new state (those that call
+/// [`settle`] at the entry point never get here).
 pub fn recover_before_write(
     store: &DeviceStore,
     guard: &AppWriteGuard,
     commit_target: CommitTarget<'_>,
 ) -> Result<(), AppError> {
     match recover(store, guard, commit_target)? {
-        // 丢弃的操作什么都没改（指针、模式都没动）。
+        // A discarded operation changed nothing (neither pointer nor mode moved).
         None | Some(RecoveryOutcome::Discarded | RecoveryOutcome::Abandoned { .. }) => Ok(()),
         Some(outcome) => {
             log::info!("[{}] 写入前补完了上一次的操作: {outcome:?}", guard.app());
@@ -343,8 +372,9 @@ pub fn recover_before_write(
     }
 }
 
-/// 一个应用的一次写入：拿着这个应用的写锁，上一次没做完的操作已经补完。各应用的写入
-/// 函数都从 [`AppWrite::begin`] 开始，再按拿锁之后读到的状态算补丁。
+/// One write for one app: holds this app's write lock, with the last unfinished operation already
+/// completed. Each app's write function starts with [`AppWrite::begin`] and then computes the
+/// patch from the state read after taking the lock.
 pub struct AppWrite<'a> {
     db: &'a Database,
     pub store: DeviceStore,
@@ -352,7 +382,8 @@ pub struct AppWrite<'a> {
 }
 
 impl<'a> AppWrite<'a> {
-    /// 拿写锁，先补完上一次的操作；补完过就停下（见 [`recover_before_write`]）。
+    /// Take the write lock and first complete the previous operation; stop after having completed
+    /// something (see [`recover_before_write`]).
     pub fn begin(db: &'a Database, app: &str) -> Result<Self, AppError> {
         let write = Self {
             db,
@@ -367,7 +398,7 @@ impl<'a> AppWrite<'a> {
         commit_target(self.db, &self.store, self.guard.app(), target)
     }
 
-    /// 执行一次操作（见 [`run`]）。
+    /// Run one operation (see [`run`]).
     pub fn run(
         &self,
         op: &str,
@@ -380,7 +411,7 @@ impl<'a> AppWrite<'a> {
     }
 }
 
-/// 启动时补完所有应用未完成的操作。
+/// Complete the unfinished operations of all apps at startup.
 pub fn recover_all(
     store: &DeviceStore,
     commit_target: &dyn Fn(&str, &PendingTarget) -> Result<(), AppError>,
@@ -402,12 +433,13 @@ pub fn recover_all(
         .collect()
 }
 
-/// 落定目标状态。必须可以重复执行（崩溃恢复可能再跑一次）。
+/// Settle the target state. Must be safe to run repeatedly (crash recovery may run it again).
 ///
-/// - 直连指针：设备本地的 `current_provider_*` 和 DB 的 `is_current`，和现有切换用的是
-///   同一套机制；
-/// - 模式状态：写进 `live-state.json`，另把 `proxy_config.enabled` 镜像成
-///   「mode == proxy」。旧版只认这一列来决定启动时是否接管，降级后才能照常工作。
+/// - Direct pointer: the device-local `current_provider_*` and the DB's `is_current`, using the
+///   same mechanism as existing switching;
+/// - Mode state: written into `live-state.json`, and `proxy_config.enabled` is additionally
+///   mirrored as "mode == proxy". Old versions only look at this column to decide whether to take
+///   over at startup, so this keeps them working after a downgrade.
 pub fn commit_target(
     db: &crate::database::Database,
     store: &DeviceStore,
@@ -419,7 +451,7 @@ pub fn commit_target(
         crate::settings::set_current_provider(&app_type, Some(id))?;
         db.set_current_provider(app, id)?;
     }
-    // 模式、写入记录和 Stack 模型在同一次状态文件写入里落定。
+    // Mode, write record and Stack models are settled in the same state file write.
     if target.state.is_some() || target.written.is_some() || target.stack.is_some() {
         state::update(store, |live| {
             let entry = live.apps.entry(app.to_string()).or_default();
@@ -453,7 +485,8 @@ pub fn mirror_proxy_flag(
     db.set_proxy_flags_sync(app, proxy, auto_failover)
 }
 
-/// 启动时调用：补完上次崩溃留下的客户端文件写入。要在任何写客户端文件的启动步骤之前。
+/// Called at startup: complete the client file writes left by the last crash. Must come before any
+/// startup step that writes client files.
 pub fn recover_on_startup(db: &crate::database::Database) {
     let store = DeviceStore::for_device();
     for (app, outcome) in recover_all(&store, &|app, target| {
@@ -483,7 +516,7 @@ fn pending_file(planned: &Planned, staged: Option<PathBuf>) -> PendingFile {
     }
 }
 
-/// 发布一个文件：用临时文件替换目标，或者删掉它。
+/// Publish one file: replace the target with the temp file, or delete it.
 fn publish(file: &PendingFile) -> Result<(), AppError> {
     match &file.staged {
         Some(staged) => commit_staged(staged, &file.path),
@@ -509,7 +542,8 @@ fn discard_pending_files(pending: &Pending) {
     }
 }
 
-/// 还没发布过任何文件时放弃：删掉临时文件和 pending，什么都没改。
+/// Abandon when nothing has been published yet: delete the temp files and pending, with nothing
+/// changed.
 fn drop_unpublished(store: &DeviceStore, guard: &AppWriteGuard, pending: &Pending) {
     discard_pending_files(pending);
     if let Err(err) = state::set_pending(store, guard.app(), None) {
@@ -517,8 +551,8 @@ fn drop_unpublished(store: &DeviceStore, guard: &AppWriteGuard, pending: &Pendin
     }
 }
 
-/// 一直冲突：还没发布过任何文件就整体放弃（什么都没改）；已经发布过就留着 pending
-/// 等前滚。
+/// Persistent conflict: if no file has been published yet, abandon the whole operation (nothing
+/// changed); if some has, keep pending to await roll-forward.
 fn give_up_on_conflict(
     store: &DeviceStore,
     guard: &AppWriteGuard,
@@ -535,7 +569,8 @@ fn give_up_on_conflict(
     .into()
 }
 
-/// 测试用的故障注入点：模拟进程在某一步崩溃（直接返回错误，不做任何清理）。
+/// Fault injection point for tests: simulate the process crashing at a certain step (return an
+/// error directly, with no cleanup).
 pub(crate) mod failpoint {
     #[cfg(test)]
     use std::cell::RefCell;
@@ -609,7 +644,7 @@ mod tests {
             fs::create_dir_all(a.parent().unwrap()).unwrap();
             fs::write(&a, "{\n  \"user\": 1,\n  \"key\": \"old\"\n}").unwrap();
             fs::write(&b, "{\n  \"key\": \"old\"\n}").unwrap();
-            // 每个测试用自己的应用名，写锁互不影响。
+            // Each test uses its own app name so that write locks don't interfere.
             let app = format!("op-test-{}", dir.path().display());
             Self {
                 store: DeviceStore::at(dir.path().join("device")),
@@ -688,7 +723,7 @@ mod tests {
         assert_eq!(fx.read(&fx.b), json!({"key": "new"}));
     }
 
-    /// 改 a、删 b，在 `stage` 之后的某一步崩溃。
+    /// Change a, delete b, and crash at some step after `stage`.
     fn write_a_delete_b(fx: &Fixture, crash: &str) -> RefCell<Option<String>> {
         let pointer = RefCell::new(None);
         let patch = set_key("new");
@@ -892,7 +927,8 @@ mod tests {
         assert_eq!(state::pending(&fx.store, &fx.app).unwrap(), None);
     }
 
-    /// 「已开始发布」记不下来（这里模拟状态文件写失败）就不发布：什么都没改，意图也清掉。
+    /// Don't publish if "publishing started" can't be recorded (here simulated by the state file
+    /// write failing): nothing changes, and the intent is cleared too.
     #[test]
     fn nothing_is_published_when_the_publish_marker_cannot_be_recorded() {
         let fx = Fixture::new();
@@ -907,9 +943,10 @@ mod tests {
         assert_eq!(state::pending(&fx.store, &fx.app).unwrap(), None);
     }
 
-    /// 「已开始发布」在换进第一个文件之前就记下了：这之后崩溃、第一个文件又被外部改掉，
-    /// 恢复时照样前滚，改掉的文件不动，其余文件的暂存内容照样发布，不会被当成「还没开始」
-    /// 丢掉。
+    /// "Publishing started" is recorded before swapping in the first file: a crash after this,
+    /// with the first file changed externally again, still rolls forward on recovery; the changed
+    /// file is left alone, and the stashed content of the other files is still published instead
+    /// of being discarded as "not started yet".
     #[test]
     fn a_file_changed_after_the_publish_marker_still_rolls_forward() {
         let fx = Fixture::new();
@@ -937,8 +974,8 @@ mod tests {
         assert_eq!(state::pending(&fx.store, &fx.app).unwrap(), None);
     }
 
-    /// 放弃的时候不能连带丢掉还没发布的文件：Codex 删掉 `auth.json` 之后，登录只在暂存
-    /// 的临时文件里。
+    /// Abandoning must not also throw away files not yet published: after Codex deletes
+    /// `auth.json`, the login exists only in the stashed temp file.
     #[test]
     fn files_still_waiting_to_be_published_are_finished_even_if_another_file_changed() {
         let fx = Fixture::new();
@@ -1041,7 +1078,7 @@ mod tests {
         assert_eq!(*pointer.borrow(), Some("B".into()));
         recover_before_write(&fx.store, &guard, &commit).expect("finished now");
 
-        // 丢弃的操作什么都没改，照常往下写。
+        // A discarded operation changed nothing; carry on writing as usual.
         drop(guard);
         fs::write(&fx.a, "{\"user\": 1, \"key\": \"old\"}").unwrap();
         fs::write(&fx.b, "{\"key\": \"old\"}").unwrap();
@@ -1052,7 +1089,8 @@ mod tests {
         recover_before_write(&fx.store, &guard, &commit).expect("discarded");
     }
 
-    /// macOS 上用不可变标志让替换失败（目标被占用、只读时的样子）。
+    /// On macOS, use the immutable flag to make the replacement fail (what a target in use or
+    /// read-only looks like).
     #[cfg(target_os = "macos")]
     struct Immutable(PathBuf);
 

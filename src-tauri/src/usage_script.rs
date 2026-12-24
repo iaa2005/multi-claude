@@ -5,7 +5,7 @@ use url::{Host, Url};
 
 use crate::error::AppError;
 
-/// 执行用量查询脚本
+/// Execute the usage query script
 pub async fn execute_usage_script(
     script_code: &str,
     api_key: &str,
@@ -15,28 +15,31 @@ pub async fn execute_usage_script(
     user_id: Option<&str>,
     template_type: Option<&str>,
 ) -> Result<Value, AppError> {
-    // 检测是否为自定义模板模式
-    // 优先使用前端传递的 template_type
+    // Detect whether it is custom template mode. Prefer the template_type passed by the frontend.
     let is_custom_template = template_type.map(|t| t == "custom").unwrap_or(false);
 
-    // 1. 替换模板变量，避免泄露敏感信息
+    // 1. Substitute template variables, to avoid leaking sensitive information
     let script_with_vars =
         build_script_with_vars(script_code, api_key, base_url, access_token, user_id);
 
-    // 2. 验证 base_url 的安全性（仅当提供了 base_url 时）
-    // 自定义模板模式下，用户可能不使用模板变量，而是直接在脚本中写完整 URL
+    // 2. Verify the safety of base_url (only when base_url is provided). In custom template mode,
+    //    the user may not use template variables and write full URLs directly in the script
+    //    instead.
     if should_validate_base_url(base_url, is_custom_template) {
         validate_base_url(base_url)?;
     }
 
-    // 3. 在独立作用域中提取 request 配置（确保 Runtime/Context 在 await 前释放）
-    // 用量脚本允许的最长执行时间（秒）。脚本来自不可信来源（deeplink、同步导入），
-    // 必须限制其 CPU / 内存 / 栈占用，防止一个恶意/ buggy 脚本挂死整个后端。
+    // 3. Extract the request configuration in a separate scope (ensuring Runtime/Context are
+    //    released before await)
+    // Maximum execution time (seconds) allowed for usage scripts. Scripts come from untrusted
+    // sources (deeplink, sync import), so their CPU / memory / stack usage must be limited to
+    // keep a malicious/ buggy script from hanging the whole backend.
     const USAGE_SCRIPT_TIMEOUT_SECS: u64 = 5;
-    // 16 MiB 对仅构造 request 配置 / extractor 的脚本已经足够。
+    // 16 MiB is enough for scripts that only build the request configuration / extractor.
     const USAGE_SCRIPT_MEMORY_LIMIT_BYTES: usize = 16 * 1024 * 1024;
 
-    /// 创建一个受控的 QuickJS Runtime：限制内存与栈，并安装执行时间中断器。
+    /// Create a controlled QuickJS Runtime: limit memory and stack, and install an execution time
+    /// interrupter.
     fn create_script_runtime() -> Result<Runtime, AppError> {
         let runtime = Runtime::new().map_err(|e| {
             AppError::localized(
@@ -46,12 +49,14 @@ pub async fn execute_usage_script(
             )
         })?;
 
-        // 内存和栈限制必须在 eval 前设置。
+        // Memory and stack limits must be set before eval.
         runtime.set_memory_limit(USAGE_SCRIPT_MEMORY_LIMIT_BYTES);
-        // set_max_stack_size 默认 256 KiB 够用，这里显式重申请求它保持一致。
+        // The default of 256 KiB for set_max_stack_size is enough; it is restated explicitly here
+        // to keep it consistent.
         runtime.set_max_stack_size(256 * 1024);
 
-        // 时间片中断器：每轮解释器循环检查是否超时，超时则抛出不可捕获的异常。
+        // Time-slice interrupter: each interpreter loop checks for timeout, and on timeout throws
+        // an uncatchable exception.
         let deadline = std::time::Instant::now()
             .checked_add(std::time::Duration::from_secs(USAGE_SCRIPT_TIMEOUT_SECS))
             .ok_or_else(|| {
@@ -77,7 +82,7 @@ pub async fn execute_usage_script(
         })?;
 
         context.with(|ctx| {
-            // 执行用户代码，获取配置对象
+            // Execute the user code and get the configuration object
             let config: rquickjs::Object = ctx.eval(script_with_vars.clone()).map_err(|e| {
                 AppError::localized(
                     "usage_script.config_parse_failed",
@@ -86,7 +91,7 @@ pub async fn execute_usage_script(
                 )
             })?;
 
-            // 提取 request 配置
+            // Extract the request configuration
             let request: rquickjs::Object = config.get("request").map_err(|e| {
                 AppError::localized(
                     "usage_script.request_missing",
@@ -95,7 +100,7 @@ pub async fn execute_usage_script(
                 )
             })?;
 
-            // 将 request 转换为 JSON 字符串
+            // Convert request into a JSON string
             let request_json: String = ctx
                 .json_stringify(request)
                 .map_err(|e| {
@@ -123,9 +128,9 @@ pub async fn execute_usage_script(
 
             Ok::<_, AppError>(request_json)
         })?
-    }; // Runtime 和 Context 在这里被 drop
+    }; // Runtime and Context are dropped here
 
-    // 4. 解析 request 配置
+    // 4. Parse the request configuration
     let request: RequestConfig = serde_json::from_str(&request_config).map_err(|e| {
         AppError::localized(
             "usage_script.request_format_invalid",
@@ -134,13 +139,14 @@ pub async fn execute_usage_script(
         )
     })?;
 
-    // 5. 验证请求 URL（HTTPS 强制 + 同源检查）
+    // 5. Validate the request URL (HTTPS enforcement + same-origin check)
     validate_request_url(&request.url, base_url, is_custom_template)?;
 
-    // 6. 发送 HTTP 请求
+    // 6. Send the HTTP request
     let response_data = send_http_request(&request, timeout_secs).await?;
 
-    // 7. 在独立作用域中执行 extractor（确保 Runtime/Context 在函数结束前释放）
+    // 7. Execute the extractor in a separate scope (ensuring Runtime/Context are released before
+    //    the function ends)
     let result: Value = {
         let runtime = create_script_runtime()?;
         let context = Context::full(&runtime).map_err(|e| {
@@ -152,7 +158,7 @@ pub async fn execute_usage_script(
         })?;
 
         context.with(|ctx| {
-            // 重新 eval 获取配置对象
+            // Eval again to get the configuration object
             let config: rquickjs::Object = ctx.eval(script_with_vars.clone()).map_err(|e| {
                 AppError::localized(
                     "usage_script.config_reparse_failed",
@@ -161,7 +167,7 @@ pub async fn execute_usage_script(
                 )
             })?;
 
-            // 提取 extractor 函数
+            // Extract the extractor function
             let extractor: Function = config.get("extractor").map_err(|e| {
                 AppError::localized(
                     "usage_script.extractor_missing",
@@ -170,7 +176,7 @@ pub async fn execute_usage_script(
                 )
             })?;
 
-            // 将响应数据转换为 JS 值
+            // Convert the response data into a JS value
             let response_js: rquickjs::Value =
                 ctx.json_parse(response_data.as_str()).map_err(|e| {
                     AppError::localized(
@@ -180,7 +186,7 @@ pub async fn execute_usage_script(
                     )
                 })?;
 
-            // 调用 extractor(response)
+            // Call extractor(response)
             let result_js: rquickjs::Value = extractor.call((response_js,)).map_err(|e| {
                 AppError::localized(
                     "usage_script.extractor_exec_failed",
@@ -189,7 +195,7 @@ pub async fn execute_usage_script(
                 )
             })?;
 
-            // 转换为 JSON 字符串
+            // Convert to a JSON string
             let result_json: String = ctx
                 .json_stringify(result_js)
                 .map_err(|e| {
@@ -215,7 +221,7 @@ pub async fn execute_usage_script(
                     )
                 })?;
 
-            // 解析为 serde_json::Value
+            // Parse into serde_json::Value
             serde_json::from_str(&result_json).map_err(|e| {
                 AppError::localized(
                     "usage_script.json_parse_failed",
@@ -224,15 +230,15 @@ pub async fn execute_usage_script(
                 )
             })
         })?
-    }; // Runtime 和 Context 在这里被 drop
+    }; // Runtime and Context are dropped here
 
-    // 8. 验证返回值格式
+    // 8. Validate the return value format
     validate_result(&result)?;
 
     Ok(result)
 }
 
-/// 请求配置结构
+/// Request configuration structure
 #[derive(Debug, serde::Deserialize)]
 struct RequestConfig {
     url: String,
@@ -243,14 +249,15 @@ struct RequestConfig {
     body: Option<String>,
 }
 
-/// 发送 HTTP 请求
+/// Send the HTTP request
 async fn send_http_request(config: &RequestConfig, timeout_secs: u64) -> Result<String, AppError> {
-    // 使用全局 HTTP 客户端（已包含代理配置）
+    // Use the global HTTP client (which already includes the proxy configuration)
     let client = crate::proxy::http_client::get();
-    // 约束超时范围，防止异常配置导致长时间阻塞（最小 2 秒，最大 30 秒）
+    // Clamp the timeout range to prevent an abnormal configuration from blocking for a long time
+    // (minimum 2 seconds, maximum 30 seconds)
     let request_timeout = std::time::Duration::from_secs(timeout_secs.clamp(2, 30));
 
-    // 严格校验 HTTP 方法，非法值不回退为 GET
+    // Strictly validate the HTTP method; illegal values do not fall back to GET
     let method: reqwest::Method = config.method.parse().map_err(|_| {
         AppError::localized(
             "usage_script.invalid_http_method",
@@ -263,17 +270,17 @@ async fn send_http_request(config: &RequestConfig, timeout_secs: u64) -> Result<
         .request(method.clone(), &config.url)
         .timeout(request_timeout);
 
-    // 添加请求头
+    // Add request headers
     for (k, v) in &config.headers {
         req = req.header(k, v);
     }
 
-    // 添加请求体
+    // Add the request body
     if let Some(body) = &config.body {
         req = req.body(body.clone());
     }
 
-    // 发送请求
+    // Send the request
     let resp = req.send().await.map_err(|e| {
         AppError::localized(
             "usage_script.request_failed",
@@ -311,9 +318,9 @@ async fn send_http_request(config: &RequestConfig, timeout_secs: u64) -> Result<
     Ok(text)
 }
 
-/// 验证脚本返回值（支持单对象或数组）
+/// Validate the script return value (a single object or an array is supported)
 fn validate_result(result: &Value) -> Result<(), AppError> {
-    // 如果是数组，验证每个元素
+    // If it is an array, validate each element
     if let Some(arr) = result.as_array() {
         if arr.is_empty() {
             return Err(AppError::localized(
@@ -334,11 +341,11 @@ fn validate_result(result: &Value) -> Result<(), AppError> {
         return Ok(());
     }
 
-    // 如果是单对象，直接验证（向后兼容）
+    // If it is a single object, validate it directly (backward compatible)
     validate_single_usage(result)
 }
 
-/// 验证单个用量数据对象
+/// Validate a single usage data object
 fn validate_single_usage(result: &Value) -> Result<(), AppError> {
     let obj = result.as_object().ok_or_else(|| {
         AppError::localized(
@@ -348,7 +355,7 @@ fn validate_single_usage(result: &Value) -> Result<(), AppError> {
         )
     })?;
 
-    // 所有字段均为可选，只进行类型检查
+    // All fields are optional; only type checks are performed
     if obj.contains_key("isValid")
         && !result["isValid"].is_null()
         && !result["isValid"].is_boolean()
@@ -421,7 +428,7 @@ fn validate_single_usage(result: &Value) -> Result<(), AppError> {
     Ok(())
 }
 
-/// 构建替换变量后的脚本，保持与旧版脚本的兼容性
+/// Build the script with variables substituted, keeping compatibility with old scripts
 fn build_script_with_vars(
     script_code: &str,
     api_key: &str,
@@ -443,7 +450,7 @@ fn build_script_with_vars(
     replaced
 }
 
-/// 验证 base_url 的基本安全性
+/// Verify the basic safety of base_url
 fn validate_base_url(base_url: &str) -> Result<(), AppError> {
     if base_url.is_empty() {
         return Err(AppError::localized(
@@ -453,7 +460,7 @@ fn validate_base_url(base_url: &str) -> Result<(), AppError> {
         ));
     }
 
-    // 解析 URL
+    // Parse the URL
     let parsed_url = Url::parse(base_url).map_err(|e| {
         AppError::localized(
             "usage_script.base_url_invalid",
@@ -464,7 +471,7 @@ fn validate_base_url(base_url: &str) -> Result<(), AppError> {
 
     let is_loopback = is_loopback_host(&parsed_url);
 
-    // 必须是 HTTPS（允许 localhost 用于开发）
+    // Must be HTTPS (localhost is allowed for development)
     if parsed_url.scheme() != "https" && !is_loopback {
         return Err(AppError::localized(
             "usage_script.base_url_https_required",
@@ -473,7 +480,7 @@ fn validate_base_url(base_url: &str) -> Result<(), AppError> {
         ));
     }
 
-    // 检查主机名格式有效性
+    // Check that the host name format is valid
     let hostname = parsed_url.host_str().ok_or_else(|| {
         AppError::localized(
             "usage_script.base_url_hostname_missing",
@@ -482,7 +489,7 @@ fn validate_base_url(base_url: &str) -> Result<(), AppError> {
         )
     })?;
 
-    // 基本的主机名格式检查
+    // Basic host name format check
     if hostname.is_empty() {
         return Err(AppError::localized(
             "usage_script.base_url_hostname_empty",
@@ -498,13 +505,13 @@ fn should_validate_base_url(base_url: &str, is_custom_template: bool) -> bool {
     !base_url.is_empty() && !is_custom_template
 }
 
-/// 验证请求 URL 是否安全（HTTPS 强制 + 同源检查）
+/// Verify that the request URL is safe (HTTPS enforcement + same-origin check)
 fn validate_request_url(
     request_url: &str,
     base_url: &str,
     is_custom_template: bool,
 ) -> Result<(), AppError> {
-    // 解析请求 URL
+    // Parse the request URL
     let parsed_request = Url::parse(request_url).map_err(|e| {
         AppError::localized(
             "usage_script.request_url_invalid",
@@ -515,8 +522,9 @@ fn validate_request_url(
 
     let is_request_loopback = is_loopback_host(&parsed_request);
 
-    // 必须使用 HTTPS（允许 localhost 用于开发）
-    // 自定义模板模式下，允许用户自行决定是否使用 HTTP（用户需自行承担安全风险）
+    // HTTPS must be used (localhost is allowed for development)
+    // In custom template mode, users are allowed to decide whether to use HTTP (they bear the
+    // security risk themselves)
     if !is_custom_template && parsed_request.scheme() != "https" && !is_request_loopback {
         return Err(AppError::localized(
             "usage_script.request_https_required",
@@ -525,10 +533,11 @@ fn validate_request_url(
         ));
     }
 
-    // 如果提供了 base_url（非空），则进行同源检查
-    // 🔧 自定义模板模式下，用户可以自由访问任意 HTTPS 域名，跳过同源检查
+    // If base_url is provided (non-empty), perform the same-origin check
+    // 🔧 In custom template mode, users can freely access any HTTPS domain, skipping the
+    // same-origin check
     if !base_url.is_empty() && !is_custom_template {
-        // 解析 base URL
+        // Parse the base URL
         let parsed_base = Url::parse(base_url).map_err(|e| {
             AppError::localized(
                 "usage_script.base_url_invalid",
@@ -537,7 +546,7 @@ fn validate_request_url(
             )
         })?;
 
-        // 核心安全检查：必须与 base_url 同源（相同域名和端口）
+        // Core security check: it must be same-origin with base_url (same domain and port)
         if parsed_request.host_str() != parsed_base.host_str() {
             return Err(AppError::localized(
                 "usage_script.request_host_mismatch",
@@ -554,14 +563,14 @@ fn validate_request_url(
             ));
         }
 
-        // 检查端口是否匹配（考虑默认端口）
-        // 使用 port_or_known_default() 会自动处理默认端口（http->80, https->443）
+        // Check that the ports match (considering default ports). port_or_known_default() handles
+        // default ports automatically (http->80, https->443)
         match (
             parsed_request.port_or_known_default(),
             parsed_base.port_or_known_default(),
         ) {
             (Some(request_port), Some(base_port)) if request_port == base_port => {
-                // 端口匹配，继续执行
+                // Ports match, continue execution
             }
             (Some(request_port), Some(base_port)) => {
                 return Err(AppError::localized(
@@ -571,7 +580,8 @@ fn validate_request_url(
                 ));
             }
             _ => {
-                // 理论上不会发生，因为 port_or_known_default() 应该总是返回 Some
+                // Theoretically can't happen, because port_or_known_default() should always
+                // return Some
                 return Err(AppError::localized(
                     "usage_script.request_port_unknown",
                     "无法确定端口号",
@@ -584,7 +594,7 @@ fn validate_request_url(
     Ok(())
 }
 
-/// 判断 URL 是否指向本机（localhost / loopback）
+/// Determine whether the URL points to this machine (localhost / loopback)
 fn is_loopback_host(url: &Url) -> bool {
     match url.host() {
         Some(Host::Domain(d)) => d.eq_ignore_ascii_case("localhost"),
@@ -600,7 +610,7 @@ mod tests {
 
     #[test]
     fn test_https_bypass_prevention() {
-        // 非本地域名的 HTTP 应该被拒绝
+        // HTTP on non-local domains should be rejected
         let result = validate_base_url("http://127.0.0.1.evil.com/api");
         assert!(
             result.is_err(),
@@ -628,11 +638,11 @@ mod tests {
 
     #[test]
     fn test_port_comparison() {
-        // 测试端口比较逻辑是否正确处理默认端口和显式端口
+        // Test that the port comparison logic correctly handles default and explicit ports
 
-        // 测试用例：(base_url, request_url, should_match)
+        // Test cases: (base_url, request_url, should_match)
         let test_cases = vec![
-            // HTTPS默认端口测试
+            // HTTPS default port tests
             (
                 "https://api.example.com",
                 "https://api.example.com/v1/test",
@@ -653,7 +663,7 @@ mod tests {
                 "https://api.example.com:443/v1/test",
                 true,
             ),
-            // 端口不匹配测试
+            // Port mismatch tests
             (
                 "https://api.example.com",
                 "https://api.example.com:8443/v1/test",
@@ -690,8 +700,8 @@ mod tests {
 
     #[test]
     fn infinite_loop_usage_script_is_interrupted_before_blocking_the_backend() {
-        // 用量脚本来自不可信输入（deeplink / 同步导入的 DB 行），必须限制 CPU 时间，
-        // 否则 `while(true)` 会挂死执行线程（DoS）。
+        // Usage scripts come from untrusted input (deeplink / DB rows imported by sync), so CPU
+        // time must be limited, otherwise `while(true)` would hang the executing thread (DoS).
         let script = r#"
             (function(){
                 while (true) { Math.sqrt(Math.random()); }
@@ -719,7 +729,8 @@ mod tests {
             result.is_err(),
             "infinite loop script must be rejected, got: {result:?}"
         );
-        // 必须明显短于无限等待；留足余量避免 CI 抖动，但应远小于 30 秒网络超时。
+        // Must be clearly shorter than waiting forever; leave enough margin to avoid CI jitter,
+        // but it should be far less than the 30-second network timeout.
         assert!(
             elapsed < std::time::Duration::from_secs(15),
             "interruption took too long: {elapsed:?}"

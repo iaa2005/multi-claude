@@ -9,9 +9,12 @@ interface IndicatorRect {
 }
 
 /**
- * 分段控件 / 页签的滑块：量出选中项（selector 命中的子元素）相对容器的位置，
- * 让一块绝对定位的指示条从上一项滑过去。容器要 position: relative。
- * 第一次量完之前不加过渡，免得打开页面时从左上角飞进来；窗口、文字变化时用 ResizeObserver 重量。
+ * Slider of segmented controls / tabs: measures the position of the selected
+ * item (the child matched by selector) relative to the container, and lets an
+ * absolutely positioned indicator slide over from the previous item. The
+ * container needs position: relative. No transition is added before the first
+ * measurement, so that it does not fly in from the top left corner when the
+ * page opens; re-measured with ResizeObserver when the window or text changes.
  */
 export function useSlidingIndicator<T extends HTMLElement>(
   selector: string,
@@ -34,7 +37,9 @@ export function useSlidingIndicator<T extends HTMLElement>(
             height: target.offsetHeight,
           }
         : null;
-      // 侧栏开合时容器每帧都在变宽，选中项位置多半没动：没变就不触发重渲染
+      // While the sidebar opens or closes, the container changes width every
+      // frame and the selected item's position most likely has not moved: do
+      // not trigger a re-render if unchanged
       setRect((prev) =>
         prev &&
         next &&
@@ -66,14 +71,17 @@ export function useSlidingIndicator<T extends HTMLElement>(
 const MOTION =
   "transition-[transform,width,height] duration-200 ease-out motion-reduce:transition-none";
 
-/** 滑块挪的是 left / top，不用 transform，理由见 SegmentThumb。 */
+/** The slider moves left / top, not transform; see SegmentThumb for the reason. */
 const THUMB_MOTION =
   "transition-[left,top,width,height] duration-200 ease-out motion-reduce:transition-none";
 
 /**
- * 分段控件的白底凸起块，垫在选中项下面。按钮自己要 relative + 不画底色。
- * 不用 transform 滑：WebKit 给 transform 过渡开合成层，压在滑块上的按钮也被提成层，
- * 层按整像素对齐，图标在滑动开始和结束时会抖半个像素。
+ * The raised white block of a segmented control, laid under the selected item.
+ * The button itself must be relative + paint no background. It does not slide
+ * with transform: WebKit creates a compositing layer for a transform
+ * transition, and the button lying over the slider gets promoted to a layer
+ * too; layers are aligned to whole pixels, so the icon jitters by half a pixel
+ * when the slide starts and ends.
  */
 export function SegmentThumb({
   rect,
@@ -82,7 +90,7 @@ export function SegmentThumb({
 }: {
   rect: IndicatorRect | null;
   animate: boolean;
-  /** 圆角等，和选中项一致 */
+  /** Border radius etc., matching the selected item */
   className?: string;
 }) {
   if (!rect) return null;
@@ -104,7 +112,7 @@ export function SegmentThumb({
   );
 }
 
-/** 页签的下划线：贴着容器底边，只滑横向位置和宽度。 */
+/** The underline of tabs: sits against the bottom edge of the container and slides only its horizontal position and width. */
 export function TabUnderline({
   rect,
   animate,

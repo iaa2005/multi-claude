@@ -33,14 +33,14 @@ export const mcpApi = {
   },
 
   /**
-   * @deprecated 使用 getAllServers() 代替（v3.7.0+）
+   * @deprecated use getAllServers() instead (v3.7.0+)
    */
   async getConfig(app: AppId = "claude"): Promise<McpConfigResponse> {
     return await invoke("get_mcp_config", { app });
   },
 
   /**
-   * @deprecated 使用 upsertUnifiedServer() 代替（v3.7.0+）
+   * @deprecated use upsertUnifiedServer() instead (v3.7.0+)
    */
   async upsertServerInConfig(
     app: AppId,
@@ -60,7 +60,7 @@ export const mcpApi = {
   },
 
   /**
-   * @deprecated 使用 deleteUnifiedServer() 代替（v3.7.0+）
+   * @deprecated use deleteUnifiedServer() instead (v3.7.0+)
    */
   async deleteServerInConfig(
     app: AppId,
@@ -78,39 +78,39 @@ export const mcpApi = {
   },
 
   /**
-   * @deprecated 使用 toggleApp() 代替（v3.7.0+）
+   * @deprecated use toggleApp() instead (v3.7.0+)
    */
   async setEnabled(app: AppId, id: string, enabled: boolean): Promise<boolean> {
     return await invoke("set_mcp_enabled", { app, id, enabled });
   },
 
   // ========================================================================
-  // v3.7.0 新增：统一 MCP 管理 API
+  // New in v3.7.0: unified MCP management API
   // ========================================================================
 
   /**
-   * 获取所有 MCP 服务器（统一结构）
+   * Get all MCP servers (unified structure)
    */
   async getAllServers(): Promise<McpServersMap> {
     return await invoke("get_mcp_servers");
   },
 
   /**
-   * 添加或更新 MCP 服务器（统一结构）
+   * Add or update an MCP server (unified structure)
    */
   async upsertUnifiedServer(server: McpServer): Promise<void> {
     return await invoke("upsert_mcp_server", { server });
   },
 
   /**
-   * 删除 MCP 服务器
+   * Delete an MCP server
    */
   async deleteUnifiedServer(id: string): Promise<boolean> {
     return await invoke("delete_mcp_server", { id });
   },
 
   /**
-   * 切换 MCP 服务器在指定应用的启用状态
+   * Toggle the enabled state of an MCP server for the given app
    */
   async toggleApp(
     serverId: string,
@@ -121,22 +121,24 @@ export const mcpApi = {
   },
 
   /**
-   * 从所有应用导入 MCP 服务器
+   * Import MCP servers from all apps
    */
   async importFromApps(): Promise<number> {
     return await invoke("import_mcp_from_apps");
   },
 
   /**
-   * 按这里的开关把 MCP 重新写进各应用的配置，逐应用返回结果。
-   * 不传 apps 时同步全部受管应用；单个应用失败不影响其余应用。
+   * Rewrite MCP into each app's config according to the switches here,
+   * returning results per app.
+   * Without apps, syncs all managed apps; a failure for one app doesn't affect
+   * the others.
    */
   async resyncToApps(apps?: AppId[]): Promise<McpAppSyncOutcome[]> {
     return await invoke("resync_mcp_to_apps", { apps: apps ?? null });
   },
 };
 
-/** 「重新同步到各应用」里单个应用的结果 */
+/** Result for a single app in "重新同步到各应用" (resync to all apps) */
 export interface McpAppSyncOutcome {
   app: AppId;
   ok: boolean;

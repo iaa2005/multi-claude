@@ -1,18 +1,28 @@
-//! 深链接 `iconUrl` 的下载。
+//! Downloading the deep link `iconUrl`.
 //!
-//! 链接可以来自任意网页，下载地址就等于由对方指定，所以按不可信的服务端请求处理：
-//! - 只允许 https、默认端口、域名主机，不收 IP 字面量和带账号密码的地址；
-//! - 解析出的地址必须全部是公网地址（拒绝私网、回环、链路本地、CGNAT、ULA 等），
-//!   再把连接钉在这些已核对的地址上，防止 DNS 重绑定在核对之后换成内网地址
-//!   （fake-ip 网段是例外，见 `is_public_ipv4`）；
-//! - 不跟随自动重定向，手动最多跟 3 跳，每一跳重新核对；
-//! - 不走系统代理（代理替我们解析域名，核对过的地址就不算数了），不带 Cookie / Referer；
-//! - 整个过程 5 秒超时，响应体流式读取，超过 256 KB 立即放弃；
-//! - Content-Type 和文件头必须一致且是 PNG / JPEG / WebP / SVG 之一，位图再读出宽高核对。
+//! A link can come from any web page, which means the download address is chosen by the other
+//! party, so treat it as an untrusted server-side request:
+//! - Only https, the default port and domain hosts are allowed; IP literals and addresses with a
+//!   username and password are not accepted;
+//! - All resolved addresses must be public (private, loopback, link-local, CGNAT, ULA and so on
+//!   are rejected), and the connection is then pinned to these verified addresses, to prevent DNS
+//!   rebinding from swapping in an internal address after verification (the fake-ip range is an
+//!   exception, see `is_public_ipv4`);
+//! - Automatic redirects are not followed; at most 3 hops are followed manually, with every hop
+//!   verified again;
+//! - The system proxy is not used (a proxy resolves domain names for us, which voids the verified
+//!   addresses), and no Cookie / Referer is sent;
+//! - The whole process has a 5 second timeout; the response body is read as a stream and abandoned
+//!   immediately once it exceeds 256 KB;
+//! - Content-Type and the file header must agree and be one of PNG / JPEG / WebP / SVG; for
+//!   bitmaps the width and height are also read and verified.
 //!
-//! 这里只负责把字节安全地拿回来，返回带核对过类型的 data URI；前端在 canvas 上重新编码成
-//! 96×96 PNG 之后才会存进供应商，保存时后端再按自定义图标的规则完整校验一次。
-//! 下载失败不报错给用户，确认框退回首字母或链接里的内置图标。
+//! This module is only responsible for fetching the bytes safely and returns a data URI with a
+//! verified type. The frontend re-encodes it on a canvas as a 96×96 PNG before it is stored in the
+//! provider, and on save the backend validates it fully once more under the rules for custom
+//! icons.
+//! A failed download is not reported to the user as an error; the confirmation dialog falls back
+//! to the initial letter or the built-in icon from the link.
 
 use base64::Engine;
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
@@ -23,7 +33,8 @@ const MAX_ICON_URL_LENGTH: usize = 2048;
 const MAX_ICON_BYTES: usize = 256 * 1024;
 const FETCH_TIMEOUT: Duration = Duration::from_secs(5);
 const MAX_REDIRECTS: usize = 3;
-/// 解码前的宽高上限，和前端 `customIcon.ts` 的 `MAX_SOURCE_DIMENSION` 一致
+/// Width and height limit before decoding, matching `MAX_SOURCE_DIMENSION` in the frontend's
+/// `customIcon.ts`
 const MAX_SOURCE_DIMENSION: u32 = 4096;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -56,8 +67,9 @@ impl IconFormat {
     }
 }
 
-/// 链接里的 `iconUrl` 形状是否可用：https、域名主机、默认端口、没有账号密码。
-/// 解析阶段用它过滤，下载时每一跳重定向也再过一遍。
+/// Whether the shape of the link's `iconUrl` is usable: https, domain host, default port, no
+/// username or password.
+/// Used to filter it during parsing, and applied again to every redirect hop during download.
 pub(crate) fn parse_icon_url(raw: &str) -> Option<Url> {
     let raw = raw.trim();
     if raw.is_empty() || raw.len() > MAX_ICON_URL_LENGTH {
@@ -71,7 +83,8 @@ pub(crate) fn parse_icon_url(raw: &str) -> Option<Url> {
     {
         return None;
     }
-    // WHATWG 解析会把 0x7f.1、2130706433 之类的写法规整成 IPv4，这里一并挡掉
+    // WHATWG parsing normalizes forms such as 0x7f.1 and 2130706433 into IPv4; block those here
+    // too
     let Some(Host::Domain(domain)) = url.host() else {
         return None;
     };
@@ -82,7 +95,7 @@ pub(crate) fn parse_icon_url(raw: &str) -> Option<Url> {
     Some(url)
 }
 
-/// 只放行公网单播地址
+/// Only allow public unicast addresses
 fn is_public_ip(ip: IpAddr) -> bool {
     match ip {
         IpAddr::V4(v4) => is_public_ipv4(v4),
@@ -90,45 +103,52 @@ fn is_public_ip(ip: IpAddr) -> bool {
     }
 }
 
-/// 198.18.0.0/15（基准测试网段）故意放行：Clash、Surge 等工具的 TUN 模式（fake-ip）把所有
-/// 域名都解析到这个网段，拒绝它就等于让这些用户永远拿不到图标。
+/// 198.18.0.0/15 (the benchmarking range) is deliberately allowed: the TUN mode (fake-ip) of tools
+///     such as Clash and Surge resolves every domain name into this range, so rejecting it would
+///     mean these users can never get an icon.
 ///
-/// 代价是 fake-ip 下核对不到代理最终连接的真实地址：链接指向一个用公开证书的内网域名时，
-/// 代理会解析到内网地址并完成 TLS 握手，我们会对它发出一次 GET。接受这个代价的理由：
-/// 这次请求不带 Cookie 和认证，响应也不会回到链接发起方手里；而用户点链接时正开着
-/// 发起方的网页，那个网页用 `<img>` 就能从同一台机器、经同一个 TUN 发出同样的请求，
-/// 还带着浏览器的 Cookie（浏览器在 fake-ip 下看到的也是这个网段）。这里没有给对方新的能力。
+/// The cost is that under fake-ip the real address the proxy finally connects to cannot be
+/// verified: when a link points to an internal domain that uses a public certificate, the proxy
+/// resolves it to an internal address and completes the TLS handshake, and we send it one GET. Why
+/// this cost is accepted: the request carries no Cookie or authentication, and the response never
+/// reaches the party that made the link; and when the user clicks the link, that party's web page
+/// is open, and the page can send the same request from the same machine through the same TUN with
+/// an `<img>`, with the browser's cookies on top (under fake-ip the browser sees this range too).
+/// No new capability is given to the other party here.
 fn is_public_ipv4(ip: Ipv4Addr) -> bool {
     let [a, b, c, _] = ip.octets();
-    !(a == 0 // 本网络 0.0.0.0/8
-        || a == 10 // 私网
-        || a == 127 // 回环
+    !(a == 0 // This network 0.0.0.0/8
+        || a == 10 // Private network
+        || a == 127 // Loopback
         || (a == 100 && (64..128).contains(&b)) // CGNAT 100.64.0.0/10
-        || (a == 169 && b == 254) // 链路本地
-        || (a == 172 && (16..32).contains(&b)) // 私网
-        || (a == 192 && b == 0 && c == 0) // IETF 协议分配 192.0.0.0/24
-        || (a == 192 && b == 0 && c == 2) // 文档
-        || (a == 192 && b == 168) // 私网
-        || (a == 198 && b == 51 && c == 100) // 文档
-        || (a == 203 && b == 0 && c == 113) // 文档
-        || a >= 224) // 组播、保留、广播
+        || (a == 169 && b == 254) // Link-local
+        || (a == 172 && (16..32).contains(&b)) // Private network
+        || (a == 192 && b == 0 && c == 0) // IETF protocol assignments 192.0.0.0/24
+        || (a == 192 && b == 0 && c == 2) // Documentation
+        || (a == 192 && b == 168) // Private network
+        || (a == 198 && b == 51 && c == 100) // Documentation
+        || (a == 203 && b == 0 && c == 113) // Documentation
+        || a >= 224) // Multicast, reserved, broadcast
 }
 
 fn is_public_ipv6(ip: Ipv6Addr) -> bool {
     let segments = ip.segments();
-    // NAT64 众所周知前缀 64:ff9b::/96：纯 IPv6 网络下访问 IPv4 站点会解析成它，按内嵌地址判断
+    // NAT64 well-known prefix 64:ff9b::/96: on an IPv6-only network, IPv4 sites resolve to it, so
+    // judge by the embedded address
     if segments[..6] == [0x64, 0xff9b, 0, 0, 0, 0] {
         return is_public_ipv4(embedded_ipv4(segments[6], segments[7]));
     }
-    // 只认全球单播 2000::/3，回环、ULA、链路本地、组播、IPv4 映射地址都不在里面
+    // Only accept global unicast 2000::/3; loopback, ULA, link-local, multicast and IPv4-mapped
+    // addresses are not in it
     if segments[0] & 0xe000 != 0x2000 {
         return false;
     }
-    // 2001::/23 是 IETF 协议分配（含 Teredo），2001:db8::/32 是文档地址
+    // 2001::/23 is IETF protocol assignments (including Teredo), 2001:db8::/32 is documentation
+    // addresses
     if segments[0] == 0x2001 && (segments[1] < 0x0200 || segments[1] == 0x0db8) {
         return false;
     }
-    // 6to4 2002::/16 内嵌 IPv4
+    // 6to4 2002::/16 embeds IPv4
     if segments[0] == 0x2002 {
         return is_public_ipv4(embedded_ipv4(segments[1], segments[2]));
     }
@@ -141,7 +161,7 @@ fn embedded_ipv4(high: u16, low: u16) -> Ipv4Addr {
     Ipv4Addr::new(a, b, c, d)
 }
 
-/// 按文件头识别格式
+/// Identify the format by the file header
 fn sniff_format(bytes: &[u8]) -> Option<IconFormat> {
     if bytes.starts_with(b"\x89PNG\r\n\x1a\n") {
         return Some(IconFormat::Png);
@@ -152,7 +172,8 @@ fn sniff_format(bytes: &[u8]) -> Option<IconFormat> {
     if bytes.len() >= 12 && &bytes[..4] == b"RIFF" && &bytes[8..12] == b"WEBP" {
         return Some(IconFormat::Webp);
     }
-    // SVG 是文本：去掉 BOM 和空白后以 `<` 开头（`<?xml`、`<!--`、`<svg`），开头 1 KB 内出现 `<svg`
+    // SVG is text: after removing the BOM and whitespace it starts with `<` (`<?xml`, `<!--`,
+    // `<svg`), and `<svg` appears within the first 1 KB
     let text = bytes.strip_prefix(b"\xef\xbb\xbf").unwrap_or(bytes);
     let text = &text[text.iter().take_while(|b| b.is_ascii_whitespace()).count()..];
     if text.first() == Some(&b'<') {
@@ -164,7 +185,8 @@ fn sniff_format(bytes: &[u8]) -> Option<IconFormat> {
     None
 }
 
-/// 位图从文件头读出宽高；SVG 没有可靠的像素尺寸，交给前端加载后核对
+/// For bitmaps, read width and height from the file header; SVG has no reliable pixel size, so
+/// leave it to the frontend to verify after loading
 fn read_dimensions(format: IconFormat, bytes: &[u8]) -> Option<(u32, u32)> {
     match format {
         IconFormat::Png => {
@@ -190,12 +212,12 @@ fn jpeg_dimensions(bytes: &[u8]) -> Option<(u32, u32)> {
             return None;
         }
         let marker = bytes[offset + 1];
-        // 填充字节
+        // Fill bytes
         if marker == 0xff {
             offset += 1;
             continue;
         }
-        // 没有长度字段的标记
+        // Markers without a length field
         if marker == 0x01 || (0xd0..=0xd7).contains(&marker) {
             offset += 2;
             continue;
@@ -204,7 +226,7 @@ fn jpeg_dimensions(bytes: &[u8]) -> Option<(u32, u32)> {
         if length < 2 {
             return None;
         }
-        // SOF0–SOF15，排除 DHT(C4)、JPG(C8)、DAC(CC)
+        // SOF0–SOF15, excluding DHT(C4), JPG(C8), DAC(CC)
         if (0xc0..=0xcf).contains(&marker) && !matches!(marker, 0xc4 | 0xc8 | 0xcc) {
             let segment = bytes.get(offset + 4..offset + 9)?;
             let height = u16::from_be_bytes([segment[1], segment[2]]) as u32;
@@ -219,7 +241,7 @@ fn jpeg_dimensions(bytes: &[u8]) -> Option<(u32, u32)> {
 fn webp_dimensions(bytes: &[u8]) -> Option<(u32, u32)> {
     let chunk = bytes.get(12..16)?;
     match chunk {
-        // 有损：帧头起始码 9d 01 2a 之后是 14 位宽高
+        // Lossy: the 14-bit width and height follow the frame header start code 9d 01 2a
         b"VP8 " => {
             let frame = bytes.get(20..30)?;
             if frame[3..6] != [0x9d, 0x01, 0x2a] {
@@ -229,7 +251,7 @@ fn webp_dimensions(bytes: &[u8]) -> Option<(u32, u32)> {
             let height = u16::from_le_bytes([frame[8], frame[9]]) & 0x3fff;
             Some((width as u32, height as u32))
         }
-        // 无损：签名 0x2f 之后按位打包的 14 位 (宽-1)、(高-1)
+        // Lossless: after the signature 0x2f, bit-packed 14-bit (width-1), (height-1)
         b"VP8L" => {
             let header = bytes.get(20..25)?;
             if header[0] != 0x2f {
@@ -238,7 +260,7 @@ fn webp_dimensions(bytes: &[u8]) -> Option<(u32, u32)> {
             let bits = u32::from_le_bytes([header[1], header[2], header[3], header[4]]);
             Some(((bits & 0x3fff) + 1, ((bits >> 14) & 0x3fff) + 1))
         }
-        // 扩展：24 位 (宽-1)、(高-1)
+        // Extended: 24-bit (width-1), (height-1)
         b"VP8X" => {
             let header = bytes.get(24..30)?;
             let width = u32::from_le_bytes([header[0], header[1], header[2], 0]) + 1;
@@ -249,7 +271,7 @@ fn webp_dimensions(bytes: &[u8]) -> Option<(u32, u32)> {
     }
 }
 
-/// 核对下载到的内容，合格就转成 data URI
+/// Verify the downloaded content and, if it qualifies, convert it to a data URI
 fn body_to_data_uri(content_type: Option<&str>, bytes: &[u8]) -> Result<String, String> {
     let declared = content_type
         .and_then(IconFormat::from_content_type)
@@ -285,8 +307,9 @@ fn body_to_data_uri(content_type: Option<&str>, bytes: &[u8]) -> Result<String, 
     ))
 }
 
-/// reqwest 的错误文本自带完整 URL（含查询参数，可能是 CDN 签名或令牌），而重定向之后的
-/// 地址也没经过 `url_for_log`。去掉 URL，只留错误类型和底层原因写进日志。
+/// reqwest's error text includes the full URL (with query parameters, which may be a CDN signature
+/// or token), and the address after a redirect has not gone through `url_for_log` either. Remove
+/// the URL and log only the error type and the underlying cause.
 fn describe_request_error(error: reqwest::Error) -> String {
     let error = error.without_url();
     let mut text = error.to_string();
@@ -299,7 +322,8 @@ fn describe_request_error(error: reqwest::Error) -> String {
     text
 }
 
-/// 解析域名，要求每个地址都是公网地址。有一个不是就整体拒绝，不挑着用。
+/// Resolve the domain name and require every address to be public. If any one is not, reject as a
+/// whole rather than picking among them.
 async fn resolve_public(url: &Url) -> Result<(String, Vec<SocketAddr>), String> {
     let Some(Host::Domain(domain)) = url.host() else {
         return Err("host is not a domain".to_string());
@@ -325,7 +349,8 @@ async fn fetch_unbounded(raw_url: &str) -> Result<String, String> {
     let mut url = parse_icon_url(raw_url).ok_or("URL is not an allowed https address")?;
     for _ in 0..=MAX_REDIRECTS {
         let (domain, addrs) = resolve_public(&url).await?;
-        // 每一跳单独建客户端：把这个域名钉在刚核对过的地址上
+        // Build a separate client for each hop: pin this domain name to the addresses just
+        // verified
         let client = reqwest::Client::builder()
             .no_proxy()
             .https_only(true)
@@ -388,7 +413,8 @@ async fn fetch_unbounded(raw_url: &str) -> Result<String, String> {
     Err("too many redirects".to_string())
 }
 
-/// 下载链接里的图标，返回带核对过类型的 data URI。失败原因只进日志。
+/// Download the icon in the link and return a data URI with a verified type. The failure reason
+/// only goes to the log.
 pub async fn fetch_deeplink_icon(raw_url: &str) -> Option<String> {
     let result = match tokio::time::timeout(FETCH_TIMEOUT, fetch_unbounded(raw_url)).await {
         Ok(result) => result,
@@ -501,7 +527,7 @@ mod tests {
 
     fn jpeg_bytes(width: u16, height: u16) -> Vec<u8> {
         let mut bytes = vec![0xff, 0xd8];
-        // APP0 段，长度 16
+        // APP0 segment, length 16
         bytes.extend_from_slice(&[0xff, 0xe0, 0x00, 0x10]);
         bytes.extend_from_slice(&[0; 14]);
         // SOF0
@@ -563,18 +589,18 @@ mod tests {
         let uri = body_to_data_uri(Some("image/png; charset=binary"), &png).unwrap();
         assert!(uri.starts_with("data:image/png;base64,"));
 
-        // 类型和内容对不上
+        // Type and content do not match
         assert!(body_to_data_uri(Some("image/jpeg"), &png).is_err());
         assert!(body_to_data_uri(Some("application/octet-stream"), &png).is_err());
         assert!(body_to_data_uri(None, &png).is_err());
-        // 声明 PNG、实际是 GIF
+        // Declared PNG, actually GIF
         assert!(body_to_data_uri(Some("image/png"), b"GIF89a\x00\x02\x00\x02").is_err());
-        // 体积小、宽高巨大
+        // Small in size, huge width and height
         assert!(body_to_data_uri(Some("image/png"), &png_bytes(50_000, 50_000)).is_err());
         assert!(body_to_data_uri(Some("image/png"), &png_bytes(0, 10)).is_err());
         assert!(body_to_data_uri(Some("image/webp"), &webp_vp8x(5000, 10)).is_err());
         assert!(body_to_data_uri(Some("image/jpeg"), &jpeg_bytes(300, 200)).is_ok());
-        // 文件头被截断
+        // File header is truncated
         assert!(body_to_data_uri(Some("image/png"), &png[..20]).is_err());
     }
 
@@ -592,7 +618,8 @@ mod tests {
 
     #[tokio::test]
     async fn request_errors_leave_the_url_out_of_the_log() {
-        // 连本机一个没人监听的端口，拿到一个带 URL 的真实 reqwest 错误
+        // Connect to a local port nobody is listening on, to get a real reqwest error that
+        // carries a URL
         let error = reqwest::Client::builder()
             .no_proxy()
             .build()

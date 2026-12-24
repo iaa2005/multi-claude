@@ -1,8 +1,9 @@
-//! Codex 会话压缩开关：`config.toml` 的 `[features] local_thread_store_compression`。
+//! Codex session compression switch: `[features] local_thread_store_compression` in `config.toml`.
 //!
-//! 开启后 Codex 每次启动在后台把 7 天没动过的 rollout 压成 `.jsonl.zst`
-//! （见 `codex_rollout_file`），MultiClaude 的会话管理与用量统计照常读取。
-//! 开关状态以 `config.toml` 为准，不另存设置；写入经写入引擎（首写备份、崩溃恢复）。
+//! When enabled, on every start Codex compresses rollouts untouched for 7 days into `.jsonl.zst`
+//! in the background (see `codex_rollout_file`); MultiClaude's session management and usage
+//! statistics read them as usual. The switch state follows `config.toml`, with no separate setting
+//! stored; writes go through the write engine (backup on first write, crash recovery).
 
 use toml_edit::value;
 
@@ -32,8 +33,9 @@ pub fn is_enabled() -> Result<bool, AppError> {
     ))
 }
 
-/// 开启写 `true`；关闭删掉这个键（回到 Codex 默认的关闭，也覆盖 `{ enabled = true }` 写法）。
-/// 已经是目标状态时不写文件。返回写入后的状态。
+/// Enabling writes `true`; disabling deletes the key (returning to Codex's default of off, which
+/// also covers the `{ enabled = true }` form). No file is written if it is already in the target
+/// state. Returns the state after writing.
 pub fn set_enabled(db: &Database, enabled: bool) -> Result<bool, AppError> {
     if is_enabled()? == enabled {
         return Ok(enabled);
@@ -63,7 +65,7 @@ fn patch(enabled: bool) -> TomlPatch {
     }
 }
 
-/// Codex 会话目录（`sessions/` + `archived_sessions/`）当前占用的字节数。
+/// Bytes currently occupied by the Codex session directories (`sessions/` + `archived_sessions/`).
 pub fn sessions_disk_usage() -> u64 {
     session_roots()
         .iter()

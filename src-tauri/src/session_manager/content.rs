@@ -1,11 +1,13 @@
-//! 会话源校验与按需取内容。
+//! Session source validation and on-demand content fetching.
 //!
-//! 前端回传的 `sourcePath`、[`ContentRef`]、[`ImageRef`] 都不可信：
+//! The `sourcePath`, [`ContentRef`] and [`ImageRef`] sent back by the frontend are all untrusted:
 //!
-//! - [`validate_source`]：`sourcePath` 必须落在对应 provider 的会话根目录下（规范化后比较，
-//!   符号链接解析到真实位置再判断），SQLite 源只认 provider 自己的数据库
-//! - [`resolve_content_ref`]：按 kind 校验后读取全文，单次 ≤ 32MB
-//! - [`load_image`]：内联图片走 ContentRef 校验并解码，本地图片只允许会话相关目录，≤ 20MB
+//! - [`validate_source`]: `sourcePath` must fall under the session root directory of the
+//!   corresponding provider (compared after canonicalization; symlinks are resolved to the real
+//!   location before judging), and SQLite sources only accept the provider's own database
+//! - [`resolve_content_ref`]: validates by kind, then reads the full text, ≤ 32MB per request
+//! - [`load_image`]: inline images are validated as a ContentRef and decoded; local images are
+//!   only allowed from session-related directories, ≤ 20MB
 
 use std::borrow::Cow;
 use std::fs::File;
@@ -22,42 +24,47 @@ use super::model::{ContentRef, ImageRef, ImageSource};
 use super::providers::{hermes, opencode};
 use super::{canonicalize_existing_path, provider_roots};
 
-/// 单次读取的全文上限
+/// Upper limit on the full text read at once
 pub const MAX_TEXT_BYTES: u64 = 32 * 1024 * 1024;
-/// 图片（解码后）上限
+/// Upper limit on images (after decoding)
 pub const MAX_IMAGE_BYTES: u64 = 20 * 1024 * 1024;
-/// `get_session_block_content` 单页默认 / 最大字符数（512K 字符 ≤ 2MB UTF-8）
+/// Default / maximum number of characters per page of `get_session_block_content` (512K characters
+/// ≤ 2MB UTF-8)
 pub const MAX_PAGE_CHARS: u32 = 512 * 1024;
 
-/// JSONL 区间与当前文件对不上时的统一文案
+/// Common message when a JSONL range does not match the current file
 const STALE: &str = "会话已更新，请重新读取";
 const NOT_TEXT: &str = "引用的内容不是文本";
 const OUTSIDE: &str = "引用的路径不在会话目录内";
 const TOO_LARGE_TEXT: &str = "内容超过 32MB，请直接打开源文件查看";
 const TOO_LARGE_IMAGE: &str = "图片超过 20MB，无法预览";
 
-/// 本地图片允许的扩展名（SVG 单独拒绝：可能含脚本，前端只显示路径）
+/// Extensions allowed for local images (SVG is rejected separately: it may contain scripts, so the
+/// frontend only shows the path)
 const IMAGE_EXTENSIONS: &[&str] = &["png", "jpg", "jpeg", "gif", "webp", "bmp"];
 
-/// 校验通过的会话源。
+/// A validated session source.
 #[derive(Debug, Clone)]
 pub struct ValidatedSource {
     pub provider_id: String,
-    /// 前端传入的原始 sourcePath（缓存键、`session_manager::load_messages` 分发用）
+    /// The original sourcePath passed by the frontend (used for the cache key and
+    /// `session_manager::load_messages` dispatch)
     pub raw: String,
     pub location: SourceLocation,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum SourceLocation {
-    /// 文件或目录（OpenCode 旧版存储是消息目录）；`path` 与 `root` 均已规范化
+    /// A file or directory (old OpenCode storage is a message directory); both `path` and `root`
+    /// are canonicalized
     Path { path: PathBuf, root: PathBuf },
-    /// SQLite 中的一个会话；`db` 已规范化且等于 provider 自己的数据库
+    /// A session in SQLite; `db` is canonicalized and equals the provider's own database
     Sqlite { db: PathBuf, session_id: String },
 }
 
 impl ValidatedSource {
-    /// 交给解析器的路径：文件源用规范化后的路径，确保读到的就是校验过的那个文件
+    /// The path handed to the parser: file sources use the canonicalized path, ensuring that what
+    /// is read is the file that was validated
     pub fn load_path(&self) -> String {
         match &self.location {
             SourceLocation::Path { path, .. } => path.to_string_lossy().into_owned(),
@@ -65,7 +72,8 @@ impl ValidatedSource {
         }
     }
 
-    /// 工具落盘输出所在目录：`<sourcePath 去扩展名>/`（Claude `<sessionId>/tool-results/`）
+    /// Directory where tool output is saved to disk: `<sourcePath without extension>/` (Claude
+    /// `<sessionId>/tool-results/`)
     fn sidecar_base(&self) -> Option<PathBuf> {
         match &self.location {
             SourceLocation::Path { path, .. } if path.is_file() => Some(path.with_extension("")),
@@ -75,7 +83,7 @@ impl ValidatedSource {
     }
 }
 
-/// 校验 `sourcePath` 归属，见模块文档。
+/// Validate that `sourcePath` belongs where it claims, see the module docs.
 pub fn validate_source(provider_id: &str, source_path: &str) -> Result<ValidatedSource, String> {
     let location = match provider_id {
         "mcode" => {
@@ -115,8 +123,9 @@ pub fn validate_source(provider_id: &str, source_path: &str) -> Result<Validated
     })
 }
 
-/// 前端拿到 `sourcePath` 后 Codex 可能把它压成 `.jsonl.zst`（或在恢复对话时解压回去），
-/// 原路径不在了就换另一种形态；内容相同，按行偏移的引用照样有效。
+/// After the frontend gets `sourcePath`, Codex may compress it into `.jsonl.zst` (or decompress it
+/// back when resuming the conversation); if the original path is gone, switch to the other form.
+/// The content is the same, so line-offset references stay valid.
 pub(super) fn codex_source_or_sibling<'a>(provider_id: &str, source: &'a Path) -> Cow<'a, Path> {
     if provider_id != "codex" || source.exists() {
         return Cow::Borrowed(source);
@@ -127,8 +136,8 @@ pub(super) fn codex_source_or_sibling<'a>(provider_id: &str, source: &'a Path) -
     }
 }
 
-/// 要求 `source` 规范化后位于某个（存在的）root 之下，返回 `(root, source)` 的规范化路径。
-/// 删除会话与读取会话共用这条校验。
+/// Require that the canonicalized `source` lies under some (existing) root, and return the
+/// canonicalized `(root, source)` paths. Deleting and reading sessions share this check.
 pub(super) fn resolve_under_roots(
     provider_id: &str,
     source: &Path,
@@ -180,7 +189,8 @@ fn validate_sqlite_source(
 
 // ── ContentRef ──────────────────────────────────────────────────────
 
-/// 分页后的全文（§5.1 `BlockContent`）。`offset` / `limit` / `total_len` 均按字符计。
+/// Paginated full text (§5.1 `BlockContent`). `offset` / `limit` / `total_len` are all counted in
+/// characters.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct BlockContent {
@@ -191,7 +201,8 @@ pub struct BlockContent {
     pub next_offset: Option<u32>,
 }
 
-/// 从全文里截取 `[offset, offset + limit)` 字符；`limit` 默认且最大为 [`MAX_PAGE_CHARS`]。
+/// Slice the characters `[offset, offset + limit)` from the full text; `limit` defaults to and is
+/// capped at [`MAX_PAGE_CHARS`].
 pub fn paginate(full: &str, offset: Option<u32>, limit: Option<u32>) -> BlockContent {
     let offset = offset.unwrap_or(0) as usize;
     let limit = limit.unwrap_or(MAX_PAGE_CHARS).clamp(1, MAX_PAGE_CHARS) as usize;
@@ -207,7 +218,7 @@ pub fn paginate(full: &str, offset: Option<u32>, limit: Option<u32>) -> BlockCon
     }
 }
 
-/// 按 kind 校验并读取 [`ContentRef`] 指向的全文。
+/// Validate by kind and read the full text pointed to by a [`ContentRef`].
 pub fn resolve_content_ref(
     source: &ValidatedSource,
     content: &ContentRef,
@@ -246,7 +257,8 @@ pub fn resolve_content_ref(
             let file = safe_join(root, rel_path)?;
             let bytes = read_limited(&file, MAX_TEXT_BYTES, TOO_LARGE_TEXT)?;
             let value: Value = if source.provider_id == "gemini" {
-                // 指针按解析器还原后的 `/messages/<i>` 编号，JSONL 也要同样回放
+                // The pointer is numbered by the parser's restored `/messages/<i>`, so JSONL must
+                // be replayed the same way
                 std::str::from_utf8(&bytes)
                     .ok()
                     .and_then(super::providers::gemini::parse_session_document)
@@ -254,7 +266,8 @@ pub fn resolve_content_ref(
             } else {
                 serde_json::from_slice(&bytes).map_err(|_| STALE.to_string())?
             };
-            // Gemini 多条思考合并成一个块：按解析器同一口径格式化，而不是返回 JSON
+            // Multiple Gemini thoughts are merged into one block: format by the same rule as the
+            // parser instead of returning JSON
             if source.provider_id == "gemini" && pointer.ends_with("/thoughts") {
                 if let Some(thoughts) = value
                     .pointer(pointer)
@@ -282,11 +295,13 @@ pub fn resolve_content_ref(
     }
 }
 
-/// Grok Build 的会话正文文件名：sourcePath 是同目录的 `summary.json`
+/// Name of the Grok Build session body file: sourcePath is `summary.json` in the same directory
 pub(crate) const GROK_CHAT_HISTORY: &str = "chat_history.jsonl";
 
-/// `ContentRef::Jsonl` 指向的文件。一般就是会话源本身；Grok Build 的源是 `summary.json`，
-/// 正文在同目录固定名的 `chat_history.jsonl`——只认这一个文件名，规范化后仍须在会话根内。
+/// The file that `ContentRef::Jsonl` points to. Usually the session source itself; the Grok Build
+/// source is `summary.json` and the body is in `chat_history.jsonl`, a fixed name in the same
+/// directory. Only this file name is accepted, and after canonicalization it must still be inside
+/// the session root.
 fn jsonl_path(source: &ValidatedSource) -> Result<PathBuf, String> {
     let SourceLocation::Path { path, root } = &source.location else {
         return Err(STALE.to_string());
@@ -309,8 +324,9 @@ fn jsonl_path(source: &ValidatedSource) -> Result<PathBuf, String> {
     Ok(chat)
 }
 
-/// 读取 JSONL 的一行：区间必须在文件内、前一字节是换行（或文件开头）、
-/// 以换行或文件末尾结束且中间不含换行。`len` 是否包含结尾的 `\n` 都接受。
+/// Read one line of JSONL: the range must be inside the file, the previous byte must be a newline
+/// (or the start of the file), and it must end with a newline or end of file with no newline in
+/// between. `len` may or may not include the trailing `\n`.
 fn read_jsonl_line(path: &Path, offset: u64, len: u32) -> Result<Vec<u8>, String> {
     if len == 0 {
         return Err(STALE.to_string());
@@ -321,7 +337,7 @@ fn read_jsonl_line(path: &Path, offset: u64, len: u32) -> Result<Vec<u8>, String
     let end = offset
         .checked_add(u64::from(len))
         .ok_or_else(|| STALE.to_string())?;
-    // 多读前后各一个字节，用来判断行边界
+    // Read one extra byte before and after, to check line boundaries
     let start = offset.saturating_sub(1);
     let (buf, more_after_end) = if crate::codex_rollout_file::is_compressed(path) {
         read_compressed_window(path, start, end)?
@@ -351,7 +367,8 @@ fn read_jsonl_line(path: &Path, offset: u64, len: u32) -> Result<Vec<u8>, String
     Ok(line.to_vec())
 }
 
-/// 读 `[start, end]`（含结尾后一个字节，若有）；第二项表示 `end` 之后还有内容。
+/// Read `[start, end]` (including one byte past the end, if any); the second value says whether
+/// there is more content after `end`.
 fn read_plain_window(path: &Path, start: u64, end: u64) -> Result<(Vec<u8>, bool), String> {
     let mut file = File::open(path).map_err(|_| "无法读取会话文件".to_string())?;
     let file_len = file
@@ -369,8 +386,9 @@ fn read_plain_window(path: &Path, start: u64, end: u64) -> Result<(Vec<u8>, bool
     Ok((buf, end < file_len))
 }
 
-/// Codex 压缩的 rollout（`.jsonl.zst`）没法随机定位：偏移按解压后的内容算，
-/// 从头解压丢掉 `start` 字节再读窗口。
+/// Codex compressed rollouts (`.jsonl.zst`) cannot be randomly seeked: offsets are computed on the
+/// decompressed content, so decompress from the start, discard `start` bytes, then read the
+/// window.
 fn read_compressed_window(path: &Path, start: u64, end: u64) -> Result<(Vec<u8>, bool), String> {
     let mut reader =
         crate::codex_rollout_file::open_reader(path).map_err(|_| "无法读取会话文件".to_string())?;
@@ -392,11 +410,12 @@ fn read_compressed_window(path: &Path, start: u64, end: u64) -> Result<(Vec<u8>,
     Ok((buf, more_after_end))
 }
 
-/// 按 JSON Pointer 取文本：
-/// - 字符串 → 原文
-/// - 数组 → 字符串项或 `{text}` 项按行拼接（Claude tool_result 的 content 数组）
-/// - 对象 / 无文本项的数组 → 格式化 JSON（工具参数 `input_full`）
-/// - 数字 / 布尔 / null → 拒绝
+/// Get text by JSON Pointer:
+/// - String → as is
+/// - Array → string items or `{text}` items joined by line (the content array of Claude
+///   tool_result)
+/// - Object / array without text items → pretty-printed JSON (tool argument `input_full`)
+/// - Number / boolean / null → rejected
 fn extract_text(value: &Value, pointer: &str) -> Result<String, String> {
     let target = if pointer.is_empty() {
         value
@@ -429,14 +448,15 @@ fn pretty_json(value: &Value) -> Result<String, String> {
     serde_json::to_string_pretty(value).map_err(|_| NOT_TEXT.to_string())
 }
 
-/// 各 provider 允许回取的 (表, 列)；id 与 session_id 用参数绑定，确保只能读本会话的行
+/// The (table, column) pairs each provider allows fetching; id and session_id are bound as
+/// parameters, ensuring only rows of this session can be read
 fn sqlite_allowed(provider_id: &str, table: &str, column: &str) -> bool {
     let (tables, columns): (&[&str], &[&str]) = match provider_id {
         "opencode" => (
             &["part", "message", "session_message"],
             &["data", "content"],
         ),
-        // Hermes：正文、推理全文、tool_calls JSON（参数按 pointer 取）
+        // Hermes: body, full reasoning, tool_calls JSON (arguments taken by pointer)
         "hermes" => (&["messages"], &["content", "reasoning", "tool_calls"]),
         _ => (&[], &[]),
     };
@@ -459,7 +479,7 @@ fn read_sqlite_cell(
         OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX,
     )
     .map_err(|_| "无法打开会话数据库".to_string())?;
-    // 表名、列名来自上面的白名单，可以安全拼接
+    // Table and column names come from the whitelist above, so they can be concatenated safely
     let sql = format!(
         "SELECT length(CAST({column} AS BLOB)), {column} FROM {table} WHERE id = ?1 AND session_id = ?2"
     );
@@ -478,7 +498,8 @@ fn read_sqlite_cell(
     }
 }
 
-/// 把相对路径拼到 `base` 下：只允许普通路径段，拼好后规范化（解析符号链接）再确认仍在 `base` 内。
+/// Join a relative path under `base`: only normal path segments are allowed; after joining,
+/// canonicalize (resolving symlinks) and confirm it is still inside `base`.
 fn safe_join(base: &Path, rel_path: &str) -> Result<PathBuf, String> {
     let rel = Path::new(rel_path);
     if rel_path.is_empty()
@@ -501,7 +522,8 @@ fn safe_join(base: &Path, rel_path: &str) -> Result<PathBuf, String> {
     Ok(joined)
 }
 
-/// 读取整个文件，超过 `max` 字节直接拒绝（先看元数据，读时再限一次以防文件在读的过程中变大）
+/// Read a whole file, rejecting anything over `max` bytes (check the metadata first, then limit
+/// again while reading in case the file grows during the read)
 fn read_limited(path: &Path, max: u64, too_large: &str) -> Result<Vec<u8>, String> {
     let file = File::open(path).map_err(|_| "无法读取文件".to_string())?;
     let meta = file.metadata().map_err(|_| "无法读取文件".to_string())?;
@@ -521,9 +543,10 @@ fn read_limited(path: &Path, max: u64, too_large: &str) -> Result<Vec<u8>, Strin
     Ok(bytes)
 }
 
-// ── 图片 ────────────────────────────────────────────────────────────
+// ── Images ────────────────────────────────────────────────────────────
 
-/// 读取图片原始字节。`Inline` 走 ContentRef 校验后 base64 解码；`LocalFile` 见 [`local_image_dirs`]。
+/// Read the raw image bytes. `Inline` is validated as a ContentRef and base64 decoded; for
+/// `LocalFile` see [`local_image_dirs`].
 pub fn load_image(source: &ValidatedSource, image: &ImageRef) -> Result<Vec<u8>, String> {
     match &image.source {
         ImageSource::Inline { content } => {
@@ -534,7 +557,8 @@ pub fn load_image(source: &ValidatedSource, image: &ImageRef) -> Result<Vec<u8>,
             let canonical = canonical_local_image(path)?;
             let mut allowed = local_image_dirs(source);
             if !allowed.iter().any(|dir| canonical.starts_with(dir)) {
-                // 最后才查会话的 project_dir（需要扫描该 provider 的会话列表）
+                // Check the session's project_dir last (requires scanning that provider's session
+                // list)
                 if let Some(project) = project_dir_for(source) {
                     allowed.push(project);
                 }
@@ -544,7 +568,8 @@ pub fn load_image(source: &ValidatedSource, image: &ImageRef) -> Result<Vec<u8>,
     }
 }
 
-/// 去掉 `data:<mime>;base64,` 前缀后解码；编码长度先粗检，解码后再精确检查上限。
+/// Strip the `data:<mime>;base64,` prefix and decode; the encoded length is checked roughly first,
+/// then the limit is checked precisely after decoding.
 fn decode_inline_image(encoded: &str, max: u64) -> Result<Vec<u8>, String> {
     let data = match encoded.strip_prefix("data:") {
         Some(rest) => rest
@@ -568,7 +593,8 @@ fn decode_inline_image(encoded: &str, max: u64) -> Result<Vec<u8>, String> {
     Ok(bytes)
 }
 
-/// 规范化本地图片路径：接受绝对路径或 `file://` URL，只允许位图扩展名
+/// Canonicalize a local image path: accept an absolute path or a `file://` URL, and only bitmap
+/// extensions are allowed
 fn canonical_local_image(path: &str) -> Result<PathBuf, String> {
     let path = if path.starts_with("file://") {
         url::Url::parse(path)
@@ -595,7 +621,8 @@ fn canonical_local_image(path: &str) -> Result<PathBuf, String> {
         .map_err(|_| "图片文件不存在".to_string())
 }
 
-/// 本地图片允许的目录（均已规范化）：会话根、会话附属目录、provider 自有目录
+/// Directories allowed for local images (all canonicalized): session root, session attachment
+/// directory, provider's own directory
 fn local_image_dirs(source: &ValidatedSource) -> Vec<PathBuf> {
     let mut dirs = Vec::new();
     if let SourceLocation::Path { root, .. } = &source.location {
@@ -619,8 +646,9 @@ fn read_local_image(canonical: &Path, allowed: &[PathBuf], max: u64) -> Result<V
     read_limited(canonical, max, TOO_LARGE_IMAGE)
 }
 
-/// 会话的项目目录：从该 provider 的会话列表里按 sourcePath 查（扫描有文件级缓存），
-/// 结果按 (provider, sourcePath) 记住。项目目录为文件系统根时不采用。
+/// The session's project directory: looked up by sourcePath in that provider's session list (the
+/// scan has a file-level cache), and the result is remembered by (provider, sourcePath). Not used
+/// when the project directory is the filesystem root.
 fn project_dir_for(source: &ValidatedSource) -> Option<PathBuf> {
     static PROJECT_DIRS: LazyLock<Mutex<std::collections::HashMap<(String, String), PathBuf>>> =
         LazyLock::new(Default::default);
@@ -650,7 +678,7 @@ fn project_dir_for(source: &ValidatedSource) -> Option<PathBuf> {
         .find(|meta| meta.source_path.as_deref() == Some(source.raw.as_str()))?
         .project_dir?;
     let dir = Path::new(&project).canonicalize().ok()?;
-    // 文件系统根没有父目录：不把整个磁盘当作项目目录
+    // The filesystem root has no parent: do not treat the whole disk as the project directory
     dir.parent()?;
     if let Ok(mut map) = PROJECT_DIRS.lock() {
         map.insert(key, dir.clone());
@@ -658,8 +686,9 @@ fn project_dir_for(source: &ValidatedSource) -> Option<PathBuf> {
     Some(dir)
 }
 
-/// `reveal_session_path` 的路径校验：绝对路径或 `file://` URL，且必须已存在。
-/// 只在文件管理器里定位，不打开文件，因此不限制目录。
+/// Path validation for `reveal_session_path`: an absolute path or `file://` URL that must already
+/// exist. It only locates the file in the file manager without opening it, so the directory is not
+/// restricted.
 pub fn resolve_reveal_path(path: &str) -> Result<PathBuf, String> {
     let path = if path.starts_with("file://") {
         url::Url::parse(path)
@@ -685,7 +714,7 @@ mod tests {
         let temp = tempdir().expect("tempdir");
         let plain = temp.path().join("rollout-a.jsonl");
         let compressed = temp.path().join("rollout-a.jsonl.zst");
-        // 最后一行没有换行，覆盖「文件末尾结束」的分支
+        // The last line has no newline, covering the "end of file terminates" branch
         let text = "{\"a\":1}\n{\"b\":\"two\"}\r\n{\"c\":3}";
         std::fs::write(&plain, text).expect("write plain");
         std::fs::write(
@@ -705,7 +734,8 @@ mod tests {
             offset += u64::from(len);
         }
 
-        // 偏移落在行中间或超出内容：都按会话已更新处理
+        // Offset in the middle of a line or beyond the content: both are treated as the session
+        // having been updated
         assert_eq!(read_jsonl_line(&compressed, 3, 4), Err(STALE.to_string()));
         assert_eq!(
             read_jsonl_line(&compressed, offset, 5),
@@ -731,7 +761,8 @@ mod tests {
         }
     }
 
-    /// 两行 JSONL，返回 (源, 第二行的偏移, 第二行长度含换行)
+    /// Two lines of JSONL; returns (source, offset of the second line, length of the second line
+    /// including the newline)
     fn two_line_session() -> (tempfile::TempDir, ValidatedSource, u64, u32) {
         let dir = tempdir().unwrap();
         let line1 = "{\"a\":1}\n";
@@ -791,7 +822,8 @@ mod tests {
         assert!(hermes::parse_sqlite_source("sqlite:/x/state.db#").is_none());
     }
 
-    /// 超长注入文本与压缩摘要只下发预览：`full` 必须能取回原文（Claude 与 Codex 解析器）
+    /// Very long injected text and compaction summaries only send a preview: `full` must be able
+    /// to fetch the original (Claude and Codex parsers)
     #[test]
     fn oversized_injected_text_and_summary_refs_resolve_to_original() {
         use super::super::model::{SessionBlock, SessionMessage};
@@ -844,7 +876,7 @@ mod tests {
             &messages,
             &[&notification, &summary],
         );
-        // 短文本照常完整下发
+        // Short text is sent in full as usual
         assert!(messages.iter().flat_map(|m| &m.blocks).any(
             |b| matches!(b, SessionBlock::Text { text, full: None } if text == "short question")
         ));
@@ -868,7 +900,8 @@ mod tests {
         );
     }
 
-    /// Grok Build：sourcePath 是 summary.json，Jsonl 引用读同目录的 chat_history.jsonl
+    /// Grok Build: sourcePath is summary.json, and Jsonl references read chat_history.jsonl in the
+    /// same directory
     #[test]
     fn grokbuild_jsonl_refs_read_chat_history_next_to_summary() {
         use super::super::model::SessionBlock;
@@ -905,12 +938,12 @@ mod tests {
         source.provider_id = "grokbuild".into();
         assert_eq!(resolve_content_ref(&source, &full).unwrap(), output);
 
-        // 源不是 summary.json 时不改读别的文件
+        // When the source is not summary.json, do not read another file instead
         let mut other = file_source(root.path(), &dir.join(GROK_CHAT_HISTORY));
         other.provider_id = "grokbuild".into();
         assert_eq!(resolve_content_ref(&other, &full).unwrap_err(), OUTSIDE);
 
-        // chat_history.jsonl 是指向会话根外的符号链接时拒绝
+        // Reject when chat_history.jsonl is a symlink pointing outside the session root
         #[cfg(unix)]
         {
             let outside = tempdir().unwrap();
@@ -921,7 +954,8 @@ mod tests {
         }
     }
 
-    /// Hermes：推理全文与 tool_calls 参数按白名单列回取，仍限定本会话的行
+    /// Hermes: full reasoning and tool_calls arguments are fetched by whitelisted columns, still
+    /// limited to rows of this session
     #[test]
     fn hermes_sqlite_refs_cover_reasoning_and_tool_calls() {
         if crate::config::sqlite_unsupported_in_temp_dir() {
@@ -979,7 +1013,7 @@ mod tests {
         let args = serde_json::json!({ "command": command }).to_string();
         assert_eq!(seen, vec![reasoning, args.clone(), args]);
 
-        // 别的会话读不到这一行；白名单外的列被拒
+        // Another session cannot read this row; columns outside the whitelist are rejected
         let other = ValidatedSource {
             location: SourceLocation::Sqlite {
                 db: db.canonicalize().unwrap(),
@@ -1000,7 +1034,8 @@ mod tests {
         assert!(resolve_content_ref(&source, &cell("role")).is_err());
     }
 
-    /// Gemini：多条思考合并成一个块，全文按同一口径格式化（不是 JSON）
+    /// Gemini: multiple thoughts merged into one block, the full text formatted by the same rule
+    /// (not JSON)
     #[test]
     fn gemini_merged_thoughts_resolve_to_formatted_text() {
         use super::super::model::SessionBlock;
@@ -1044,7 +1079,7 @@ mod tests {
         assert!(text.starts_with(&preview));
     }
 
-    /// Gemini JSONL：`/messages/<i>` 指针按回放后的消息编号解析
+    /// Gemini JSONL: the `/messages/<i>` pointer resolves by the message numbering after replay
     #[test]
     fn gemini_jsonl_tool_output_resolves_by_replayed_index() {
         use super::super::model::SessionBlock;
@@ -1086,7 +1121,7 @@ mod tests {
     #[test]
     fn jsonl_ref_reads_line_and_pointer() {
         let (_dir, source, offset, len) = two_line_session();
-        // len 含换行与不含换行都接受
+        // len both with and without the newline is accepted
         for len in [len, len - 1] {
             let text = resolve_content_ref(&source, &jsonl(offset, len, "/message/s")).unwrap();
             assert_eq!(text, "full");
@@ -1111,13 +1146,13 @@ mod tests {
     #[test]
     fn jsonl_ref_partial_line_is_rejected() {
         let (_dir, source, offset, len) = two_line_session();
-        // 起点不在行首
+        // Start not at the beginning of a line
         let err = resolve_content_ref(&source, &jsonl(offset + 1, len - 1, "")).unwrap_err();
         assert_eq!(err, STALE);
-        // 终点不在行尾
+        // End not at the end of a line
         let err = resolve_content_ref(&source, &jsonl(offset, len - 5, "")).unwrap_err();
         assert_eq!(err, STALE);
-        // 跨两行
+        // Spanning two lines
         let err = resolve_content_ref(&source, &jsonl(0, 8 + len, "")).unwrap_err();
         assert_eq!(err, STALE);
     }
@@ -1247,12 +1282,12 @@ mod tests {
             resolve_content_ref(&source, &sqlite("part", "p1", "data")).unwrap(),
             "hello"
         );
-        // 其他会话的行读不到
+        // Rows of other sessions cannot be read
         assert_eq!(
             resolve_content_ref(&source, &sqlite("part", "p2", "data")).unwrap_err(),
             STALE
         );
-        // 表 / 列不在白名单
+        // Table / column not in the whitelist
         assert!(resolve_content_ref(&source, &sqlite("sqlite_master", "p1", "sql")).is_err());
         assert!(
             resolve_content_ref(&source, &sqlite("part; DROP TABLE part", "p1", "data")).is_err()

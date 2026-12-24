@@ -75,7 +75,7 @@ function getMcpSearchText(id: string, server: McpServer): string {
     .toLowerCase();
 }
 
-/** 导入时各应用读的用户级配置文件（只用于「读取了哪些文件」的说明） */
+/** The user-level config files of each app read on import (only used for the "which files were read" explanation) */
 const IMPORT_SOURCE_FILES: Record<
   McpAppId,
   { file: string; noteKey?: string }
@@ -90,10 +90,10 @@ const IMPORT_SOURCE_FILES: Record<
   mcode: { file: "~/.minimax/mcp.json" },
 };
 
-/** 先写配置文件、成功后才入库的应用：写失败时开关没变，重试要逐行重写 */
+/** Apps that write the config file first and save to the database only after success: when the write fails the switch did not change, and retrying must rewrite row by row */
 const WRITE_THEN_SAVE_APPS: ReadonlySet<McpAppId> = new Set(["mcode", "pi"]);
 
-/** 写入失败：记下想要的状态，「重试」按这个值再写一次 */
+/** Write failed: remember the desired state, and "Retry" writes this value again */
 interface WriteFailure {
   desired: boolean;
   error: string;
@@ -112,8 +112,9 @@ interface ImportReport {
 }
 
 /**
- * MCP 全局页（v7）：页头 + 应用矩阵 + 添加 / 编辑抽屉。
- * 以这里为准写进勾选的应用；不支持的应用（Claude Desktop、OpenClaw）没有列。
+ * MCP global page (v7): header + app matrix + add / edit drawer. It is
+ * authoritative for writing into the checked apps; unsupported apps (Claude
+ * Desktop, OpenClaw) have no column.
  */
 const UnifiedMcpPanel: React.FC<UnifiedMcpPanelProps> = ({
   onInteractionBlockedChange,
@@ -128,7 +129,7 @@ const UnifiedMcpPanel: React.FC<UnifiedMcpPanelProps> = ({
   const [importFilesOpen, setImportFilesOpen] = useState(false);
   const [searchQuery, setSearchQuery] = useState("");
   const [fails, setFails] = useState<Record<string, WriteFailure>>({});
-  /** 整个应用重新同步失败（「重新同步到各应用」或通知条「重试」），不对应某一行 */
+  /** Resync of a whole app failed ("重新同步到各应用" (Resync to apps) or "Retry" in the notice bar), not tied to a row */
   const [appFails, setAppFails] = useState<Partial<Record<McpAppId, string>>>(
     {},
   );
@@ -157,15 +158,19 @@ const UnifiedMcpPanel: React.FC<UnifiedMcpPanelProps> = ({
   const dialogOpen =
     drawer !== null || deleteId !== null || importReport !== null;
   const interactionBlocked = writePending || mutationPending || dialogOpen;
-  // 外观上的禁用晚 300ms 才出现：点一个格子写得很快时不让整页按钮闪一下变灰。
-  // 写入本身仍由写锁（writeLockRef / interactionBlocked）拦着。
+  // The visual disabling appears only 300ms later: when a cell click writes
+  // quickly, the whole page's buttons do not flash gray. Writing itself is
+  // still guarded by the write lock (writeLockRef / interactionBlocked).
   const controlsDisabled = useDelayedFlag(interactionBlocked);
 
-  // 编辑页自己的保存不在 mutationPending 里，按 mutation key 单独看
+  // The edit page's own save is not in mutationPending; check it separately by
+  // mutation key
   const editorSaving =
     useIsMutating({ mutationKey: MCP_UPSERT_MUTATION_KEY }) > 0;
-  // 报给外壳的导航锁不算编辑页：编辑页只盖住内容区，离开页面就关掉它（同供应商编辑页）；
-  // 写入进行中（含编辑页自己的保存）仍锁
+  // The navigation lock reported to the shell does not include the edit page:
+  // the edit page covers only the content area and closes when leaving the page
+  // (same as the provider edit page); still locked while writing is in progress
+  // (including the edit page's own save)
   const navigationBlocked =
     writePending ||
     mutationPending ||
@@ -220,7 +225,8 @@ const UnifiedMcpPanel: React.FC<UnifiedMcpPanelProps> = ({
 
   const noun = t("mcpPage.noun");
 
-  // ─── 写入与失败记录 ────────────────────────────────────────────────
+  // ─── Writing and failure records
+  // ────────────────────────────────────────────────
   const recordResult = (
     id: string,
     app: McpAppId,
@@ -248,7 +254,7 @@ const UnifiedMcpPanel: React.FC<UnifiedMcpPanelProps> = ({
     }
   };
 
-  /** 依次写一组（服务器, 应用）；返回成功写入的那些 */
+  /** Write a group of (server, app) in turn; return those written successfully */
   const writeMany = async (
     pairs: Array<{ id: string; app: McpAppId }>,
     enabled: boolean,
@@ -292,8 +298,11 @@ const UnifiedMcpPanel: React.FC<UnifiedMcpPanelProps> = ({
   };
 
   /**
-   * 记下重新同步的逐应用结果。成功的应用清掉它的失败记录——数据库里的开关已经写进去了；
-   * MiniMax Code 例外：它写失败时开关没有入库，重新同步补不上，行上的失败要留着按想要的值重试。
+   * Record the per-app results of the resync. Clear the failure records of
+   * successful apps: the switches in the database have already been written;
+   * MiniMax Code is the exception: its switch is not saved when writing fails,
+   * resync cannot make it up, and the failures on rows must be kept so they can
+   * be retried with the desired value.
    */
   const applyResyncOutcomes = (outcomes: McpAppSyncOutcome[]) => {
     const okApps = new Set<McpAppId>();
@@ -328,14 +337,16 @@ const UnifiedMcpPanel: React.FC<UnifiedMcpPanelProps> = ({
       const entries = rowFailsFor(app);
       let ok = true;
       if (WRITE_THEN_SAVE_APPS.has(app) && entries.length > 0) {
-        // MiniMax Code / Pi 写失败时开关没入库：按每行想要的值再写一次
+        // MiniMax Code / Pi did not save the switch on write failure: write
+        // once more with each row's desired value
         for (const [key, failure] of entries) {
           const id = key.split("\u0000")[0];
           const { failed } = await writeMany([{ id, app }], failure.desired);
           if (failed) ok = false;
         }
       } else {
-        // 其余应用的开关已经入库：按这里的开关把这个应用整个重写一遍
+        // The switches of other apps are already saved: rewrite the whole app
+        // according to the switches here
         try {
           const outcomes = await resyncMutation.mutateAsync([app]);
           ok = applyResyncOutcomes(outcomes).length === 0;
@@ -465,7 +476,7 @@ const UnifiedMcpPanel: React.FC<UnifiedMcpPanelProps> = ({
     }
   };
 
-  // ─── 其他操作 ───────────────────────────────────────────────────────
+  // ─── Other actions ───────────────────────────────────────────────────────
   const openAdd = () => {
     if (writeLockRef.current || interactionBlocked) return;
     setDrawer({ mode: "add" });
@@ -483,7 +494,8 @@ const UnifiedMcpPanel: React.FC<UnifiedMcpPanelProps> = ({
     try {
       await importMutation.mutateAsync();
     } catch (err) {
-      // 后端是 best-effort：部分应用读失败时其余的已经入库
+      // The backend is best-effort: when some apps fail to read, the rest are
+      // already saved
       error = extractErrorMessage(err) || String(err);
     }
     try {
@@ -544,8 +556,8 @@ const UnifiedMcpPanel: React.FC<UnifiedMcpPanelProps> = ({
     }
   };
 
-  // ─── 派生显示 ───────────────────────────────────────────────────────
-  /** 有写入失败的应用 → 通知条里显示的错误（整个应用的失败优先） */
+  // ─── Derived display ───────────────────────────────────────────────────────
+  /** Apps with write failures → errors shown in the notice bar (whole-app failures take priority) */
   const failedApps = useMemo(() => {
     const map = new Map<McpAppId, string>();
     for (const [key, failure] of Object.entries(fails)) {

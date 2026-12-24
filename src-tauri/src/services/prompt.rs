@@ -9,7 +9,7 @@ use crate::prompt_files::{prompt_file_path, validate_prompt_content};
 use crate::services::pi_prompt_files::PiAgentsFileGuard;
 use crate::store::AppState;
 
-/// 安全地获取当前 Unix 时间戳
+/// Safely get the current Unix timestamp
 fn get_unix_timestamp() -> Result<i64, AppError> {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
@@ -100,8 +100,9 @@ impl PromptService {
 
         validate_prompt_content(&app, &prompt.content)?;
         let prompts = state.db.get_prompts(app.as_str())?;
-        // 只有停用最后一条启用中的提示词时才清空文件；新建、导入或重存
-        // 停用条目时，文件可能是用户自己写的，必须原样保留
+        // Clear the file only when the last enabled prompt is disabled; when creating, importing
+        // or re-saving a disabled entry, the file may have been written by the user themselves
+        // and must be kept as is
         let clear_live = !prompt.enabled
             && prompts.get(id).is_some_and(|previous| previous.enabled)
             && !prompts
@@ -155,14 +156,14 @@ impl PromptService {
             return enable_mcode_prompt(state, id, &prompt_file_path(&app)?);
         }
 
-        // 回填当前 live 文件内容到已启用的提示词，或创建备份
+        // Backfill the current live file content into the enabled prompt, or create a backup
         let target_path = prompt_file_path(&app)?;
         if target_path.exists() {
             if let Ok(live_content) = std::fs::read_to_string(&target_path) {
                 if !live_content.trim().is_empty() {
                     let mut prompts = state.db.get_prompts(app.as_str())?;
 
-                    // 尝试回填到当前已启用的提示词
+                    // Try to backfill into the currently enabled prompt
                     if let Some((enabled_id, enabled_prompt)) = prompts
                         .iter_mut()
                         .find(|(_, p)| p.enabled)
@@ -174,7 +175,8 @@ impl PromptService {
                         log::info!("回填 live 提示词内容到已启用项: {enabled_id}");
                         state.db.save_prompt(app.as_str(), enabled_prompt)?;
                     } else {
-                        // 没有已启用的提示词，则创建一次备份（避免重复备份）
+                        // With no enabled prompt, create a backup once (avoiding duplicate
+                        // backups)
                         let content_exists = prompts
                             .values()
                             .any(|p| p.content.trim() == live_content.trim());
@@ -204,7 +206,7 @@ impl PromptService {
             }
         }
 
-        // 启用目标提示词并写入文件
+        // Enable the target prompt and write it to the file
         let mut prompts = state.db.get_prompts(app.as_str())?;
 
         for prompt in prompts.values_mut() {
@@ -214,7 +216,7 @@ impl PromptService {
         if let Some(prompt) = prompts.get_mut(id) {
             validate_prompt_content(&app, &prompt.content)?;
             prompt.enabled = true;
-            write_text_file(&target_path, &prompt.content)?; // 原子写入
+            write_text_file(&target_path, &prompt.content)?; // Atomic write
             state.db.save_prompt(app.as_str(), prompt)?;
         } else {
             return Err(AppError::InvalidInput(format!("提示词 {id} 不存在")));
@@ -328,13 +330,13 @@ impl PromptService {
         }
     }
 
-    /// 首次启动时从现有提示词文件自动导入（如果存在）
-    /// 返回导入的数量
+    /// On first startup, automatically import from the existing prompt file (if any)
+    /// Returns the number imported
     pub fn import_from_file_on_first_launch(
         state: &AppState,
         app: AppType,
     ) -> Result<usize, AppError> {
-        // 幂等性保护：该应用已有提示词则跳过
+        // Idempotency protection: skip if the app already has prompts
         let existing = state.db.get_prompts(app.as_str())?;
         if !existing.is_empty() {
             return Ok(0);
@@ -342,7 +344,8 @@ impl PromptService {
 
         let file_path = prompt_file_path(&app)?;
 
-        // 读取文件内容。Pi 与交互式管理路径共用限长读取和协调锁。
+        // Read the file content. Pi shares the length-limited read and coordination lock with the
+        // interactive management path.
         let content = if matches!(app, AppType::Pi) {
             match PiAgentsFileGuard::acquire().and_then(|guard| guard.read()) {
                 Ok(snapshot) => match snapshot.content {
@@ -368,14 +371,14 @@ impl PromptService {
         };
 
         validate_prompt_content(&app, &content)?;
-        // 检查内容是否为空
+        // Check whether the content is empty
         if content.trim().is_empty() {
             return Ok(0);
         }
 
         log::info!("发现提示词文件，自动导入: {file_path:?}");
 
-        // 创建提示词对象
+        // Create the prompt object
         let timestamp = get_unix_timestamp()?;
         let id = format!("auto-imported-{timestamp}");
         let prompt = Prompt {
@@ -393,7 +396,7 @@ impl PromptService {
             updated_at: Some(timestamp),
         };
 
-        // 保存到数据库
+        // Save to the database
         state.db.save_prompt(app.as_str(), &prompt)?;
 
         log::info!("自动导入完成: {}", app.as_str());

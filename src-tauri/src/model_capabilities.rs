@@ -225,8 +225,9 @@ mod tests {
     #[test]
     fn confirmed_text_only_registry_normalizes_namespaces_and_context_markers() {
         assert!(is_confirmed_text_only_model("deepseek/deepseek-chat"));
-        // v4-flash 是旧别名，路由到识图的 deepseek-flash；2026-09-14 起 v4-pro 也路由到
-        // 识图的 V4.1 Flash。两者均已移出名单，必须 fail-open。
+        // v4-flash is an old alias routed to the vision-capable deepseek-flash; since 2026-09-14
+        // v4-pro is also routed to the vision-capable V4.1 Flash. Both have been removed from the
+        // list and must fail open.
         assert!(!is_confirmed_text_only_model("deepseek/deepseek-v4-flash"));
         assert!(!is_confirmed_text_only_model("deepseek/deepseek-v4-pro"));
         assert!(is_confirmed_text_only_model("GLM-5.2[1M]"));

@@ -1,6 +1,6 @@
-//! 数据库模块测试
+//! Database module tests
 //!
-//! 包含 Schema 迁移和基本功能的测试。
+//! Contains tests for schema migrations and basic functionality.
 
 use super::*;
 use crate::app_config::MultiAppConfig;
@@ -52,8 +52,9 @@ const LEGACY_SCHEMA_SQL: &str = r#"
     );
 "#;
 
-// v3.8.x（schema v1）的真实表结构快照：用于验证从 v3.8.* 升级到当前版本的迁移链路
-// 参考：tag v3.8.3 的 src-tauri/src/database/schema.rs
+// Snapshot of the real table structure of v3.8.x (schema v1): used to verify the migration chain
+// when upgrading from v3.8.* to the current version
+// Reference: src-tauri/src/database/schema.rs at tag v3.8.3
 pub(super) const V3_8_SCHEMA_V1_SQL: &str = r#"
     CREATE TABLE providers (
         id TEXT NOT NULL,
@@ -219,13 +220,13 @@ fn schema_migration_rejects_future_version() {
 fn schema_migration_adds_missing_columns_for_providers() {
     let conn = Connection::open_in_memory().expect("open memory db");
 
-    // 创建旧版 providers 表，缺少新增列
+    // Create the old providers table, without the newly added columns
     conn.execute_batch(LEGACY_SCHEMA_SQL)
         .expect("seed old schema");
 
     Database::apply_schema_migrations_on_conn(&conn).expect("apply migrations");
 
-    // 验证关键新增列已补齐
+    // Verify that the key new columns have been added
     for (table, column) in [
         ("providers", "meta"),
         ("providers", "is_current"),
@@ -241,7 +242,7 @@ fn schema_migration_adds_missing_columns_for_providers() {
         );
     }
 
-    // 验证 meta 列约束保持一致
+    // Verify that the meta column constraint stays consistent
     let meta = get_column_info(&conn, "providers", "meta");
     assert_eq!(meta.notnull, 1, "meta should be NOT NULL");
     assert_eq!(
@@ -381,8 +382,8 @@ fn schema_migration_v4_adds_pricing_model_columns() {
 fn migration_v10_to_v11_rebuilds_rollups_with_request_model_dimension() {
     let conn = Connection::open_in_memory().expect("open memory db");
 
-    // 模拟 v10 形状的 rollup 表（主键不含 request_model）+ 一行历史聚合数据，
-    // 以及 v10 形状的明细表（无 pricing_model 列）
+    // Simulate a v10-shaped rollup table (primary key without request_model) + one row of
+    // historical aggregate data, and a v10-shaped detail table (no pricing_model column)
     conn.execute_batch(
         r#"
         CREATE TABLE proxy_request_logs (
@@ -416,7 +417,7 @@ fn migration_v10_to_v11_rebuilds_rollups_with_request_model_dimension() {
     Database::set_user_version(&conn, 10).expect("set user_version=10");
     Database::apply_schema_migrations_on_conn(&conn).expect("apply migrations");
 
-    // 新列存在且 NOT NULL DEFAULT ''
+    // The new column exists and is NOT NULL DEFAULT ''
     let request_model = get_column_info(&conn, "usage_daily_rollups", "request_model");
     assert_eq!(request_model.r#type, "TEXT");
     assert_eq!(request_model.notnull, 1);
@@ -424,12 +425,12 @@ fn migration_v10_to_v11_rebuilds_rollups_with_request_model_dimension() {
     assert_eq!(rollup_pricing_model.r#type, "TEXT");
     assert_eq!(rollup_pricing_model.notnull, 1);
 
-    // 明细表补上 pricing_model 列（可空，历史行 NULL）
+    // The detail table gets the pricing_model column (nullable, NULL for historical rows)
     let pricing_model = get_column_info(&conn, "proxy_request_logs", "pricing_model");
     assert_eq!(pricing_model.r#type, "TEXT");
     assert_eq!(pricing_model.notnull, 0);
 
-    // 历史行保留，request_model 填 ''（未知）
+    // Historical rows are kept, request_model is filled with '' (unknown)
     let (rm, count, input, cost): (String, i64, i64, String) = conn
         .query_row(
             "SELECT request_model, request_count, input_tokens, total_cost_usd
@@ -443,7 +444,7 @@ fn migration_v10_to_v11_rebuilds_rollups_with_request_model_dimension() {
     assert_eq!(input, 1000);
     assert_eq!(cost, "0.07");
 
-    // 主键包含 request_model：同 model 不同别名可共存
+    // The primary key includes request_model: different aliases of the same model can coexist
     conn.execute(
         "INSERT INTO usage_daily_rollups
             (date, app_type, provider_id, model, request_model, request_count)
@@ -462,8 +463,9 @@ fn migration_v10_to_v11_rebuilds_rollups_with_request_model_dimension() {
 fn schema_create_tables_repairs_dev_global_profile_marker() {
     let conn = Connection::open_in_memory().expect("open memory db");
 
-    // 模拟跑过未发布开发版的库：user_version 已是 12（迁移不会再跑），
-    // 但 current 标记还是全局 key（现按应用分组）
+    // Simulate a database that ran an unreleased development build: user_version is already 12
+    // (the migration will not run again), but the current marker is still a global key (now per
+    // app group)
     conn.execute_batch(
         r#"
         CREATE TABLE profiles (
@@ -484,7 +486,7 @@ fn schema_create_tables_repairs_dev_global_profile_marker() {
 
     Database::create_tables_on_conn(&conn).expect("create tables should repair marker");
 
-    // 全局 current 标记改名为 claude 组标记，旧 key 删除
+    // The global current marker is renamed to the claude group marker, and the old key is deleted
     let claude_marker: String = conn
         .query_row(
             "SELECT value FROM settings WHERE key = 'current_profile_id_claude'",
@@ -502,7 +504,7 @@ fn schema_create_tables_repairs_dev_global_profile_marker() {
         .expect("count old marker");
     assert_eq!(old_marker, 0);
 
-    // 修复必须幂等：再跑一遍不应破坏已迁移的标记
+    // The repair must be idempotent: running it again must not damage the already migrated marker
     Database::create_tables_on_conn(&conn).expect("repair is idempotent");
     let claude_marker: String = conn
         .query_row(
@@ -518,7 +520,8 @@ fn schema_create_tables_repairs_dev_global_profile_marker() {
 fn schema_create_tables_repairs_legacy_proxy_config_singleton_to_per_app() {
     let conn = Connection::open_in_memory().expect("open memory db");
 
-    // 模拟测试版 v2：user_version=2，但 proxy_config 仍是单例结构（无 app_type）
+    // Simulate the beta v2: user_version=2, but proxy_config is still the singleton structure (no
+    // app_type)
     Database::set_user_version(&conn, 2).expect("set user_version");
     conn.execute_batch(
         r#"
@@ -551,7 +554,7 @@ fn schema_create_tables_repairs_legacy_proxy_config_singleton_to_per_app() {
         .expect("count rows");
     assert_eq!(count, 4, "per-app proxy_config should have 4 rows");
 
-    // 新结构下应能按 app_type 查询
+    // Under the new structure it should be queryable by app_type
     let _: i32 = conn
         .query_row(
             "SELECT COUNT(*) FROM proxy_config WHERE app_type = 'claude'",
@@ -567,12 +570,13 @@ fn migration_from_v3_8_schema_v1_to_current_schema_v3() {
     conn.execute("PRAGMA foreign_keys = ON;", [])
         .expect("enable foreign keys");
 
-    // 模拟 v3.8.* 用户的数据库（schema v1）
+    // Simulate the database of a v3.8.* user (schema v1)
     conn.execute_batch(V3_8_SCHEMA_V1_SQL)
         .expect("seed v3.8 schema v1");
     Database::set_user_version(&conn, 1).expect("set user_version=1");
 
-    // 插入一条旧版 Provider + Skill（用于验证迁移不会破坏既有数据）
+    // Insert one old-style Provider + Skill (to verify that migration does not damage existing
+    // data)
     conn.execute(
         "INSERT INTO providers (
             id, app_type, name, settings_config, website_url, category,
@@ -602,7 +606,8 @@ fn migration_from_v3_8_schema_v1_to_current_schema_v3() {
     )
     .expect("seed legacy skill");
 
-    // 按应用启动流程：先 create_tables（补齐新增表），再 apply_schema_migrations（按 user_version 迁移）
+    // Follow the app startup flow: first create_tables (add the new tables), then
+    // apply_schema_migrations (migrate according to user_version)
     Database::create_tables_on_conn(&conn).expect("create tables");
     Database::apply_schema_migrations_on_conn(&conn).expect("apply migrations");
 
@@ -611,7 +616,7 @@ fn migration_from_v3_8_schema_v1_to_current_schema_v3() {
         SCHEMA_VERSION
     );
 
-    // v1 -> v2：providers 新增字段必须补齐
+    // v1 -> v2: the new providers fields must be added
     for column in [
         "cost_multiplier",
         "limit_daily_usd",
@@ -625,7 +630,7 @@ fn migration_from_v3_8_schema_v1_to_current_schema_v3() {
         );
     }
 
-    // 旧 provider 不应丢失，且新增字段应有默认值
+    // The old provider must not be lost, and the new fields should have default values
     let provider_count: i64 = conn
         .query_row(
             "SELECT COUNT(*) FROM providers WHERE id = 'p1' AND app_type = 'claude'",
@@ -644,7 +649,8 @@ fn migration_from_v3_8_schema_v1_to_current_schema_v3() {
         .expect("read cost_multiplier");
     assert_eq!(cost_multiplier, "1.0");
 
-    // v2 -> v3：skills 表重建为统一结构，并设置 pending 标记（后续由启动时扫描文件系统重建数据）
+    // v2 -> v3: the skills table is rebuilt into the unified structure and a pending flag is set
+    // (the data is later rebuilt by scanning the file system at startup)
     assert!(
         Database::has_column(&conn, "skills", "enabled_claude").expect("check skills v3 column"),
         "skills table should be migrated to v3 structure"
@@ -685,13 +691,14 @@ fn migration_from_v3_8_schema_v1_to_current_schema_v3() {
         "skills migration snapshot should preserve legacy app mapping"
     );
 
-    // v3.9+ 新增：proxy_config 三行 seed 必须存在（否则 UI 会查不到默认值）
+    // New in v3.9+: the three-row proxy_config seed must exist (otherwise the UI finds no default
+    // values)
     let proxy_rows: i64 = conn
         .query_row("SELECT COUNT(*) FROM proxy_config", [], |r| r.get(0))
         .expect("count proxy_config rows");
     assert_eq!(proxy_rows, 4);
 
-    // model_pricing 应具备默认数据（迁移时会 seed）
+    // model_pricing should have default data (seeded during migration)
     let pricing_rows: i64 = conn
         .query_row("SELECT COUNT(*) FROM model_pricing", [], |r| r.get(0))
         .expect("count model_pricing rows");
@@ -788,7 +795,7 @@ fn schema_model_pricing_is_seeded_on_init() {
         count
     );
 
-    // 验证包含 Claude 模型
+    // Verify that Claude models are included
     let claude_count: i64 = conn
         .query_row(
             "SELECT COUNT(*) FROM model_pricing WHERE model_id LIKE 'claude-%'",
@@ -802,7 +809,7 @@ fn schema_model_pricing_is_seeded_on_init() {
         claude_count
     );
 
-    // 验证包含 GPT 模型
+    // Verify that GPT models are included
     let gpt_count: i64 = conn
         .query_row(
             "SELECT COUNT(*) FROM model_pricing WHERE model_id LIKE 'gpt-%'",
@@ -816,7 +823,7 @@ fn schema_model_pricing_is_seeded_on_init() {
         gpt_count
     );
 
-    // 验证包含 Gemini 模型
+    // Verify that Gemini models are included
     let gemini_count: i64 = conn
         .query_row(
             "SELECT COUNT(*) FROM model_pricing WHERE model_id LIKE 'gemini-%'",
@@ -837,7 +844,8 @@ fn model_pricing_repair_restores_deepseek_v4_pro_after_retracted_cutover() {
 
     {
         let conn = db.conn.lock().expect("lock conn");
-        // v3.20.3 已发货形态：09-11 条目提前把 V4 Pro 推到了 V4.1 Flash 高峰档
+        // Shape as shipped in v3.20.3: the 09-11 entries pushed V4 Pro early to the V4.1 Flash
+        // peak tier
         conn.execute(
             "UPDATE model_pricing
              SET input_cost_per_million = '0.3',
@@ -850,7 +858,8 @@ fn model_pricing_repair_restores_deepseek_v4_pro_after_retracted_cutover() {
         .expect("restore v3.20.3 DeepSeek V4 Pro price");
     }
 
-    // 连跑两次：锁住修回后价格稳定，不会在两档之间来回改写
+    // Run twice in a row: locks in that the price is stable after the repair and is not rewritten
+    // back and forth between the two tiers
     for _ in 0..2 {
         db.ensure_model_pricing_seeded()
             .expect("ensure pricing seeded");
@@ -897,7 +906,8 @@ fn model_pricing_seed_repairs_known_outdated_builtin_prices() {
             [],
         )
         .expect("set custom GLM price");
-        // <v3.19 老库形态：cache_write 仍是最初 seed 的 0（07-12 条目才补成 6.25）
+        // Old database shape <v3.19: cache_write is still the original seed's 0 (only the 07-12
+        // entry raises it to 6.25)
         conn.execute(
             "UPDATE model_pricing
              SET input_cost_per_million = '5',
@@ -908,7 +918,7 @@ fn model_pricing_seed_repairs_known_outdated_builtin_prices() {
             [],
         )
         .expect("restore pre-v3.19 GPT-5.6 Sol price");
-        // 最早 seed 的 M2.5 价（bb7c83c2 时代）
+        // The M2.5 price of the earliest seed (bb7c83c2 era)
         conn.execute(
             "UPDATE model_pricing
              SET input_cost_per_million = '0.12',
@@ -919,7 +929,7 @@ fn model_pricing_seed_repairs_known_outdated_builtin_prices() {
             [],
         )
         .expect("restore oldest MiniMax M2.5 price");
-        // 2026-07-31 之前的 V4 Flash 形态（cache_read 尚未修正为 0.0028）
+        // V4 Flash shape before 2026-07-31 (cache_read not yet corrected to 0.0028)
         conn.execute(
             "UPDATE model_pricing
              SET input_cost_per_million = '0.14',
@@ -944,12 +954,13 @@ fn model_pricing_seed_repairs_known_outdated_builtin_prices() {
             |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
         )
         .expect("query DeepSeek price");
-    // 从远古价 1.68/3.36/0.14 出发要连跳两级才能到位：
-    //   1.68/3.36/0.14 →(2026-07 条目)→ 0.435/0.87/0.003625
-    //                  →(2026-08-16 峰谷调价条目)→ 1.32/3.96/0.044
-    // 这同时锁住了 repair 条目的顺序：新条目必须排在旧条目之后，
-    // 否则老库会停在中间价位，本断言即会失败。v3.20.3 错价的修回另见
-    // model_pricing_repair_restores_deepseek_v4_pro_after_retracted_cutover。
+    // Starting from the very old price 1.68/3.36/0.14, two hops are needed to arrive:
+    //   1.68/3.36/0.14 →(2026-07 entry)→ 0.435/0.87/0.003625
+    //                  →(2026-08-16 peak/off-peak repricing entry)→ 1.32/3.96/0.044
+    // This also locks the order of the repair entries: new entries must come after old ones,
+    // otherwise old databases stop at an intermediate price and this assertion fails. For
+    // repairing the wrong v3.20.3 price see also
+    // model_pricing_repair_restores_deepseek_v4_pro_after_retracted_cutover.
     assert_eq!(
         deepseek,
         ("1.32".to_string(), "3.96".to_string(), "0.044".to_string())
@@ -965,9 +976,10 @@ fn model_pricing_seed_repairs_known_outdated_builtin_prices() {
         .expect("query GLM price");
     assert_eq!(glm, ("9".to_string(), "9".to_string(), "9".to_string()));
 
-    // 2026-09-06 条目同样依赖顺序：
-    //   gpt-5.6-sol  5/30/0.50/0 →(07-12 补 cache_write)→ 5/30/0.50/6.25 →(09-06 促销)→ 4/20/0.40/5
-    //   minimax-m2.5 0.12/0.95/0.03/0 →(0.12→0.15 条目)→ 0.15/… →(09-06 官方价)→ 0.30/1.20/0.03/0.375
+    // The 2026-09-06 entries depend on order as well:
+    //   gpt-5.6-sol  5/30/0.50/0 →(07-12 adds cache_write)→ 5/30/0.50/6.25 →(09-06 promotion)→
+    //   4/20/0.40/5 minimax-m2.5 0.12/0.95/0.03/0 →(0.12→0.15 entry)→ 0.15/… →(09-06 official
+    //   price)→ 0.30/1.20/0.03/0.375
     let sol: (String, String, String, String) = conn
         .query_row(
             "SELECT input_cost_per_million, output_cost_per_million,
@@ -1005,11 +1017,13 @@ fn model_pricing_seed_repairs_known_outdated_builtin_prices() {
         )
     );
 
-    // 2026-09-11 条目是 DeepSeek V4 Flash 链条的第三级，从最老形态出发要连跳三级：
-    //   0.14/0.28/0.028 →(2026-07 修 cache_read)→ 0.14/0.28/0.0028
-    //                   →(2026-08-16 峰谷调价)→ 0.44/1.32/0.014
-    //                   →(2026-09-11 V4.1 Flash 承接)→ 0.3/1.2/0.006
-    // 任一条目被挪到前面，老库都会停在中间价位，本断言即失败。
+    // The 2026-09-11 entry is the third level of the DeepSeek V4 Flash chain; starting from the
+    // oldest shape, three hops are needed:
+    //   0.14/0.28/0.028 →(2026-07 cache_read fix)→ 0.14/0.28/0.0028
+    //                   →(2026-08-16 peak/off-peak repricing)→ 0.44/1.32/0.014
+    //                   →(2026-09-11 served by V4.1 Flash)→ 0.3/1.2/0.006
+    // If any entry is moved earlier, old databases stop at an intermediate price and this
+    // assertion fails.
     let flash: (String, String, String, String) = conn
         .query_row(
             "SELECT input_cost_per_million, output_cost_per_million,
@@ -1035,9 +1049,11 @@ fn model_pricing_seed_covers_deepseek_v41_flash_aliases() {
     let db = Database::memory().expect("create memory db");
     let conn = db.conn.lock().expect("lock conn");
 
-    // 官方定价页（2026-09-11）：deepseek-flash 是唯一推荐名，两个 legacy 名仍被接受
-    // 但均由 V4.1-Flash 承接并按 Flash 价计费 → 四行同价（本表统一录高峰档）。
-    // 查价前缀兜底是 LIKE '{id}-%'，只命中更长的行，任一行缺失都会静默按 0 计费。
+    // Official pricing page (2026-09-11): deepseek-flash is the only recommended name; the two
+    // legacy names are still accepted but are both served by V4.1-Flash and billed at the Flash
+    // price → all four rows have the same price (this table enters the peak tier throughout).
+    // The price lookup prefix fallback is LIKE '{id}-%', which only matches longer rows; if any
+    // row is missing it is silently billed at 0.
     for model_id in [
         "deepseek-flash",
         "deepseek-v4-flash",
@@ -1081,7 +1097,7 @@ fn model_pricing_seed_includes_claude_5_1_and_standard_sonnet_5_prices() {
                 |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
             )
             .expect("query Fable 5.1 family price");
-        // 缓存读 0.025x = $0.25，不是 Fable 5 的 $1
+        // Cache read is 0.025x = $0.25, not Fable 5's $1
         assert_eq!(
             price,
             (
@@ -1103,7 +1119,8 @@ fn model_pricing_seed_includes_claude_5_1_and_standard_sonnet_5_prices() {
             |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
         )
         .expect("query Sonnet 5 price");
-    // $2/$10 介绍价已转为正式价（原定 2026-09-01 涨至 $3/$15 取消）
+    // The $2/$10 introductory price has become the regular price (the increase to $3/$15 planned
+    // for 2026-09-01 was cancelled)
     assert_eq!(
         sonnet,
         (
@@ -1130,7 +1147,7 @@ fn model_pricing_seed_includes_claude_opus_5_5() {
         )
         .expect("query Opus 5.5 price");
 
-    // 缓存读 0.05x = $0.20：不是常规 0.1x 的 $0.40，也不是 Opus 5 的 $0.50
+    // Cache read is 0.05x = $0.20: neither the usual 0.1x of $0.40 nor Opus 5's $0.50
     assert_eq!(
         price,
         (
@@ -1158,7 +1175,7 @@ fn model_pricing_seed_includes_claude_sonnet_5_5_and_haiku_5_5() {
         .unwrap_or_else(|e| panic!("query {model_id} price: {e}"))
     };
 
-    // 缓存读 0.05x = $0.10：不是 Sonnet 5 的 $0.20
+    // Cache read is 0.05x = $0.10: not Sonnet 5's $0.20
     assert_eq!(
         price_of("claude-sonnet-5-5"),
         (
@@ -1168,7 +1185,7 @@ fn model_pricing_seed_includes_claude_sonnet_5_5_and_haiku_5_5() {
             "2.50".to_string(),
         )
     );
-    // 10 万 token 以内的标准档
+    // Standard tier up to 100K tokens
     assert_eq!(
         price_of("claude-haiku-5-5"),
         (
@@ -1302,7 +1319,7 @@ fn model_pricing_seed_repairs_sonnet_5_list_price_but_keeps_custom_price() {
 
     {
         let conn = db.conn.lock().expect("lock conn");
-        // 旧 seed 按 list 价录入的行 → 应被修正
+        // Rows entered by the old seed at list price → should be corrected
         conn.execute(
             "UPDATE model_pricing
              SET input_cost_per_million = '3',
@@ -1339,7 +1356,7 @@ fn model_pricing_seed_repairs_sonnet_5_list_price_but_keeps_custom_price() {
             )
         );
 
-        // 用户手改过的价（不匹配旧 seed 值）不动
+        // Prices edited by the user (not matching the old seed values) are left alone
         conn.execute(
             "UPDATE model_pricing
              SET input_cost_per_million = '9',

@@ -29,14 +29,14 @@ import {
 } from "@/utils/customIcon";
 
 interface IconPickerProps {
-  value?: string; // 当前选中的图标
-  onValueChange: (icon: string) => void; // 选择回调
-  color?: string; // 预览颜色
-  /** 把当前图标存进「我的图标」时默认填的名字，一般是供应商名称 */
+  value?: string; // The currently selected icon
+  onValueChange: (icon: string) => void; // Selection callback
+  color?: string; // Preview color
+  /** Default name filled in when saving the current icon into "我的图标" (My icons), usually the provider name */
   defaultName?: string;
 }
 
-/** 起名对话框的三种用途：刚上传的图片、把当前图标存进库、给库里的图标改名 */
+/** Three uses of the naming dialog: a just-uploaded image, saving the current icon to the library, renaming an icon in the library */
 type NameDialogState =
   | { mode: "upload"; data: string; initialName: string }
   | { mode: "saveCurrent"; data: string; initialName: string }
@@ -52,7 +52,7 @@ const tileClass = (selected: boolean) =>
     selected ? "border-primary bg-primary/10" : "border-transparent",
   );
 
-/** 文件名去掉扩展名，当作上传图片的默认名称 */
+/** File name without extension, used as the default name of an uploaded image */
 function nameFromFile(file: File): string {
   return file.name.replace(/\.[^.]+$/, "").trim();
 }
@@ -68,8 +68,10 @@ export const IconPicker: React.FC<IconPickerProps> = ({
   const [nameDialog, setNameDialog] = useState<NameDialogState | null>(null);
   const [deleting, setDeleting] = useState<CustomIconEntry | null>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
-  // 每次选择（上传、清除、点图标）都加一：处理中的上传完成时序号已经变了，
-  // 说明用户后来又做了别的选择，旧结果作废，不能再弹出起名框
+  // Incremented on every selection (upload, clear, clicking an icon): if the
+  // number has changed by the time an in-progress upload finishes, the user has
+  // made another choice since, so the old result is void and the naming dialog
+  // must not pop up
   const selectionSeqRef = useRef(0);
 
   const { data: library = [] } = useCustomIconsQuery();
@@ -77,7 +79,8 @@ export const IconPicker: React.FC<IconPickerProps> = ({
   const renameIcon = useRenameCustomIconMutation();
   const deleteIcon = useDeleteCustomIconMutation();
 
-  // 关掉选择器也让处理中的上传作废：重新打开是一个新实例、新序号，管不到旧上传
+  // Closing the picker also voids in-progress uploads: reopening creates a new
+  // instance with a new number, which can't govern old uploads
   useEffect(
     () => () => {
       selectionSeqRef.current += 1;
@@ -91,11 +94,14 @@ export const IconPicker: React.FC<IconPickerProps> = ({
     onValueChange(icon);
   };
 
-  // 图片先缩好，再弹出起名框；起好名存进「我的图标」才选中。
-  // 选中只改表单里的值，点保存才写进供应商
+  // Shrink the image first, then show the naming dialog; it is selected only
+  // after being named and saved into "我的图标" (My icons).
+  // Selecting only changes the value in the form; it is written into the
+  // provider when save is clicked
   const handleFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
-    // 清空，同一个文件改完再选一次也能触发 change
+    // Clear it, so that choosing the same file again after editing it also
+    // triggers change
     e.target.value = "";
     if (!file) return;
     const seq = ++selectionSeqRef.current;
@@ -152,7 +158,7 @@ export const IconPicker: React.FC<IconPickerProps> = ({
 
   const query = searchQuery.trim().toLowerCase();
 
-  // 过滤图标列表
+  // Filter the icon list
   const filteredIcons = useMemo(() => {
     if (!query) return iconList;
     return searchIcons(query);
@@ -166,8 +172,9 @@ export const IconPicker: React.FC<IconPickerProps> = ({
     [library, query],
   );
 
-  // 当前用的是自定义图片、但不在库里：深链接带来的，或者从库里删掉了。
-  // 单独显示出来，可以存进库
+  // The one in use is a custom image that isn't in the library: brought in by a
+  // deep link, or deleted from the library.
+  // Show it separately so it can be saved to the library
   const currentUnsaved =
     isCustomIcon(value) && !library.some((icon) => icon.data === value)
       ? value

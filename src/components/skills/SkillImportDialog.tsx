@@ -11,7 +11,7 @@ import { cn } from "@/lib/utils";
 import { MatrixSearch } from "@/components/mcp/AppMatrix";
 import { CHECKBOX_CLASS, V7Dialog } from "@/components/mcp/formBits";
 
-/** Pi 的启用状态由 ~/.pi/agent/skills 里有没有这个目录决定，导入时不勾选 */
+/** Pi's enabled state is determined by whether this directory exists in ~/.pi/agent/skills, so don't tick it on import */
 const IMPORT_APP_IDS = SKILLS_APP_IDS.filter((app) => app !== "pi");
 
 interface SkillImportDialogProps {
@@ -25,7 +25,7 @@ interface SkillImportDialogProps {
 const isAppId = (value: string): value is AppId =>
   (SKILLS_APP_IDS as string[]).includes(value);
 
-/** 「导入本机已有…」（宽 560）：选目录 + 选导入后在哪些应用启用。 */
+/** "导入本机已有…" (Import existing on this machine…) (560 wide): choose directories + choose which apps to enable them in after import. */
 export function SkillImportDialog({
   skills,
   visibleAppIds,
@@ -41,7 +41,7 @@ export function SkillImportDialog({
   const appChoices = IMPORT_APP_IDS.filter((app) =>
     visibleAppIds.includes(app),
   );
-  // 默认勾「发现于」里出现过的应用
+  // Tick by default the apps that appear in "发现于" (Found in)
   const defaultApps = useMemo(() => {
     const set = new Set<AppId>();
     for (const skill of skills) {
@@ -78,7 +78,8 @@ export function SkillImportDialog({
     });
 
   const submit = () => {
-    // 默认勾的应用只给在那里发现过的 Skill；另外勾的应用给全部
+    // Apps ticked by default are only given the Skills found there; other
+    // ticked apps are given all of them
     const extra = [...apps].filter((app) => !defaultApps.has(app));
     onImport(
       skills

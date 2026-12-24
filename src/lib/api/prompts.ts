@@ -11,7 +11,7 @@ export interface Prompt {
   updatedAt?: number;
 }
 
-/** 提示词目标文件：path 是完整路径（复制用），displayPath 把主目录写成 ~（显示用）。 */
+/** Prompt target file: path is the full path (for copying), displayPath writes the home directory as ~ (for display). */
 export interface PromptFileLocation {
   path: string;
   displayPath: string;

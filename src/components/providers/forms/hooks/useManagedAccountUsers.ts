@@ -7,7 +7,9 @@ import {
 } from "@/lib/managedAccountUsage";
 
 /**
- * 授权中心的账号被哪些供应商在用：用前端已有的供应商列表（和供应商页同一份缓存）现算。
+ * Which providers are using the auth center accounts: computed on the fly from
+ * the provider list the frontend already has (the same cache as the provider
+ * page).
  */
 export function useManagedAccountUsers(
   authProvider: ManagedAuthProvider,

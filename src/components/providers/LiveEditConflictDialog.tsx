@@ -14,14 +14,14 @@ import type { EditorConflictPolicy } from "@/lib/api/providers";
 import { parseLiveEditConflict } from "@/lib/errors/liveEditConflict";
 
 interface LiveEditConflictDialogProps {
-  /** 编辑期间被别的程序改过的键；为 null 时不显示。 */
+  /** Keys changed by another program during editing; not shown when null. */
   keys: string[] | null;
   pending?: boolean;
   onResolve: (policy: Exclude<EditorConflictPolicy, "refuse">) => void;
   onCancel: () => void;
 }
 
-/** 编辑器保存时发现配置文件在编辑期间被改过：让用户选保留哪一边。 */
+/** On save, the editor found the config file had been changed during editing: let the user choose which side to keep. */
 export function LiveEditConflictDialog({
   keys,
   pending = false,
@@ -82,9 +82,10 @@ export function LiveEditConflictDialog({
 }
 
 /**
- * 编辑器保存的冲突重试：先按 `refuse` 提交；配置文件在编辑期间被改过时弹出
- * {@link LiveEditConflictDialog}，按用户选的策略再提交一次。重试失败的提示由保存的
- * mutation 负责，编辑器保持打开。
+ * Conflict retry for editor saves: first submit with `refuse`; if the config
+ * file was changed during editing, show {@link LiveEditConflictDialog} and
+ * submit again with the user's chosen strategy. Failure messages of the retry
+ * are handled by the save mutation, and the editor stays open.
  */
 export function useLiveEditConflict() {
   const [pendingConflict, setPendingConflict] = useState<{
@@ -113,7 +114,7 @@ export function useLiveEditConflict() {
       try {
         await pendingConflict.retry(policy);
       } catch {
-        // 失败提示由保存的 mutation 负责。
+        // Failure messages are handled by the save mutation.
       } finally {
         setIsResolving(false);
         setPendingConflict(null);

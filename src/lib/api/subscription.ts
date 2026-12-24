@@ -11,10 +11,13 @@ export const subscriptionApi = {
   getCodingPlanQuota: (
     baseUrl: string,
     apiKey: string,
-    // 火山方舟用账号 AK/SK 签名查询用量；其他供应商不传。
+    // Volcengine Ark queries usage with account AK/SK signatures; other
+    // providers do not pass these.
     accessKeyId?: string,
     secretAccessKey?: string,
-    // 智谱团队版（zhipu_team）靠显式标识路由（base_url 与个人版相同无法区分）。
+    // Zhipu team plan (zhipu_team) is routed by an explicit identifier (its
+    // base_url is the same as the personal plan, so it cannot be
+    // distinguished).
     codingPlanProvider?: string,
     teamOrganizationId?: string,
     teamProjectId?: string,

@@ -1,8 +1,11 @@
-//! 写 Claude Code 的 `settings.json`：只替换关键字段和独有字段，其余字节不碰。
+//! Write Claude Code's `settings.json`: only replace key fields and exclusive fields, leaving all
+//! other bytes untouched.
 //!
-//! 写 Claude live 的入口（切换、新增第一个供应商、编辑当前供应商、同步、统一供应商、
-//! 进入 / 退出代理）都走这里：先拿应用写锁，再经 `mode::operation` 记下 pending、发布。
-//! 不回填、不合并通用配置片段、不注入上下文默认值：用户的设置本来就留在 live 里。
+//! All entry points that write Claude live (switching, adding the first provider, editing the
+//! current provider, syncing, universal provider, entering / exiting the proxy) go through here:
+//! take the app write lock first, then record pending and publish via `mode::operation`.
+//! No backfill, no merging of common config snippets, no injection of context defaults: the user's
+//! settings stay in live anyway.
 
 use crate::app_config::AppType;
 use crate::config::get_claude_settings_path;
@@ -19,14 +22,17 @@ fn app() -> &'static str {
     AppType::Claude.as_str()
 }
 
-/// `settings.json`（旧安装可能是 `claude.json`）。里面有 Key，按 0600 写。
+/// `settings.json` (old installs may have `claude.json`). It contains keys, so it is written with
+/// 0600.
 pub(crate) fn settings_file() -> LiveFile {
     LiveFile::private(get_claude_settings_path())
 }
 
-/// 从 `prev` 切到 `target`：同一个操作里写 live、再把当前供应商改成 `target`。
+/// Switch from `prev` to `target`: write live and then change the current provider to `target` in
+/// the same operation.
 ///
-/// `prev` 是 live 现在对应的供应商（直连指针指向的那家），用来删它带进来的独有字段。
+/// `prev` is the provider live currently corresponds to (the one the direct pointer points to),
+/// used to delete the exclusive fields it brought in.
 pub(crate) fn switch_to(
     db: &Database,
     prev: Option<&Provider>,
@@ -35,8 +41,9 @@ pub(crate) fn switch_to(
     write(db, prev, target, Some(&target.id))
 }
 
-/// 把当前供应商 `target` 重新投影到 live，不改指针。`prev` 是 live 现在对应的那一版
-/// 行（编辑前的行；没改过就是它自己）。
+/// Re-project the current provider `target` into live without changing the pointer. `prev` is the
+/// version of the row that live currently corresponds to (the row before editing; itself if
+/// unchanged).
 pub(crate) fn reapply(
     db: &Database,
     prev: Option<&Provider>,
@@ -68,15 +75,16 @@ fn write(
     )
 }
 
-/// 用 `patch` 改写 `settings.json`，和 `target` 在同一个操作里提交；`patch` 为空时只
-/// 落定状态、不读也不写文件。
+/// Rewrite `settings.json` with `patch`, committed in the same operation as `target`; when `patch`
+/// is empty, only settle the state without reading or writing files.
 pub(crate) fn run(
     db: &Database,
     op: &str,
     patch: Option<&JsonPatch>,
     target: PendingTarget,
 ) -> Result<OperationReport, AppError> {
-    // 补丁是按调用方读到的指针算的（要删上一家的独有字段）：先补完上一次的操作。
+    // The patch is computed from the pointer the caller read (to delete the previous provider's
+    // exclusive fields): complete the previous operation first.
     let write = AppWrite::begin(db, app())?;
     let changes: Vec<FileChange<'_>> = patch
         .into_iter()

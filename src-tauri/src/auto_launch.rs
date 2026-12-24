@@ -1,36 +1,36 @@
 use crate::error::AppError;
 use auto_launch::{AutoLaunch, AutoLaunchBuilder};
 
-/// 获取 macOS 上的 .app bundle 路径
-/// 将 `/path/to/MultiClaude.app/Contents/MacOS/MultiClaude` 转换为 `/path/to/MultiClaude.app`
+/// Get the .app bundle path on macOS
+/// Converts `/path/to/MultiClaude.app/Contents/MacOS/MultiClaude` to `/path/to/MultiClaude.app`
 #[cfg(target_os = "macos")]
 fn get_macos_app_bundle_path(exe_path: &std::path::Path) -> Option<std::path::PathBuf> {
     let path_str = exe_path.to_string_lossy();
-    // 查找 .app/Contents/MacOS/ 模式
+    // Look for the .app/Contents/MacOS/ pattern
     if let Some(app_pos) = path_str.find(".app/Contents/MacOS/") {
-        let app_bundle_end = app_pos + 4; // ".app" 的结束位置
+        let app_bundle_end = app_pos + 4; // End position of ".app"
         Some(std::path::PathBuf::from(&path_str[..app_bundle_end]))
     } else {
         None
     }
 }
 
-/// 初始化 AutoLaunch 实例
+/// Initialize the AutoLaunch instance
 fn get_auto_launch() -> Result<AutoLaunch, AppError> {
     let app_name = "MultiClaude";
     let exe_path =
         std::env::current_exe().map_err(|e| AppError::Message(format!("无法获取应用路径: {e}")))?;
 
-    // macOS 需要使用 .app bundle 路径，否则 AppleScript login item 会打开终端
+    // macOS needs the .app bundle path, otherwise the AppleScript login item opens a terminal
     #[cfg(target_os = "macos")]
     let app_path = get_macos_app_bundle_path(&exe_path).unwrap_or(exe_path);
 
     #[cfg(not(target_os = "macos"))]
     let app_path = exe_path;
 
-    // 使用 AutoLaunchBuilder 消除平台差异
-    // macOS: 使用 AppleScript 方式（默认），需要 .app bundle 路径
-    // Windows/Linux: 使用注册表/XDG autostart
+    // Use AutoLaunchBuilder to smooth over platform differences
+    // macOS: uses the AppleScript method (default), which needs the .app bundle path
+    // Windows/Linux: uses the registry / XDG autostart
     let auto_launch = AutoLaunchBuilder::new()
         .set_app_name(app_name)
         .set_app_path(&app_path.to_string_lossy())
@@ -40,7 +40,7 @@ fn get_auto_launch() -> Result<AutoLaunch, AppError> {
     Ok(auto_launch)
 }
 
-/// 启用开机自启
+/// Enable launch at startup
 pub fn enable_auto_launch() -> Result<(), AppError> {
     let auto_launch = get_auto_launch()?;
     auto_launch
@@ -50,7 +50,7 @@ pub fn enable_auto_launch() -> Result<(), AppError> {
     Ok(())
 }
 
-/// 禁用开机自启
+/// Disable launch at startup
 pub fn disable_auto_launch() -> Result<(), AppError> {
     let auto_launch = get_auto_launch()?;
     auto_launch
@@ -60,7 +60,7 @@ pub fn disable_auto_launch() -> Result<(), AppError> {
     Ok(())
 }
 
-/// 检查是否已启用开机自启
+/// Check whether launch at startup is enabled
 pub fn is_auto_launch_enabled() -> Result<bool, AppError> {
     let auto_launch = get_auto_launch()?;
     auto_launch
@@ -109,7 +109,7 @@ mod tests {
     #[cfg(target_os = "macos")]
     #[test]
     fn test_get_macos_app_bundle_path_dev_build() {
-        // 开发环境下的路径通常不在 .app bundle 内
+        // Paths in a development environment are usually not inside a .app bundle
         let exe_path = std::path::Path::new("/Users/dev/project/target/debug/cc-switch");
         let result = get_macos_app_bundle_path(exe_path);
         assert_eq!(result, None);

@@ -1,11 +1,13 @@
 /**
- * Coding Plan 供应商的 base_url 路由表。
+ * base_url routing table of Coding Plan providers.
  *
- * 与后端 `src-tauri/src/services/coding_plan.rs::detect_provider` 保持一致：
- * 后端靠 `url.contains(...)` 做子串判断（MiniMax 例外，按 host 标签匹配），
- * 前端这里用 RegExp 做同效匹配。
- * 新增供应商时改这一处即可（UsageScriptModal 下拉 + useProviderActions
- * 新建自动注入 + 托盘识别全部复用）。
+ * Kept consistent with the backend
+ * `src-tauri/src/services/coding_plan.rs::detect_provider`: the backend checks
+ * substrings with `url.contains(...)` (MiniMax is an exception, matched by host
+ * label), and the frontend here uses RegExp for the equivalent matching. To add
+ * a provider, change only this place (the UsageScriptModal dropdown, the
+ * automatic injection on creation in useProviderActions and tray recognition
+ * all reuse it).
  */
 import { createUsageScript } from "@/types";
 import { TEMPLATE_TYPES } from "@/config/constants";
@@ -13,7 +15,7 @@ import { extractCodexBaseUrl } from "@/utils/providerConfigUtils";
 import { extractGrokBuildBaseUrl } from "@/utils/grokBuildConfig";
 
 export interface CodingPlanProviderEntry {
-  /** 与后端 QuotaTier 的 `codingPlanProvider` 取值对齐 */
+  /** Matches the values of `codingPlanProvider` in the backend QuotaTier */
   id:
     | "kimi"
     | "zhipu"
@@ -23,9 +25,9 @@ export interface CodingPlanProviderEntry {
     | "volcengine"
     | "opencode_go"
     | "command_code";
-  /** UsageScriptModal 下拉显示用 */
+  /** For display in the UsageScriptModal dropdown */
   label: string;
-  /** base_url 匹配规则 */
+  /** base_url matching rule */
   pattern: RegExp;
 }
 
@@ -37,18 +39,23 @@ export const CODING_PLAN_PROVIDERS: readonly CodingPlanProviderEntry[] = [
     pattern: /bigmodel\.cn|api\.z\.ai/i,
   },
   {
-    // 智谱团队套餐（Team Plan）。base_url 与个人版智谱（open.bigmodel.cn）相同，
-    // 无法靠 base_url 自动区分——靠显式 codingPlanProvider === "zhipu_team" 路由。
-    // 个人版 zhipu 排在前面，detectCodingPlanProvider 首匹配仍命中个人版，
-    // 故团队版永不被 injectCodingPlanUsageScript 自动注入（必须用户手动选）。
-    // pattern 仅占位（下拉展示用），实际不参与自动检测。
+    // Zhipu team plan (Team Plan). Its base_url is the same as the personal
+    // Zhipu (open.bigmodel.cn), so it cannot be told apart by base_url
+    // automatically; it is routed by an explicit codingPlanProvider ===
+    // "zhipu_team". The personal zhipu comes first, and the first match of
+    // detectCodingPlanProvider still hits the personal one, so the team version
+    // is never auto-injected by injectCodingPlanUsageScript (the user must pick
+    // it manually). The pattern is only a placeholder (for the dropdown
+    // display) and does not actually take part in auto-detection.
     id: "zhipu_team",
     label: "Zhipu GLM Team (智谱团队)",
     pattern: /bigmodel\.cn/i,
   },
   {
-    // 按 host 标签边界匹配（同后端 codex_url_host_matches_any），不认
-    // api.minimax.cn.example.com 这类伪造后缀或出现在路径里的域名
+    // Matched on host label boundaries (same as the backend
+    // codex_url_host_matches_any); forged suffixes such as
+    // api.minimax.cn.example.com or domains appearing in the path are not
+    // accepted
     id: "minimax",
     label: "MiniMax",
     pattern:
@@ -60,35 +67,38 @@ export const CODING_PLAN_PROVIDERS: readonly CodingPlanProviderEntry[] = [
     pattern: /zenmux\./i,
   },
   {
-    // 火山方舟 Agent Plan / Coding Plan。base_url 形如
-    // ark.cn-beijing.volces.com/api/plan[/v3]（Agent Plan）或
-    // /api/coding[/v3]（Coding Plan）；与后端 detect_provider 的
-    // `volces.com/api/plan` / `volces.com/api/coding` 子串判断同效。
+    // Volcano Ark Agent Plan / Coding Plan. base_url looks like
+    // ark.cn-beijing.volces.com/api/plan[/v3] (Agent Plan) or /api/coding[/v3]
+    // (Coding Plan); equivalent to the `volces.com/api/plan` /
+    // `volces.com/api/coding` substring checks of the backend detect_provider.
     id: "volcengine",
     label: "火山方舟 (Volcengine)",
     pattern: /volces\.com\/api\/(plan|coding)/i,
   },
   {
-    // OpenCode Go（$10/月订阅，三时间窗口美元额度）。用量端点
-    // GET /zen/go/v1/usage 是官方第一方但未文档化的路由，只认
-    // Authorization: Bearer（与推理侧 /messages 只认 x-api-key 相反）。
-    // base 分两档：/zen/go（claude/claude-desktop 直连 /messages）与
-    // /zen/go/v1（codex/opencode/pi 走 Chat），子串同时覆盖；
-    // Zen 按量版（/zen/v1）没有用量 API，刻意不命中。
+    // OpenCode Go ($10/month subscription, USD quota over three time windows).
+    // The usage endpoint GET /zen/go/v1/usage is an official first-party but
+    // undocumented route that accepts only Authorization: Bearer (the opposite
+    // of the inference side, where /messages accepts only x-api-key). There are
+    // two bases: /zen/go (claude/claude-desktop direct to /messages) and
+    // /zen/go/v1 (codex/opencode/pi via Chat), both covered by the substring;
+    // the Zen pay-as-you-go version (/zen/v1) has no usage API and is
+    // deliberately not matched.
     id: "opencode_go",
     label: "OpenCode Go",
     pattern: /opencode\.ai\/zen\/go/i,
   },
   {
-    // Command Code 的余额与窗口接口由官方 CLI 使用，当前未公开文档化。
-    // Claude 使用 /provider，Codex 使用 /provider/v1。
+    // Command Code's balance and window interfaces are used by the official CLI
+    // and are currently not publicly documented. Claude uses /provider, Codex
+    // uses /provider/v1.
     id: "command_code",
     label: "Command Code",
     pattern: /api\.commandcode\.ai\/provider(?:[/?#]|$)/i,
   },
 ] as const;
 
-/** 根据 Base URL 自动检测 Coding Plan 供应商；未命中返回 null */
+/** Auto-detect the Coding Plan provider from the Base URL; returns null when nothing matches */
 export function detectCodingPlanProvider(
   baseUrl: string | undefined | null,
 ): CodingPlanProviderEntry["id"] | null {
@@ -100,9 +110,11 @@ export function detectCodingPlanProvider(
 }
 
 /**
- * 按 app 从 settingsConfig 里取出 base_url，供自动注入检测用。
- * 提取路径与后端 `Provider::resolve_usage_credentials` 的各 app 分支对齐
- * （token_plan 查询最终用的就是那份凭据，两边不一致会注入了却查不到）。
+ * Extract base_url from settingsConfig by app, for auto-injection detection.
+ * The extraction paths match the per-app branches of the backend
+ * `Provider::resolve_usage_credentials` (the token_plan query ultimately uses
+ * those same credentials; if the two disagree, it would be injected but the
+ * query would fail).
  */
 export function extractBaseUrlForUsageDetection(
   appId: string,
@@ -149,15 +161,20 @@ export function extractBaseUrlForUsageDetection(
 }
 
 /**
- * 新建供应商时，若 base_url 命中 Coding Plan 路由表，自动把
- * `meta.usage_script` 标记为 token_plan 并启用。
+ * When creating a provider, if base_url hits the Coding Plan routing table,
+ * automatically mark `meta.usage_script` as token_plan and enable it.
  *
- * - 仅在 `meta.usage_script` 完全缺失时注入，不覆盖用户/UsageScriptModal 已有配置
- * - 所有 app 一视同仁：套餐额度只按 Key（智谱另看 host）查固定端点，与
- *   客户端协议、base_url 路径无关；凭据提取与后端 `resolve_usage_credentials` 对齐
- * - ZenMux 例外，仍只在 Claude 注入：它的查询直接 GET 用户填的 base_url，
- *   其他 app 的推理地址未验证能返回额度
- * - code 置空：Rust 端走专用 `coding_plan::get_coding_plan_quota`，不执行 JS 脚本
+ * - Inject only when `meta.usage_script` is completely missing; do not
+ *   overwrite existing configuration from the user / UsageScriptModal
+ * - All apps are treated alike: plan quota only queries a fixed endpoint by Key
+ *   (Zhipu also looks at the host), unrelated to the client protocol or
+ *   base_url path; credential extraction matches the backend
+ *   `resolve_usage_credentials`
+ * - ZenMux is an exception and is still injected only for Claude: its query
+ *   does a GET directly on the base_url the user filled in, and the inference
+ *   addresses of other apps have not been verified to return quota
+ * - code is left empty: the Rust side uses the dedicated
+ *   `coding_plan::get_coding_plan_quota` and does not execute a JS script
  */
 export function injectCodingPlanUsageScript<
   T extends {

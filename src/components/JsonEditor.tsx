@@ -22,7 +22,7 @@ interface JsonEditorProps {
   showValidation?: boolean;
   language?: "json" | "javascript";
   height?: string | number;
-  showMinimap?: boolean; // 添加此属性以防未来使用
+  showMinimap?: boolean; // Add this attribute in case it is used in the future
   readOnly?: boolean;
 }
 
@@ -104,7 +104,7 @@ const JsonEditor: React.FC<JsonEditorProps> = ({
   const heightValue =
     typeof height === "number" ? `${height}px` : (height ?? undefined);
 
-  // JSON linter 函数
+  // JSON linter function
   const jsonLinter = useMemo(
     () =>
       linter((view) => {
@@ -116,9 +116,9 @@ const JsonEditor: React.FC<JsonEditorProps> = ({
 
         try {
           const parsed = JSON.parse(doc);
-          // 检查是否是JSON对象
+          // Check whether it is a JSON object
           if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
-            // 格式正确
+            // Format is correct
           } else {
             diagnostics.push({
               from: 0,
@@ -128,7 +128,7 @@ const JsonEditor: React.FC<JsonEditorProps> = ({
             });
           }
         } catch (e) {
-          // 简单处理JSON解析错误
+          // Simple handling of JSON parse errors
           const message =
             e instanceof SyntaxError ? e.message : t("jsonEditor.invalidJson");
           diagnostics.push({
@@ -147,10 +147,11 @@ const JsonEditor: React.FC<JsonEditorProps> = ({
   useEffect(() => {
     if (!editorRef.current) return;
 
-    // 创建编辑器扩展
+    // Create editor extensions
     const minHeightPx = hasExplicitHeight ? undefined : Math.max(1, rows) * 18;
 
-    // 使用 baseTheme 定义基础样式，优先级低于 oneDark，但可以正确响应主题
+    // Use baseTheme to define the base styles; lower priority than oneDark, but
+    // responds to the theme correctly
     const baseTheme = EditorView.baseTheme({
       ".cm-editor": {
         border: "1px solid hsl(var(--border))",
@@ -183,7 +184,7 @@ const JsonEditor: React.FC<JsonEditorProps> = ({
       },
     });
 
-    // 使用 theme 定义尺寸和字体样式
+    // Use theme to define size and font styles
     const sizingTheme = EditorView.theme({
       "&": hasExplicitHeight
         ? { height: "100%" }
@@ -216,10 +217,10 @@ const JsonEditor: React.FC<JsonEditorProps> = ({
       }),
     ];
 
-    // 如果启用深色模式，添加深色主题
+    // If dark mode is on, add the dark theme
     if (darkMode) {
       extensions.push(oneDark);
-      // 在 oneDark 之后强制覆盖边框样式
+      // Force-override the border style after oneDark
       extensions.push(
         EditorView.theme({
           ".cm-editor": {
@@ -255,13 +256,13 @@ const JsonEditor: React.FC<JsonEditorProps> = ({
       );
     }
 
-    // 创建初始状态
+    // Create the initial state
     const state = EditorState.create({
       doc: value,
       extensions,
     });
 
-    // 创建编辑器视图
+    // Create the editor view
     const view = new EditorView({
       state,
       parent: editorRef.current,
@@ -269,7 +270,7 @@ const JsonEditor: React.FC<JsonEditorProps> = ({
 
     viewRef.current = view;
 
-    // 清理函数
+    // Cleanup function
     return () => {
       view.destroy();
       viewRef.current = null;
@@ -285,7 +286,7 @@ const JsonEditor: React.FC<JsonEditorProps> = ({
     rows,
   ]);
 
-  // 当 value 从外部改变时更新编辑器内容
+  // Update the editor content when value changes from outside
   useEffect(() => {
     if (viewRef.current) {
       const currentValue = viewRef.current.state.doc.toString();
@@ -321,7 +322,7 @@ const JsonEditor: React.FC<JsonEditorProps> = ({
     }
   }, [value]);
 
-  // 格式化处理函数
+  // Format handler
   const handleFormat = () => {
     if (!viewRef.current) return;
 

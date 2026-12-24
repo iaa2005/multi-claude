@@ -1,12 +1,13 @@
-//! Codex rollout 解析的底层零件：
+//! Low-level parts of Codex rollout parsing:
 //!
-//! - 借用式反序列化类型：大行（9MB 的 `custom_tool_call_output`、10MB 的 `compacted`）
-//!   只解析用得到的字段，base64 图片等不带转义的长字串直接借用行缓冲，不拷贝。
-//! - `event_msg.item_completed` 结构化项（CommandExecution / FileChange / McpToolCall /
-//!   ImageView / WebSearch / Extension）转成 [`ItemRecord`]，由 `codex.rs` 的状态机
-//!   挂到对应的工具调用上。
-//! - 工具输出头（`Script completed` / `Wall time` / `Process exited with code` …）、
-//!   apply_patch 与 unified diff 的增删统计、data URL 图片引用。
+//! - Borrowing deserialization types: large lines (9MB `custom_tool_call_output`, 10MB
+//!   `compacted`) only parse the fields used; long unescaped strings such as base64 images borrow
+//!   the line buffer directly without copying.
+//! - `event_msg.item_completed` structured items (CommandExecution / FileChange / McpToolCall /
+//!   ImageView / WebSearch / Extension) are converted into [`ItemRecord`], and the state machine
+//!   in `codex.rs` hangs them on the corresponding tool call.
+//! - Tool output headers (`Script completed` / `Wall time` / `Process exited with code` ...),
+//!   added/deleted statistics of apply_patch and unified diff, data URL image references.
 
 use std::borrow::Cow;
 use std::fmt;
@@ -29,19 +30,20 @@ use super::blocks::{
 };
 use super::utils::JsonlSpan;
 
-// ─── 行位置与 ContentRef ─────────────────────────────────────────────────
+// ─── Line positions and ContentRef ─────────────────────────────────────────────────
 
 /// RFC 6901：`~` → `~0`，`/` → `~1`
 pub(super) fn escape_pointer_token(token: &str) -> String {
     token.replace('~', "~0").replace('/', "~1")
 }
 
-// ─── 借用式反序列化 ───────────────────────────────────────────────────────
+// ─── Borrowing deserialization ───────────────────────────────────────────────────────
 
-/// 字符串字段：没有转义时借用行缓冲，有转义时才分配。
+/// String field: borrows the line buffer when there are no escapes, allocates only when there are.
 ///
-/// serde 只对字段类型恰好是 `Cow<str>` 的情况做借用特判，`Option<Cow<str>>`
-/// 会退化成总是拷贝；包一层自定义 visitor 才能让 `Option<Str>` 也借用。
+/// serde only special-cases borrowing when the field type is exactly `Cow<str>`;
+/// `Option<Cow<str>>` degrades to always copying. A wrapping custom visitor is needed so that
+/// `Option<Str>` can borrow too.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub(super) struct Str<'a>(pub Cow<'a, str>);
 
@@ -77,7 +79,7 @@ pub(super) fn opt_str<'s>(value: &'s Option<Str<'_>>) -> Option<&'s str> {
     value.as_ref().map(Str::as_str)
 }
 
-/// 内容数组里的一项：`input_text` / `output_text` / `input_image` / MCP `image` …
+/// One item of a content array: `input_text` / `output_text` / `input_image` / MCP `image` ...
 #[derive(Debug, Deserialize)]
 pub(super) struct ContentItem<'a> {
     #[serde(rename = "type", default, borrow)]
@@ -86,7 +88,7 @@ pub(super) struct ContentItem<'a> {
     pub text: Option<Str<'a>>,
     #[serde(default, borrow)]
     pub image_url: Option<Str<'a>>,
-    /// MCP 结果里的 base64 图片
+    /// base64 image in an MCP result
     #[serde(default, borrow)]
     pub data: Option<Str<'a>>,
     #[serde(rename = "mimeType", default, borrow)]
@@ -99,7 +101,7 @@ impl ContentItem<'_> {
     }
 }
 
-/// `content` / `output` 字段：字符串，或内容项数组。
+/// `content` / `output` field: a string, or an array of content items.
 #[derive(Debug)]
 pub(super) enum Contents<'a> {
     Text(Str<'a>),
@@ -137,7 +139,7 @@ impl<'de: 'a, 'a> Deserialize<'de> for Contents<'a> {
                 Ok(Contents::Items(items))
             }
             fn visit_map<A: de::MapAccess<'de>>(self, mut map: A) -> Result<Self::Value, A::Error> {
-                // 未知形状：整体跳过
+                // Unknown shape: skip entirely
                 while map.next_entry::<IgnoredAny, IgnoredAny>()?.is_some() {}
                 Ok(Contents::Items(Vec::new()))
             }
@@ -147,8 +149,8 @@ impl<'de: 'a, 'a> Deserialize<'de> for Contents<'a> {
 }
 
 impl Contents<'_> {
-    /// 所有文本项（`input_text` / `output_text` / `text` / `summary_text` …）的
-    /// `(下标, 文本)`；字符串形式时下标为 `None`。
+    /// `(index, text)` of all text items (`input_text` / `output_text` / `text` / `summary_text`
+    /// ...); the index is `None` for the string form.
     pub fn texts(&self) -> Vec<(Option<usize>, &str)> {
         match self {
             Contents::Text(text) => vec![(None, text.as_str())],
@@ -161,7 +163,7 @@ impl Contents<'_> {
         }
     }
 
-    /// 文本项以 `sep` 拼接（跳过空白项）
+    /// Text items joined by `sep` (blank items skipped)
     pub fn joined_text(&self, sep: &str) -> String {
         self.texts()
             .into_iter()
@@ -171,8 +173,9 @@ impl Contents<'_> {
             .join(sep)
     }
 
-    /// 文本全文的 JSON Pointer：只有一项时指向该项，否则指向整个字段
-    /// （P2 取全文时需把内容项数组的 `text` 拼起来）。
+    /// JSON Pointer to the full text: points to the item when there is only one, otherwise to the
+    /// whole field (P2 must concatenate the `text` of the content item array when fetching the
+    /// full text).
     pub fn text_pointer(&self, field: &str) -> String {
         let texts = self.texts();
         match texts.as_slice() {
@@ -212,7 +215,8 @@ pub(super) struct McpResult<'a> {
     pub is_error: Option<bool>,
 }
 
-/// `event_msg.item_completed.item`：只声明各类型用得到的字段，其余跳过不分配。
+/// `event_msg.item_completed.item`: declare only the fields each type uses, the rest are skipped
+/// without allocation.
 #[derive(Debug, Deserialize)]
 pub(super) struct RawItem<'a> {
     #[serde(rename = "type", borrow)]
@@ -263,7 +267,7 @@ pub(super) struct RawItem<'a> {
     pub phase: Option<Str<'a>>,
 }
 
-/// 结构化项归一后的记录，挂到工具调用上或单独成消息。
+/// Normalized record of a structured item, hung on a tool call or turned into its own message.
 #[derive(Debug, Clone)]
 pub(super) enum ItemRecord {
     Command(CommandInfo),
@@ -276,7 +280,7 @@ pub(super) enum ItemRecord {
 #[derive(Debug, Clone)]
 pub(super) struct CommandInfo {
     pub id: String,
-    /// 去掉 `/bin/zsh -lc` 包装后的命令
+    /// Command with the `/bin/zsh -lc` wrapper removed
     pub command: String,
     pub cwd: Option<String>,
     pub kind: ToolKind,
@@ -285,7 +289,7 @@ pub(super) struct CommandInfo {
     pub duration_ms: Option<u64>,
     pub output: Preview,
     pub output_ref: Option<ContentRef>,
-    /// `aggregated_output` 前 200 字符，用于按输出内容兜底配对
+    /// First 200 characters of `aggregated_output`, used for fallback pairing by output content
     pub output_head: String,
     pub by_user: bool,
 }
@@ -318,7 +322,7 @@ pub(super) struct WebInfo {
     pub input: String,
 }
 
-/// Codex 的 status 字串 → [`ToolStatus`]
+/// Codex status string → [`ToolStatus`]
 pub(super) fn status_from_str(status: &str) -> ToolStatus {
     match status {
         "completed" | "success" | "succeeded" => ToolStatus::Success,
@@ -330,8 +334,8 @@ pub(super) fn status_from_str(status: &str) -> ToolStatus {
 }
 
 impl RawItem<'_> {
-    /// 转成 [`ItemRecord`]；Reasoning / AgentMessage / UserMessage 等由 response_item
-    /// 承担的类型返回 `None`。
+    /// Convert into [`ItemRecord`]; types handled by response_item such as Reasoning /
+    /// AgentMessage / UserMessage return `None`.
     pub fn into_record(self, span: JsonlSpan) -> Option<ItemRecord> {
         let id = opt_str(&self.id).unwrap_or_default().to_string();
         match self.ty.as_str() {
@@ -442,7 +446,7 @@ impl RawItem<'_> {
         if files.is_empty() {
             return None;
         }
-        // 只有一个文件且是 unified diff 时才能直接指向它
+        // Can point to it directly only when there is exactly one file and it is a unified diff
         let full = (files.len() == 1)
             .then_some(single_diff_pointer)
             .flatten()
@@ -547,7 +551,8 @@ impl RawItem<'_> {
     }
 }
 
-/// parsed_cmd 全是 read → Read；全是 read/search/list（探索类）→ Search；含 unknown → `None`
+/// parsed_cmd all read → Read; all read/search/list (exploration) → Search; containing unknown →
+/// `None`
 pub(super) fn kind_from_parsed_cmds(types: &[&str]) -> Option<ToolKind> {
     if types.is_empty() {
         return None;
@@ -564,7 +569,7 @@ pub(super) fn kind_from_parsed_cmds(types: &[&str]) -> Option<ToolKind> {
     }
 }
 
-/// web_search_call / WebSearch / Extension 的 `action` → 标题（query、queries、url）
+/// `action` of web_search_call / WebSearch / Extension → title (query, queries, url)
 pub(super) fn web_action_title(action: &Value) -> String {
     let str_field = |key: &str| {
         action
@@ -592,15 +597,15 @@ pub(super) fn web_action_title(action: &Value) -> String {
     }
 }
 
-// ─── 命令文本 ─────────────────────────────────────────────────────────────
+// ─── Command text ─────────────────────────────────────────────────────────────
 
-/// 去掉 `file://` 前缀
+/// Remove the `file://` prefix
 pub(super) fn strip_file_url(path: &str) -> &str {
     path.strip_prefix("file://").unwrap_or(path)
 }
 
-/// CommandExecution.command / exec_command.cmd：数组形式的 `[zsh, -lc, script]`
-/// 取 script，其余以空格拼接；字符串形式去掉 shell 包装前缀。
+/// CommandExecution.command / exec_command.cmd: for the array form `[zsh, -lc, script]` take
+/// script, otherwise join with spaces; for the string form remove the shell wrapper prefix.
 pub(super) fn command_from_value(value: &Value) -> String {
     match value {
         Value::String(cmd) => unwrap_shell_string(cmd).to_string(),
@@ -628,7 +633,7 @@ fn unwrap_shell_string(cmd: &str) -> &str {
     if let (Some(program), Some(flag), Some(rest)) = (parts.next(), parts.next(), parts.next()) {
         if is_shell_program(program) && matches!(flag, "-lc" | "-c") {
             let rest = rest.trim();
-            // 去掉整体包裹的引号
+            // Remove quotes wrapping the whole thing
             for quote in ['\'', '"'] {
                 if let Some(inner) = rest.strip_prefix(quote).and_then(|r| r.strip_suffix(quote)) {
                     return inner;
@@ -640,17 +645,18 @@ fn unwrap_shell_string(cmd: &str) -> &str {
     cmd
 }
 
-/// exec JS 里 `exec_command({cmd:"…"})` 的命令（D12：先正则取 cmd）
+/// Commands of `exec_command({cmd:"…"})` in exec JS (D12: extract cmd by regex first)
 static EXEC_CMD_RE: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r#"exec_command\(\s*\{\s*"?cmd"?\s*:\s*("(?:[^"\\]|\\.)*")"#).unwrap()
 });
 static EXEC_WORKDIR_RE: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r#""?workdir"?\s*:\s*("(?:[^"\\]|\\.)*")"#).unwrap());
-/// exec JS 里直接调用的 MCP 工具：`tools.mcp__server__tool(`
+/// MCP tools called directly in exec JS: `tools.mcp__server__tool(`
 static EXEC_MCP_RE: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"tools\.(mcp__[A-Za-z0-9_\-]+)\s*\(").unwrap());
 
-/// JS 字串字面量（双引号）→ 文本；JSON 解不了时按 JS 的 `\'` 再试，最后退回去引号原文。
+/// JS string literal (double-quoted) → text; when JSON cannot decode it, retry with the JS `\'`,
+/// and finally fall back to the original text with quotes removed.
 fn decode_js_string(literal: &str) -> String {
     if let Ok(text) = serde_json::from_str::<String>(literal) {
         return text;
@@ -661,7 +667,7 @@ fn decode_js_string(literal: &str) -> String {
     literal.trim_matches('"').to_string()
 }
 
-/// exec JS 源里能静态识别出的信息
+/// Information statically recognizable from exec JS source
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
 pub(super) struct ExecScript {
     pub cmds: Vec<String>,
@@ -685,7 +691,8 @@ pub(super) fn parse_exec_script(input: &str) -> ExecScript {
     ExecScript { cmds, workdir, mcp }
 }
 
-/// 两段命令是否是同一条（空白归一后相等，或较长者以较短者开头）
+/// Whether two commands are the same one (equal after whitespace normalization, or the longer
+/// starts with the shorter)
 pub(super) fn same_command(a: &str, b: &str) -> bool {
     let norm = |s: &str| s.split_whitespace().collect::<Vec<_>>().join(" ");
     let (a, b) = (norm(a), norm(b));
@@ -695,7 +702,8 @@ pub(super) fn same_command(a: &str, b: &str) -> bool {
     a == b || a.starts_with(&b) || b.starts_with(&a)
 }
 
-/// exec 调用的标题：一条命令取其首行；多条命令首条加 `…`；都没有时退回 JS 源首行（D12）。
+/// Title of an exec call: for one command take its first line; for multiple commands append `…` to
+/// the first; with none, fall back to the first line of the JS source (D12).
 pub(super) fn exec_title(script: &ExecScript, input: &str) -> (ToolKind, String) {
     match script.cmds.as_slice() {
         [] => match &script.mcp {
@@ -713,22 +721,22 @@ pub(super) fn exec_title(script: &ExecScript, input: &str) -> (ToolKind, String)
     }
 }
 
-// ─── 工具输出头 ───────────────────────────────────────────────────────────
+// ─── Tool output headers ───────────────────────────────────────────────────────────
 
-/// 输出头里提取的信息与正文
+/// Information extracted from the output header, and the body
 #[derive(Debug, Default, PartialEq)]
 pub(super) struct OutputHeader<'t> {
     pub body: &'t str,
     pub exit_code: Option<i32>,
     pub duration_ms: Option<u64>,
-    /// `Script failed` 之类
+    /// Such as `Script failed`
     pub failed: bool,
 }
 
-/// 去掉 `Script completed\nWall time X seconds\nOutput:\n`、
-/// `Chunk ID…\nWall time: X seconds\nProcess exited with code N\n…Output:\n`、
-/// `Exit code: N\nWall time: X seconds\nOutput:\n` 这类输出头。
-/// 只有前几行全部是已知头字段、且以 `Output:` 行结束时才剥离。
+/// Remove output headers like `Script completed\nWall time X seconds\nOutput:\n`, `Chunk ID…\nWall
+/// time: X seconds\nProcess exited with code N\n…Output:\n`, and `Exit code: N\nWall time: X
+/// seconds\nOutput:\n`. Strip only when all of the first few lines are known header fields and end
+/// with an `Output:` line.
 pub(super) fn strip_output_header(text: &str) -> OutputHeader<'_> {
     let mut header = OutputHeader {
         body: text,
@@ -781,7 +789,7 @@ pub(super) fn strip_output_header(text: &str) -> OutputHeader<'_> {
     }
 }
 
-/// 旧版 shell 输出：`{"output":"…","metadata":{"exit_code":0,"duration_seconds":0.1}}`
+/// Old shell output: `{"output":"…","metadata":{"exit_code":0,"duration_seconds":0.1}}`
 pub(super) fn parse_legacy_shell_output(text: &str) -> Option<(String, Option<i32>, Option<u64>)> {
     if !text.trim_start().starts_with("{\"output\"") {
         return None;
@@ -818,14 +826,15 @@ pub(super) fn diff_summary(files: Vec<DiffFile>, full: Option<ContentRef>) -> Di
     }
 }
 
-/// apply_patch 的输出表明补丁没有落盘：校验失败（`apply_patch verification failed: …`，
-/// 模型写坏的补丁）或被用户拒绝。这类输出没有退出码，不认出来会按成功显示。
+/// apply_patch output indicates the patch was not written to disk: verification failed
+/// (`apply_patch verification failed: …`, a broken patch written by the model) or rejected by the
+/// user. Such outputs have no exit code, and if not recognized they would show as success.
 pub(super) fn apply_patch_rejected(output: &str) -> bool {
     let output = output.trim_start();
     output.starts_with("apply_patch verification failed") || output.starts_with("patch rejected")
 }
 
-/// apply_patch 文本（`*** Begin Patch` 格式）→ 文件列表与增删行数
+/// apply_patch text (`*** Begin Patch` format) → file list and added/deleted line counts
 pub(super) fn parse_apply_patch(patch: &str) -> Vec<DiffFile> {
     let mut files: Vec<DiffFile> = Vec::new();
     for line in patch.lines() {
@@ -864,7 +873,8 @@ pub(super) fn parse_apply_patch(patch: &str) -> Vec<DiffFile> {
             if line.starts_with('+') {
                 file.added += 1;
             } else if line.starts_with('-') && file.op != DiffOp::Add {
-                // 新增文件只有 `+` 行；`-` 开头的是写坏补丁里漏了前缀的正文
+                // A new file has only `+` lines; lines starting with `-` are body text missing
+                // the prefix in a broken patch
                 file.removed += 1;
             }
         }
@@ -872,7 +882,7 @@ pub(super) fn parse_apply_patch(patch: &str) -> Vec<DiffFile> {
     files
 }
 
-/// 文件改动的 kind：全是新增 → Write，其余 Edit
+/// Kind of file change: all new → Write, otherwise Edit
 pub(super) fn diff_kind(diff: &DiffSummary) -> ToolKind {
     if !diff.files.is_empty() && diff.files.iter().all(|f| f.op == DiffOp::Add) {
         ToolKind::Write
@@ -881,7 +891,8 @@ pub(super) fn diff_kind(diff: &DiffSummary) -> ToolKind {
     }
 }
 
-/// 文件改动的标题：单文件为路径，多文件为 `首个路径 等 N 个文件`
+/// Title of a file change: the path for a single file, `首个路径 等 N 个文件` (first path and N files) for
+/// multiple
 pub(super) fn diff_title(diff: &DiffSummary) -> String {
     match diff.files.as_slice() {
         [] => String::new(),
@@ -890,9 +901,10 @@ pub(super) fn diff_title(diff: &DiffSummary) -> String {
     }
 }
 
-// ─── 图片 ────────────────────────────────────────────────────────────────
+// ─── Images ────────────────────────────────────────────────────────────────
 
-/// `data:image/png;base64,…` → 内联图片引用；不是 data URL 时：本地路径 → LocalFile，其余忽略。
+/// `data:image/png;base64,…` → inline image reference; when not a data URL: local path →
+/// LocalFile, everything else ignored.
 pub(super) fn image_from_url(url: &str, span: JsonlSpan, pointer: String) -> Option<ImageRef> {
     if let Some(rest) = url.strip_prefix("data:") {
         let (meta, data) = rest.split_once(',')?;
@@ -912,7 +924,8 @@ pub(super) fn image_from_url(url: &str, span: JsonlSpan, pointer: String) -> Opt
     None
 }
 
-/// 本地图片文件引用；大小取自文件元数据（文件已不存在时为 0）
+/// Local image file reference; the size is taken from file metadata (0 when the file no longer
+/// exists)
 pub(super) fn local_image(path: &str) -> ImageRef {
     let ext = path
         .rsplit('.')
@@ -940,9 +953,9 @@ pub(super) fn local_image(path: &str) -> ImageRef {
     }
 }
 
-// ─── block 构造 ───────────────────────────────────────────────────────────
+// ─── block construction ───────────────────────────────────────────────────────────
 
-/// 工具调用块的公共部分
+/// Common part of tool call blocks
 pub(super) struct CallSpec<'s> {
     pub id: String,
     pub raw_name: String,
@@ -951,14 +964,15 @@ pub(super) struct CallSpec<'s> {
     pub detail: Option<String>,
     pub server: Option<String>,
     pub input: &'s str,
-    /// 参数全文的引用（只在预览截断时带上）
+    /// Reference to the full arguments (only included when the preview is truncated)
     pub input_ref: Option<ContentRef>,
     pub diff: Option<DiffSummary>,
     pub by_user: bool,
 }
 
 impl<'s> CallSpec<'s> {
-    /// 只填必需字段的调用，其余字段按需用 `..` 覆盖
+    /// A call with only the required fields filled; other fields are overridden with `..` as
+    /// needed
     pub fn new(
         id: String,
         raw_name: impl Into<String>,
@@ -1002,7 +1016,7 @@ impl<'s> CallSpec<'s> {
     }
 }
 
-/// 工具结果块
+/// Tool result block
 pub(super) struct ResultSpec {
     pub call_id: String,
     pub status: ToolStatus,
@@ -1014,7 +1028,7 @@ pub(super) struct ResultSpec {
 }
 
 impl ResultSpec {
-    /// 没有输出的结果
+    /// Result with no output
     pub fn empty(call_id: String, status: ToolStatus) -> Self {
         Self {
             call_id,
@@ -1046,7 +1060,7 @@ impl ResultSpec {
 }
 
 impl CommandInfo {
-    /// 单独成块的 CommandExecution 工具调用（没有对应 exec 时）
+    /// CommandExecution tool call as its own block (when there is no corresponding exec)
     pub fn call_spec(&self) -> CallSpec<'_> {
         CallSpec {
             detail: self.cwd.clone(),
@@ -1138,7 +1152,7 @@ mod tests {
         assert!(h.failed);
         assert_eq!(h.body, "");
 
-        // 不是输出头：原样保留
+        // Not an output header: keep as is
         let plain = "Wall time is a nice phrase\nOutput:\nx";
         assert_eq!(strip_output_header(plain).body, plain);
         assert_eq!(strip_output_header("file1\nfile2").body, "file1\nfile2");
@@ -1165,7 +1179,7 @@ mod tests {
             (ToolKind::Mcp, "codex_app.list_projects".to_string())
         );
 
-        // D12：都取不到 → JS 源首行
+        // D12: none can be obtained → first line of the JS source
         let js = "const x = 1;\ntext(x);";
         assert_eq!(
             exec_title(&parse_exec_script(js), js),

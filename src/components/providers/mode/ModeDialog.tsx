@@ -23,7 +23,7 @@ import { extractErrorMessage } from "@/utils/errorUtils";
 import { logFrontendInfo } from "@/lib/frontendLogger";
 import { isOfficialAccount } from "@/utils/providerCapabilities";
 
-/** 路由模式改写的客户端文件（确认框里写明，用默认位置）。 */
+/** Client files rewritten by routing mode (stated in the confirmation dialog, using the default locations). */
 const CLIENT_FILE: Partial<Record<AppId, string>> = {
   claude: "~/.claude/settings.json",
   codex: "~/.codex/config.toml",
@@ -40,7 +40,7 @@ const MODE_LABEL: Record<Exclude<AppMode, "direct">, string> = {
   stack: "聚合",
 };
 
-/** 框里的选择写进日志：取消、仍然直连切换、进入模式在日志里分得清。 */
+/** The choice made in the dialog is written to the log: cancel, switch directly anyway and enter mode can be told apart in the log. */
 function logDialog(app: AppId, state: ModeDialogState, choice: string) {
   const subject =
     state.kind === "enter"
@@ -54,22 +54,24 @@ interface ModeDialogProps {
   state: ModeDialogState | null;
   active: AppMode;
   providers: Provider[];
-  /** 能做路由目标 / 聚合默认的供应商 */
+  /** Providers that can be a routing target / aggregation default */
   eligibleIds: string[];
-  /** 默认选中：上次的路由目标（聚合里就是默认那家），没有就用直连那家 */
+  /** Default selection: the last routing target (in aggregation, that is the default provider), otherwise the direct one */
   defaultPick: string | null;
-  /** 聚合名单（含默认那家）及各家的模型数；框里按选中的默认那家算「另有」哪几家 */
+  /** Aggregation member list (including the default) and each provider's model count; the dialog works out which "others" there are from the selected default */
   stackMembers: { id: string; name: string; models: number }[];
   onClose: () => void;
   onEnter: (target: Exclude<AppMode, "direct">, pick: string) => Promise<void>;
-  /** 对话框 F：仍然直连切换 */
+  /** Dialog F: switch directly anyway */
   onSwitchDirect: (providerId: string) => void;
 }
 
 /**
- * 模式切换确认框（B4.4 的 A / C / D / E，以及 F「需要路由」）。确认键 = 入口按钮去掉「…」。
- * 出错时就地显示，不关框。路由到哪家、聚合以哪家为默认都在框里选（进入模式只有这一个入口，
- * 卡片上不再有「从这家开始」的按钮）。
+ * Mode switch confirmation dialog (B4.4 A / C / D / E, plus F "Routing
+ * required"). Confirm button = the entry button without the "…". Errors are
+ * shown in place without closing the dialog. Which provider to route to and
+ * which to use as the aggregation default are chosen in the dialog (this is the
+ * only entry into a mode; cards no longer have a "start from this one" button).
  */
 export function ModeDialog(props: ModeDialogProps) {
   const { app, state, onClose } = props;
@@ -129,7 +131,8 @@ function EnterBody({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const pickedProvider = eligible.find((p) => p.id === pick);
-  // 官方账号只能做聚合的默认、不能做成员（Codex）：选了别家，它的模型就进不了聚合
+  // An official account can only be the aggregation default, not a member
+  // (Codex): if another one is chosen, its models can't join the aggregation
   const officialLeftOut =
     target === "stack" &&
     pickedProvider !== undefined &&
@@ -138,7 +141,7 @@ function EnterBody({
 
   useEffect(() => {
     setPick(initialPick);
-    // 每次打开按传进来的预选重置
+    // Reset according to the passed preselection on every open
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [state]);
 
@@ -161,7 +164,8 @@ function EnterBody({
               })
             : t("mode.dialog.stackNoteEmpty"),
           t("mode.dialog.stackNoteNoFailover"),
-          // Claude Code 运行中就会读到改过的 settings.json，不用重启。
+          // A running Claude Code reads the changed settings.json, no restart
+          // needed.
           ...(app === "codex"
             ? [t("mode.dialog.stackNoteRestartCodex", { app: appName })]
             : []),
@@ -195,7 +199,9 @@ function EnterBody({
     : target === "route"
       ? t("mode.dialog.routeTitle", { app: appName })
       : t("mode.dialog.stackTitle", { app: appName });
-  // 从路由 / 聚合互换时后端一步完成（先写回直连再接入只是实现细节），不再列步骤
+  // When swapping between routing and aggregation, the backend does it in one
+  // step (writing back direct and then connecting is just an implementation
+  // detail), so the steps are no longer listed
   const lead =
     target === "route"
       ? t("mode.dialog.routeLead")

@@ -251,15 +251,16 @@ const normalizeProviderKey = (value: string) =>
   value.toLowerCase().replace(/[^a-z0-9-]/g, "");
 
 /**
- * 表单里的 Stack 模型列表：行里配了就用它（空列表是用户清空了），没配是 `null`（跟着模型
- * 映射）。
+ * The Stack model list in the form: use the row's if configured (an empty list
+ * means the user cleared it), `null` when not configured (follows the model
+ * mapping).
  */
 const initialClaudeStackRows = (
   models: ClaudeStackModel[] | undefined,
 ): ClaudeStackModelRow[] | null =>
   models ? models.map((model) => createClaudeStackModelRow(model)) : null;
 
-/** 列表的第一个模型（默认模型）写进 `ANTHROPIC_MODEL` 的样子：1M 模型带标记。 */
+/** How the first model in the list (the default model) is written into `ANTHROPIC_MODEL`: 1M models carry the marker. */
 const claudeStackDefaultModel = (
   rows: ClaudeStackModel[],
 ): string | undefined => {
@@ -299,24 +300,29 @@ export interface ProviderFormProps {
   };
   showButtons?: boolean;
   isProxyTakeover?: boolean;
-  /** 编辑器里行保存着、但不随切换生效的字段（Claude Code、Codex、Gemini CLI、Grok Build）。 */
+  /** Fields saved in the row in the editor that don't take effect with switching (Claude Code, Codex, Gemini CLI, Grok Build). */
   inactiveFields?: ProviderEditorInactiveField[];
   /**
-   * Claude 新增：当前 live 去掉当前供应商的关键字段后的样子。预设的关键字段套在它上面
-   * 显示，保存时其余部分的改动写进 live。
+   * Claude add: what the current live looks like with the current provider's
+   * key fields removed. The preset's key fields are laid over it for display,
+   * and changes to the rest are written into live on save.
    */
   claudeLiveBase?: Record<string, unknown>;
   /**
-   * Codex、Gemini CLI、Grok Build 新增：预设或模板投影到当前配置文件上之后的内容，保存时
-   * 作为三方比较的底；投影进行中或失败时为 `null`。
+   * Codex, Gemini CLI, Grok Build add: the content after projecting the preset
+   * or template onto the current config file, used as the base of the three-way
+   * comparison on save; `null` while the projection is in progress or has
+   * failed.
    */
   onEditorBaseChange?: EditorBaseChange;
   /**
-   * 从供应商页哪一格（直连 / 路由 / 聚合）打开的：Claude Code、Codex 按它选布局，在聚合那格
-   * 打开就用聚合的简化表单。不传时按应用实际生效的模式。
+   * Which tab of the provider page it was opened from (direct / routing /
+   * aggregation): Claude Code and Codex choose the layout by it, and opening
+   * from the aggregation tab uses the simplified aggregation form. When not
+   * passed, use the mode actually in effect for the app.
    */
   modeView?: AppMode;
-  /** 用不用聚合的简化表单：页头据此在应用名后标「聚合模式」。卸载时报 false */
+  /** Whether the simplified aggregation form is used: the page header marks "Aggregation mode" after the app name accordingly. Report false on unmount */
   onStackLayoutChange?: (stackLayout: boolean) => void;
 }
 
@@ -512,7 +518,8 @@ function ProviderFormFull({
     },
   );
 
-  // 软校验：收集"业务约束"类问题（空值/缺项），由用户决定是否仍要保存
+  // Soft validation: collect "business constraint" problems (empty/missing
+  // values) and let the user decide whether to save anyway
   const [softIssues, setSoftIssues] = useState<string[] | null>(null);
   const [pendingFormValues, setPendingFormValues] =
     useState<ProviderFormData | null>(null);
@@ -520,7 +527,8 @@ function ProviderFormFull({
     pendingLocalProxyRequestOverridesResult,
     setPendingLocalProxyRequestOverridesResult,
   ] = useState<LocalProxyRequestOverridesBuildResult | null>(null);
-  // 确认框走的提交路径绕过了 react-hook-form 的 isSubmitting，单独追踪
+  // The submit path taken by the confirmation dialog bypasses react-hook-form's
+  // isSubmitting, so it is tracked separately
   const [isConfirmSubmitting, setIsConfirmSubmitting] = useState(false);
 
   useEffect(() => {
@@ -600,7 +608,7 @@ function ProviderFormFull({
     [localApiKeyField, form, handleSettingsConfigChange],
   );
 
-  // Copilot OAuth 认证状态（仅 Claude 应用需要）
+  // Copilot OAuth authentication status (only needed for the Claude app)
   const {
     isAuthenticated: isCopilotAuthenticated,
     isStatusSuccess: isCopilotStatusSuccess,
@@ -608,7 +616,7 @@ function ProviderFormFull({
     accounts: copilotAccounts,
   } = useCopilotAuth();
 
-  // Codex OAuth 认证状态（ChatGPT Plus/Pro 反代）
+  // Codex OAuth authentication status (ChatGPT Plus/Pro reverse proxy)
   const {
     isAuthenticated: isCodexOauthAuthenticated,
     isStatusSuccess: isCodexOauthStatusSuccess,
@@ -622,12 +630,12 @@ function ProviderFormFull({
     accounts: xaiOauthAccounts,
   } = useXaiOauth();
 
-  // 选中的 GitHub 账号 ID（多账号支持）
+  // Selected GitHub account ID (multi-account support)
   const [selectedGitHubAccountId, setSelectedGitHubAccountId] = useState<
     string | null
   >(() => resolveManagedAccountId(initialData?.meta, "github_copilot"));
 
-  // 选中的 ChatGPT 账号 ID（Codex OAuth 多账号支持）
+  // Selected ChatGPT account ID (Codex OAuth multi-account support)
   const [selectedCodexAccountId, setSelectedCodexAccountId] = useState<
     string | null
   >(() => resolveManagedAccountId(initialData?.meta, "codex_oauth"));
@@ -662,12 +670,15 @@ function ProviderFormFull({
         initialData?.meta?.localProxyRequestOverrides?.body,
       ),
   );
-  // Stack 模式：Claude Code 的模型列表存在 meta.stackModels；Codex 复用模型目录。`null` 表示
-  // 没配列表，显示（后端也按它发布）模型映射里的模型，跟着映射变；动过列表才存。
+  // Stack mode: Claude Code's model list is stored in meta.stackModels; Codex
+  // reuses the model catalog. `null` means no list is configured, and the
+  // models from the model mapping are shown (and published by the backend the
+  // same way), following mapping changes; the list is stored only once touched.
   const [claudeStackRows, setClaudeStackRows] = useState<
     ClaudeStackModelRow[] | null
   >(() => initialClaudeStackRows(initialData?.meta?.stackModels));
-  // 按行里实际写的映射算（和后端一样），不用 useModelState 回填过的值。
+  // Computed from the mapping actually written in the row (same as the
+  // backend), not the values backfilled by useModelState.
   const claudeSettingsConfig =
     appId === "claude" ? form.watch("settingsConfig") : "";
   const mappedClaudeStackRows = useMemo(() => {
@@ -682,8 +693,9 @@ function ProviderFormFull({
     );
   }, [claudeSettingsConfig]);
   const shownClaudeStackRows = claudeStackRows ?? mappedClaudeStackRows;
-  // 列表的第一个就是默认模型：它一变（设为默认、删掉、改名），`ANTHROPIC_MODEL` 当场跟着变；
-  // 没动第一个就不碰。删光了也不碰。
+  // The first item of the list is the default model: when it changes (set as
+  // default, deleted, renamed), `ANTHROPIC_MODEL` follows immediately; if the
+  // first isn't touched, leave it. Also leave it when everything is deleted.
   const handleClaudeStackRowsChange = (rows: ClaudeStackModelRow[]) => {
     setClaudeStackRows(rows);
     const next = claudeStackDefaultModel(rows);
@@ -692,14 +704,18 @@ function ProviderFormFull({
     }
   };
 
-  // 聚合模式下 Claude Code / Codex 的第三方供应商用简化面板（连接 + 模型列表 + 高级）；
-  // 两种布局共用同一份表单状态，完整表单从直连 / 路由那格打开。
+  // In aggregation mode, third-party providers of Claude Code / Codex use the
+  // simplified panel (connection + model list + advanced); both layouts share
+  // the same form state, and the full form is opened from the direct / routing
+  // tabs.
   const { data: appModeView } = useAppMode(
     appId,
     appId === "claude" || appId === "codex",
   );
-  // 应用实际在直连时，非原生上游格式发不出请求：正在直连用的这张卡一保存就坏，别的卡切不过去。
-  // 按实际模式判断，不看从哪一格打开。
+  // When the app is actually direct, a non-native upstream format can't send
+  // requests: the card currently used directly breaks as soon as it is saved,
+  // and other cards can't be switched to.
+  // Judged by the actual mode, not by which tab it was opened from.
   const directModeFormatNotice: DirectModeFormatNotice | undefined =
     appModeView?.mode === "direct"
       ? providerId && providerId === appModeView.directProviderId
@@ -818,8 +834,10 @@ function ProviderFormFull({
     [ensureCodexResponsesWireApi],
   );
 
-  // 新增：预设或模板投影到当前配置文件上显示。每次重置显示内容都要重新投影，否则保存时
-  // 三方比较的底和显示内容对不上。
+  // Adding: the preset or template projected onto the current config file for
+  // display. Every reset of the displayed content must reproject, otherwise the
+  // base of the three-way comparison at save doesn't match the displayed
+  // content.
   const { projectDraft } = useDraftEditorProjection(appId, onEditorBaseChange);
   const projectCodexDraft = useCallback(
     (
@@ -878,8 +896,10 @@ function ProviderFormFull({
   );
 
   const presetEntries = useMemo(() => {
-    // 先编号再过滤 hidden：id 里的序号是原数组下标，AddProviderDialog /
-    // useProviderCategory 按它回查预设，先过滤会让隐藏项之后的预设全部错位
+    // Number before filtering out hidden: the index in the id is the original
+    // array index, by which AddProviderDialog / useProviderCategory look the
+    // preset up again, and filtering first would shift all presets after hidden
+    // ones
     if (appId === "codex") {
       return codexProviderPresets
         .map<PresetEntry>((preset, index) => ({
@@ -954,7 +974,9 @@ function ProviderFormFull({
         selectedPresetEntry?.preset.category === "official"));
   const isCodexOfficialManagedOauthBound =
     isCodexOfficialProvider && Boolean(selectedCodexAccountId);
-  // 在聚合那格打开（没给就看应用实际是否在聚合模式）时，新增 / 编辑用聚合的简化表单
+  // When opened from the aggregation tab (if not given, depending on whether
+  // the app is actually in aggregation mode), add / edit use the simplified
+  // aggregation form
   const useStackLayout =
     (modeView ?? appModeView?.mode) === "stack" &&
     (appId === "claude" || appId === "codex") &&
@@ -1012,8 +1034,9 @@ function ProviderFormFull({
       ),
     [projectDraft, resetGeminiConfig],
   );
-  // resetGeminiConfig 随编辑内容变，不能放进下面的依赖，否则每次编辑都会重新投影、冲掉
-  // 输入；只在打开和切回「自定义」时投影。
+  // resetGeminiConfig changes with the edited content and can't go into the
+  // dependencies below, otherwise every edit would reproject and wipe the
+  // input; project only on open and on switching back to "Custom".
   const projectGeminiDraftRef = useRef(projectGeminiDraft);
   projectGeminiDraftRef.current = projectGeminiDraft;
 
@@ -1271,10 +1294,10 @@ function ProviderFormFull({
       return;
     }
 
-    // 软性问题（业务约束，用户可选择仍要保存）
+    // Soft problems (business constraints, the user may choose to save anyway)
     const issues: string[] = [];
 
-    // 模板变量未填：A 类（空值）
+    // Template variable not filled: class A (empty value)
     if (appId === "claude" && templateValueEntries.length > 0) {
       const validation = validateTemplateValues();
       if (!validation.isValid && validation.missingField) {
@@ -1287,7 +1310,7 @@ function ProviderFormFull({
       }
     }
 
-    // 供应商名空：A 类
+    // Empty provider name: class A
     if (!values.name.trim()) {
       issues.push(
         t("providerForm.fillSupplierName", {
@@ -1296,13 +1319,16 @@ function ProviderFormFull({
       );
     }
 
-    // opencode / openclaw / hermes: providerKey 相关
-    // A 类（空）归到 issues；B 类（正则不合法 / 重复 / 状态加载中）仍硬拒绝
+    // opencode / openclaw / hermes: providerKey related
+    // Class A (empty) goes into issues; class B (invalid regex / duplicate /
+    // status loading) is still a hard rejection
     const keyPattern = /^[a-z0-9]+(-[a-z0-9]+)*$/;
 
     if (appId === "opencode" && !isAnyOmoCategory) {
-      // providerKey 是 opencode / openclaw / hermes 的主键 ID，空或格式不合法
-      // 都属于完整性约束，保留硬拒绝（mutations 层也会 throw，软化只会让错误更晦涩）
+      // providerKey is the primary key ID of opencode / openclaw / hermes;
+      // empty or badly formatted are both integrity constraints and keep the
+      // hard rejection (the mutations layer would throw too, softening only
+      // makes the error more obscure)
       if (!opencodeForm.opencodeProviderKey.trim()) {
         toast.error(t("opencode.providerKeyRequired"));
         return;
@@ -1401,7 +1427,8 @@ function ProviderFormFull({
       }
     }
 
-    // OAuth 未登录：B 类（token 根本不存在，保存了也没法建立）
+    // OAuth not logged in: class B (the token simply doesn't exist, so it can't
+    // be established even if saved)
     if (isCopilotProvider && isCopilotStatusError) {
       toast.error(
         t("copilot.statusLoadFailed", {
@@ -1526,7 +1553,8 @@ function ProviderFormFull({
       return;
     }
 
-    // OMO Other Fields JSON：B 类（格式错了保存下去数据就坏了）
+    // OMO Other Fields JSON: class B (saving with a wrong format would corrupt
+    // the data)
     if (
       appId === "opencode" &&
       isAnyOmoCategory &&
@@ -1557,8 +1585,9 @@ function ProviderFormFull({
       }
     }
 
-    // 非官方供应商端点 / API Key 空：A 类
-    // cloud_provider（如 Bedrock）通过模板变量处理认证，跳过通用校验
+    // Empty endpoint / API Key on a non-official provider: class A
+    // cloud_provider (such as Bedrock) handles authentication through template
+    // variables and skips the generic validation
     if (category !== "official" && category !== "cloud_provider") {
       if (appId === "claude") {
         if (
@@ -1585,8 +1614,9 @@ function ProviderFormFull({
           );
         }
       } else if (appId === "codex") {
-        // 托管 OAuth 预设（Copilot/xAI）：端点由 adapter 硬定向、token 由代理注入，
-        // 两项都不需要用户填写
+        // Managed OAuth presets (Copilot/xAI): the endpoint is hard-directed by
+        // the adapter and the token is injected by the proxy, so the user
+        // needn't fill in either
         if (!isCopilotProvider && !isXaiOauthProvider && !codexBaseUrl.trim()) {
           issues.push(
             t("providerForm.endpointRequired", {
@@ -1602,7 +1632,8 @@ function ProviderFormFull({
           );
         }
       }
-      // Stack 布局：一个模型都没有的供应商加进 Stack 后不会出现在模型选择器里。
+      // Stack layout: a provider with no models at all doesn't appear in the
+      // model selector after being added to the Stack.
       if (useStackLayout) {
         const hasNoModels =
           appId === "claude"
@@ -1637,7 +1668,8 @@ function ProviderFormFull({
     }
 
     if (issues.length > 0) {
-      // 弹确认框让用户决定是否仍要保存
+      // Pop up a confirmation dialog to let the user decide whether to save
+      // anyway
       setSoftIssues(issues);
       setPendingFormValues(values);
       setPendingLocalProxyRequestOverridesResult(overridesResult);
@@ -1675,17 +1707,21 @@ function ProviderFormFull({
           category !== "official" && codexConfigForSave.trim()
             ? setCodexWireApi(codexConfigForSave, "responses")
             : codexConfigForSave;
-        // 模型映射与「路由接管」解耦：对所有非官方供应商，填了就持久化
-        //（Chat 生成兼容路由、原生 Responses 生成 model-catalogs.json），
-        // 留空归一化为 [] 即不写。后端只看 modelCatalog.models 是否非空。
+        // Model mapping is decoupled from "routing takeover": for all
+        // non-official providers, persist whatever is filled in (Chat produces
+        // a compatibility route, native Responses produces
+        // model-catalogs.json), and blank is normalized to [] meaning not
+        // written. The backend only checks whether modelCatalog.models is
+        // non-empty.
         const normalizedCatalogModels =
           category !== "official"
             ? normalizeCodexCatalogModelsForSave(codexCatalogModels)
             : [];
-        // The default-model field writes the top-level `model` into the TOML
-        // as the user types; only when it was left empty fall back to the
-        // first catalog row so "fill mapping only" keeps its old behavior.
-        // Stack 布局的 ★ 也是当场写 `model`，这里一样只补空的。
+        // The default-model field writes the top-level `model` into the TOML as
+        // the user types; only when it was left empty fall back to the first
+        // catalog row so "fill mapping only" keeps its old behavior.
+        // The ★ of the Stack layout also writes `model` on the spot; here
+        // likewise only blanks are filled.
         if (
           normalizedCatalogModels.length > 0 &&
           !extractCodexModelName(normalizedCodexConfig)
@@ -1737,7 +1773,8 @@ function ProviderFormFull({
         omoConfig.categories = omoDraft.omoCategories;
       }
       if (omoDraft.omoOtherFieldsStr.trim()) {
-        // 格式已在 handleSubmit 前置校验中验证过，此处可以安全解析
+        // The format was verified in the pre-validation of handleSubmit, so it
+        // is safe to parse here
         const otherFields = parseOmoOtherFieldsObject(
           omoDraft.omoOtherFieldsStr,
         );
@@ -1876,7 +1913,9 @@ function ProviderFormFull({
           ? "xai_oauth"
           : undefined;
 
-    // 动过列表才存；清空了存空列表（什么都不发布），和没配（跟着映射）区分开。
+    // Store the list only once touched; a cleared one is stored as an empty
+    // list (publishes nothing), distinct from not configured (follows the
+    // mapping).
     const stackModels =
       appId === "claude" && category !== "official" && claudeStackRows
         ? normalizeClaudeStackModels(claudeStackRows)
@@ -1885,15 +1924,17 @@ function ProviderFormFull({
     const nextMeta: ProviderMeta = {
       ...(baseMeta ?? {}),
       opencodeConfigFormat: isNativeOpencode ? "v2" : undefined,
-      // Claude Code、Codex、Gemini CLI 的通用配置片段已冻结：沿用行里原有的标记，新增时
-      // 由后端写 true（兼容旧版）。
+      // The common config snippet of Claude Code, Codex and Gemini CLI is
+      // frozen: keep the original marker in the row, and when adding the
+      // backend writes true (compatible with old versions).
       commonConfigEnabled:
         appId === "claude" || appId === "codex" || appId === "gemini"
           ? initialData?.meta?.commonConfigEnabled
           : undefined,
       endpointAutoSelect,
       claudeDesktopMode: undefined,
-      // 保存 providerType（用于识别 Copilot / Codex OAuth 等特殊供应商）
+      // Save providerType (used to identify special providers such as Copilot /
+      // Codex OAuth)
       providerType,
       authBinding: isCopilotProvider
         ? {
@@ -1920,7 +1961,7 @@ function ProviderFormFull({
                   accountId: selectedXaiAccountId ?? undefined,
                 }
               : undefined,
-      // GitHub Copilot 多账号：保存关联的账号 ID
+      // GitHub Copilot multi-account: save the associated account ID
       githubAccountId:
         isCopilotProvider && selectedGitHubAccountId
           ? selectedGitHubAccountId
@@ -2076,7 +2117,7 @@ function ProviderFormFull({
     formWebsiteUrl: form.watch("websiteUrl") || "",
   });
 
-  // 使用 API Key 链接 hook (OpenClaw)
+  // Use the API Key link hook (OpenClaw)
   const {
     shouldShowApiKeyLink: shouldShowOpenclawApiKeyLink,
     websiteUrl: openclawWebsiteUrl,
@@ -2090,7 +2131,7 @@ function ProviderFormFull({
     formWebsiteUrl: form.watch("websiteUrl") || "",
   });
 
-  // 使用 API Key 链接 hook (Hermes)
+  // Use the API Key link hook (Hermes)
   const {
     shouldShowApiKeyLink: shouldShowHermesApiKeyLink,
     websiteUrl: hermesWebsiteUrl,
@@ -2104,7 +2145,7 @@ function ProviderFormFull({
     formWebsiteUrl: form.watch("websiteUrl") || "",
   });
 
-  // 使用端点测速候选 hook
+  // Use the endpoint speed test candidates hook
   const speedTestEndpoints = useSpeedTestEndpoints({
     appId,
     selectedPresetId,
@@ -2116,7 +2157,8 @@ function ProviderFormFull({
 
   const handlePresetChange = (value: string) => {
     setSelectedPresetId(value);
-    // Stack 模型是这家自己的：换预设后回到跟着新预设的模型映射。
+    // Stack models are this provider's own: after changing the preset, go back
+    // to following the new preset's model mapping.
     setClaudeStackRows(null);
     if (value === "custom") {
       setActivePreset(null);
@@ -2142,7 +2184,7 @@ function ProviderFormFull({
         opencodeForm.resetOpencodeState();
         omoDraft.resetOmoDraftState();
       }
-      // OpenClaw 自定义模式：重置为空配置
+      // OpenClaw custom mode: reset to an empty config
       if (appId === "openclaw") {
         openclawForm.resetOpenclawState();
       }
@@ -2293,7 +2335,8 @@ function ProviderFormFull({
       preset.settingsConfig,
       preset.templateValues,
     );
-    // 预设只带关键字段和独有字段，套在当前 live 上显示（和切换的结果一致）。
+    // The preset only carries key fields and exclusive fields, laid over the
+    // current live for display (matching the result of switching).
     const config =
       appId === "claude"
         ? overlayClaudeProviderFields(
@@ -2796,7 +2839,7 @@ function ProviderFormFull({
               />
             )}
 
-          {/* OpenClaw 专属字段 */}
+          {/* OpenClaw-specific fields */}
           {appId === "openclaw" && (
             <OpenClawFormFields
               baseUrl={openclawForm.openclawBaseUrl}
@@ -2817,7 +2860,7 @@ function ProviderFormFull({
             />
           )}
 
-          {/* Hermes 专属字段 */}
+          {/* Hermes-specific fields */}
           {appId === "hermes" && (
             <HermesFormFields
               baseUrl={hermesForm.hermesBaseUrl}
@@ -2840,7 +2883,7 @@ function ProviderFormFull({
             />
           )}
 
-          {/* 配置编辑器：Codex、Claude、Gemini 分别使用不同的编辑器 */}
+          {/* Config editor: Codex, Claude and Gemini each use a different editor */}
           {useStackLayout ? (
             settingsConfigErrorField
           ) : appId === "codex" ? (
@@ -3023,7 +3066,8 @@ function ProviderFormFull({
             setPendingLocalProxyRequestOverridesResult(null);
           } catch (error) {
             console.error("[ProviderForm] soft-confirm submit failed:", error);
-            // 保留确认框和 pending values，让用户可以重试或取消
+            // Keep the confirmation dialog and pending values so the user can
+            // retry or cancel
           } finally {
             setIsConfirmSubmitting(false);
           }

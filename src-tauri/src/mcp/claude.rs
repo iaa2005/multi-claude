@@ -1,4 +1,4 @@
-//! Claude MCP 同步和导入模块
+//! Claude MCP sync and import module
 
 use serde_json::Value;
 use std::collections::HashMap;
@@ -9,12 +9,13 @@ use crate::error::AppError;
 use super::validation::{extract_server_spec, validate_server_spec};
 
 fn should_sync_claude_mcp() -> bool {
-    // Claude 未安装/未初始化时：通常 ~/.claude 目录与 ~/.claude.json 都不存在。
-    // 按用户偏好：此时跳过写入/删除，不创建任何文件或目录。
+    // When Claude is not installed/initialized: usually neither the ~/.claude directory nor
+    // ~/.claude.json exists. Per user preference: skip writing/deleting in this case and create
+    // no files or directories.
     crate::config::get_claude_config_dir().exists() || crate::config::get_claude_mcp_path().exists()
 }
 
-/// 返回已启用的 MCP 服务器（过滤 enabled==true）
+/// Return the enabled MCP servers (filtered by enabled==true)
 fn collect_enabled_servers(cfg: &McpConfig) -> HashMap<String, Value> {
     let mut out = HashMap::new();
     for (id, entry) in cfg.servers.iter() {
@@ -37,7 +38,7 @@ fn collect_enabled_servers(cfg: &McpConfig) -> HashMap<String, Value> {
     out
 }
 
-/// 将 config.json 中 enabled==true 的项投影写入 ~/.claude.json
+/// Project the entries with enabled==true in config.json and write them to ~/.claude.json
 pub fn sync_enabled_to_claude(config: &MultiAppConfig) -> Result<(), AppError> {
     if !should_sync_claude_mcp() {
         return Ok(());
@@ -46,8 +47,8 @@ pub fn sync_enabled_to_claude(config: &MultiAppConfig) -> Result<(), AppError> {
     crate::claude_mcp::set_mcp_servers_map(&enabled)
 }
 
-/// 从 ~/.claude.json 导入 mcpServers 到统一结构（v3.7.0+）
-/// 已存在的服务器将启用 Claude 应用，不覆盖其他字段和应用状态
+/// Import mcpServers from ~/.claude.json into the unified structure (v3.7.0+). Existing servers
+/// get the Claude app enabled, without overwriting other fields or app states.
 pub fn import_from_claude(config: &mut MultiAppConfig) -> Result<usize, AppError> {
     let text_opt = crate::claude_mcp::read_mcp_json()?;
     let Some(text) = text_opt else { return Ok(0) };
@@ -58,14 +59,14 @@ pub fn import_from_claude(config: &mut MultiAppConfig) -> Result<usize, AppError
         return Ok(0);
     };
 
-    // 确保新结构存在
+    // Make sure the new structure exists
     let servers = config.mcp.servers.get_or_insert_with(HashMap::new);
 
     let mut changed = 0;
     let mut errors = Vec::new();
 
     for (id, spec) in map.iter() {
-        // 校验：单项失败不中止，收集错误继续处理
+        // Validation: a single failed item does not abort; collect errors and continue
         if let Err(e) = validate_server_spec(spec) {
             log::warn!("跳过无效 MCP 服务器 '{id}': {e}");
             errors.push(format!("{id}: {e}"));
@@ -73,14 +74,14 @@ pub fn import_from_claude(config: &mut MultiAppConfig) -> Result<usize, AppError
         }
 
         if let Some(existing) = servers.get_mut(id) {
-            // 已存在：仅启用 Claude 应用
+            // Already exists: only enable the Claude app
             if !existing.apps.claude {
                 existing.apps.claude = true;
                 changed += 1;
                 log::info!("MCP 服务器 '{id}' 已启用 Claude 应用");
             }
         } else {
-            // 新建服务器：默认仅启用 Claude
+            // New server: only Claude is enabled by default
             servers.insert(
                 id.clone(),
                 McpServer {
@@ -115,7 +116,7 @@ pub fn import_from_claude(config: &mut MultiAppConfig) -> Result<usize, AppError
     Ok(changed)
 }
 
-/// 将单个 MCP 服务器同步到 Claude live 配置
+/// Sync a single MCP server to the Claude live configuration
 pub fn sync_single_server_to_claude(
     _config: &MultiAppConfig,
     id: &str,
@@ -124,28 +125,28 @@ pub fn sync_single_server_to_claude(
     if !should_sync_claude_mcp() {
         return Ok(());
     }
-    // 读取现有的 MCP 配置
+    // Read the existing MCP configuration
     let current = crate::claude_mcp::read_mcp_servers_map()?;
 
-    // 创建新的 HashMap，包含现有的所有服务器 + 当前要同步的服务器
+    // Create a new HashMap containing all existing servers + the server being synced
     let mut updated = current;
     updated.insert(id.to_string(), server_spec.clone());
 
-    // 写回
+    // Write back
     crate::claude_mcp::set_mcp_servers_map(&updated)
 }
 
-/// 从 Claude live 配置中移除单个 MCP 服务器
+/// Remove a single MCP server from the Claude live configuration
 pub fn remove_server_from_claude(id: &str) -> Result<(), AppError> {
     if !should_sync_claude_mcp() {
         return Ok(());
     }
-    // 读取现有的 MCP 配置
+    // Read the existing MCP configuration
     let mut current = crate::claude_mcp::read_mcp_servers_map()?;
 
-    // 移除指定服务器
+    // Remove the specified server
     current.remove(id);
 
-    // 写回
+    // Write back
     crate::claude_mcp::set_mcp_servers_map(&current)
 }

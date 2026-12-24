@@ -6,7 +6,7 @@ import { providersApi, type AppId } from "@/lib/api";
 import type { ProviderMeta } from "@/types";
 import { extractErrorMessage } from "@/utils/errorUtils";
 
-/** 编辑器投影读不了客户端配置文件（比如手改坏了）：编辑器退回显示保存的内容。 */
+/** The editor projection can't read the client config file (e.g. it was broken by hand editing): the editor falls back to showing the saved content. */
 export function toastEditorViewFailed(t: TFunction, error: unknown) {
   toast.error(
     t("provider.editorViewFailed", {
@@ -18,8 +18,10 @@ export function toastEditorViewFailed(t: TFunction, error: unknown) {
 }
 
 /**
- * 投影出的底，和投影成它的那份草稿（预设或模板）。投影进行中或失败时底为 `null`。保存时
- * 两者一起交给后端：草稿里没有、底里有的字段是从 live 带进来的，不归新供应商。
+ * The projected base and the draft (preset or template) projected into it. The
+ * base is `null` while the projection is in progress or has failed. Both are
+ * handed to the backend on save: fields that are in the base but not in the
+ * draft were brought in from live and don't belong to the new provider.
  */
 export type EditorBaseChange = (
   base: Record<string, unknown> | null,
@@ -27,16 +29,19 @@ export type EditorBaseChange = (
 ) => void;
 
 /**
- * 新增对话框（Codex、Gemini CLI、Grok Build）：把预设或模板投影到当前配置文件上显示，和
- * 编辑器同一套规则（投影在后端算）。投影结果交给 `onEditorBaseChange`，保存时作为三方
- * 比较的底；投影进行中或失败时为 `null`，保存退回只存供应商。
+ * Add dialog (Codex, Gemini CLI, Grok Build): project the preset or template
+ * onto the current config file for display, with the same rules as the editor
+ * (the projection is computed by the backend). The result is handed to
+ * `onEditorBaseChange` and used as the base of the three-way comparison on
+ * save; `null` while the projection is in progress or has failed, in which case
+ * saving falls back to only storing the provider.
  */
 export function useDraftEditorProjection(
   appId: AppId,
   onEditorBaseChange?: EditorBaseChange,
 ) {
   const { t } = useTranslation();
-  // 连续切换预设时只认最后一次请求。
+  // When presets are switched in succession, only the last request counts.
   const sequence = useRef(0);
 
   useEffect(
@@ -71,7 +76,7 @@ export function useDraftEditorProjection(
     [appId, onEditorBaseChange, t],
   );
 
-  /** 不再需要投影（比如切到了没有配置编辑框的官方卡）：作废进行中的请求。 */
+  /** Projection no longer needed (e.g. switched to an official card with no config editor): invalidate the in-flight request. */
   const clearDraftProjection = useCallback(() => {
     if (!onEditorBaseChange) return;
     sequence.current += 1;

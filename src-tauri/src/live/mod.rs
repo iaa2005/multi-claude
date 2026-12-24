@@ -1,10 +1,14 @@
-//! 所有权层：MultiClaude 只拥有客户端配置里的关键字段，其余字节不碰。
+//! Ownership layer: MultiClaude owns only the key fields in client configs and does not touch the
+//! other bytes.
 //!
-//! - `floor`：每个应用的关键字段和供应商独有字段（纯函数谓词和常量清单）；
-//! - `project`：纯函数投影器，供应商行 → 关键字段和独有字段的目标值；
-//! - `patch`：按格式保序改写（JSON、TOML、`.env`），解析不了就停；
-//! - `residue`：兼容期残留清理（冻结的键值对清单）；
-//! - `engine`：写锁、计划、临时文件、首写备份、重读比对。
+//! - `floor`: each app's key fields and provider exclusive fields (pure predicates and constant
+//!   lists);
+//! - `project`: pure projector, provider row → target values of key fields and exclusive fields;
+//! - `patch`: order-preserving rewriting per format (JSON, TOML, `.env`), stops if it cannot
+//!   parse;
+//! - `residue`: cleanup of leftovers from the compatibility period (a frozen list of key-value
+//!   pairs);
+//! - `engine`: write lock, plan, temporary file, first-write backup, reread and compare.
 
 pub mod engine;
 pub mod floor;

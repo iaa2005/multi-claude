@@ -9,7 +9,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Instant;
 
-// 其余模型类型从 `session_manager::model` 引用
+// The other model types are referenced from `session_manager::model`
 pub use model::SessionMessage;
 use providers::{claude, codex, gemini, grokbuild, hermes, mcode, openclaw, opencode, pi};
 
@@ -121,15 +121,17 @@ pub fn load_messages(provider_id: &str, source_path: &str) -> Result<Vec<Session
     }
 }
 
-/// 一次读取的结果：解析结果、是否命中缓存、耗时（含校验与指纹）
+/// Result of one read: parse result, whether the cache was hit, elapsed time (including validation
+/// and fingerprint)
 pub struct LoadedTranscript {
     pub transcript: Arc<cache::Transcript>,
     pub cached: bool,
     pub parse_ms: u64,
 }
 
-/// 校验 `source_path` 归属后读取会话，未变化的源直接用 [`cache::TranscriptCache`]。
-/// 解析仍走上面的 [`load_messages`] 分发。
+/// Read a session after validating that `source_path` belongs where it claims; unchanged sources
+/// use [`cache::TranscriptCache`] directly. Parsing still goes through the [`load_messages`]
+/// dispatch above.
 pub fn load_transcript(provider_id: &str, source_path: &str) -> Result<LoadedTranscript, String> {
     let started = Instant::now();
     let source = content::validate_source(provider_id, source_path)?;
@@ -146,7 +148,7 @@ pub fn load_transcript(provider_id: &str, source_path: &str) -> Result<LoadedTra
     })
 }
 
-/// 删除成功后同时移除该会话的解析缓存（§5.2）
+/// After a successful delete, also remove the session's parse cache (§5.2)
 pub fn delete_session(
     provider_id: &str,
     session_id: &str,

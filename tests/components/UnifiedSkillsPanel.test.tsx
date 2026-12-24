@@ -211,7 +211,8 @@ describe("UnifiedSkillsPanel", () => {
     m.installed = [makeSkill({ apps: { claude: true, pi: true } })];
     renderPanel();
     expect(columns()).toHaveLength(3);
-    // Pi 列头的说明走 HoverTip（悬停即显），不再用原生 title
+    // The explanation of the Pi column header goes through HoverTip (shown on
+    // hover), no longer the native title
     expect(columns()[2]).not.toHaveAttribute("title");
     await userEvent.hover(columns()[2]);
     expect(
@@ -560,10 +561,12 @@ describe("UnifiedSkillsPanel", () => {
       { id: "gone", name: "Gone", remoteHash: "y" },
     ];
     renderPanel();
-    // 更新横幅已去掉：页头的「N 个可更新」、行上的徽标、「检查更新」按钮说的是同一件事
+    // The update banner was removed: "N updatable" in the header, the badge on
+    // the row and the "Check for updates" button say the same thing
     expect(screen.getAllByText("skills.updateAvailable")).toHaveLength(1);
     expect(screen.getAllByRole("listitem")).toHaveLength(2);
-    // 已知有更新时「检查更新」直接变成「全部更新」，不用先筛选
+    // When updates are known, "Check for updates" turns directly into "Update
+    // all", no filtering needed first
     expect(
       screen.getAllByRole("button", { name: "skillsPage.updateAllCount" }),
     ).toHaveLength(1);
@@ -579,7 +582,7 @@ describe("UnifiedSkillsPanel", () => {
     expect(chip).toHaveAttribute("aria-pressed", "true");
     expect(screen.getAllByRole("listitem")).toHaveLength(1);
 
-    // 再点一次恢复全部
+    // Click again to restore all
     await userEvent.click(chip);
     expect(chip).toHaveAttribute("aria-pressed", "false");
     expect(screen.getAllByRole("listitem")).toHaveLength(2);
@@ -588,14 +591,16 @@ describe("UnifiedSkillsPanel", () => {
     await userEvent.click(
       screen.getByRole("button", { name: "skillsPage.updateAllCount" }),
     );
-    // 确认框列出要更新哪些；已经不在本机的「Gone」不列
+    // The confirmation dialog lists which ones to update; "Gone", which is no
+    // longer on this machine, isn't listed
     const list = screen.getByRole("list", {
       name: "skillsPage.confirm.updateListAria",
     });
     const rows = within(list).getAllByRole("listitem");
     expect(rows).toHaveLength(1);
     expect(within(rows[0]).getByText("B")).toBeInTheDocument();
-    // 仓库名可点，打开的地址和列表行的来源链接一致
+    // The repository name is clickable, and the address opened matches the
+    // source link of the list row
     const openExternal = vi
       .spyOn(settingsApi, "openExternal")
       .mockResolvedValue(undefined);
@@ -651,7 +656,7 @@ describe("UnifiedSkillsPanel", () => {
     m.installed = [makeSkill({ apps: { claude: true } })];
     renderPanel();
     const cells = screen.getAllByRole("button", { name: /appMatrix.cell/ });
-    // 开 / 关是同一个方框，只换填充
+    // On / off is the same box, only the fill changes
     expect(cells[0]).toHaveAttribute("data-state", "on");
     expect(cells[1]).toHaveAttribute("data-state", "off");
     expect(cells[0].className).toBe(cells[1].className);
@@ -715,7 +720,8 @@ describe("UnifiedSkillsPanel", () => {
         name: "skillsPage.confirm.updateAllButton",
       }),
     );
-    // 第一个还没更新完，确认框已经关了，进度在按钮上
+    // The first one hasn't finished updating, the confirmation dialog is
+    // already closed, and progress is on the button
     await waitFor(() => expect(m.updateSkill).toHaveBeenCalledTimes(1));
     expect(
       screen.queryByRole("button", {
@@ -747,7 +753,7 @@ describe("UnifiedSkillsPanel", () => {
       { id: "gone", name: "Gone", remoteHash: "y" },
     ];
     m.checkUpdates.mockImplementationOnce(async () => {
-      // 真实的 refetch 会把结果写进查询缓存
+      // A real refetch writes the result into the query cache
       m.updates = updates;
       return { data: { updates, failures: [] } };
     });
@@ -858,7 +864,8 @@ describe("UnifiedSkillsPanel", () => {
       expect(onInteraction).toHaveBeenLastCalledWith(true);
       expect(onNavigation).toHaveBeenLastCalledWith(false);
     });
-    // 外观上的禁用晚 300ms 出现（useDelayedFlag），拦截本身是立即的
+    // The visual disabled state appears 300ms late (useDelayedFlag), while the
+    // blocking itself is immediate
     await waitFor(() =>
       expect(
         screen.getAllByRole("button", { name: /appMatrix.cell/ })[0],
@@ -877,7 +884,7 @@ describe("UnifiedSkillsPanel", () => {
     await waitFor(() =>
       expect(screen.getByText("skillsPage.import.title")).toBeInTheDocument(),
     );
-    // Pi 按目录判断，导入时不提供勾选
+    // Pi judges by directory, so no tick is offered on import
     const dialog = screen.getByRole("dialog");
     expect(within(dialog).queryByText("Pi")).not.toBeInTheDocument();
     await userEvent.click(

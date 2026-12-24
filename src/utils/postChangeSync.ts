@@ -1,8 +1,10 @@
 import { settingsApi } from "@/lib/api";
 
 /**
- * 统一的“后置同步”工具：将当前使用的供应商写回对应应用的 live 配置。
- * 不抛出异常，由调用方根据返回值决定提示策略。
+ * A unified "post-change sync" helper: write the provider currently in use back
+ * to the live config of the corresponding app.
+ * Doesn't throw; the caller decides the notification strategy from the return
+ * value.
  */
 export async function syncCurrentProvidersLiveSafe(): Promise<{
   ok: boolean;

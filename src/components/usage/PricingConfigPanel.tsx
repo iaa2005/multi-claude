@@ -39,7 +39,7 @@ import {
 } from "./format";
 import { usageTable } from "./usageTable";
 
-/** 计费默认配置只管这 4 个有路由用量管线的应用 */
+/** The billing default configuration only covers these 4 apps that have a routing usage pipeline */
 const PRICING_APPS = ["claude", "codex", "gemini", "grokbuild"] as const;
 type PricingApp = (typeof PRICING_APPS)[number];
 type PricingModelSource = "request" | "response";
@@ -60,7 +60,7 @@ const errorText = (error: unknown) =>
       ? error
       : "Unknown error";
 
-/** 「$4.00」「$0.075」：至少两位小数，多余的 0 去掉，最多 4 位。 */
+/** "$4.00", "$0.075": at least two decimal places, extra zeros removed, at most 4 places. */
 export function formatUnitPrice(value: string): string {
   const num = parseFiniteNumber(value);
   if (num == null) return `$${value}`;
@@ -239,7 +239,7 @@ function BillingDefaultsDialog({
   );
 }
 
-/** 计费默认配置一行：当前配置的摘要 +「修改…」。 */
+/** One row of billing default configuration: a summary of the current configuration + 「修改…」 (Edit…). */
 function BillingDefaultsRow() {
   const { t, i18n } = useTranslation();
   const lang = getResolvedLang(i18n);
@@ -307,7 +307,7 @@ function BillingDefaultsRow() {
   );
 }
 
-/** 定价子页签（v7 S6）：models.dev 同步、计费默认配置、模型定价表。 */
+/** Pricing sub-tab (v7 S6): models.dev sync, billing default configuration, model pricing table. */
 export function PricingConfigPanel() {
   const { t } = useTranslation();
   const { data: pricing, isLoading, error } = useModelPricing();

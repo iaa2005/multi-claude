@@ -1,6 +1,6 @@
-//! 代理服务业务逻辑层
+//! Proxy service business logic layer
 //!
-//! 提供代理服务器的启动、停止和配置管理
+//! Provides starting, stopping and config management of the proxy server
 
 use crate::app_config::AppType;
 use crate::config::{get_claude_settings_path, read_json_file};
@@ -20,12 +20,13 @@ use crate::live::project::claude::PROXY_TOKEN_PLACEHOLDER;
 pub struct ProxyService {
     db: Arc<Database>,
     server: Arc<RwLock<Option<ProxyServer>>>,
-    /// AppHandle，用于传递给 ProxyServer 以支持故障转移时的 UI 更新
+    /// AppHandle, passed to ProxyServer to support UI updates on failover
     app_handle: Arc<RwLock<Option<tauri::AppHandle>>>,
     switch_locks: SwitchLockManager,
 }
 
-/// 重启失败时写回库的那份配置：设置页只动四个全局字段，旧接口是整份七个字段。
+/// The config written back to the database when a restart fails: the settings page only changes
+/// four global fields, while the old interface is the whole set of seven fields.
 enum SavedProxyConfig {
     Global(GlobalProxyConfig),
     Legacy(ProxyConfig),
@@ -41,8 +42,10 @@ impl SavedProxyConfig {
     }
 }
 
-/// 客户端连接代理用的地址。`host` 是设置里的客户端地址，没设时是监听地址，后者可能是
-/// `0.0.0.0` / `::`（监听所有网卡），客户端连不上这个地址，改用本机回环；IPv6 加方括号。
+/// The address clients use to connect to the proxy. `host` is the client address from settings, or
+/// the listen address when unset; the latter may be `0.0.0.0` / `::` (listening on all
+/// interfaces), which clients can't connect to, so use the local loopback instead; IPv6 gets
+/// square brackets.
 pub(crate) fn proxy_origin(host: &str, listen_port: u16) -> String {
     let host = match host {
         "0.0.0.0" => "127.0.0.1",
@@ -66,7 +69,7 @@ impl ProxyService {
         }
     }
 
-    /// 设置 AppHandle（在应用初始化时调用）
+    /// Set the AppHandle (called during app initialization)
     pub fn set_app_handle(&self, handle: tauri::AppHandle) {
         futures::executor::block_on(async {
             *self.app_handle.write().await = Some(handle);
@@ -80,21 +83,23 @@ impl ProxyService {
         self.switch_locks.lock_for_app(app_type).await
     }
 
-    /// 启动代理服务器。成功、失败都让托盘比对一次（图标圆点、问题区、「退出」的后果跟着变）。
+    /// Start the proxy server. On both success and failure have the tray compare once (the icon
+    /// dot, the problem area and the consequences of "Quit" change with it).
     pub async fn start(&self) -> Result<ProxyServerInfo, String> {
         let result = self.start_server().await;
         self.notify_tray().await;
         result
     }
 
-    /// 停止代理服务器。同 [`Self::start`]，结束后让托盘比对一次。
+    /// Stop the proxy server. Like [`Self::start`], have the tray compare once when done.
     pub async fn stop(&self) -> Result<(), String> {
         let result = self.stop_server().await;
         self.notify_tray().await;
         result
     }
 
-    /// 托盘在后台线程比对、变了才重建，这里不等它。
+    /// The tray compares on a background thread and rebuilds only if something changed; we don't
+    /// wait for it here.
     async fn notify_tray(&self) {
         if let Some(handle) = self.app_handle.read().await.as_ref() {
             crate::tray::schedule_tray_status_check(handle);
@@ -102,7 +107,7 @@ impl ProxyService {
     }
 
     async fn start_server(&self) -> Result<ProxyServerInfo, String> {
-        // 1. 启动时自动设置 proxy_enabled = true
+        // 1. Automatically set proxy_enabled = true on startup
         let mut global_config = self
             .db
             .get_global_proxy_config()
@@ -117,25 +122,27 @@ impl ProxyService {
                 .map_err(|e| format!("更新代理总开关失败: {e}"))?;
         }
 
-        // 2. 获取配置
+        // 2. Get the config
         let config = self
             .db
             .get_proxy_config()
             .await
             .map_err(|e| format!("获取代理配置失败: {e}"))?;
 
-        // 3. 若已在运行：确保持久化状态（如需要）并返回当前信息
+        // 3. If already running: make sure the persisted state is in place (if needed) and return
+        //    the current info
         if let Some(server) = self.server.read().await.as_ref() {
             let status = server.get_status().await;
             return Ok(ProxyServerInfo {
                 address: status.address,
                 port: status.port,
-                // 无法精确取回首次启动时间，返回当前时间用于 UI 展示即可
+                // The first start time can't be retrieved exactly; returning the current time is
+                // enough for UI display
                 started_at: chrono::Utc::now().to_rfc3339(),
             });
         }
 
-        // 4. 创建并启动服务器
+        // 4. Create and start the server
         let app_handle = self.app_handle.read().await.clone();
         let server = ProxyServer::new(config.clone(), self.db.clone(), app_handle);
         let info = server
@@ -150,7 +157,7 @@ impl ProxyService {
             return Err(e);
         }
 
-        // 5. 保存服务器实例
+        // 5. Save the server instance
         *self.server.write().await = Some(server);
 
         log::info!("代理服务器已启动: {}:{}", info.address, info.port);
@@ -166,7 +173,8 @@ impl ProxyService {
             return Ok(());
         }
 
-        // 端口是全局字段，不能通过旧接口回写各应用独立的重试和超时配置。
+        // The port is a global field; each app's independent retry and timeout settings must not
+        // be written back through the old interface.
         let mut resolved_config = self
             .db
             .get_global_proxy_config()
@@ -179,8 +187,8 @@ impl ProxyService {
             .map_err(|e| format!("保存动态代理端口失败: {e}"))
     }
 
-    /// 各应用是否处于代理模式（读设备本地的模式状态，不读会随云同步的
-    /// `proxy_config.enabled`）。
+    /// Whether each app is in proxy mode (reads the device-local mode state, not
+    /// `proxy_config.enabled`, which syncs with the cloud).
     pub async fn get_takeover_status(&self) -> Result<ProxyTakeoverStatus, String> {
         let [claude, codex, gemini, grokbuild] = crate::mode::current::proxy_flags([
             AppType::Claude,
@@ -199,7 +207,7 @@ impl ProxyService {
         })
     }
 
-    /// 把代理的上游指向 `provider`（状态面板里的「使用中」）。
+    /// Point the proxy's upstream at `provider` ("in use" in the status panel).
     pub(crate) async fn set_active_target(&self, app_type: &AppType, provider: &Provider) {
         if let Some(server) = self.server.read().await.as_ref() {
             server
@@ -223,7 +231,7 @@ impl ProxyService {
                 .await
                 .map_err(|e| format!("停止代理服务器失败: {e}"))?;
 
-            // 停止时设置 proxy_enabled = false
+            // Set proxy_enabled = false when stopping
             let mut global_config = self
                 .db
                 .get_global_proxy_config()
@@ -244,7 +252,7 @@ impl ProxyService {
         }
     }
 
-    /// 构造写入 Live 的代理地址（处理 0.0.0.0 / IPv6 等特殊情况）
+    /// Build the proxy address written into live (handles special cases such as 0.0.0.0 / IPv6)
     pub(crate) async fn build_proxy_urls(&self) -> Result<(String, String), String> {
         let config = self
             .db
@@ -269,8 +277,10 @@ impl ProxyService {
         Ok((proxy_url, proxy_codex_base_url))
     }
 
-    /// 客户端文件里有没有接管占位符 `PROXY_MANAGED`（旧版接管的遗留物，或新版接上代理
-    /// 时写的契约）。Codex 的官方路由不带占位符，按指向本地代理的地址认。
+    /// Whether the client files contain the takeover placeholder `PROXY_MANAGED` (a leftover of
+    /// old-version takeover, or the contract the new version writes when connecting the proxy).
+    /// Codex's official route carries no placeholder and is recognized by an address pointing at
+    /// the local proxy.
     pub(crate) fn live_has_proxy_placeholder(&self, app_type: &AppType) -> bool {
         match app_type {
             AppType::Claude => match self.read_claude_live() {
@@ -303,8 +313,10 @@ impl ProxyService {
         }
     }
 
-    /// 一份配置（客户端文件或供应商行）里有没有接管占位符：行里带着它的是旧版接管期间
-    /// 被导入的残留，不能照写回 live，否则客户端会一直指着已经不在的本地代理。
+    /// Whether a config (client file or provider row) contains the takeover placeholder: a row
+    /// carrying it is a leftover imported during old-version takeover and must not be written back
+    /// to live as is, otherwise the client keeps pointing at a local proxy that is no longer
+    /// there.
     pub(crate) fn config_has_proxy_placeholder(app_type: &AppType, config: &Value) -> bool {
         match app_type {
             AppType::Claude => Self::is_claude_live_taken_over(config),
@@ -315,7 +327,7 @@ impl ProxyService {
         }
     }
 
-    /// 是否有应用处于代理模式
+    /// Whether any app is in proxy mode
     pub async fn is_takeover_active(&self) -> Result<bool, String> {
         let status = self.get_takeover_status().await?;
         Ok(status.claude || status.codex || status.gemini || status.grokbuild)
@@ -385,7 +397,7 @@ impl ProxyService {
             })
     }
 
-    // ==================== Live 配置读写辅助方法 ====================
+    // ==================== Live config read/write helper methods ====================
 
     fn read_claude_live(&self) -> Result<Value, String> {
         let path = get_claude_settings_path();
@@ -440,14 +452,14 @@ impl ProxyService {
             .map_err(|e| format!("读取 Grok Build 配置失败: {e}"))
     }
 
-    // ==================== 原有方法 ====================
+    // ==================== Original methods ====================
 
-    /// 获取服务器状态
+    /// Get the server status
     pub async fn get_status(&self) -> Result<ProxyStatus, String> {
         if let Some(server) = self.server.read().await.as_ref() {
             Ok(server.get_status().await)
         } else {
-            // 服务器未运行时返回默认状态
+            // Return the default status when the server isn't running
             Ok(ProxyStatus {
                 running: false,
                 ..Default::default()
@@ -455,7 +467,7 @@ impl ProxyService {
         }
     }
 
-    /// 获取代理配置
+    /// Get the proxy config
     pub async fn get_config(&self) -> Result<ProxyConfig, String> {
         self.db
             .get_proxy_config()
@@ -463,17 +475,19 @@ impl ProxyService {
             .map_err(|e| format!("获取代理配置失败: {e}"))
     }
 
-    /// 更新代理配置（旧接口：七个字段整份写进四行）。返回代理是否因地址或端口变了而重启：
-    /// 重启后调用方要按新地址重写接上代理的客户端（`mode::controller::resync_route`）。
+    /// Update the proxy config (old interface: the seven fields are written as a whole into four
+    /// rows). Returns whether the proxy restarted because the address or port changed:
+    /// after a restart the caller must rewrite the clients connected to the proxy with the new
+    /// address (`mode::controller::resync_route`).
     pub async fn update_config(&self, config: &ProxyConfig) -> Result<bool, String> {
-        // 记录旧配置用于判定是否需要重启
+        // Record the old config to decide whether a restart is needed
         let previous = self
             .db
             .get_proxy_config()
             .await
             .map_err(|e| format!("获取代理配置失败: {e}"))?;
 
-        // 保存到数据库（保持 live_takeover_active 状态不变）
+        // Save to the database (keeping the live_takeover_active state unchanged)
         let mut new_config = config.clone();
         new_config.live_takeover_active = previous.live_takeover_active;
 
@@ -482,16 +496,18 @@ impl ProxyService {
             .await
             .map_err(|e| format!("保存代理配置失败: {e}"))?;
 
-        // 判断是否需要重启（地址或端口变更）
+        // Decide whether a restart is needed (address or port changed)
         let require_restart = new_config.listen_address != previous.listen_address
             || new_config.listen_port != previous.listen_port;
         self.apply_saved_config(require_restart, SavedProxyConfig::Legacy(previous))
             .await
     }
 
-    /// 设置页「保存并重启服务」：只写四个全局字段。各应用自己的重试次数和超时不碰——
-    /// [`Self::update_config`] 走的旧 DAO 读的是 claude 行、写的是四行，会把 claude 的
-    /// 应用级字段广播给其他三家。返回值同 [`Self::update_config`]。
+    /// "Save and restart service" on the settings page: only writes the four global fields. Each
+    /// app's own retry count and timeouts are untouched: the old DAO used by
+    /// [`Self::update_config`] reads the claude row and writes four rows, which would broadcast
+    /// claude's app-level fields to the other three. The return value is the same as
+    /// [`Self::update_config`].
     pub async fn update_global_config(&self, config: &GlobalProxyConfig) -> Result<bool, String> {
         let previous = self
             .db
@@ -510,10 +526,13 @@ impl ProxyService {
             .await
     }
 
-    /// 让运行中的服务用上刚写进库的配置：地址或端口变了就重启（返回 true），否则实时应用。
-    /// 服务没在跑时什么都不做。新地址绑不上就把 `previous` 写回库、按旧地址重新拉起，让
-    /// 「保存失败」就是什么都没变：服务停着不管的话，下一次保存会因为没在跑而假成功，
-    /// 客户端也还指着旧地址。
+    /// Make the running service use the config just written to the database: restart if the
+    /// address or port changed (return true), otherwise apply live.
+    /// Do nothing when the service isn't running. If the new address can't be bound, write
+    /// `previous` back to the database and bring the service up again on the old address, so that
+    /// "save failed" means nothing changed: if the service were left stopped, the next save would
+    /// falsely succeed because it isn't running, and the clients would still point at the old
+    /// address.
     async fn apply_saved_config(
         &self,
         require_restart: bool,
@@ -563,7 +582,7 @@ impl ProxyService {
         }
     }
 
-    /// 按 `config` 起一个新服务，动态端口回写进库。
+    /// Start a new service from `config`, writing the dynamic port back into the database.
     async fn start_with(&self, config: &ProxyConfig) -> Result<ProxyServer, String> {
         let app_handle = self.app_handle.read().await.clone();
         let server = ProxyServer::new(config.clone(), self.db.clone(), app_handle);
@@ -588,20 +607,22 @@ impl ProxyService {
         self.start_with(&config).await
     }
 
-    /// 检查服务器是否正在运行
+    /// Check whether the server is running
     pub async fn is_running(&self) -> bool {
         self.server.read().await.is_some()
     }
 
-    /// 同 [`Self::is_running`]，但不等锁：托盘菜单这种同步路径用。正在启动 / 停止、拿不到锁时
-    /// 为 `None`（按「不知道」处理，不报问题）。
+    /// Like [`Self::is_running`] but doesn't wait for the lock: used by synchronous paths such as
+    /// the tray menu. `None` when starting / stopping and the lock can't be taken (handled as
+    /// "unknown", not reported as a problem).
     pub fn running_now(&self) -> Option<bool> {
         self.server.try_read().ok().map(|server| server.is_some())
     }
 
-    /// 热更新熔断器配置
+    /// Hot-update the circuit breaker config
     ///
-    /// 如果代理服务器正在运行，将新配置应用到所有已创建的熔断器实例
+    /// If the proxy server is running, apply the new config to all created circuit breaker
+    /// instances
     pub async fn update_circuit_breaker_configs(
         &self,
         config: crate::proxy::CircuitBreakerConfig,
@@ -615,7 +636,7 @@ impl ProxyService {
         Ok(())
     }
 
-    /// 热更新指定应用的熔断器配置
+    /// Hot-update the circuit breaker config of the specified app
     pub async fn update_circuit_breaker_config_for_app(
         &self,
         app_type: &str,
@@ -632,9 +653,9 @@ impl ProxyService {
         Ok(())
     }
 
-    /// 重置指定 Provider 的熔断器
+    /// Reset the circuit breaker of the specified provider
     ///
-    /// 如果代理服务器正在运行，立即重置内存中的熔断器状态
+    /// If the proxy server is running, immediately reset the circuit breaker state in memory
     pub async fn reset_provider_circuit_breaker(
         &self,
         provider_id: &str,
@@ -730,8 +751,10 @@ mod tests {
         );
     }
 
-    /// 新端口绑不上时「保存失败」要等于什么都没变：库里还是旧端口、服务还在旧端口上跑。
-    /// 服务停着不管的话，下一次保存会因为「没在跑」直接假成功。
+    /// When the new port can't be bound, "save failed" must mean nothing changed: the database
+    /// still has the old port and the service still runs on it.
+    /// If the service were left stopped, the next save would falsely succeed right away because it
+    /// "isn't running".
     #[tokio::test]
     async fn failed_restart_restores_previous_config_and_server() {
         let db = Arc::new(Database::memory().unwrap());
@@ -743,7 +766,7 @@ mod tests {
         let running_port = service.start().await.unwrap().port;
         assert_ne!(running_port, 0);
 
-        // 占住另一个端口，让重启时绑定失败
+        // Occupy another port so binding fails on restart
         let blocker = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
         let taken_port = blocker.local_addr().unwrap().port();
         let mut attempt = db.get_global_proxy_config().await.unwrap();
@@ -764,7 +787,8 @@ mod tests {
         assert!(status.running, "服务应按原配置重新拉起");
         assert_eq!(status.port, running_port);
 
-        // 再保存一次不再假成功：服务在跑，配置没变就实时应用
+        // Saving again no longer falsely succeeds: the service is running and, since the config
+        // didn't change, it is applied live
         let again = db.get_global_proxy_config().await.unwrap();
         assert!(!service.update_global_config(&again).await.unwrap());
         assert!(service.is_running().await);

@@ -112,7 +112,8 @@ describe("AWS Bedrock OpenCode Provider Presets", () => {
       }
     }
 
-    // 显式声明会让代理停止剥离图片，因此不支持图片输入的模型必须留空。
+    // An explicit declaration makes the proxy stop stripping images, so models
+    // that don't support image input must be left empty.
     for (const name of ["QwenCloud", "QwenCloud Token Plan"]) {
       const preset = opencodeProviderPresets.find((p) => p.name === name);
       expect(
@@ -131,8 +132,9 @@ describe("AWS Bedrock OpenCode Provider Presets", () => {
 });
 
 describe("OpenCode preset reasoning flags", () => {
-  // OpenCode 只给 reasoning 为真的模型生成思考档位；MultiClaude 写的供应商 key
-  // 对不上 models.dev，不写就一个档位都没有。
+  // OpenCode only generates thinking levels for models whose reasoning is true;
+  // the provider key MultiClaude writes doesn't match models.dev, so without
+  // writing it there are no levels at all.
   const models = opencodeProviderPresets.flatMap((preset) =>
     Object.entries(preset.settingsConfig.models ?? {}).map(([id, model]) => ({
       preset: preset.name,

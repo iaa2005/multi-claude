@@ -1,4 +1,4 @@
-// 供应商配置处理工具函数
+// Provider config handling helper functions
 
 import type { TemplateValueConfig } from "../config/claudeProviderPresets";
 import type { CodexApiFormat } from "@/types";
@@ -9,7 +9,7 @@ const isPlainObject = (value: unknown): value is Record<string, any> => {
   return Object.prototype.toString.call(value) === "[object Object]";
 };
 
-// 验证JSON配置格式
+// Validate the JSON config format
 export const validateJsonConfig = (
   value: string,
   fieldName: string = "配置",
@@ -28,7 +28,7 @@ export const validateJsonConfig = (
   }
 };
 
-// 读取配置中的 API Key（支持 Claude, Codex, Gemini）
+// Read the API Key in the config (supports Claude, Codex, Gemini)
 export const getApiKeyFromConfig = (
   jsonString: string,
   appType?: string,
@@ -36,13 +36,14 @@ export const getApiKeyFromConfig = (
   try {
     const config = JSON.parse(jsonString);
 
-    // Bedrock API Key：Claude Code 读的是 env.AWS_BEARER_TOKEN_BEDROCK
+    // Bedrock API Key: Claude Code reads env.AWS_BEARER_TOKEN_BEDROCK
     const bedrockToken = config?.env?.AWS_BEARER_TOKEN_BEDROCK;
     if (typeof bedrockToken === "string" && bedrockToken) {
       return bedrockToken;
     }
 
-    // 其次顶层 apiKey：旧版 Bedrock API Key 预设写在这里，存量行照常显示
+    // Next the top-level apiKey: the old Bedrock API Key preset wrote it here;
+    // existing rows display as usual
     if (
       typeof config?.apiKey === "string" &&
       config.apiKey &&
@@ -67,7 +68,7 @@ export const getApiKeyFromConfig = (
       return typeof codexKey === "string" ? codexKey : "";
     }
 
-    // Claude API Key (优先 ANTHROPIC_AUTH_TOKEN，其次 ANTHROPIC_API_KEY)
+    // Claude API Key (ANTHROPIC_AUTH_TOKEN first, then ANTHROPIC_API_KEY)
     const token = env.ANTHROPIC_AUTH_TOKEN;
     const apiKey = env.ANTHROPIC_API_KEY;
     const value =
@@ -82,7 +83,7 @@ export const getApiKeyFromConfig = (
   }
 };
 
-// 模板变量替换
+// Template variable substitution
 export const applyTemplateValues = (
   config: any,
   templateValues: Record<string, TemplateValueConfig> | undefined,
@@ -127,7 +128,7 @@ export const applyTemplateValues = (
   return traverse(config);
 };
 
-// 判断配置中是否存在 API Key 字段
+// Check whether the config has an API Key field
 export const hasApiKeyField = (
   jsonString: string,
   appType?: string,
@@ -135,7 +136,7 @@ export const hasApiKeyField = (
   try {
     const config = JSON.parse(jsonString);
 
-    // 顶层 apiKey：旧版 Bedrock API Key 预设
+    // Top-level apiKey: the old Bedrock API Key preset
     if (Object.prototype.hasOwnProperty.call(config, "apiKey")) {
       return true;
     }
@@ -163,7 +164,7 @@ export const hasApiKeyField = (
   }
 };
 
-// 写入/更新配置中的 API Key，默认不新增缺失字段
+// Write/update the API Key in the config, not adding missing fields by default
 export const setApiKeyInConfig = (
   jsonString: string,
   apiKey: string,
@@ -177,7 +178,7 @@ export const setApiKeyInConfig = (
   try {
     const config = JSON.parse(jsonString);
 
-    // Bedrock API Key：写回 env.AWS_BEARER_TOKEN_BEDROCK
+    // Bedrock API Key: write back to env.AWS_BEARER_TOKEN_BEDROCK
     if (
       config?.env &&
       Object.prototype.hasOwnProperty.call(
@@ -189,7 +190,8 @@ export const setApiKeyInConfig = (
       return JSON.stringify(config, null, 2);
     }
 
-    // 顶层 apiKey：旧版 Bedrock API Key 预设的存量行，写回原处
+    // Top-level apiKey: existing rows of the old Bedrock API Key preset, write
+    // back in place
     if (Object.prototype.hasOwnProperty.call(config, "apiKey")) {
       config.apiKey = apiKey;
       return JSON.stringify(config, null, 2);
@@ -225,7 +227,8 @@ export const setApiKeyInConfig = (
       return JSON.stringify(config, null, 2);
     }
 
-    // Claude API Key (优先写入已存在的字段；若两者均不存在且允许创建，则使用 apiKeyField 或默认 AUTH_TOKEN 字段)
+    // Claude API Key (write to the existing field first; if neither exists and
+    // creation is allowed, use apiKeyField or the default AUTH_TOKEN field)
     if ("ANTHROPIC_AUTH_TOKEN" in env) {
       env.ANTHROPIC_AUTH_TOKEN = apiKey;
     } else if ("ANTHROPIC_API_KEY" in env) {
@@ -250,21 +253,26 @@ const TOML_EXPERIMENTAL_BEARER_TOKEN_PATTERN =
   /^\s*experimental_bearer_token\s*=\s*(["'])([^"'\r\n]+)\1\s*(?:#.*)?$/;
 const TOML_EXPERIMENTAL_BEARER_TOKEN_REPLACE_PATTERN =
   /^(\s*experimental_bearer_token\s*=\s*)(?:"(?:\\.|[^"\\\r\n])*"|'[^'\r\n]*')(\s*(?:#.*)?)$/;
-// 双引号基本字符串（支持 \" \\ 等转义序列，识别 setCodexModelName 自己的
-// 转义输出），提取后需反转义。刻意只做整行严格匹配、不做键名宽匹配——
-// 宽匹配会误伤多行字符串里长得像赋值的文本；认不出的怪值由用户负责。
+// Double-quoted basic string (supports escape sequences such as \" \\,
+// recognizing setCodexModelName's own escaped output); must be unescaped after
+// extraction. Deliberately only strict whole-line matching, no loose matching
+// by key name: loose matching would wrongly affect assignment-looking text
+// inside multi-line strings; unrecognized odd values are the user's
+// responsibility.
 const TOML_MODEL_DOUBLE_QUOTED_PATTERN =
   /^\s*model\s*=\s*"((?:[^"\\\r\n]|\\.)*)"\s*(?:#.*)?$/;
-// 单引号字面字符串（TOML 语义：无转义）
+// Single-quoted literal string (TOML semantics: no escapes)
 const TOML_MODEL_SINGLE_QUOTED_PATTERN =
   /^\s*model\s*=\s*'([^'\r\n]*)'\s*(?:#.*)?$/;
 const TOML_WIRE_API_PATTERN =
   /^\s*wire_api\s*=\s*(["'])([^"'\r\n]+)\1\s*(?:#.*)?$/;
 const TOML_MODEL_PROVIDER_LINE_PATTERN =
   /^\s*model_provider\s*=\s*(["'])([^"'\r\n]+)\1\s*(?:#.*)?$/;
-// 任意值（含空串、非字符串）的顶层 model_provider 行：改选路时整行替换，免得写出重复键
+// A top-level model_provider line with any value (including empty strings and
+// non-strings): replace the whole line when changing routing, to avoid writing
+// duplicate keys
 const TOML_ANY_MODEL_PROVIDER_LINE_PATTERN = /^\s*model_provider\s*=/;
-// 后端写 live 时用的路由表 id（ROUTE_ID）
+// Routing table id the backend uses when writing live (ROUTE_ID)
 const CODEX_CUSTOM_ROUTE_ID = "custom";
 const TOML_PROVIDER_NAME_PATTERN =
   /^\s*name\s*=\s*(["'])([^"'\r\n]+)\1\s*(?:#.*)?$/;
@@ -591,7 +599,7 @@ const TOML_BASIC_STRING_UNESCAPES: Record<string, string> = {
   r: "\r",
 };
 
-// escapeTomlBasicString 的逆运算；未知转义序列原样保留
+// Inverse of escapeTomlBasicString; unknown escape sequences are kept as is
 const unescapeTomlBasicString = (value: string): string =>
   value.replace(
     /\\(?:u([0-9a-fA-F]{4})|U([0-9a-fA-F]{8})|(.))/g,
@@ -610,7 +618,8 @@ const CODEX_CHAT_WIRE_API_VALUES = new Set([
   "openai_chat_completions",
 ]);
 
-// 判断给定的 wire_api 字符串是否表示 Codex 的 Chat Completions 协议
+// Decide whether a given wire_api string means Codex's Chat Completions
+// protocol
 export const isCodexChatWireApi = (
   wireApi: string | undefined | null,
 ): boolean =>
@@ -642,7 +651,8 @@ export const codexApiFormatFromWireApi = (
   }
 };
 
-// 从 Codex 的 TOML 配置文本中提取 wire_api（支持单/双引号）
+// Extract wire_api from Codex's TOML config text (supports single/double
+// quotes)
 export const extractCodexWireApi = (
   configText: string | undefined | null,
 ): string | undefined => {
@@ -692,7 +702,7 @@ export const extractCodexWireApi = (
   }
 };
 
-// 在 Codex 的 TOML 配置文本中写入或更新 wire_api 字段
+// Write or update the wire_api field in Codex's TOML config text
 export const setCodexWireApi = (
   configText: string,
   wireApi: "responses" | "chat",
@@ -868,7 +878,8 @@ export const setCodexRemoteCompaction = (
   return targetSectionRange ? finalizeTomlText(lines) : normalizedText;
 };
 
-// 从 Codex 的 TOML 配置文本中提取 base_url（支持单/双引号）
+// Extract base_url from Codex's TOML config text (supports single/double
+// quotes)
 export const extractCodexBaseUrl = (
   configText: string | undefined | null,
 ): string | undefined => {
@@ -918,7 +929,8 @@ export const extractCodexBaseUrl = (
   }
 };
 
-// 从 Codex 的 TOML 配置文本中提取 experimental_bearer_token（兼容 Mobile 模式）
+// Extract experimental_bearer_token from Codex's TOML config text
+// (Mobile-compatible mode)
 export const extractCodexExperimentalBearerToken = (
   configText: string | undefined | null,
 ): string | undefined => {
@@ -985,9 +997,12 @@ export const extractCodexExperimentalBearerToken = (
   }
 };
 
-// 同步更新 Codex config.toml 中已有的 experimental_bearer_token
-// 仅修改已存在的条目, 不主动新增——避免破坏未使用 Mobile 兼容模式的普通 third-party 配置
-// token 为空时删除该行 (让用户能真正清空 API key, 而不是被 pickCodexApiKey 的 fallback 又填回去)
+// Update the experimental_bearer_token already present in Codex config.toml in
+// step.
+// Only modifies an existing entry and doesn't add one, to avoid breaking
+// ordinary third-party configs that don't use the Mobile-compatible mode.
+// When the token is empty, delete the line (so the user can really clear the
+// API key instead of having the pickCodexApiKey fallback fill it back in)
 export const updateCodexExperimentalBearerToken = (
   configText: string,
   token: string,
@@ -1046,7 +1061,8 @@ export const updateCodexExperimentalBearerToken = (
   return finalizeTomlText(lines);
 };
 
-// 从 Provider 对象中提取 Codex base_url（当 settingsConfig.config 为 TOML 字符串时）
+// Extract the Codex base_url from a Provider object (when settingsConfig.config
+// is a TOML string)
 export const getCodexBaseUrl = (
   provider: { settingsConfig?: Record<string, any> } | undefined | null,
 ): string | undefined => {
@@ -1061,8 +1077,9 @@ export const getCodexBaseUrl = (
   }
 };
 
-// 从任一应用的 settingsConfig 中取出请求地址：各应用存法不同（env 变量 / baseUrl /
-// base_url / options.baseURL / models[].baseUrl / Codex 风格 TOML），按已知形态依次找
+// Take the request address from any app's settingsConfig: each app stores it
+// differently (env variable / baseUrl / base_url / options.baseURL /
+// models[].baseUrl / Codex-style TOML), searched in turn by known shapes
 export const extractProviderBaseUrl = (
   settingsConfig: unknown,
 ): string | undefined => {
@@ -1098,7 +1115,8 @@ export const extractProviderBaseUrl = (
   return undefined;
 };
 
-// 解析后的 TOML 值转成可比较的普通值：键排序，日期按文本比
+// Convert the parsed TOML value into a comparable plain value: keys sorted,
+// dates compared as text
 const comparableTomlValue = (value: unknown): unknown => {
   if (value instanceof Date) return { $date: String(value) };
   if (Array.isArray(value)) return value.map(comparableTomlValue);
@@ -1115,10 +1133,15 @@ const comparableTomlValue = (value: unknown): unknown => {
   return value;
 };
 
-// 没有选路时把地址写进选中的 custom 表：Codex 不认顶层 base_url（#8039）。逐行改写认不全
-// TOML 的写法（内联表、带注释的表头、多行字符串里像赋值的行），所以改完按解析结果核对：
-// 除了选路、地址和收进表里的顶层 wire_api，其余值都没变才采用；否则返回 undefined，由
-// 调用方照旧写顶层 base_url（后端会把这种旧形态归一成 custom 表）。
+// Without routing, write the address into the selected custom table: Codex
+// doesn't recognize a top-level base_url (#8039). Line-by-line rewriting can't
+// cover all TOML forms (inline tables, table headers with comments,
+// assignment-looking lines in multi-line strings), so verify by the parse
+// result afterwards:
+// adopt it only if nothing else changed besides the routing, the address and
+// the top-level wire_api moved into the table; otherwise return undefined and
+// the caller writes the top-level base_url as before (the backend normalizes
+// this old form into the custom table).
 const moveCodexBaseUrlIntoCustomTable = (
   text: string,
   url: string,
@@ -1190,7 +1213,7 @@ const moveCodexBaseUrlIntoCustomTable = (
     : undefined;
 };
 
-// 在 Codex 的 TOML 配置文本中写入或更新 base_url 字段
+// Write or update the base_url field in Codex's TOML config text
 export const setCodexBaseUrl = (
   configText: string,
   baseUrl: string,
@@ -1314,7 +1337,8 @@ export const setCodexBaseUrl = (
 
 // ========== Codex model name utils ==========
 
-// 顶层范围内第一个能被严格模式识别的 model 行；-1 表示没有
+// The first model line at top level that the strict pattern recognizes; -1 if
+// none
 const findTopLevelModelLineIndex = (
   lines: string[],
   topLevelEndIndex: number,
@@ -1330,8 +1354,10 @@ const findTopLevelModelLineIndex = (
   return -1;
 };
 
-// 从 Codex 的 TOML 配置文本中提取 model 字段（支持单/双引号；
-// 双引号串按 TOML 基本字符串反转义，保证与 setCodexModelName round-trip）
+// Extract the model field from Codex's TOML config text (supports single/double
+// quotes;
+// double-quoted strings are unescaped as TOML basic strings, guaranteeing
+// round-trip with setCodexModelName)
 export const extractCodexModelName = (
   configText: string | undefined | null,
 ): string | undefined => {
@@ -1353,7 +1379,7 @@ export const extractCodexModelName = (
   }
 };
 
-// 在 Codex 的 TOML 配置文本中写入或更新 model 字段
+// Write or update the model field in Codex's TOML config text
 export const setCodexModelName = (
   configText: string,
   modelName: string,
@@ -1372,8 +1398,10 @@ export const setCodexModelName = (
     return finalizeTomlText(lines);
   }
 
-  // 模型名可能来自远端 /models 响应（下拉选择），必须转义——裸插值会让
-  // 含引号/控制字符的 id 破坏甚至注入 config.toml（如伪造 [mcp_servers.*]）
+  // The model name may come from a remote /models response (dropdown selection)
+  // and must be escaped: bare interpolation would let an id containing
+  // quotes/control characters break or even inject into config.toml (e.g.
+  // forging [mcp_servers.*])
   const replacementLine = `model = ${tomlBasicString(trimmed)}`;
   if (modelLineIndex !== -1) {
     lines[modelLineIndex] = replacementLine;
@@ -1396,8 +1424,10 @@ export const setCodexModelName = (
 
 // ========== Codex [agents] subagent defaults ==========
 
-// 子代理的默认模型和推理强度（Codex 的 `[agents]` 表）。后端把这两个键当关键字段，随供应商
-// 切换；聚合模式下不写（子代理跟随主模型）。
+// The subagent's default model and reasoning effort (Codex's `[agents]` table).
+// The backend treats these two keys as key fields that switch with the
+// provider; not written in aggregation mode (the subagent follows the main
+// model).
 export type CodexAgentsStringKey =
   | "default_subagent_model"
   | "default_subagent_reasoning_effort";
@@ -1426,7 +1456,8 @@ export const extractCodexAgentsString = (
     ]?.[key];
     return typeof value === "string" ? value : undefined;
   } catch {
-    // 编辑中的 TOML 解析不了时按行在 [agents] 里找。
+    // When the TOML being edited can't be parsed, search line by line within
+    // [agents].
   }
   const lines = text.split("\n");
   const range = getTomlSectionRange(lines, CODEX_AGENTS_SECTION);
@@ -1441,8 +1472,10 @@ export const extractCodexAgentsString = (
   return undefined;
 };
 
-// 写入或删除 `[agents]` 里的一个字符串键；空值删除，删完表里没别的就连表头一起删。
-// 用户把 agents 写成行内表或点号键时按行改不了：改完解析失败就原样返回。
+// Write or delete one string key in `[agents]`; an empty value deletes it, and
+// if the table has nothing else afterwards the header is deleted too.
+// When the user writes agents as an inline table or dotted keys, it can't be
+// changed line by line: if parsing fails after the change, return the original.
 export const setCodexAgentsString = (
   configText: string,
   key: CodexAgentsStringKey,
@@ -1520,7 +1553,7 @@ const findTopLevelIntMatch = (
   return undefined;
 };
 
-// 从 Codex TOML 配置中提取顶级整数字段
+// Extract a top-level integer field from the Codex TOML config
 export const extractCodexTopLevelInt = (
   configText: string | undefined | null,
   fieldName: string,
@@ -1537,7 +1570,7 @@ export const extractCodexTopLevelInt = (
   }
 };
 
-// 在 Codex TOML 配置中设置或更新顶级整数字段
+// Set or update a top-level integer field in the Codex TOML config
 export const setCodexTopLevelInt = (
   configText: string,
   fieldName: string,
@@ -1554,7 +1587,7 @@ export const setCodexTopLevelInt = (
     return finalizeTomlText(lines);
   }
 
-  // 插入位置：顶级区域末尾（section header 之前）
+  // Insert position: end of the top-level area (before the section header)
   if (lines.length === 0) {
     return `${replacementLine}\n`;
   }
@@ -1563,7 +1596,7 @@ export const setCodexTopLevelInt = (
   return finalizeTomlText(lines);
 };
 
-// 从 Codex TOML 配置中移除顶级字段行
+// Remove a top-level field line from the Codex TOML config
 export const removeCodexTopLevelField = (
   configText: string,
   fieldName: string,

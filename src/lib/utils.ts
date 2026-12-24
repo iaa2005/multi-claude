@@ -1,8 +1,9 @@
 import { clsx, type ClassValue } from "clsx";
 import { extendTailwindMerge } from "tailwind-merge";
 
-// 告诉 tailwind-merge 哪些是 tailwind.config.cjs 里新加的字号 / 圆角 / 阴影：
-// 否则 text-body 会被当成颜色，和 text-fg-1 互相覆盖。
+// Tell tailwind-merge which font sizes / radii / shadows are newly added in
+// tailwind.config.cjs: otherwise text-body would be treated as a color and
+// override text-fg-1 and vice versa.
 const twMerge = extendTailwindMerge({
   extend: {
     theme: {

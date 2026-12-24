@@ -1,8 +1,9 @@
-//! 模型列表获取服务
+//! Model list fetching service
 //!
-//! 通过 OpenAI 兼容的 GET /v1/models 端点获取供应商可用模型列表。
-//! 主要面向第三方聚合站（硅基流动、OpenRouter 等），以及把 Anthropic
-//! 协议挂在兼容子路径上的官方供应商（DeepSeek、Kimi、智谱 GLM 等）。
+//! Gets the list of models available from a provider through the OpenAI-compatible GET /v1/models
+//! endpoint.
+//! Mainly for third-party aggregators (SiliconFlow, OpenRouter etc.) and official providers that
+//! mount the Anthropic protocol on a compatible subpath (DeepSeek, Kimi, Zhipu GLM etc.).
 
 use reqwest::header::{HeaderMap, HeaderName, HeaderValue, AUTHORIZATION, USER_AGENT};
 use reqwest::StatusCode;
@@ -10,7 +11,7 @@ use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::time::Duration;
 
-/// 获取到的模型信息
+/// Information about a fetched model
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct FetchedModel {
@@ -18,14 +19,14 @@ pub struct FetchedModel {
     pub owned_by: Option<String>,
 }
 
-/// 模型列表响应的兼容格式。
+/// Compatible format of the model list response.
 ///
-/// OpenAI 兼容接口和 Anthropic 接口使用 `data` 字段；Codex 远端模型目录
-/// （`{base}/models`，智谱 /api/v1 即此格式）使用 `models[].slug`。
+/// OpenAI-compatible and Anthropic endpoints use the `data` field; the Codex remote model catalog
+/// (`{base}/models`, the format of Zhipu /api/v1) uses `models[].slug`.
 ///
-/// `models` 收成 `Value` 而非强类型：部分供应商会在 `data` 旁附带任意形状的
-/// `models`，而 serde 反序列化的是整个结构体，强类型字段一旦对不上就会连带
-/// `data` 一起解析失败（#7593）。
+/// `models` is taken as `Value` rather than a strong type: some providers attach a `models` of
+/// arbitrary shape next to `data`, and since serde deserializes the whole struct, a mismatch in a
+/// strongly typed field would make `data` fail to parse along with it (#7593).
 #[derive(Debug, Deserialize)]
 struct ModelsResponse {
     data: Option<Vec<ModelEntry>>,
@@ -38,8 +39,8 @@ struct ModelEntry {
     owned_by: Option<String>,
 }
 
-/// `models[]` 条目对应的模型 id：`slug` 优先，回退 OpenAI 风格的 `id`；
-/// 非数组、非对象、非字符串或空串一律跳过，绝不报错。
+/// Model id of a `models[]` entry: `slug` first, falling back to the OpenAI-style `id`;
+/// non-arrays, non-objects, non-strings and empty strings are all skipped, never an error.
 fn catalog_model_ids(models: Option<serde_json::Value>) -> Vec<String> {
     let Some(serde_json::Value::Array(entries)) = models else {
         return Vec::new();
@@ -60,11 +61,14 @@ const MAX_REQUEST_HEADERS: usize = 64;
 const MAX_HEADER_NAME_BYTES: usize = 256;
 const MAX_HEADER_VALUE_BYTES: usize = 16 * 1024;
 
-/// 404/405 响应体截断长度：避免把几十 KB HTML 404 页整页保留到错误串里。
+/// Truncation length of 404/405 response bodies: avoids keeping a whole HTML 404 page of tens of
+/// KB in the error string.
 const ERROR_BODY_MAX_CHARS: usize = 512;
 
-/// 已知的「Anthropic 协议兼容子路径」后缀；按长度降序，最长前缀优先匹配。
-/// baseURL 命中这些后缀时，候选列表会追加「剥离后缀再拼 /v1/models / /models」的版本。
+/// Known "Anthropic protocol compatible subpath" suffixes; in descending order of length, so the
+/// longest match wins.
+/// When a baseURL hits one of these suffixes, the candidate list gets an extra "strip the suffix
+/// and append /v1/models / /models" version.
 const KNOWN_COMPAT_SUFFIXES: &[&str] = &[
     "/api/claudecode",
     "/api/anthropic",
@@ -77,9 +81,9 @@ const KNOWN_COMPAT_SUFFIXES: &[&str] = &[
     "/claude",
 ];
 
-/// 获取供应商的可用模型列表
+/// Get the list of models available from a provider
 ///
-/// 使用 OpenAI 兼容的 GET /v1/models 端点，按候选列表顺序尝试。
+/// Uses the OpenAI-compatible GET /v1/models endpoint, trying the candidates in order.
 pub async fn fetch_models(
     base_url: &str,
     api_key: &str,
@@ -229,16 +233,18 @@ fn build_model_fetch_headers(
     Ok(headers)
 }
 
-/// 构造「模型列表端点」的候选 URL 列表
+/// Build the list of candidate URLs for the "model list endpoint"
 ///
-/// 候选顺序：
-/// 1. `models_url_override` 非空 → 只返回它
-/// 2. baseURL 拼 `/v1/models`；若已以版本段 `/v{N}` 结尾（`/v1`、智谱
-///    `/api/coding/paas/v4` 等），版本号已在路径里，改拼 `/models`
-/// 3. 版本段非 `/v1`（如 `/v4`）时再追加 `/v1/models` 作为兜底次候选
-/// 4. 若 baseURL 命中 [`KNOWN_COMPAT_SUFFIXES`]，剥离后缀再拼 `/v1/models`、`/models`
+/// Candidate order:
+/// 1. `models_url_override` non-empty → return only it
+/// 2. baseURL plus `/v1/models`; if it already ends in a version segment `/v{N}` (`/v1`, Zhipu
+///    `/api/coding/paas/v4` etc.), the version is already in the path, so append `/models` instead
+/// 3. when the version segment is not `/v1` (such as `/v4`), also append `/v1/models` as a
+///    secondary fallback candidate
+/// 4. if baseURL hits [`KNOWN_COMPAT_SUFFIXES`], strip the suffix and append `/v1/models` and
+///    `/models`
 ///
-/// 结果已去重且保持首次出现顺序。
+/// The result is deduplicated, keeping the order of first appearance.
 pub fn build_models_url_candidates(
     base_url: &str,
     is_full_url: bool,
@@ -273,12 +279,13 @@ pub fn build_models_url_candidates(
         return Ok(candidates);
     }
 
-    // baseURL 已以版本段 /v{N} 结尾时（如 `/v1`、智谱 `/api/coding/paas/v4`），
-    // OpenAI 惯例的模型端点是 `{base}/models`，不能再补 `/v1`
-    // （否则 .../coding/paas/v4/v1/models → 404）。
+    // When the baseURL already ends in a version segment /v{N} (such as `/v1`, Zhipu
+    // `/api/coding/paas/v4`), the OpenAI convention for the models endpoint is `{base}/models`,
+    // and `/v1` must not be appended again (otherwise .../coding/paas/v4/v1/models → 404).
     if ends_with_version_segment(trimmed) {
         candidates.push(format!("{trimmed}/models"));
-        // 版本段非 /v1 时，保留旧的 /v1/models 作为兜底次候选（正确路径已在前）。
+        // When the version segment is not /v1, keep the old /v1/models as a secondary fallback
+        // candidate (the correct path already comes first).
         if !trimmed.ends_with("/v1") {
             candidates.push(format!("{trimmed}/v1/models"));
         }
@@ -294,7 +301,7 @@ pub fn build_models_url_candidates(
         }
     }
 
-    // 候选最多 3 条，线性去重即可，不值得上 HashSet。
+    // At most 3 candidates, so linear deduplication is enough and a HashSet isn't worth it.
     let mut unique: Vec<String> = Vec::with_capacity(candidates.len());
     for url in candidates {
         if !unique.iter().any(|u| u == &url) {
@@ -305,7 +312,8 @@ pub fn build_models_url_candidates(
     Ok(unique)
 }
 
-/// 截断响应体到 [`ERROR_BODY_MAX_CHARS`] 字符，避免 HTML 404 页占用错误串。
+/// Truncate the response body to [`ERROR_BODY_MAX_CHARS`] characters, so an HTML 404 page doesn't
+/// fill up the error string.
 fn truncate_body(body: String) -> String {
     if body.chars().count() <= ERROR_BODY_MAX_CHARS {
         body
@@ -316,10 +324,11 @@ fn truncate_body(body: String) -> String {
     }
 }
 
-/// 若 baseURL 以任一已知兼容子路径结尾，返回剥离后的剩余部分；否则 `None`。
+/// If baseURL ends with any known compatible subpath, return what remains after stripping it;
+/// otherwise `None`.
 ///
-/// 依赖 [`KNOWN_COMPAT_SUFFIXES`] 按长度降序排列，确保最长前缀优先命中
-/// （否则 `/anthropic` 会提前匹配掉 `/api/anthropic` 的场景）。
+/// Relies on [`KNOWN_COMPAT_SUFFIXES`] being in descending order of length, so the longest suffix
+/// matches first (otherwise `/anthropic` would match early in the `/api/anthropic` case).
 fn strip_compat_suffix(base_url: &str) -> Option<&str> {
     for suffix in KNOWN_COMPAT_SUFFIXES {
         if base_url.ends_with(*suffix) {
@@ -329,9 +338,10 @@ fn strip_compat_suffix(base_url: &str) -> Option<&str> {
     None
 }
 
-/// 判断 baseURL 是否以 OpenAI 风格的版本段 `/v{N}` 结尾（`N` 为一个或多个数字），
-/// 例如 `/v1`、`.../paas/v4`。这类 URL 版本号已在路径中，模型端点应为
-/// `{base}/models`，不能再补 `/v1`（智谱 Coding Plan 即 `.../coding/paas/v4`）。
+/// Determine whether baseURL ends with an OpenAI-style version segment `/v{N}` (`N` being one or
+/// more digits), such as `/v1` or `.../paas/v4`. For such URLs the version is already in the path,
+/// the models endpoint should be `{base}/models`, and `/v1` must not be appended (the Zhipu Coding
+/// Plan is `.../coding/paas/v4`).
 fn ends_with_version_segment(url: &str) -> bool {
     let last = url.rsplit('/').next().unwrap_or("");
     last.strip_prefix('v')
@@ -424,8 +434,8 @@ mod tests {
 
     #[test]
     fn test_candidates_zhipu_coding_paas_v4() {
-        // 智谱 Coding Plan 端点以 /v4 版本段结尾：模型端点是 {base}/models，
-        // 正确路径必须排在 .../v4/v1/models（404）之前。
+        // The Zhipu Coding Plan endpoint ends in a /v4 version segment: the models endpoint is
+        // {base}/models, and the correct path must come before .../v4/v1/models (404).
         let c =
             build_models_url_candidates("https://open.bigmodel.cn/api/coding/paas/v4", false, None)
                 .unwrap();
@@ -591,8 +601,8 @@ mod tests {
 
     #[test]
     fn test_candidates_longer_suffix_wins() {
-        // baseURL 以 /api/anthropic 结尾时，应剥离整个 /api/anthropic，
-        // 而不是只剥离 /anthropic（那样会得到残缺的 https://.../api 根）。
+        // When baseURL ends in /api/anthropic, the whole /api/anthropic should be stripped, not
+        // just /anthropic (which would give an incomplete https://.../api root).
         let c = build_models_url_candidates("https://api.z.ai/api/anthropic", false, None).unwrap();
         assert_eq!(
             c,
@@ -612,7 +622,8 @@ mod tests {
 
     #[test]
     fn test_candidates_deduplicate() {
-        // 虚构 case：baseURL 就是 "scheme://host"，剥不出子路径，应只有一个候选。
+        // Hypothetical case: baseURL is just "scheme://host", no subpath can be stripped, so
+        // there should be only one candidate.
         let c = build_models_url_candidates("https://host.example.com", false, None).unwrap();
         assert_eq!(c.len(), 1);
     }
@@ -646,9 +657,9 @@ mod tests {
 
     #[test]
     fn test_parse_response_with_non_zhipu_models_field() {
-        // 回归 #7593：部分供应商的 /models 响应在标准 `data` 之外还附带顶层
-        // `models` 字段（条目为 OpenAI 风格的 {id, ...}，无 slug）。整个响应
-        // 的反序列化不应因此失败。
+        // Regression #7593: some providers' /models responses carry a top-level `models` field
+        // besides the standard `data` (entries are OpenAI-style {id, ...}, without slug).
+        // Deserializing the whole response must not fail because of it.
         let json = r#"{
             "data": [
                 {"id": "model-a", "name": "model-a", "max_tokens": 32000, "context_window": 400000},
@@ -669,7 +680,7 @@ mod tests {
 
     #[test]
     fn test_catalog_model_ids_slug_then_id() {
-        // `models` 条目解析：slug 优先，回退 id，两者皆缺时跳过。
+        // `models` entry parsing: slug first, falling back to id, and skip when both are missing.
         let json = r#"{"models": [
             {"slug": "glm-4.7"},
             {"id": "openai-shaped"},
@@ -686,7 +697,7 @@ mod tests {
 
     #[test]
     fn test_parse_response_tolerates_any_models_shape() {
-        // #7593：data 合法时，任意形状的 models 都不能让整体解析失败
+        // #7593: when data is valid, a models of any shape must not make the whole parse fail
         for models in [
             r#"["a","b"]"#,
             r#"{"count":1}"#,
@@ -698,7 +709,7 @@ mod tests {
             let resp: ModelsResponse = serde_json::from_str(&json).unwrap();
             assert_eq!(resp.data.unwrap()[0].id, "model-a");
         }
-        // 无 data 时：非字符串 id 跳过，slug 照常可用
+        // Without data: a non-string id is skipped, and slug works as usual
         let resp: ModelsResponse =
             serde_json::from_str(r#"{"models":[{"slug":"glm","id":123}]}"#).unwrap();
         assert_eq!(catalog_model_ids(resp.models), vec!["glm".to_string()]);

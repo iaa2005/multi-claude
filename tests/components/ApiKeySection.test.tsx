@@ -2,7 +2,8 @@ import { render, screen } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import { ApiKeySection } from "@/components/providers/forms/shared/ApiKeySection";
 
-// 测试的 i18n 是空资源，推广语传了 defaultValue: "" 会变成空串；这里让 t() 原样返回 key
+// The test i18n has empty resources, so promo text passed defaultValue: ""
+// becomes an empty string; here t() is made to return the key as is
 vi.mock("react-i18next", () => ({
   useTranslation: () => ({ t: (key: string) => key }),
 }));

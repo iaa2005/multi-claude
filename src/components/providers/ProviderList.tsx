@@ -57,14 +57,14 @@ import {
   type SwitchModeInput,
 } from "@/components/providers/presentation";
 
-/** 切换式应用（Claude Code / Codex / Gemini CLI / Grok Build）的模式状态和动作，由供应商页传入。 */
+/** Mode state and actions of switching apps (Claude Code / Codex / Gemini CLI / Grok Build), passed in by the provider page. */
 export type SwitchModeProps = Omit<SwitchModeInput, "app" | "t" | "providers">;
 
 interface ProviderListProps {
   providers: Record<string, Provider>;
   currentProviderId: string;
   appId: AppId;
-  /** 直连切换 / 共存式的添加 / Pi 的启用 / Claude Desktop 的切换 */
+  /** Direct switch / coexisting add / Pi enable / Claude Desktop switch */
   onSwitch: (provider: Provider) => void;
   onEdit: (provider: Provider) => void;
   onDelete: (provider: Provider) => void;
@@ -76,17 +76,19 @@ interface ProviderListProps {
   onOpenWebsite: (url: string) => void;
   onOpenTerminal?: (provider: Provider) => void;
   onCreate?: () => void;
-  /** OpenClaw 的默认模型、Hermes 的当前供应商 */
+  /** OpenClaw's default model, Hermes's current provider */
   onSetAsDefault?: (provider: Provider, modelId?: string) => void;
-  /** 切换式应用必传：按模式 tab 算卡片 */
+  /** Required for switching apps: compute cards by mode tab */
   switchMode?: SwitchModeProps;
   isLoading?: boolean;
-  /** 搜索面板开关由页头按钮控制时传入；不传则列表自己管（只能 ⌘F 打开） */
+  /** Passed when the search panel toggle is controlled by a header button; otherwise the list manages it (can only be opened with ⌘F) */
   searchOpen?: boolean;
   onSearchOpenChange?: (open: boolean) => void;
   /**
-   * 模式行右端给搜索框留的位置（null＝位置还没挂上，先不画）；不传则放在列表第一行右端，
-   * 与第一个分组标题同行
+   * Position reserved for the search box at the right end of the mode row (null
+   * = the slot is not attached yet, draw nothing); if not passed, it goes at
+   * the right end of the first line of the list, on the same line as the first
+   * group title
    */
   searchSlot?: HTMLElement | null;
 }
@@ -145,9 +147,11 @@ export function ProviderList({
     error: piCurrentStateError,
   } = usePiCurrentState(appId === "pi");
   const isPiStateReady = appId !== "pi" || isPiCurrentStateSuccess;
-  // 累加式应用要等 live 里有哪些供应商读回来（成功或失败）才知道卡片该进哪个分区；
-  // 在那之前按加载中画骨架，不然卡片先全落进「可添加」，读回来再整体搬到「已添加」。
-  // 一张卡都没有时不用等，直接出空状态
+  // Additive apps must wait until the providers in live are read back (success
+  // or failure) to know which section a card goes in; until then draw skeletons
+  // as loading, otherwise all cards first fall into "可添加" (Available to add)
+  // and then move wholesale to "已添加" (Added) once read. With no cards at all no
+  // waiting is needed; show the empty state directly
   const isLiveMembershipPending =
     (appId === "opencode" && isOpencodeLiveIdsPending) ||
     (appId === "openclaw" && isOpenclawLiveIdsPending) ||
@@ -220,11 +224,14 @@ export function ProviderList({
       }
     },
     onError: (error: unknown) => {
-      // Tauri invoke 的 reject 值是后端序列化出的纯字符串而非 Error 对象，
-      // 取 .message 只会得到 undefined（空 toast）。
+      // The reject value of a Tauri invoke is a plain string serialized by the
+      // backend, not an Error object, so taking .message would only give
+      // undefined (an empty toast).
       toast.error(extractErrorMessage(error) || t("settings.importFailed"));
-      // 导入失败前也可能已产生需要上屏的副作用：GrokBuild 官方登录态下点
-      // 导入，命令层会先补种官方条目、随后才因 live 不可导入而报错。
+      // Side effects needing to be shown may already exist before an import
+      // fails: clicking import in GrokBuild's official login state, the command
+      // layer first reseeds the official entry and only then errors because
+      // live cannot be imported.
       queryClient.invalidateQueries({ queryKey: ["providers", appId] });
     },
   });
@@ -248,8 +255,9 @@ export function ProviderList({
 
       const key = event.key.toLowerCase();
       if ((event.metaKey || event.ctrlKey) && key === "f") {
-        // 正在输入框/可编辑区域中时不抢占 Ctrl+F（例如添加供应商表单里
-        // ProviderPresetSelector 的搜索框），避免与其同名快捷键冲突。
+        // Do not steal Ctrl+F while in an input/editable area (e.g. the search
+        // box of ProviderPresetSelector in the add provider form), to avoid
+        // conflicting with its shortcut of the same name.
         if (isTextEditableTarget(document.activeElement)) return;
         event.preventDefault();
         if (isSearchOpen) {
@@ -277,7 +285,9 @@ export function ProviderList({
     }
   }, [isSearchOpen, focusSearch]);
 
-  // 每家可被搜到的文字：名称、备注、官网、请求地址（请求地址要解析配置，只随列表变化重算）
+  // Searchable text of each provider: name, notes, website, request address
+  // (the address requires parsing config, recomputed only when the list
+  // changes)
   const searchIndex = useMemo(
     () =>
       sortedProviders.map((provider) => ({
@@ -295,7 +305,8 @@ export function ProviderList({
     [sortedProviders],
   );
 
-  // 关掉面板就不再过滤：搜索词留着，下次打开还在，但列表不会悄悄少几家
+  // Closing the panel stops filtering: the search term stays and is there next
+  // time it opens, but the list does not silently show fewer providers
   const filteredProviders = useMemo(() => {
     const keyword = isSearchOpen ? searchTerm.trim().toLowerCase() : "";
     if (!keyword) return sortedProviders;
@@ -306,8 +317,9 @@ export function ProviderList({
 
   const sections = useMemo<ProviderSection[]>(() => {
     if (switchMode) {
-      // 队列按没过滤的全部供应商剔掉已不存在的 id：序号和上下移要按完整队列算，
-      // 搜索只决定画哪些卡
+      // The queue removes nonexistent ids by the full unfiltered provider list:
+      // ordinals and up/down moves are computed by the full queue; search only
+      // decides which cards to draw
       const known = new Set(sortedProviders.map((p) => p.id));
       return buildSwitchSections({
         ...switchMode,
@@ -433,7 +445,8 @@ export function ProviderList({
     );
   }
 
-  // 「当前」只用来决定额度自动刷新：Pi 没有当前项，OMO / Hermes 各看自己的当前项
+  // "Current" only decides quota auto refresh: Pi has no current item; OMO /
+  // Hermes each look at their own current item
   const isCurrentFor = (provider: Provider) => {
     if (appId === "pi") return false;
     if (provider.category === "omo") return provider.id === currentOmoId;
@@ -464,7 +477,8 @@ export function ProviderList({
     />
   );
 
-  // 搜索框放在列表上方第一行的最右端，不盖住卡片、打开时卡片也不下移
+  // The search box goes at the far right of the first line above the list, not
+  // covering cards, and cards do not move down when it opens
   const searchField = (
     <AnimatePresence>
       {isSearchOpen && (
@@ -530,8 +544,10 @@ export function ProviderList({
     </div>
   );
 
-  // 没有模式行的应用：第一个分组标题和搜索框同一行。这一行一直在（搜不到结果时只剩搜索框），
-  // 输入框在树里的位置不变，打字中途不会因为结果清空被重新挂载而丢焦点
+  // Apps without a mode row: the first group title and the search box share a
+  // line. This line is always present (with no search results only the search
+  // box remains), so the input keeps the same position in the tree and does not
+  // lose focus by remounting when results empty mid-typing
   const hostedSearch = searchSlot !== undefined;
   const leadSection = sections[0];
   const liftLeadTitle =
@@ -541,7 +557,7 @@ export function ProviderList({
   const showListHeader =
     !hostedSearch && (Boolean(leadSection?.title) || isSearchOpen);
 
-  // 卡片列表铺满主区域，和页头同宽
+  // The card list fills the main area, as wide as the header
   return (
     <div className="space-y-4">
       {piStateErrorNotice}

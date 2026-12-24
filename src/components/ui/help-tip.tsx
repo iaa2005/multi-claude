@@ -4,22 +4,28 @@ import { CircleHelp } from "lucide-react";
 import { cn } from "@/lib/utils";
 
 /**
- * 说明卡（v7 第八轮「?」，规格见 docs/research/2026-09-30-ui-design-v7/HELP_BRIEF.md）。
+ * Explanation card (v7 round 8 "?"; spec in
+ * docs/research/2026-09-30-ui-design-v7/HELP_BRIEF.md).
  *
- * - 悬停 300ms 打开，移开 200ms 关闭（移进卡片不关）；键盘聚焦立即打开。
- *   只认键盘聚焦（:focus-visible）：弹层打开时 Radix 会把焦点自动放到里面第一个可聚焦元素，
- *   「?」常常就是那个，鼠标点开弹层不该顺带弹出说明卡。
- * - 点一下固定，Escape 或点别处关闭。
- * - 不抢焦点（modal=false），卡片里不放按钮、表单、链接。
- * - 只放规则和术语解释；会丢东西、要重启这类后果写在按钮、确认框或 toast 里，不进这里。
+ * - Opens after 300ms of hover, closes 200ms after moving away (moving into the
+ *   card doesn't close it); opens immediately on keyboard focus. Only
+ *   recognizes keyboard focus (:focus-visible): when a popover opens, Radix
+ *   automatically puts focus on the first focusable element inside, which is
+ *   often the "?", and opening a popover by mouse shouldn't pop up the card
+ *   along the way.
+ * - Click to pin; Escape or clicking elsewhere closes.
+ * - Doesn't steal focus (modal=false); no buttons, forms or links in the card.
+ * - Only rules and term explanations; consequences such as losing things or
+ *   needing a restart go on buttons, confirmation dialogs or toasts, not here.
  *
- * 深色小气泡（tooltip.tsx）只给纯图标按钮报名字，不放说明句子。
+ * The dark small bubble (tooltip.tsx) only reports names for icon-only buttons
+ * and holds no explanatory sentences.
  */
 
 const OPEN_DELAY = 300;
 const CLOSE_DELAY = 200;
 
-/** 焦点是不是键盘带来的（Tab / 方向键）；浏览器不认 :focus-visible 时按键盘处理 */
+/** Whether focus came from the keyboard (Tab / arrow keys); when the browser doesn't recognize :focus-visible, treat it as keyboard */
 function isKeyboardFocus(element: HTMLElement) {
   try {
     return element.matches(":focus-visible");
@@ -73,7 +79,7 @@ function useHoverCard() {
       setOpen(true);
     },
     onOpenChange: (next: boolean) => {
-      // Escape / 点别处
+      // Escape / clicking elsewhere
       if (!next) {
         clear();
         setPinned(false);
@@ -128,16 +134,16 @@ function HelpCard({
 }
 
 export interface HelpTipProps {
-  /** 卡片标题，同时是「?」按钮的无障碍名字。写成问题或名词。 */
+  /** Card title, also the accessible name of the "?" button. Written as a question or a noun. */
   title: string;
-  /** 正文，一句话，≤ 80 字。 */
+  /** Body, one sentence, ≤ 80 characters. */
   children: React.ReactNode;
   side?: "top" | "bottom";
   align?: "start" | "end";
   className?: string;
 }
 
-/** 放在被解释的词后面的「?」按钮。 */
+/** The "?" button placed after the word being explained. */
 export function HelpTip({
   title,
   children,
@@ -151,7 +157,7 @@ export function HelpTip({
 
   return (
     <PopoverPrimitive.Root open={hover.open} onOpenChange={hover.onOpenChange}>
-      {/* 卡片只在打开时挂载；屏幕阅读器读这份一直在的副本 */}
+      {/* The card mounts only when open; screen readers read this always-present copy */}
       <span id={descId} className="sr-only">
         {children}
       </span>
@@ -191,9 +197,9 @@ export function HelpTip({
 }
 
 export interface DisabledReasonProps {
-  /** 为什么不能点。为空时原样渲染子元素。 */
+  /** Why it can't be clicked. When empty, render the child as is. */
   reason?: React.ReactNode;
-  /** 一个按钮。有原因时会被设成 aria-disabled（不用原生 disabled，否则收不到悬停也进不了 Tab 顺序），点击无效。 */
+  /** A button. When there is a reason it is set to aria-disabled (not the native disabled, otherwise it can't receive hover or enter the Tab order), and clicks have no effect. */
   children: React.ReactElement<{
     onClick?: React.MouseEventHandler;
     "aria-disabled"?: boolean | "true" | "false";
@@ -206,8 +212,10 @@ export interface DisabledReasonProps {
 }
 
 /**
- * 禁用原因挂在按钮本身上：悬停 / 聚焦按钮时出现说明卡。
- * 菜单、对话框、抽屉这类浮层里的禁用原因照旧写成看得见的第二行，不用这个组件。
+ * The disable reason hangs on the button itself: the explanation card appears
+ * on hovering / focusing the button. Disable reasons in overlays such as menus,
+ * dialogs and drawers are still written as a visible second line, without using
+ * this component.
  */
 export function DisabledReason({
   reason,

@@ -29,7 +29,7 @@ function renderSheet(props: { dismissOnOutsideClick?: boolean } = {}) {
   return { onOpenChange };
 }
 
-/** Radix 在下一帧才开始听外部 pointerdown：先让它挂上，再点遮罩外面 */
+/** Radix starts listening for external pointerdown only on the next frame: let it attach first, then click outside the overlay */
 async function clickOutside() {
   await act(async () => {
     await new Promise((resolve) => setTimeout(resolve, 0));

@@ -356,7 +356,7 @@ async fn propfind_exists(
 
 // ─── Service detection & error helpers ───────────────────────
 
-/// Check if a URL points to Jianguoyun (坚果云).
+/// Check if a URL points to Jianguoyun (`坚果云`).
 pub fn is_jianguoyun(url: &str) -> bool {
     Url::parse(url)
         .ok()
@@ -494,7 +494,7 @@ mod tests {
 
     #[test]
     fn redact_url_hides_credentials_and_query_values() {
-        // userinfo 与整个 query 一并剥离，host+path 保留用于诊断。
+        // Strip the userinfo and the whole query; keep host+path for diagnostics.
         let redacted = redact_url("https://alice:secret@example.com:8443/dav?token=abc&foo=1");
         assert_eq!(redacted, "https://example.com:8443/dav");
         assert!(!redacted.contains("secret"));

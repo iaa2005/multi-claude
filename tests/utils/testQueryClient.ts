@@ -11,7 +11,7 @@ export const createTestQueryClient = () =>
     },
   });
 
-/** `render`，外面包一层 QueryClientProvider（`rerender` 也保留）。 */
+/** `render`, wrapped in a QueryClientProvider (`rerender` is kept too). */
 export const renderWithQueryClient = (
   ui: ReactElement,
   options?: Omit<RenderOptions, "wrapper">,

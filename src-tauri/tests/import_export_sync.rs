@@ -15,7 +15,7 @@ fn sync_enabled_to_codex_writes_enabled_servers() {
     let _guard = test_mutex().lock().unwrap_or_else(|e| e.into_inner());
     reset_test_fs();
 
-    // 模拟 Codex 已安装/已初始化：存在 ~/.codex 目录
+    // Simulate Codex installed / initialized: the ~/.codex directory exists
     let path = cc_switch_lib::get_codex_config_path();
     if let Some(parent) = path.parent() {
         fs::create_dir_all(parent).expect("create codex dir");
@@ -50,7 +50,7 @@ fn sync_enabled_to_codex_preserves_non_mcp_content_and_style() {
     let _guard = test_mutex().lock().unwrap_or_else(|e| e.into_inner());
     reset_test_fs();
 
-    // 预置含有顶层注释与非 MCP 键的 config.toml
+    // Preset a config.toml with top-level comments and non-MCP keys
     let path = cc_switch_lib::get_codex_config_path();
     if let Some(parent) = path.parent() {
         fs::create_dir_all(parent).expect("create codex dir");
@@ -63,7 +63,7 @@ mode = "dev"
 "#;
     fs::write(&path, seed).expect("seed config.toml");
 
-    // 启用一个 MCP 项，触发增量写入
+    // Enable an MCP entry to trigger an incremental write
     let mut config = MultiAppConfig::default();
     config.mcp.codex.servers.insert(
         "echo".into(),
@@ -77,7 +77,7 @@ mode = "dev"
     cc_switch_lib::sync_enabled_to_codex(&config).expect("sync codex");
 
     let text = fs::read_to_string(&path).expect("read config.toml");
-    // 顶层注释与非 MCP 键应保留
+    // Top-level comments and non-MCP keys should be kept
     assert!(
         text.contains("# top-comment"),
         "top comment should be preserved"
@@ -112,7 +112,7 @@ fn sync_enabled_to_codex_migrates_erroneous_mcp_dot_servers_to_mcp_servers() {
     if let Some(parent) = path.parent() {
         fs::create_dir_all(parent).expect("create codex dir");
     }
-    // 预置错误的 mcp.servers 风格（应迁移为顶层 mcp_servers）
+    // Preset the wrong mcp.servers style (should be migrated to top-level mcp_servers)
     let seed = r#"[mcp]
   other = "keep"
   [mcp.servers]
@@ -131,7 +131,7 @@ fn sync_enabled_to_codex_migrates_erroneous_mcp_dot_servers_to_mcp_servers() {
 
     cc_switch_lib::sync_enabled_to_codex(&config).expect("sync codex");
     let text = fs::read_to_string(&path).expect("read config.toml");
-    // 应迁移到顶层 mcp_servers，并移除错误的 mcp.servers 表
+    // Should migrate to top-level mcp_servers and remove the wrong mcp.servers table
     assert!(
         text.contains("mcp_servers"),
         "should migrate to mcp_servers table"
@@ -158,7 +158,7 @@ disabled = { type = "stdio", command = "noop" }
     )
     .expect("seed config file");
 
-    let config = MultiAppConfig::default(); // 无启用项
+    let config = MultiAppConfig::default(); // No enabled entries
     cc_switch_lib::sync_enabled_to_codex(&config).expect("sync codex");
 
     let text = fs::read_to_string(&path).expect("read config.toml");
@@ -217,7 +217,8 @@ fn sync_single_server_to_codex_fails_closed_on_invalid_toml() {
     if let Some(parent) = path.parent() {
         fs::create_dir_all(parent).expect("create codex dir");
     }
-    // 含用户内容 + 语法错误的 config.toml：同步必须报错且不得覆盖文件
+    // config.toml with user content + a syntax error: sync must error and must not overwrite the
+    // file
     let broken = "model = \"gpt-5.5\"\ninvalid = [\n";
     fs::write(&path, broken).expect("write invalid config");
 
@@ -354,7 +355,7 @@ url = "https://example.com"
     let changed = cc_switch_lib::import_from_codex(&mut config).expect("import codex");
     assert!(changed >= 2, "should import both servers");
 
-    // v3.7.0: 检查统一结构
+    // v3.7.0: check the unified structure
     let servers = config
         .mcp
         .servers
@@ -405,7 +406,7 @@ command = "echo"
     .expect("write codex config");
 
     let mut config = MultiAppConfig::default();
-    // v3.7.0: 在统一结构中创建已存在的服务器
+    // v3.7.0: create an already existing server in the unified structure
     config.mcp.servers = Some(std::collections::HashMap::new());
     config.mcp.servers.as_mut().unwrap().insert(
         "existing".to_string(),
@@ -418,7 +419,7 @@ command = "echo"
             }),
             apps: cc_switch_lib::McpApps {
                 claude: false,
-                codex: false, // 初始未启用
+                codex: false, // Initially not enabled
                 gemini: false,
                 grokbuild: false,
                 opencode: false,
@@ -436,7 +437,7 @@ command = "echo"
     let changed = cc_switch_lib::import_from_codex(&mut config).expect("import codex");
     assert!(changed >= 1, "should mark change for enabled flag");
 
-    // v3.7.0: 检查统一结构
+    // v3.7.0: check the unified structure
     let entry = config
         .mcp
         .servers
@@ -445,10 +446,10 @@ command = "echo"
         .get("existing")
         .expect("existing entry");
 
-    // 验证 Codex 应用已启用
+    // Verify the Codex app is enabled
     assert!(entry.apps.codex, "Codex app should be enabled after import");
 
-    // 验证现有配置被保留（server 不应被覆盖）
+    // Verify the existing config is kept (server should not be overwritten)
     let spec = entry.server.as_object().expect("server spec");
     assert_eq!(
         spec.get("command").and_then(|v| v.as_str()),
@@ -463,7 +464,7 @@ fn sync_claude_enabled_mcp_projects_to_user_config() {
     reset_test_fs();
     let home = ensure_test_home();
 
-    // 模拟 Claude 已安装/已初始化：存在 ~/.claude 目录
+    // Simulate Claude installed / initialized: the ~/.claude directory exists
     fs::create_dir_all(home.join(".claude")).expect("create claude dir");
 
     let mut config = MultiAppConfig::default();
@@ -537,7 +538,7 @@ fn import_from_claude_merges_into_config() {
     .expect("write claude json");
 
     let mut config = MultiAppConfig::default();
-    // v3.7.0: 在统一结构中创建已存在的服务器
+    // v3.7.0: create an already existing server in the unified structure
     config.mcp.servers = Some(std::collections::HashMap::new());
     config.mcp.servers.as_mut().unwrap().insert(
         "stdio-enabled".to_string(),
@@ -549,7 +550,7 @@ fn import_from_claude_merges_into_config() {
                 "command": "prev"
             }),
             apps: cc_switch_lib::McpApps {
-                claude: false, // 初始未启用
+                claude: false, // Initially not enabled
                 codex: false,
                 gemini: false,
                 grokbuild: false,
@@ -568,7 +569,7 @@ fn import_from_claude_merges_into_config() {
     let changed = cc_switch_lib::import_from_claude(&mut config).expect("import from claude");
     assert!(changed >= 1, "should mark at least one change");
 
-    // v3.7.0: 检查统一结构
+    // v3.7.0: check the unified structure
     let entry = config
         .mcp
         .servers
@@ -577,13 +578,13 @@ fn import_from_claude_merges_into_config() {
         .get("stdio-enabled")
         .expect("entry exists");
 
-    // 验证 Claude 应用已启用
+    // Verify the Claude app is enabled
     assert!(
         entry.apps.claude,
         "Claude app should be enabled after import"
     );
 
-    // 验证现有配置被保留（server 不应被覆盖）
+    // Verify the existing config is kept (server should not be overwritten)
     let server = entry.server.as_object().expect("server obj");
     assert_eq!(
         server.get("command").and_then(|v| v.as_str()).unwrap_or(""),
@@ -599,7 +600,7 @@ fn create_backup_skips_missing_file() {
     let home = ensure_test_home();
     let config_path = home.join(".cc-switch").join("config.json");
 
-    // 未创建文件时应返回空字符串，不报错
+    // Should return an empty string without error when no file has been created
     let result = ConfigService::create_backup(&config_path).expect("create backup");
     assert!(
         result.is_empty(),
@@ -680,7 +681,8 @@ fn create_backup_retains_only_latest_entries() {
         latest_path.display()
     );
 
-    // 进一步确认保留的条目包含一些历史文件，说明清理逻辑仅裁剪多余部分
+    // Further confirm that the kept entries include some historical files, showing that cleanup
+    // only trims the excess
     let manual_kept = entries
         .iter()
         .filter_map(|entry| entry.file_name().into_string().ok())

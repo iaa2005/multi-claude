@@ -109,7 +109,7 @@ describe("PromptFormPanel", () => {
     expect(
       screen.getByRole("button", { name: "prompts.saveAndOverwrite:SOUL.md" }),
     ).toBeInTheDocument();
-    // 删除只在列表里，编辑页底栏只有取消和保存
+    // Delete is only in the list; the edit page footer only has cancel and save
     expect(
       screen.queryByRole("button", { name: "common.delete" }),
     ).not.toBeInTheDocument();

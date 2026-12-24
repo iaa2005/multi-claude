@@ -86,7 +86,7 @@ export function LogConfigPanel() {
         </Select>
       </div>
 
-      {/* 日志级别说明 */}
+      {/* Log level descriptions */}
       <div className="rounded-lg bg-subtle p-4 text-xs space-y-1.5">
         <p className="font-medium text-fg-2 mb-2">
           {t("settings.advanced.logConfig.levelHint")}

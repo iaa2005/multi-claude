@@ -8,34 +8,37 @@ import {
 import { isKeyboardModality } from "@/lib/inputModality";
 
 export interface HoverTipProps {
-  /** 提示内容：说这个按钮做什么，一句短话。为空时原样渲染子元素。 */
+  /** Tooltip content: says what the button does, one short sentence. When empty, render the child as is. */
   content?: React.ReactNode;
-  /** 一个可聚焦的元素（按钮）；需要能接收 ref。 */
+  /** A focusable element (button); needs to accept a ref. */
   children: React.ReactElement;
   side?: "top" | "bottom" | "left" | "right";
   align?: "start" | "center" | "end";
-  /** 鼠标离开触发元素后关闭，提示本身不接收指针事件。 */
+  /** Closes once the mouse leaves the trigger element; the tooltip itself receives no pointer events. */
   disableHoverableContent?: boolean;
 }
 
-/** 文案末尾的「…」是菜单项「会弹出对话框」的约定，放进提示里像被截断，去掉。 */
+/** The "…" at the end of copy is the convention for menu items that "会弹出对话框" (open a dialog); in a tooltip it looks truncated, so remove it. */
 function stripEllipsis(content: React.ReactNode): React.ReactNode {
   return typeof content === "string"
     ? content.replace(/\s*(…|\.{3})$/, "")
     : content;
 }
 
-/** Radix 的 onFocus 会在 defaultPrevented 时跳过打开（composeEventHandlers） */
+/** Radix's onFocus skips opening when defaultPrevented (composeEventHandlers) */
 function keepClosedUnlessKeyboard(event: React.FocusEvent) {
   if (!isKeyboardModality()) event.preventDefault();
 }
 
 /**
- * 全局悬停提示：移上去立即显示深色胶囊。自带 0 延迟的 Provider，放在哪里都能用。
- * 纯图标按钮一律用它报操作内容；按钮自己仍要有 aria-label。
+ * Global hover tooltip: shows a dark pill immediately on hover. Brings its own
+ * 0-delay Provider, so it works anywhere. All icon-only buttons use it to
+ * report the action; the button itself still needs an aria-label.
  *
- * 只认键盘带来的聚焦：菜单 / 弹层关闭时 Radix 会把焦点还给触发按钮，
- * 那次回焦不能当成悬停，否则「⋯」的提示会弹出来并一直留着（鼠标根本没在上面）。
+ * Only recognizes keyboard focus: when a menu / popover closes, Radix returns
+ * focus to the trigger button, and that returned focus must not count as hover,
+ * otherwise the "⋯" tooltip would pop up and stay (with the mouse not on it at
+ * all).
  */
 export function HoverTip({
   content,

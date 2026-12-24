@@ -2,9 +2,11 @@ import type { AppId } from "@/lib/api/types";
 import type { PerApp, Profile, ProfileScope } from "@/lib/api/profiles";
 
 /**
- * 应用页 → 所属项目分组（后端 ProfileScope::for_app 的前端镜像，两处同步）
+ * App page → the project group it belongs to (frontend mirror of the backend
+ * ProfileScope::for_app, keep both in sync)
  *
- * 不在映射里的应用不支持 Profile，其标签页不渲染切换器。
+ * Apps not in the mapping do not support Profile and their tabs do not render
+ * the switcher.
  */
 export const APP_PROFILE_SCOPE: Partial<Record<AppId, ProfileScope>> = {
   claude: "claude",
@@ -12,7 +14,7 @@ export const APP_PROFILE_SCOPE: Partial<Record<AppId, ProfileScope>> = {
   codex: "codex",
 };
 
-/** 分组内的 payload 槽位 key（后端 ProfileScope::apps 的前端镜像） */
+/** payload slot keys within a group (frontend mirror of the backend ProfileScope::apps) */
 const SCOPE_SLOT_KEYS: Record<ProfileScope, (keyof PerApp<unknown>)[]> = {
   claude: ["claude"],
   "claude-desktop": ["claude-desktop"],
@@ -20,9 +22,11 @@ const SCOPE_SLOT_KEYS: Record<ProfileScope, (keyof PerApp<unknown>)[]> = {
 };
 
 /**
- * 项目在某分组是否拍过快照（任一槽位非 null 即视为拍过）
+ * Whether the project has taken a snapshot in a group (any non-null slot counts
+ * as taken)
  *
- * 未拍过的项目在该分组应用时不改动配置，只绑定 current 标记。
+ * A project never snapshotted does not change config when applied in that
+ * group; it only binds the current mark.
  */
 export function hasScopeSnapshot(profile: Profile, scope: ProfileScope) {
   const { providers, mcp, skills, prompts } = profile.payload;

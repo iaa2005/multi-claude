@@ -24,7 +24,7 @@ const TAURI_ENDPOINT = "http://tauri.local";
 const useDragSortMock = vi.fn();
 const useSortableMock = vi.fn();
 const providerCardRenderSpy = vi.fn();
-/** 某张卡片最近一次渲染拿到的 props。 */
+/** The props a card received in its latest render. */
 const lastProps = (id: string) =>
   providerCardRenderSpy.mock.calls
     .map((call) => call[0])
@@ -210,7 +210,8 @@ describe("ProviderList Component", () => {
     expect(
       screen.getByRole("heading", { name: "provider.noProviders" }),
     ).toBeInTheDocument();
-    // 页头已经有实心的「添加供应商」，空状态里的两个按钮都是描边
+    // The page header already has a solid "Add provider", so both buttons in
+    // the empty state are outlined
     const importButton = screen.getByRole("button", {
       name: "provider.importCurrent",
     });
@@ -260,7 +261,7 @@ describe("ProviderList Component", () => {
     expect(screen.getByTestId("drag-attr-b")).toHaveTextContent("b");
     expect(screen.getByTestId("drag-attr-a")).toHaveTextContent("a");
 
-    // 直连那家显示「使用中」，其余是「切换」
+    // The direct one shows "In use", the rest "Switch"
     expect(screen.getByTestId("status-b")).toHaveTextContent(
       "providerCard.status.inUse",
     );
@@ -600,7 +601,8 @@ describe("ProviderList Component", () => {
     });
     fireEvent.keyDown(window, { key: "f", ctrlKey: true });
     const input = screen.getByRole("textbox", { name: "Search providers" });
-    // 同一行：标题和搜索框共用列表的第一行，第一个分组里不再重复画标题
+    // Same row: the title and search box share the first row of the list, and
+    // the first group doesn't draw the title again
     const header = input.closest("div.min-h-8");
     expect(header).toContainElement(heading);
     expect(
@@ -610,7 +612,8 @@ describe("ProviderList Component", () => {
 
     fireEvent.change(input, { target: { value: "nothing-matches" } });
     expect(screen.getByText("No providers match your search.")).toBeVisible();
-    // 结果清空时输入框还是同一个节点，焦点不丢
+    // When the results are cleared the input is still the same node, focus
+    // isn't lost
     expect(screen.getByRole("textbox", { name: "Search providers" })).toBe(
       input,
     );
@@ -827,7 +830,7 @@ describe("ProviderList Component", () => {
         .filter((props) => props.provider.id === "inactive-pi");
       expect(currentCards).not.toHaveLength(0);
       expect(inactiveCards).not.toHaveLength(0);
-      // Pi 只有启用 / 停用，没有路由、队列、健康状态
+      // Pi only has enable / disable, no routing, queue or health status
       for (const props of [currentCards.at(-1), inactiveCards.at(-1)]) {
         expect(props.isCurrent).toBe(false);
         expect(props.isInConfig).toBe(true);
@@ -923,7 +926,7 @@ describe("ProviderList Component", () => {
       />,
     );
 
-    // 读到 Pi 当前配置之前不能改
+    // Nothing can be changed before Pi's current config is read
     const enable = await screen.findByTestId("add-inactive-pi");
     await waitFor(() => expect(enable).toBeEnabled());
     fireEvent.click(enable);

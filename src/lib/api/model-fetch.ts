@@ -14,10 +14,13 @@ export interface ModelFetchOptions {
 }
 
 /**
- * 把表单里的本地代理 Header 覆盖 JSON 解析成取模型列表时要携带的请求头。
+ * Parse the local proxy header override JSON in the form into the request
+ * headers to carry when fetching the model list.
  *
- * 与转发路径共用 parseHeaderOverrideJson 的校验规则；解析失败或覆盖为空时
- * 静默返回 undefined（回退到不带覆盖头取模型），格式错误由表单字段本身提示。
+ * Shares the validation rules of parseHeaderOverrideJson with the forwarding
+ * path; when parsing fails or the override is empty, silently returns undefined
+ * (falling back to fetching models without override headers), and format errors
+ * are reported by the form field itself.
  */
 export function modelFetchRequestHeaders(
   headersJson: string,
@@ -30,17 +33,22 @@ export function modelFetchRequestHeaders(
 }
 
 /**
- * 从供应商获取可用模型列表
+ * Get the list of available models from a provider
  *
- * 使用 OpenAI 兼容的 GET /v1/models 端点。优先用 `modelsUrl` 精确覆写；
- * 否则后端会对 baseURL 生成候选列表并按序尝试（含"剥离 /anthropic 等兼容子路径"兜底）。
+ * Uses the OpenAI-compatible GET /v1/models endpoint. `modelsUrl` takes
+ * precedence as an exact override;
+ * otherwise the backend generates a candidate list for baseURL and tries them
+ * in order (including the fallback of "stripping compatible subpaths such as
+ * /anthropic").
  *
- * 该接口可以获取数据格式为
- * OpenAI Chat Completion {"data": [{"id": "xxx","owned_by": "xxx"}]} 文档：https://developers.openai.com/api/reference/resources/models/methods/list
- * 和
- * Anthropic兼容 {"data":[{"id":"xxx"}]} 文档：https://platform.claude.com/docs/en/api/models/list
- * 这两种端点的模型列表
- * 特别支持智谱 OpenAI Responses {"models":[{"slug":"xxx"}]} 端点：https://open.bigmodel.cn/api/v1/models
+ * This interface can fetch model lists from both kinds of endpoint with the
+ * data format
+ * OpenAI Chat Completion {"data": [{"id": "xxx","owned_by": "xxx"}]} docs:
+ * https://developers.openai.com/api/reference/resources/models/methods/list and
+ * Anthropic compatible {"data":[{"id":"xxx"}]} docs:
+ * https://platform.claude.com/docs/en/api/models/list with special support for
+ * the Zhipu OpenAI Responses {"models":[{"slug":"xxx"}]} endpoint:
+ * https://open.bigmodel.cn/api/v1/models
  */
 export async function fetchModelsForConfig(
   baseUrl: string,
@@ -66,15 +74,17 @@ export interface OpenCodeModelRef {
   modelId: string;
 }
 
-/** 获取 OpenCode 当前运行时可用模型（包含 OAuth 与 Zen 免费模型）。 */
+/** Get the models currently available to the OpenCode runtime (including OAuth and Zen free models). */
 export async function getOpenCodeModels(): Promise<OpenCodeModelRef[]> {
   return invoke("get_opencode_models");
 }
 
 /**
- * 获取 Codex OAuth (ChatGPT Plus/Pro 反代) 可用模型列表
+ * Get the list of models available to Codex OAuth (ChatGPT Plus/Pro reverse
+ * proxy)
  *
- * Codex OAuth 使用 ChatGPT 的 backend-api/codex 端点，不兼容普通 /v1/models。
+ * Codex OAuth uses ChatGPT's backend-api/codex endpoint, which is not
+ * compatible with the ordinary /v1/models.
  */
 export async function fetchCodexOauthModels(
   accountId?: string | null,
@@ -84,7 +94,7 @@ export async function fetchCodexOauthModels(
   });
 }
 
-/** 获取当前 xAI OAuth 账号可访问的模型列表。 */
+/** Get the list of models accessible to the current xAI OAuth account. */
 export async function fetchXaiOauthModels(
   accountId?: string | null,
 ): Promise<FetchedModel[]> {
@@ -94,14 +104,14 @@ export async function fetchXaiOauthModels(
 }
 
 /**
- * 根据错误类型显示对应的 toast 提示
+ * Show the toast matching the error type
  */
 export function showFetchModelsError(
   err: unknown,
   t: TFunction,
   opts?: { hasApiKey: boolean; hasBaseUrl: boolean },
 ): void {
-  // 前端预检：缺少必填字段
+  // Frontend pre-check: required field missing
   if (opts && !opts.hasBaseUrl && !opts.hasApiKey) {
     toast.error(t("providerForm.fetchModelsNeedConfig"));
     return;
@@ -115,14 +125,15 @@ export function showFetchModelsError(
     return;
   }
 
-  // 解析后端错误字符串
+  // Parse the backend error string
   const msg = String(err);
 
   if (msg.includes("HTTP 401") || msg.includes("HTTP 403")) {
     toast.error(t("providerForm.fetchModelsAuthFailed"));
     return;
   }
-  // 所有候选端点均返回 404/405：供应商可能未开放 /models 接口，或 Base URL 有误
+  // All candidate endpoints returned 404/405: the provider may not expose a
+  // /models endpoint, or the Base URL is wrong
   if (msg.includes("All candidates failed")) {
     toast.error(t("providerForm.fetchModelsEndpointNotFound"));
     return;
@@ -140,6 +151,6 @@ export function showFetchModelsError(
     return;
   }
 
-  // 通用兜底
+  // Generic fallback
   toast.error(t("providerForm.fetchModelsFailed"));
 }

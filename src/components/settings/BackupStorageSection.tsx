@@ -29,13 +29,14 @@ export function formatBytes(bytes: number): string {
   return `${(bytes / (1024 * 1024 * 1024)).toFixed(2)} GB`;
 }
 
-/** 各类备份的位置与大小，删不删由用户决定（类别与路径由后端给出） */
+/** Location and size of each kind of backup; the user decides whether to delete (the categories and paths are given by the backend) */
 export function BackupStorageSection() {
   const { t } = useTranslation();
   const { locations, isLoading, isError, remove, isDeleting } =
     useBackupLocations();
   const [pending, setPending] = useState<BackupLocation | null>(null);
-  // 默认折叠：备份类别多时列表较长，标题行仍显示合计大小
+  // Collapsed by default: with many backup categories the list is long, and the
+  // title row still shows the total size
   const [open, setOpen] = useState(false);
 
   const itemText = (id: string, field: "name" | "hint") =>

@@ -25,17 +25,17 @@ import {
   type WhatsNewEntry,
 } from "@/lib/whatsNew";
 
-/** 默认展开的版本数，更早的折叠起来，跳了很多版本也不会撑满弹窗 */
+/** Number of versions expanded by default; earlier ones are collapsed, so skipping many versions doesn't overflow the dialog */
 const EXPANDED_VERSIONS = 3;
 
 interface WhatsNewDialogProps {
   open: boolean;
   onClose: () => void;
-  /** 新到旧 */
+  /** Newest to oldest */
   entries: WhatsNewEntry[];
-  /** 启动弹出时传当前版本，标题写「已更新到 vX」；不传是关于页的「近期更新」 */
+  /** Pass the current version when popping up at startup, and the title says "已更新到 vX" (updated to vX); without it this is "近期更新" (recent updates) on the About page */
   updatedTo?: string;
-  /** 上次看过的版本，副标题写「自 vX 以来的更新」 */
+  /** The last seen version; the subtitle says "自 vX 以来的更新" (updates since vX) */
   since?: string;
 }
 
@@ -60,7 +60,8 @@ export function WhatsNewDialog({
   };
 
   const handleViewFull = () => {
-    // 只有一个版本就直接打开这一版，多个版本打开更新日志列表
+    // With only one version open that version directly; with several, open the
+    // changelog list
     openExternal(
       changelogUrl(
         language,
@@ -151,9 +152,12 @@ export function WhatsNewDialog({
 }
 
 /**
- * 启动时的更新摘要：当前版本比 settings.json 里记的 whatsNewSeenVersion 新，
- * 就把这之间有内容的版本弹给用户看，关掉后记下当前版本。
- * 排在欢迎弹窗和「界面改版了」后面，那两个确认时会顺手记下当前版本，不会接着弹。
+ * Update summary at startup: if the current version is newer than
+ * whatsNewSeenVersion recorded in settings.json, show the user the versions
+ * with content in between, and record the current version after closing.
+ * Queued after the welcome popup and "界面改版了" (the UI has been redesigned);
+ * confirming those records the current version along the way, so this doesn't
+ * pop up next.
  */
 export function WhatsNewNotice() {
   const queryClient = useQueryClient();
@@ -183,7 +187,9 @@ export function WhatsNewNotice() {
     [due, seen, currentVersion],
   );
 
-  // 打开时把内容定格：确认后设置刷新、区间变空，关闭动画里内容不会被清掉
+  // Freeze the content on open: after confirmation the settings refresh and the
+  // range becomes empty, and the content must not be cleared during the closing
+  // animation
   const [shown, setShown] = useState<{
     entries: WhatsNewEntry[];
     since?: string;
@@ -210,7 +216,8 @@ export function WhatsNewNotice() {
     }
   }, [settings, currentVersion, queryClient]);
 
-  // 区间里没有可显示的内容：静默记下当前版本，下次升级才有准确的起点
+  // Nothing to show in the range: silently record the current version, so the
+  // next upgrade has an accurate starting point
   useEffect(() => {
     if (!due || entries.length > 0 || stampedRef.current) return;
     stampedRef.current = true;

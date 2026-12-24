@@ -14,20 +14,21 @@ import { isValidUserAgentHeader } from "@/lib/userAgent";
 import { USER_AGENT_PRESETS } from "@/config/userAgentPresets";
 
 interface CustomUserAgentFieldProps {
-  /** 输入框的 id（用于 label htmlFor）；两个表单需传入各自唯一值。 */
+  /** id of the input (for label htmlFor); the two forms must each pass a unique value. */
   id: string;
   value: string;
   onChange: (value: string) => void;
-  /** 字段名后「?」里的说明；「只在路由、聚合模式下生效」由调用方在分组开头说一次。 */
+  /** Explanation in the "?" after the field name; "only takes effect in routing and aggregation modes" is said once by the caller at the start of the group. */
   help: string;
 }
 
 /**
- * 供应商级自定义 User-Agent 字段（Claude / Codex 表单共用）。
+ * Provider-level custom User-Agent field (shared by the Claude / Codex forms).
  *
- * 含标签 + 输入框 + 右侧预设下拉菜单 + 实时合法性提示。校验口径与后端
- * `parse_custom_user_agent` 一致（见 `@/lib/userAgent`），非法时给非阻断红字提示
- * （运行时仍会静默忽略）。
+ * Includes label + input + preset dropdown menu on the right + live validity
+ * hint. The validation rule matches the backend `parse_custom_user_agent` (see
+ * `@/lib/userAgent`); when invalid a non-blocking red hint is shown (still
+ * silently ignored at runtime).
  */
 export function CustomUserAgentField({
   id,

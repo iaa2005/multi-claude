@@ -1,19 +1,23 @@
-//! Grok Build 供应商链接附带的 `config.toml`：只收选中的那张 `[model."<名称>"]` 表。
+//! The `config.toml` attached to a Grok Build provider link: only the selected `[model."<名称>"]`
+//! table is accepted.
 //!
-//! 一个供应商在 live 里只拥有一张模型表（`live/project/grok.rs`），所以链接里的其他表不
-//! 导入。选中的表按白名单收：显示名、说明、接口类型、窗口、采样和重试参数等照搬；地址、
-//! Key、模型名用合并后的值（URL 参数优先）。
+//! A provider owns only one model table in live (`live/project/grok.rs`), so the other tables in
+//! the link are not imported. The selected table is accepted by allowlist: display name,
+//! description, API type, window, sampling and retry parameters and so on are copied as is;
+//! address, Key and model name use the merged values (URL parameters take precedence).
 //!
-//! 链接是不可信输入：让 Grok 运行凭据提供器（`auth_provider`）、读环境变量
-//! （`env_http_headers`）或本机证书（`mtls_cert_dir`）的表直接拒绝；`env_key` 丢掉，Key
-//! 用链接自己给的（只给了 `env_key` 的链接由调用方拒绝）。
+//! A link is untrusted input: tables that make Grok run a credential provider (`auth_provider`),
+//! read environment variables (`env_http_headers`) or local certificates (`mtls_cert_dir`) are
+//! rejected outright; `env_key` is dropped and the Key given by the link itself is used (a link
+//! that gives only `env_key` is rejected by the caller).
 
 use toml_edit::{DocumentMut, Item, Table, TableLike, Value};
 
 use crate::error::AppError;
 use crate::grok_config::{DEFAULT_API_BACKEND, DEFAULT_CONTEXT_WINDOW};
 
-/// 可以从链接带进来的键（Grok Build 1.0.50 的模型表，去掉地址、凭据和下面拒绝的）。
+/// Keys that may be brought in from a link (the model table of Grok Build 1.0.50, minus address,
+/// credentials and the ones rejected below).
 const PROFILE_KEYS: &[&str] = &[
     "name",
     "description",
@@ -47,18 +51,19 @@ const PROFILE_KEYS: &[&str] = &[
     "reasoning_summary",
 ];
 
-/// 运行凭据提供器、读环境变量或本机证书：链接带了就拒绝导入。
+/// Running a credential provider, reading environment variables or local certificates: a link that
+/// carries these is refused import.
 const REJECTED_PROFILE_KEYS: &[&str] = &["auth_provider", "env_http_headers", "mtls_cert_dir"];
 
-/// 链接里选中的模型表，已按白名单过滤。
+/// The model table selected by the link, already filtered by the allowlist.
 pub(super) struct GrokLinkProfile {
-    /// 表名（`models.default` 指向的名字）。
+    /// Table name (the name `models.default` points to).
     pub name: String,
     table: Table,
     model: Option<String>,
     base_url: Option<String>,
     api_key: Option<String>,
-    /// 表用 `env_key` 取 Key。
+    /// The table takes its Key via `env_key`.
     pub declares_env_key: bool,
 }
 
@@ -107,8 +112,9 @@ impl GrokLinkProfile {
         self.api_key.clone()
     }
 
-    /// 写成供应商行的 `config`。地址、Key、模型名用合并后的值；表里没写显示名、接口类型、
-    /// 窗口时补上和模板一样的默认值（live 的形状校验要求它们）。
+    /// Write the provider row's `config`. Address, Key and model name use the merged values; when
+    /// the table does not specify display name, API type or window, fill in the same defaults as
+    /// the template (the live shape validation requires them).
     pub(super) fn render(
         &self,
         display_name: &str,
@@ -160,7 +166,8 @@ impl GrokLinkProfile {
     }
 }
 
-/// `models.default` 指向的表；没写或指不到时取唯一的一张表。
+/// The table that `models.default` points to; when it is not written or points nowhere, take the
+/// only table.
 fn selected_profile(doc: &DocumentMut) -> Result<(String, &dyn TableLike), AppError> {
     let tables = doc
         .get("model")
@@ -205,7 +212,7 @@ fn undecorated_value(value: &Value) -> Value {
     value
 }
 
-/// 去掉原文的注释和空白；子表保留成子表。
+/// Strip the original comments and whitespace; sub-tables stay sub-tables.
 fn undecorated(item: &Item) -> Item {
     match item {
         Item::Value(value) => Item::Value(undecorated_value(value)),

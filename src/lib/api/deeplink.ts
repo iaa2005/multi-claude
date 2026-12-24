@@ -24,14 +24,14 @@ export interface DeepLinkImportRequest {
   endpoint?: string;
   apiKey?: string;
   icon?: string;
-  /** 图标下载地址；确认框里经 `fetchDeeplinkIcon` 下载、重新编码后放进 `icon` */
+  /** Icon download address; downloaded via `fetchDeeplinkIcon` in the confirmation dialog, re-encoded and put into `icon` */
   iconUrl?: string;
   model?: string;
   notes?: string;
   haikuModel?: string;
   sonnetModel?: string;
   opusModel?: string;
-  /** 接口格式，后端按应用换算成各自的字段 */
+  /** API format; the backend converts it into each app's own fields */
   apiFormat?:
     | "anthropic"
     | "openai_chat"
@@ -85,12 +85,12 @@ export type ImportResult =
     }
   | { type: "skill"; key: string };
 
-/** 后端暂存、等前端处理的深链接（解析结果或解析错误） */
+/** A deep link held by the backend awaiting frontend processing (parse result or parse error) */
 export type PendingDeepLink =
   | { kind: "import"; request: DeepLinkImportRequest }
   | { kind: "error"; url: string; error: string };
 
-/** 带编号的待处理深链接：编号用于确认清除和去重 */
+/** A pending deep link with a number: the number is used to confirm clearing and to deduplicate */
 export interface PendingDeepLinkEntry {
   id: number;
   link: PendingDeepLink;
@@ -132,8 +132,10 @@ export const deeplinkApi = {
   },
 
   /**
-   * 下载链接里 `iconUrl` 指向的图标，返回核对过类型的 data URI；
-   * 任何失败（地址不合规、超时、类型不符等）都返回 null，原因只进后端日志
+   * Download the icon pointed to by `iconUrl` in the link, returning a data URI
+   * whose type has been verified;
+   * any failure (non-compliant address, timeout, type mismatch etc.) returns
+   * null, with the reason only going to the backend log
    */
   fetchDeeplinkIcon: async (url: string): Promise<string | null> => {
     return invoke("fetch_deeplink_icon", { url });

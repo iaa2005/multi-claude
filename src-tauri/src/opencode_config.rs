@@ -70,17 +70,17 @@ fn resolve_config_path(dir: &Path) -> Result<PathBuf, AppError> {
     Ok(dir.join("opencode.json"))
 }
 
-/// 获取 OpenCode SQLite 数据库路径
-/// 优先级: OPENCODE_DB 环境变量 > XDG_DATA_HOME > ~/.local/share/opencode
+/// Get the OpenCode SQLite database path
+/// Priority: OPENCODE_DB environment variable > XDG_DATA_HOME > ~/.local/share/opencode
 pub fn get_opencode_db_path() -> PathBuf {
-    // 支持 OPENCODE_DB 环境变量覆盖（忽略空字符串）
+    // Support overriding with the OPENCODE_DB environment variable (empty strings ignored)
     if let Ok(custom_path) = std::env::var("OPENCODE_DB") {
         if !custom_path.is_empty() {
             let path = PathBuf::from(&custom_path);
             if path.is_absolute() {
                 return path;
             }
-            // 相对路径基于数据目录
+            // Relative paths are based on the data directory
             return get_opencode_data_dir().join(path);
         }
     }
@@ -89,15 +89,15 @@ pub fn get_opencode_db_path() -> PathBuf {
 }
 
 fn get_opencode_data_dir() -> PathBuf {
-    // 尊重 XDG_DATA_HOME（按 XDG 规范，空字符串视为未设置）
+    // Honor XDG_DATA_HOME (per the XDG spec, an empty string counts as unset)
     if let Ok(xdg_data) = std::env::var("XDG_DATA_HOME") {
         if !xdg_data.is_empty() {
             return PathBuf::from(xdg_data).join("opencode");
         }
     }
 
-    // OpenCode 使用 xdg-basedir，不遵守 macOS/Windows 平台约定，
-    // 所有平台默认都落在 ~/.local/share/opencode
+    // OpenCode uses xdg-basedir and does not follow macOS/Windows platform conventions; by
+    // default it lands in ~/.local/share/opencode on all platforms
     crate::config::get_home_dir()
         .join(".local")
         .join("share")
@@ -544,9 +544,11 @@ pub fn set_provider_with_format(
             }
         };
 
-        // 判空要连「存在但不是对象」一起算：否则写入会静默失效——界面显示添加成功而
-        // 文件里没有。provider 段是 cc-switch 的投影区，归一化不会碰用户自有的
-        // model / theme 等顶层配置；providers 是原生声明，格式有误时拒绝而不是清空。
+        // The emptiness check must also cover "present but not an object": otherwise the write
+        // silently has no effect, with the UI showing a successful add while the file lacks it.
+        // The provider section is cc-switch's projection area, and normalization does not touch
+        // the user's own top-level settings such as model / theme; providers are native
+        // declarations, so a malformed format is rejected rather than cleared.
         match full_config.get(key) {
             Some(Value::Object(_)) => {}
             Some(_) if format == OpenCodeConfigFormat::V2 => {
@@ -1078,8 +1080,10 @@ mod tests {
         let temp = tempfile::tempdir().expect("tempdir");
         let _guard = TestHomeGuard::set(temp.path());
 
-        // 顶层数组/标量会让下游 `config["provider"] = …` 触发 serde_json panic。
-        // 顶层 null 例外——serde_json 会把它自动升级成对象，本来就不炸。
+        // A top-level array or scalar would make the downstream `config["provider"] = …` trigger
+        // a serde_json panic.
+        // A top-level null is the exception: serde_json upgrades it to an object automatically,
+        // so it never blows up.
         for malformed in ["[]", "[{\"a\":1}]", "42", "\"oops\""] {
             write_config(temp.path(), malformed);
             let result = read_opencode_config();
@@ -1102,7 +1106,8 @@ mod tests {
         let temp = tempfile::tempdir().expect("tempdir");
         let _guard = TestHomeGuard::set(temp.path());
 
-        // `"mcp": []` 时旧代码的 as_object_mut 返回 None → 写入静默失效
+        // With `"mcp": []` the old code's as_object_mut returned None → the write silently had no
+        // effect
         write_config(temp.path(), "{\"model\": \"keep-me\", \"mcp\": []}");
 
         set_mcp_server("echo", json!({"command": "npx"})).expect("set must succeed");

@@ -20,7 +20,8 @@ vi.mock("sonner", () => ({
   },
 }));
 
-// 只关心模式层：卡片画成按钮，按 presentation 的 key 找；「更多」菜单里的项加 menu- 前缀
+// Only the mode layer matters: draw cards as buttons found by the presentation
+// key; items in the "More" menu get the menu- prefix
 vi.mock("@/components/providers/ProviderCard", () => ({
   ProviderCard: ({ provider, presentation }: any) => (
     <div data-testid={`card-${provider.id}`}>
@@ -108,7 +109,8 @@ function renderPanel(
 beforeEach(() => {
   vi.mocked(toast.info).mockClear();
   vi.mocked(toast.success).mockClear();
-  // jsdom 没有 scrollIntoView，确认框里的下拉打开时会调
+  // jsdom has no scrollIntoView, which the dropdown in the confirmation dialog
+  // calls when opened
   Element.prototype.scrollIntoView = vi.fn();
 });
 
@@ -221,13 +223,14 @@ describe("SwitchModePanel — Stack mode", () => {
       screen.queryByText("proxy.stackMode.codexStale.title"),
     ).not.toBeInTheDocument();
 
-    // 同一份：再拉一次还是关着。
+    // The same one: still closed after fetching again.
     await queryClient.invalidateQueries({ queryKey: ["providers", "codex"] });
     expect(
       screen.queryByText("proxy.stackMode.codexStale.title"),
     ).not.toBeInTheDocument();
 
-    // 同一个供应商又改了一次目录：同样的客户端，但已经是新的一份。
+    // The same provider changed the catalog again: same clients, but it is
+    // already a new one.
     revision = "r2";
     await queryClient.invalidateQueries({ queryKey: ["providers", "codex"] });
     expect(
@@ -306,7 +309,8 @@ describe("SwitchModePanel — mode layer", () => {
     await user.click(
       await screen.findByRole("button", { name: /mode\.names\.stack/ }),
     );
-    // 行上只有名单的添加，「设为默认」在「更多」菜单里；没有会切模式的按钮
+    // Rows only have adding to the member list, with "Set as default" in the
+    // "More" menu; there is no mode-switching button
     const row = await screen.findByTestId("card-kimi");
     expect(
       Array.from(row.querySelectorAll("button")).map((b) => b.dataset.testid),
@@ -317,7 +321,7 @@ describe("SwitchModePanel — mode layer", () => {
       screen.getByRole("button", { name: "mode.activate.stack" }),
     );
     expect(await screen.findByText("mode.dialog.stackTitle")).toBeVisible();
-    // 预选直连那家，可以在框里换
+    // Preselect the direct one, which can be changed in the dialog
     const select = screen.getByRole("combobox", {
       name: "mode.dialog.stackDefault",
     });
@@ -325,7 +329,8 @@ describe("SwitchModePanel — mode layer", () => {
     await user.click(select);
     await user.click(await screen.findByRole("option", { name: "kimi" }));
     expect(select).toHaveTextContent("kimi");
-    // Claude 官方订阅进不了聚合，没有「官方只能做默认」的提示
+    // The Claude official subscription can't join aggregation, and there is no
+    // "official can only be the default" hint
     expect(screen.queryByTestId("stack-official-note")).not.toBeInTheDocument();
 
     await user.click(screen.getByText("mode.dialog.confirmStack"));
@@ -368,7 +373,8 @@ describe("SwitchModePanel — mode layer", () => {
     );
     await user.click(await screen.findByTestId("menu-setDefault-kimi"));
 
-    // 只记下选择：不进聚合、不走切换供应商
+    // Only record the choice: don't join aggregation, don't go through provider
+    // switching
     await waitFor(() =>
       expect(routeCalls).toEqual([{ appType: "claude", providerId: "kimi" }]),
     );
@@ -380,11 +386,12 @@ describe("SwitchModePanel — mode layer", () => {
         expect.anything(),
       ),
     );
-    // 记下的那家成了「切换后的默认」：自己不再有「设为默认」，原来那家有了
+    // The recorded one becomes "default after switching": it no longer has "Set
+    // as default" itself, and the previous one now has it
     await screen.findByTestId("menu-setDefault-a");
     expect(screen.queryByTestId("menu-setDefault-kimi")).not.toBeInTheDocument();
 
-    // 确认框预选它
+    // The confirmation dialog preselects it
     await user.click(
       screen.getByRole("button", { name: "mode.activate.stack" }),
     );
@@ -416,7 +423,8 @@ describe("SwitchModePanel — mode layer", () => {
     const other = provider("other");
     renderPanel("claude", { route: provider("route"), kimi, other }, onSwitch);
 
-    // 已添加的、还没添加的都能直接设为默认，走的是切换供应商（当场生效）
+    // Both added and not-yet-added ones can be set as default directly, going
+    // through provider switching (takes effect on the spot)
     fireEvent.click(await screen.findByTestId("menu-setDefault-kimi"));
     fireEvent.click(screen.getByTestId("menu-setDefault-other"));
     expect(onSwitch.mock.calls.map(([p]) => p)).toEqual([kimi, other]);
@@ -433,10 +441,13 @@ describe("SwitchModePanel — mode layer", () => {
     );
     renderPanel("claude", { a: provider("a"), kimi: provider("kimi") });
 
-    // 等模式读到了再换页签：生效的模式一变，查看的那格会跳回生效的那格
+    // Switch tabs only after the mode has been read: once the mode in effect
+    // changes, the viewed segment jumps back to the one in effect
     await screen.findByText("→ a");
     fireEvent.click(screen.getByRole("button", { name: /mode\.names\.stack/ }));
-    // 默认和路由目标是同一个指针：路由中改它就是当场换路由，只能在切换时的确认框里选
+    // The default and the routing target are the same pointer: changing it
+    // while routing changes the route on the spot, so it can only be chosen in
+    // the switch confirmation dialog
     expect(await screen.findByTestId("menu-setDefault-kimi")).toBeDisabled();
   });
 
@@ -484,14 +495,14 @@ describe("SwitchModePanel — mode layer", () => {
     fireEvent.click(
       await screen.findByRole("button", { name: /mode\.names\.route/ }),
     );
-    // 行上没有进入路由的按钮，入口只有通知条
+    // Rows have no button to enter routing; the only entry is the notice bar
     await screen.findByTestId("card-b");
     expect(screen.getByTestId("card-b").querySelector("button")).toBeNull();
     fireEvent.click(
       screen.getByRole("button", { name: "mode.activate.route" }),
     );
     expect(await screen.findByText("mode.dialog.routeTitle")).toBeVisible();
-    // 没有上次的路由目标时，预选直连那家
+    // With no last routing target, preselect the direct one
     expect(
       screen.getByRole("combobox", { name: "mode.dialog.routeTo" }),
     ).toHaveTextContent("b");

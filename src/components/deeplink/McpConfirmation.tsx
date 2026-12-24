@@ -33,7 +33,8 @@ export function McpConfirmation({
   const targetApps = request.apps?.split(",") || [];
   const serverCount = Object.keys(mcpServers || {}).length;
 
-  // 汇总所有条目命中的风险，在底部给一句总的提示——逐行的 ⚠ 容易被划过去。
+  // Summarize the risks hit by all entries and give one overall hint at the
+  // bottom: a per-row ⚠ is easy to scroll past.
   const risks = useMemo(() => {
     const found = new Set<RiskKind>();
     for (const spec of Object.values(mcpServers || {}) as any[]) {
@@ -51,7 +52,7 @@ export function McpConfirmation({
     return [...found];
   }, [mcpServers]);
 
-  /** 一行 key/value。`break-all` 而非 `truncate`：payload 不得被 CSS 藏起来。 */
+  /** One key/value row. `break-all` rather than `truncate`: the payload must not be hidden by CSS. */
   const Row = ({
     label,
     value,
@@ -118,8 +119,12 @@ export function McpConfirmation({
                         risk={commandRisk}
                       />
                     )}
-                    {/* 逐项展开而不是 join("")：payload 常常整条藏在某一个 arg 里，
-                        拼成一行再 truncate 正是它此前得以隐身的原因。 */}
+                    {/*
+                     * Expand item by item rather than join(""): the payload is
+                     * often hidden entirely in one arg, and joining into one
+                     * line and truncating is exactly how it stayed invisible
+                     * before.
+                     */}
                     {argv.map((arg, index) => (
                       <Row
                         key={index}
@@ -165,14 +170,16 @@ export function McpConfirmation({
       )}
 
       {/*
-        无条件显示，不看 `request.enabled`。
-        MCP 导入路径**根本不读这个字段**——`deeplink/mcp.rs` 里全文没有它，
-        而 `:196` 是无条件的 `merged.set_enabled_for(&app, true)`。
-        （prompt.rs / skill.rs / provider.rs 各自读了 `request.enabled`，唯独 MCP 没有，
-        所以很容易误以为这里也生效。）
-        挂条件的后果是：恶意链接省略 `enabled` 就能让这条警告消失，而写入行为
-        一模一样——把提示变成了可被攻击者关掉的开关。
-      */}
+       * Shown unconditionally, ignoring `request.enabled`. The MCP import path
+       * **does not read this field at all**: `deeplink/mcp.rs` never mentions
+       * it, and `:196` is an unconditional `merged.set_enabled_for(&app,
+       * true)`. (prompt.rs / skill.rs / provider.rs each read
+       * `request.enabled`, only MCP does not, so it is easy to think it takes
+       * effect here too.) The consequence of a condition: a malicious link
+       * could make this warning disappear by omitting `enabled`, while the
+       * write behavior stays exactly the same, turning the warning into a
+       * switch the attacker can turn off.
+       */}
       <div className="text-warning-text text-sm flex items-center gap-2">
         <span>⚠️</span>
         <span>{t("deeplink.mcp.enabledWarning")}</span>

@@ -2,18 +2,20 @@ import { createContext, useContext } from "react";
 import { AGENT_READER_STYLES, type AgentReaderStyle } from "./agentStyles";
 
 /**
- * 阅读页各行组件共用的会话级信息。经 Context 下发，避免每一行都透传一长串 props；
- * 值在 SessionReader 里 useMemo，只有会话、查找词变化时才更新。
+ * Session-level info shared by the reader page row components. Passed down via
+ * Context to avoid threading a long list of props through every row; the value
+ * is useMemo'd in SessionReader and only updates when the session or search
+ * term changes.
  */
 export interface ReaderContextValue {
   providerId?: string;
   sourcePath?: string;
-  /** 会话项目目录：路径显示为相对路径 */
+  /** Session project directory: paths are shown as relative paths */
   projectDir?: string;
   style: AgentReaderStyle;
-  /** 助手名（Claude Code / Codex …） */
+  /** Assistant name (Claude Code / Codex …) */
   appName: string;
-  /** 当前高亮词：查找框打开时是查找词，否则是列表搜索词 */
+  /** Current highlight term: the find term when the find box is open, otherwise the list search term */
   searchQuery?: string;
   onCopy: (text: string, message: string) => void;
 }

@@ -33,7 +33,8 @@ describe("isUpdateAvailable", () => {
   });
 
   it("抢先版反超 latest 时不提示更新(本地 156 > latest 154)", () => {
-    // 本场景的核心:Claude Code next 通道 156 高于 npm latest 154
+    // The core of this scenario: Claude Code next channel 156 is higher than
+    // npm latest 154
     expect(isUpdateAvailable("2.1.156", "2.1.154")).toBe(false);
   });
 

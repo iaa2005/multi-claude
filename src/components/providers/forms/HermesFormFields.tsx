@@ -190,8 +190,8 @@ export function HermesFormFields({
     onModelsChange(next);
   };
 
-  // 选中拉取到的模型：改 ID，再补上它已知的上下文长度。
-  // 补全可能晚到，要用最新的列表和回调提交。
+  // Pick a fetched model: change the ID, then fill in its known context length.
+  // The fill may arrive late, so commit with the latest list and callback.
   const [modelsRef, commitModels] = useCommittableRef(models, onModelsChange);
   const fillModelMetadata = useModelMetadataFill({
     baseUrl,
@@ -204,7 +204,8 @@ export function HermesFormFields({
         i === index ? { ...model, id } : model,
       ),
     );
-    // 补全晚到时这一行可能已经挪了位置（删了上面的行），按行 key 重新找。
+    // When the fill arrives late this row may have moved (a row above was
+    // deleted), so find it again by row key.
     const rowKey = modelKeysRef.current[index];
     fillModelMetadata(id, (metadata) => {
       const at = modelKeysRef.current.indexOf(rowKey);
@@ -278,8 +279,9 @@ export function HermesFormFields({
       <ApiKeySection
         value={apiKey}
         onChange={onApiKeyChange}
-        // Hermes 没有 OAuth-only 的免 key 官方供应商：即便是 official 预设
-        // （如 Nous Research）也需用户自填 key，故不让 official 禁用输入框。
+        // Hermes has no OAuth-only key-free official provider: even official
+        // presets (such as Nous Research) need the user to enter a key, so
+        // official doesn't disable the input.
         category={category === "official" ? undefined : category}
         shouldShowLink={shouldShowApiKeyLink}
         websiteUrl={websiteUrl}

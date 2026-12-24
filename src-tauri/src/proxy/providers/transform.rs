@@ -1,7 +1,7 @@
-//! 格式转换模块
+//! Format conversion module
 //!
-//! 实现 Anthropic ↔ OpenAI 格式转换，用于 OpenRouter 支持
-//! 参考: anthropic-proxy-rs
+//! Implements Anthropic ↔ OpenAI format conversion, used for OpenRouter support
+//! Reference: anthropic-proxy-rs
 
 use super::inline_think::split_leading_think_block;
 use crate::proxy::{
@@ -211,34 +211,36 @@ pub fn make_default_adaptive_thinking_explicit(body: &mut Value, client_model: O
     }
 }
 
-/// Anthropic 请求 → OpenAI Chat Completions 请求
+/// Anthropic request → OpenAI Chat Completions request
 ///
-/// 转换工具库 API：当前无生产调用方（连通性检查不再发真实请求，曾是其唯一 crate 内
-/// 消费者），但保留其转换逻辑与下方测试套件，供代理转换路径复用 / 未来接线。
+/// A conversion utility library API: there is currently no production caller (the connectivity
+/// check, once its only in-crate consumer, no longer sends real requests), but its conversion
+/// logic and the test suite below are kept for reuse by the proxy conversion path / future wiring.
 #[allow(dead_code)]
 pub fn anthropic_to_openai(body: Value) -> Result<Value, ProxyError> {
     anthropic_to_openai_with_reasoning_content(body, false)
 }
 
-/// Anthropic 请求 → OpenAI Chat Completions 请求
+/// Anthropic request → OpenAI Chat Completions request
 ///
-/// `preserve_reasoning_content` 仅用于明确需要 DeepSeek/MiMo
-/// `reasoning_content` 兼容字段的 provider。默认转换保持通用 OpenAI-compatible
-/// 请求体，避免向严格后端发送未知字段。
+/// `preserve_reasoning_content` is only for providers that explicitly need the DeepSeek/MiMo
+/// `reasoning_content` compatibility field. The default conversion keeps a generic
+/// OpenAI-compatible request body, to avoid sending unknown fields to strict backends.
 pub fn anthropic_to_openai_with_reasoning_content(
     body: Value,
     preserve_reasoning_content: bool,
 ) -> Result<Value, ProxyError> {
     let mut result = json!({});
 
-    // NOTE: 模型映射由上游统一处理（proxy::model_mapper），格式转换层只做结构转换。
+    // NOTE: Model mapping is handled centrally upstream (proxy::model_mapper); the format
+    // conversion layer only does structural conversion.
     if let Some(model) = body.get("model").and_then(|m| m.as_str()) {
         result["model"] = json!(model);
     }
 
     let mut messages = Vec::new();
 
-    // 处理 system prompt
+    // Handle the system prompt
     if let Some(system) = body.get("system") {
         if let Some(text) = system.as_str() {
             let text = strip_leading_anthropic_billing_header(text);
@@ -246,7 +248,8 @@ pub fn anthropic_to_openai_with_reasoning_content(
                 messages.push(json!({"role": "system", "content": text}));
             }
         } else if let Some(arr) = system.as_array() {
-            // 顶层 system 数组合并为一条 system 消息（跨轮字节稳定，不影响前缀缓存）
+            // The top-level system array is merged into one system message (byte-stable across
+            // turns, does not affect the prefix cache)
             let mut parts = Vec::new();
             for msg in arr {
                 if let Some(text) = msg.get("text").and_then(|t| t.as_str()) {
@@ -263,7 +266,7 @@ pub fn anthropic_to_openai_with_reasoning_content(
         }
     }
 
-    // 转换 messages
+    // Convert messages
     if let Some(msgs) = body.get("messages").and_then(|m| m.as_array()) {
         for msg in msgs {
             let role = msg.get("role").and_then(|r| r.as_str()).unwrap_or("user");
@@ -275,7 +278,7 @@ pub fn anthropic_to_openai_with_reasoning_content(
 
     result["messages"] = json!(messages);
 
-    // 转换参数 — o-series 模型需要 max_completion_tokens
+    // Convert parameters — o-series models need max_completion_tokens
     let model = body.get("model").and_then(|m| m.as_str()).unwrap_or("");
     if let Some(v) = body.get("max_tokens") {
         if is_openai_o_series(model) {
@@ -304,7 +307,7 @@ pub fn anthropic_to_openai_with_reasoning_content(
         }
     }
 
-    // 转换 tools (过滤 BatchTool)
+    // Convert tools (filter out BatchTool)
     if let Some(tools) = body.get("tools").and_then(|t| t.as_array()) {
         let openai_tools: Vec<Value> = tools
             .iter()
@@ -313,9 +316,10 @@ pub fn anthropic_to_openai_with_reasoning_content(
                 let mut function = json!({
                     "name": t.get("name").and_then(|n| n.as_str()).unwrap_or(""),
                 });
-                // 缺失的 description 省略而非输出 null：hosted 工具（web_search 等）
-                // 与未填描述的自定义/MCP 工具都不带该字段，严格上游收到 null 会
-                // 拒绝整个请求（400 "expected string, received null"）。
+                // Omit a missing description instead of outputting null: hosted tools (web_search
+                // and so on) and custom/MCP tools without a description do not carry the field,
+                // and a strict upstream receiving null rejects the whole request (400 "expected
+                // string, received null").
                 if let Some(description) = t.get("description").filter(|d| !d.is_null()) {
                     function["description"] = description.clone();
                 }
@@ -337,15 +341,16 @@ pub fn anthropic_to_openai_with_reasoning_content(
     Ok(result)
 }
 
-/// 为 OpenAI Chat Completions 流式请求注入 `stream_options.include_usage`。
+/// Inject `stream_options.include_usage` into OpenAI Chat Completions streaming requests.
 ///
-/// OpenAI 兼容上游在流式下默认不在 SSE 里返回 usage，必须显式声明 include_usage
-/// 才会在末尾吐 usage chunk。缺这一注入会导致流式请求的 token/成本/缓存全部漏记
-/// （input/output/cache 全为 0）。保留客户端可能透传的其它 stream_options 字段，
-/// 仅补 include_usage；非流式请求不动。
+/// OpenAI-compatible upstreams by default do not return usage in the SSE when streaming;
+/// include_usage must be declared explicitly for a usage chunk to be emitted at the end. Without
+/// this injection, the tokens/cost/cache of streaming requests all go unrecorded
+/// (input/output/cache all 0). Other stream_options fields the client may pass through are kept,
+/// only include_usage is added; non-streaming requests are left alone.
 ///
-/// 由 Claude→openai_chat（claude.rs）与 Codex Responses→Chat（transform_codex_chat.rs）
-/// 两条转换路径共用，确保两个客户端方向行为一致。
+/// Shared by the two conversion paths Claude→openai_chat (claude.rs) and Codex Responses→Chat
+/// (transform_codex_chat.rs), ensuring that both client directions behave the same.
 pub(crate) fn inject_openai_stream_include_usage(result: &mut Value) {
     let is_stream = result
         .get("stream")
@@ -401,7 +406,7 @@ fn map_tool_choice_to_chat(tool_choice: &Value) -> Value {
     }
 }
 
-/// 转换单条消息到 OpenAI 格式（可能产生多条消息）
+/// Convert a single message to the OpenAI format (may produce several messages)
 fn convert_message_to_openai(
     role: &str,
     content: Option<&Value>,
@@ -417,19 +422,20 @@ fn convert_message_to_openai(
         }
     };
 
-    // 字符串内容
+    // String content
     if let Some(text) = content.as_str() {
         result.push(json!({"role": role, "content": text}));
         return Ok(result);
     }
 
-    // 数组内容（多模态/工具调用）
+    // Array content (multimodal/tool calls)
     if let Some(blocks) = content.as_array() {
         let mut content_parts = Vec::new();
         let mut tool_calls = Vec::new();
         let mut pending_tool_media = Vec::new();
-        // reasoning_parts: 仅在兼容 DeepSeek/MiMo thinking tool-call 路径时
-        // 生成 reasoning_content，通用 OpenAI-compatible 路径不发送该非标准字段。
+        // reasoning_parts: reasoning_content is generated only on the DeepSeek/MiMo thinking
+        // tool-call compatibility path; the generic OpenAI-compatible path does not send this
+        // non-standard field.
         let mut reasoning_parts = Vec::new();
 
         for block in blocks {
@@ -462,7 +468,7 @@ fn convert_message_to_openai(
                     }));
                 }
                 "tool_result" => {
-                    // tool_result 变成单独的 tool role 消息
+                    // tool_result becomes a separate tool role message
                     let tool_use_id = block
                         .get("tool_use_id")
                         .and_then(|i| i.as_str())
@@ -492,7 +498,8 @@ fn convert_message_to_openai(
                     }));
                 }
                 "thinking" => {
-                    // 提取 thinking 内容，后续可作为 reasoning_content 传给需要它的上游。
+                    // Extract the thinking content, which can later be passed as
+                    // reasoning_content to upstreams that need it.
                     if let Some(thinking) = block.get("thinking").and_then(|t| t.as_str()) {
                         if !thinking.is_empty() {
                             reasoning_parts.push(thinking.to_string());
@@ -516,15 +523,15 @@ fn convert_message_to_openai(
         // before any ordinary message content from the same Anthropic turn.
         flush_pending_chat_tool_media(&mut result, &mut pending_tool_media);
 
-        // 添加带内容和/或工具调用的消息
+        // Add a message with content and/or tool calls
         if !content_parts.is_empty() || !tool_calls.is_empty() {
             let mut msg = json!({"role": role});
 
-            // 内容处理
+            // Content handling
             if content_parts.is_empty() {
                 msg["content"] = Value::Null;
             } else if content_parts.len() == 1 {
-                // 单 text block 简化为纯字符串
+                // Simplify a single text block to a plain string
                 if let Some(text) = content_parts[0].get("text") {
                     msg["content"] = text.clone();
                 } else {
@@ -534,7 +541,7 @@ fn convert_message_to_openai(
                 msg["content"] = json!(content_parts);
             }
 
-            // 工具调用
+            // Tool calls
             if !tool_calls.is_empty() {
                 msg["tool_calls"] = json!(tool_calls);
             }
@@ -554,12 +561,13 @@ fn convert_message_to_openai(
         return Ok(result);
     }
 
-    // 其他情况直接透传
+    // Pass through directly in other cases
     result.push(json!({"role": role, "content": content}));
     Ok(result)
 }
 
-/// 清理工具参数的 JSON schema，并为根 schema 补齐 OpenAI 要求的 object 类型。
+/// Clean the JSON schema of tool parameters and add the object type required by OpenAI to the root
+/// schema.
 pub fn clean_schema(schema: Value) -> Value {
     clean_schema_inner(schema, true)
 }
@@ -574,12 +582,12 @@ fn clean_schema_inner(mut schema: Value, is_root: bool) -> Value {
             obj.insert("properties".to_string(), json!({}));
         }
 
-        // 移除 "format": "uri"
+        // Remove "format": "uri"
         if obj.get("format").and_then(|v| v.as_str()) == Some("uri") {
             obj.remove("format");
         }
 
-        // 递归清理嵌套 schema
+        // Recursively clean nested schemas
         if let Some(properties) = obj.get_mut("properties").and_then(|v| v.as_object_mut()) {
             for (_, value) in properties.iter_mut() {
                 *value = clean_schema_inner(value.clone(), false);
@@ -593,7 +601,7 @@ fn clean_schema_inner(mut schema: Value, is_root: bool) -> Value {
     schema
 }
 
-/// OpenAI 响应 → Anthropic 响应
+/// OpenAI response → Anthropic response
 pub fn openai_to_anthropic(body: Value) -> Result<Value, ProxyError> {
     let choices = body
         .get("choices")
@@ -611,15 +619,17 @@ pub fn openai_to_anthropic(body: Value) -> Result<Value, ProxyError> {
     let mut content = Vec::new();
     let mut has_tool_use = false;
 
-    // DeepSeek provider 会把思考内容放在 message.reasoning_content。
+    // The DeepSeek provider puts thinking content in message.reasoning_content.
     if let Some(reasoning_content) = message.get("reasoning_content").and_then(|r| r.as_str()) {
         if !reasoning_content.is_empty() {
             content.push(json!({"type": "thinking", "thinking": reasoning_content}));
         }
     }
 
-    // 文本/拒绝内容。正文开头内联的 <think>/<thinking> 块（DeepSeek 系、MiniMax M3 等
-    // Chat 兼容上游）拆成 thinking 块，与流式路径一致；只看第一段文本。
+    // Text/refusal content. A <think>/<thinking> block inlined at the start of the body
+    // (Chat-compatible upstreams such as the DeepSeek family and MiniMax M3) is split into a
+    // thinking block, consistent with the streaming path; only the first text segment is
+    // examined.
     let mut leading_text = true;
     let mut push_text = |content: &mut Vec<Value>, text: &str| {
         let split = if leading_text {
@@ -674,7 +684,7 @@ pub fn openai_to_anthropic(body: Value) -> Result<Value, ProxyError> {
         }
     }
 
-    // 工具调用（tool_calls）
+    // Tool calls (tool_calls)
     if let Some(tool_calls) = message.get("tool_calls").and_then(|t| t.as_array()) {
         if !tool_calls.is_empty() {
             has_tool_use = true;
@@ -698,7 +708,7 @@ pub fn openai_to_anthropic(body: Value) -> Result<Value, ProxyError> {
             }));
         }
     }
-    // 兼容旧格式（function_call）
+    // Compatibility with the old format (function_call)
     if !has_tool_use {
         if let Some(function_call) = message.get("function_call") {
             let id = function_call
@@ -729,7 +739,7 @@ pub fn openai_to_anthropic(body: Value) -> Result<Value, ProxyError> {
         }
     }
 
-    // 映射 finish_reason → stop_reason
+    // Map finish_reason → stop_reason
     let stop_reason = choice
         .get("finish_reason")
         .and_then(|r| r.as_str())
@@ -749,14 +759,20 @@ pub fn openai_to_anthropic(body: Value) -> Result<Value, ProxyError> {
 
     // usage — map cache tokens from OpenAI format to Anthropic format
     let usage = body.get("usage").cloned().unwrap_or(json!({}));
-    // OpenAI prompt_tokens 含缓存命中，Anthropic input_tokens 不含 → 减去 cache_read 与
-    // cache_creation，使 input 成为 fresh input。本路径以 app_type="claude" 记账（calculator
-    // 不再扣减），若不减则缓存会被计入 input 与各 cache 桶两次。三桶互斥，恒等：
-    // input + cache_read + cache_creation == prompt_tokens（inclusive 上游）。
-    // 与流式 build_anthropic_usage_json (#2774) 及 transform_gemini 的 saturating_sub 对称。
-    // 最终 cache_read/cache_creation：直传字段优先于 OpenAI nested details。
-    // 每环要求「存在且非 0」：显式 0 按未上报处理继续向后找（#8041：部分中转把
-    // 靠前字段硬编码为桩 0，真值只在低顺位字段），DeepSeek 文档化命中字段末位兜底。
+    // OpenAI prompt_tokens includes cache hits and Anthropic input_tokens does not → subtract
+    // cache_read and cache_creation so that input becomes fresh input. This path is accounted
+    // with app_type="claude" (the calculator no longer subtracts), so without the subtraction the
+    // cache would be counted twice, in input and in each cache bucket. The three buckets are
+    // mutually exclusive and always satisfy:
+    // input + cache_read + cache_creation == prompt_tokens (inclusive upstream).
+    // Symmetric with the saturating_sub in the streaming build_anthropic_usage_json (#2774) and
+    // in transform_gemini.
+    // Final cache_read/cache_creation: the direct passthrough fields take precedence over OpenAI
+    // nested details.
+    // Each link requires "present and non-zero": an explicit 0 is treated as not reported and the
+    // search continues (#8041: some relays hard-code the earlier fields to a stub 0 and the real
+    // value is only in a lower-priority field), with the DeepSeek documented hit field as the
+    // last fallback.
     fn provided_nonzero(value: Option<&Value>) -> Option<u64> {
         value.and_then(Value::as_u64).filter(|tokens| *tokens > 0)
     }
@@ -1055,8 +1071,9 @@ mod tests {
 
     #[test]
     fn test_anthropic_to_openai_preserves_mid_conversation_system_in_place() {
-        // Claude Code 会在对话中间注入 system 消息（如 <total_tokens>），
-        // 必须保持原位，不合并不上提，否则破坏前缀缓存。
+        // Claude Code injects system messages in the middle of a conversation (such as
+        // <total_tokens>); they must stay in place, not merged or hoisted, otherwise the prefix
+        // cache is broken.
         let input = json!({
             "model": "claude-3-sonnet",
             "max_tokens": 1024,
@@ -1072,18 +1089,19 @@ mod tests {
         let result = anthropic_to_openai(input).unwrap();
         let messages = result["messages"].as_array().unwrap();
 
-        // 顶层 system 在最前面
+        // The top-level system comes first
         assert_eq!(messages[0]["role"], "system");
         assert_eq!(messages[0]["content"], "You are Claude Code.");
 
-        // 中途 system 保持原位（第 3 条，index=3），不被合并或上提
+        // The mid-conversation system stays in place (the 3rd message, index=3), not merged or
+        // hoisted
         assert_eq!(messages[3]["role"], "system");
         assert_eq!(
             messages[3]["content"],
             "<total_tokens>14963538 tokens left</total_tokens>"
         );
 
-        // 总共 5 条消息，没有合并
+        // 5 messages in total, no merging
         assert_eq!(messages.len(), 5);
     }
 
@@ -1191,12 +1209,13 @@ mod tests {
         let result = anthropic_to_openai_with_reasoning_content(input, false).unwrap();
         let tools = result["tools"].as_array().unwrap();
         assert_eq!(tools.len(), 3);
-        // 带 description 的工具原样保留
+        // A tool with a description is kept as is
         assert_eq!(
             tools[0]["function"]["description"],
             json!("Run a bash command")
         );
-        // 缺 description 的自定义工具与 hosted 工具：省略字段，而不是序列化成 null
+        // Custom and hosted tools lacking a description: omit the field rather than serializing
+        // it as null
         assert!(tools[1]["function"].get("description").is_none());
         assert!(tools[2]["function"].get("description").is_none());
         assert!(tools[1]["function"].get("parameters").is_some());
@@ -1479,7 +1498,8 @@ mod tests {
 
     #[test]
     fn test_openai_to_anthropic_splits_leading_inline_think_block() {
-        // #7722：上游把思考内联进 content 开头，两种标签都要拆成 thinking 块
+        // #7722: the upstream inlines thinking at the start of content; both kinds of tag must be
+        // split into a thinking block
         for content in [
             "<thinking>tool call</thinking>\n日志很大。",
             "<think>tool call</think>\n\n日志很大。",
@@ -1515,7 +1535,7 @@ mod tests {
 
     #[test]
     fn test_openai_to_anthropic_keeps_text_that_is_not_a_leading_think_block() {
-        // 未闭合的块、正文中途出现的标签都原样保留
+        // Unclosed blocks and tags appearing in the middle of the body are kept as is
         for content in ["<think>unclosed", "see the <thinking>x</thinking> tag"] {
             let result = openai_to_anthropic(chat_response_with_content(json!(content))).unwrap();
             assert_eq!(
@@ -1640,7 +1660,8 @@ mod tests {
 
     #[test]
     fn test_model_passthrough() {
-        // 格式转换层只做结构转换，模型映射由上游 proxy::model_mapper 处理
+        // The format conversion layer only does structural conversion; model mapping is handled
+        // by the upstream proxy::model_mapper
         let input = json!({
             "model": "gpt-4o",
             "max_tokens": 1024,
@@ -1694,8 +1715,9 @@ mod tests {
         assert!(result["tools"][0].get("cache_control").is_none());
     }
 
-    /// 精确复现 Issue #3805 报告的 400 错误场景:
-    /// GLM/Qwen 等严格校验模型拒绝 cache_control 和 content 数组格式
+    /// Precisely reproduce the 400 error scenario reported in Issue #3805:
+    /// strictly validating models such as GLM/Qwen reject cache_control and the content array
+    /// format
     #[test]
     fn test_regression_gh3805_no_cache_control_leak_to_openai() {
         let input = json!({
@@ -1719,7 +1741,7 @@ mod tests {
 
         let result = anthropic_to_openai(input).unwrap();
 
-        // 验证: messages 中不存在 cache_control
+        // Verify: there is no cache_control in messages
         for (i, msg) in result["messages"].as_array().unwrap().iter().enumerate() {
             assert!(
                 msg.get("cache_control").is_none(),
@@ -1727,7 +1749,7 @@ mod tests {
             );
         }
 
-        // 验证: content 中没有 cache_control
+        // Verify: there is no cache_control in content
         for (i, msg) in result["messages"].as_array().unwrap().iter().enumerate() {
             if let Some(content) = msg.get("content") {
                 assert!(
@@ -1742,7 +1764,7 @@ mod tests {
             }
         }
 
-        // 验证: system content 为纯字符串格式（不是数组）
+        // Verify: system content is in plain string format (not an array)
         let sys_msg = &result["messages"][0];
         assert_eq!(sys_msg["role"], "system");
         assert!(
@@ -1751,7 +1773,7 @@ mod tests {
             sys_msg["content"]
         );
 
-        // 验证: user content 为纯字符串格式（不是数组）
+        // Verify: user content is in plain string format (not an array)
         let user_msg = &result["messages"][1];
         assert_eq!(user_msg["role"], "user");
         assert!(
@@ -1760,7 +1782,7 @@ mod tests {
             user_msg["content"]
         );
 
-        // 验证: tools 中不存在 cache_control
+        // Verify: there is no cache_control in tools
         if let Some(tools) = result["tools"].as_array() {
             for (i, tool) in tools.iter().enumerate() {
                 assert!(
@@ -1791,7 +1813,8 @@ mod tests {
         });
 
         let result = openai_to_anthropic(input).unwrap();
-        // prompt_tokens(100) 含 cached(80)，转换后 input 应为 fresh = 100 - 80 = 20
+        // prompt_tokens(100) includes cached(80), so after conversion input should be fresh = 100
+        // - 80 = 20
         assert_eq!(result["usage"]["input_tokens"], 20);
         assert_eq!(result["usage"]["output_tokens"], 50);
         assert_eq!(result["usage"]["cache_read_input_tokens"], 80);
@@ -1816,8 +1839,9 @@ mod tests {
         });
 
         let result = openai_to_anthropic(input).unwrap();
-        // cache_read(60)+cache_creation(20) 均从 prompt(100) 扣除，fresh = 100 - 60 - 20 = 20
-        // 守恒：input(20) + cache_read(60) + cache_creation(20) == prompt(100)
+        // cache_read(60)+cache_creation(20) are both subtracted from prompt(100), fresh = 100 -
+        // 60 - 20 = 20
+        // Conservation: input(20) + cache_read(60) + cache_creation(20) == prompt(100)
         assert_eq!(result["usage"]["input_tokens"], 20);
         assert_eq!(result["usage"]["cache_read_input_tokens"], 60);
         assert_eq!(result["usage"]["cache_creation_input_tokens"], 20);
@@ -1825,8 +1849,10 @@ mod tests {
 
     #[test]
     fn test_openai_to_anthropic_clamps_input_when_cache_exceeds_prompt() {
-        // prompt(100) < cache_read(60)+cache_creation(50)=110：saturating 钳到 0，防下溢。
-        // 钉桩：阻止未来把 saturating_sub 误改成普通减法(debug panic / release wrap)。
+        // prompt(100) < cache_read(60)+cache_creation(50)=110: saturating clamps to 0, preventing
+        // underflow.
+        // A pinning test: stops a future change from mistakenly turning saturating_sub into plain
+        // subtraction (debug panic / release wrap).
         let input = json!({
             "id": "chatcmpl-uf",
             "model": "gpt-4",
@@ -1850,9 +1876,10 @@ mod tests {
 
     #[test]
     fn test_openai_to_anthropic_stub_zero_cache_read_falls_through_to_deepseek_hit_tokens() {
-        // #8041 报告者 payload：显式 0 的 cache_read_input_tokens 按「未上报」处理
-        // 继续向后找（与 usage/parser.rs、流式 extract_cache_read_tokens 同规则），
-        // 真值在末位兜底 prompt_cache_hit_tokens；fresh input = 6650 - 6400 = 250。
+        // #8041 reporter's payload: a cache_read_input_tokens with an explicit 0 is treated as
+        // "not reported" and the search continues (same rule as usage/parser.rs and the streaming
+        // extract_cache_read_tokens); the real value is in the last fallback
+        // prompt_cache_hit_tokens; fresh input = 6650 - 6400 = 250.
         let input = json!({
             "id": "chatcmpl-stub0",
             "model": "gpt-4",

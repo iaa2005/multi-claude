@@ -68,8 +68,10 @@ interface AppConfigSectionProps {
 }
 
 /**
- * 设置 → 应用配置：每个应用一节，放只属于它的开关和配置目录。
- * 目录改动要点「保存」才写入（各节自己的保存按钮，保存时一并写入所有改过的目录）。
+ * Settings → App config: one section per app, holding only the switches and
+ * config directory that belong to it. Directory changes are written only on
+ * clicking "保存" (Save) (each section's own save button; saving writes all
+ * changed directories together).
  */
 export function AppConfigSection({
   settings,

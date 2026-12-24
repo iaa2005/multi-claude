@@ -24,7 +24,7 @@ import type { TurnFinal } from "./turns";
 
 const SNIPPET_RADIUS = 60;
 
-/** 原文中命中处前后各 60 字（命中藏在链接地址等不可见位置时兜底展示） */
+/** 60 characters before and after a hit in the raw text (fallback display when the hit is hidden somewhere invisible such as a link address) */
 const rawSnippets = (text: string, query: string, limit = 3) => {
   const haystack = text.toLowerCase();
   const needle = query.trim().toLowerCase();
@@ -43,13 +43,14 @@ const rawSnippets = (text: string, query: string, limit = 3) => {
 
 export interface SessionFinalReplyProps {
   final: TurnFinal;
-  /** 查找命中：长回复自动展开（规则 11） */
+  /** Find hit: long replies expand automatically (rule 11) */
   forceExpanded: boolean;
 }
 
 /**
- * 最终回复：角色行（glyph + Agent 名 + 时间 + 模型）、Markdown 正文（视觉重点，无底色）、
- * 超过 3000 字折叠到 1500 字、复制。
+ * Final reply: role line (glyph + Agent name + time + model), Markdown body
+ * (visual focus, no background), folded to 1500 characters when over 3000,
+ * copy.
  */
 export const SessionFinalReply = memo(function SessionFinalReply({
   final,
@@ -95,7 +96,7 @@ export const SessionFinalReply = memo(function SessionFinalReply({
 
   return (
     <div className="group/final relative min-w-0 px-1.5 py-1">
-      {/* Agent 名、时间、模型已在头像旁那一行显示；这里只留悬停出现的复制 */}
+      {/* Agent name, time and model are already shown on the line beside the avatar; only the hover copy stays here */}
       <div className="absolute end-0 top-0">
         <HoverTip
           content={t("sessionManager.copyShort", { defaultValue: "复制" })}

@@ -15,8 +15,9 @@ import type { AnyPreset, PresetEntry } from "./ProviderPresetSelector";
 type Translate = (key: string) => unknown;
 
 /**
- * 添加供应商时左侧的分类（v7）：只在显示时按预设现有字段推算，不改 `category`
- * （很多行为依赖它）。
+ * Categories on the left when adding a provider (v7): derived from existing
+ * preset fields only for display, without changing `category` (much behavior
+ * depends on it).
  */
 export type PresetGroup =
   | "login"
@@ -58,7 +59,7 @@ export function presetGroup(preset: AnyPreset): PresetGroup {
   }
 }
 
-/** 网址的主机名（去掉 www.） */
+/** Host name of the URL (without www.) */
 export function presetDomain(preset: AnyPreset): string {
   const url = (preset as PresetFields).websiteUrl;
   if (!url) return "";
@@ -74,7 +75,7 @@ const DOMAIN_PREFIXES =
 const DOMAIN_SUFFIXES =
   /(\.(com|cn|ai|io|net|org|dev|app|top|xyz|cc|co|me|tech|site|pro|vip|us|hk|jp))+$/;
 
-/** 域名主体：去掉 www/api 等前缀和 .com/.cn 等后缀，免得搜「com」「api」全命中 */
+/** Main part of the domain: remove prefixes such as www/api and suffixes such as .com/.cn, so searching "com" or "api" doesn't match everything */
 export function domainBody(domain: string): string {
   return domain.replace(DOMAIN_PREFIXES, "").replace(DOMAIN_SUFFIXES, "");
 }
@@ -84,8 +85,10 @@ export function presetDisplayName(preset: AnyPreset, t: Translate): string {
 }
 
 /**
- * 每个词都要出现在 `texts` 里；带点的词（「kimi.ai」「z.ai」）也可以命中完整域名。
- * 域名平时只比主体，免得「com」「api」全命中。
+ * Every word must appear in `texts`; words with a dot ("kimi.ai", "z.ai") can
+ * also match the full domain.
+ * Normally only the main part of the domain is compared, so "com" or "api"
+ * don't match everything.
  */
 function fieldsMatch(
   query: string,
@@ -124,17 +127,18 @@ export function presetMatches(
   );
 }
 
-// ─── 厂商 / 版本：同一家的多个版本在第 1 步合成一行 ────────────────────────────
+// ─── Vendor / version: multiple versions of the same vendor are merged into
+// one row in step 1 ────────────────────────────
 
-/** 第 1 步的一行：一个预设，或者同一家的几个版本（按预设文件里的顺序） */
+/** One row of step 1: a preset, or several versions of the same vendor (in the order of the preset file) */
 export interface PresetRowItem {
   key: string;
-  /** 只有真有多个版本时才有 */
+  /** Present only when there really are multiple versions */
   family?: PresetFamilyId;
   versions: PresetEntry[];
 }
 
-/** 把同一 `family` 的预设合成一行；只剩一个版本的照旧单独一行 */
+/** Merge presets of the same `family` into one row; ones with only one version left stay on their own row */
 export function groupPresetRows(entries: PresetEntry[]): PresetRowItem[] {
   const byFamily = new Map<PresetFamilyId, PresetEntry[]>();
   for (const entry of entries) {
@@ -161,7 +165,7 @@ export function groupPresetRows(entries: PresetEntry[]): PresetRowItem[] {
   return rows;
 }
 
-/** 选中的预设所在的那一家（含它自己）；没有别的版本时只有它自己 */
+/** The vendor of the selected preset (including itself); only itself when there are no other versions */
 export function presetVersions(
   entries: PresetEntry[],
   entry: PresetEntry,
@@ -173,8 +177,9 @@ export function presetVersions(
 }
 
 /**
- * 排版本：先按套餐（PRESET_FAMILIES 里的 planOrder，没列到的按文件里第一次出现的顺序），
- * 同一套餐里再按地区（先国内后海外）；都没写的保持文件顺序。
+ * Order versions: first by plan (planOrder in PRESET_FAMILIES, unlisted ones by
+ * first appearance in the file), then by region within the same plan (domestic
+ * first, then overseas); ones with neither keep file order.
  */
 function sortFamilyVersions(
   family: PresetFamilyId,
@@ -222,7 +227,7 @@ export function presetRegionLabel(
   return String(t(`providerPreset.region.${region}`));
 }
 
-/** 版本标签「套餐 · 地区」（「编程订阅 · 国内」）；两个都没写的用域名 */
+/** Version label "Plan · Region" ("Coding Plan · Domestic"); use the domain when neither is written */
 export function presetVersionLabel(entry: PresetEntry, t: Translate): string {
   const { planKey, regionKey } = entry.preset;
   const parts = [
@@ -234,11 +239,15 @@ export function presetVersionLabel(entry: PresetEntry, t: Translate): string {
 }
 
 /**
- * 第 2 步怎么选版本：
- * - `single`：版本只在一个维度上不同（或都没写维度、用域名区分）→ 一个分段控件，
- *   按钮只写变化的那一维（`dimension` 为 null 时写完整标签）；
- * - `grid`：套餐和地区都在变，而且每个套餐 × 每个地区都正好有一个预设 → 套餐、地区各一个分段控件；
- * - `list`：其余（两维都变但缺格子、标签重复等）→ 下拉，列出「套餐 · 地区」。
+ * How versions are chosen in step 2:
+ * - `single`: versions differ in only one dimension (or have no dimensions
+ *   written and are told apart by domain) → one segmented control, with buttons
+ *   writing only the varying dimension (the full label when `dimension` is
+ *   null);
+ * - `grid`: both plan and region vary, and every plan × every region has
+ *   exactly one preset → one segmented control each for plan and region;
+ * - `list`: the rest (both vary but cells are missing, labels repeat, etc.) →
+ *   dropdown listing "Plan · Region".
  */
 export type PresetVersionLayout =
   | { kind: "single"; dimension: "plan" | "region" | null }
@@ -249,7 +258,7 @@ function distinct<T>(values: T[]): T[] {
   return values.filter((value, index) => values.indexOf(value) === index);
 }
 
-/** `versions` 需已排好序（presetVersions / groupPresetRows 的结果） */
+/** `versions` must already be sorted (result of presetVersions / groupPresetRows) */
 export function presetVersionLayout(
   versions: PresetEntry[],
 ): PresetVersionLayout {
@@ -285,13 +294,14 @@ export function presetVersionLayout(
       ? { kind: "single", dimension: "region" }
       : { kind: "list" };
   }
-  // 两维都没变化：靠域名区分（SudoCode）；连域名都一样就只能下拉
+  // Neither dimension varies: tell them apart by domain (SudoCode); if even the
+  // domains are the same, only a dropdown works
   return unique(versions.map((entry) => presetDomain(entry.preset)))
     ? { kind: "single", dimension: null }
     : { kind: "list" };
 }
 
-/** 分段控件按钮上的字：只写变化的那一维 */
+/** Text on the segmented control button: write only the varying dimension */
 export function presetVersionShortLabel(
   entry: PresetEntry,
   dimension: "plan" | "region" | null,
@@ -306,9 +316,13 @@ export function presetVersionShortLabel(
 }
 
 /**
- * 搜索一行。返回 null 表示不匹配；`versions` 是命中的版本下标，空数组表示整家命中。
- * 顺序照画板：家名 / 主域名命中算整家；否则逐个版本比版本名、版本标签和它自己的域名
- * （kimi.ai、z.ai 这类只属于海外站的域名落到那个版本上）；都没中再看别名，算整家。
+ * Search one row. Returns null for no match; `versions` are the indices of the
+ * matching versions, and an empty array means the whole vendor matched.
+ * Order follows the design board: a hit on the vendor name / main domain counts
+ * as the whole vendor; otherwise compare each version's name, version label and
+ * its own domain (domains such as kimi.ai and z.ai that belong only to the
+ * overseas site fall on that version); if none hit, check the aliases, which
+ * count as the whole vendor.
  */
 export function matchPresetRow(
   row: PresetRowItem,
@@ -354,16 +368,18 @@ export function matchPresetRow(
     : null;
 }
 
-// ─── 「全部」按分类分段 ──────────────────────────────────────────────────────
+// ─── "All" sectioned by category
+// ──────────────────────────────────────────────────────
 
-/** 一行的分类：合成的行看第一个版本（同一家的版本分类一致） */
+/** Category of a row: merged rows go by the first version (versions of the same vendor share a category) */
 export function presetRowGroup(row: PresetRowItem): PresetGroup {
   return presetGroup(row.versions[0].preset);
 }
 
 /**
- * 「全部」按左侧分类分段（账号登录 → 模型厂商 → 第三方平台 → 云服务商 → 插件配置），
- * 段内保持传入的顺序（已按名称排）；空段不出现。
+ * "All" is sectioned by the left categories (account login → model vendors →
+ * third-party platforms → cloud providers → plugin configs), keeping the given
+ * order within a section (already sorted by name); empty sections don't appear.
  */
 export function sectionPresetRows<T extends { row: PresetRowItem }>(
   items: T[],
@@ -374,7 +390,8 @@ export function sectionPresetRows<T extends { row: PresetRowItem }>(
   })).filter((section) => section.items.length > 0);
 }
 
-// ─── 按名称排：中文名按拼音首字母插进字母序（火山引擎排在 H）────────────────────
+// ─── Sort by name: Chinese names are inserted into alphabetical order by
+// pinyin initial (Volcano Engine sorts under H) ────────────────────
 
 const collator = new Intl.Collator(["zh-Hans-u-co-pinyin", "en"], {
   sensitivity: "base",
@@ -418,7 +435,7 @@ export function sortPresetRowsByName<T extends { row: PresetRowItem }>(
   return sortByName(items, (item) => presetRowName(item.row, t));
 }
 
-/** 预设需要经过路由才能用（托管 OAuth、要转换格式的） */
+/** The preset can only be used through routing (managed OAuth, needs format conversion) */
 export function presetNeedsRouting(
   appId: AppId | undefined,
   entry: PresetEntry,
@@ -443,7 +460,7 @@ export function presetNeedsRouting(
   }
 }
 
-/** 合成的一行只有所有版本都要路由时才挂「需要路由」 */
+/** A merged row only carries "Routing required" when all versions require routing */
 export function presetRowNeedsRouting(
   appId: AppId | undefined,
   row: PresetRowItem,
@@ -451,7 +468,7 @@ export function presetRowNeedsRouting(
   return row.versions.every((entry) => presetNeedsRouting(appId, entry));
 }
 
-/** 账号登录类的副行：用哪家的账号登录 */
+/** Sub-line of account-login ones: which vendor's account is used to log in */
 export function loginAccountKey(
   appId: AppId | undefined,
   preset: AnyPreset,

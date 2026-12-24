@@ -37,7 +37,8 @@ vi.mock("@/components/theme-provider", () => ({
   useTheme: () => ({ theme: "system", setTheme: vi.fn() }),
 }));
 
-// 「数据」一节的其他卡片有自己的接口，这里只测目录和导入导出
+// The other cards in the "数据" (Data) section have their own interfaces; here
+// only directories and import/export are tested
 vi.mock("@/components/settings/BackupListSection", () => ({
   BackupListSection: () => <div>backup-list-section</div>,
 }));

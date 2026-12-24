@@ -1,6 +1,6 @@
-//! 响应处理器模块
+//! Response processor module
 //!
-//! 统一处理流式和非流式 API 响应
+//! Handles streaming and non-streaming API responses uniformly
 
 use super::{
     content_encoding::{decompress_body_with_limit, get_content_encoding, DecompressError},
@@ -29,10 +29,10 @@ use std::{
 use tokio::sync::Mutex;
 
 // ============================================================================
-// 响应头处理
+// Response header handling
 // ============================================================================
 
-/// RFC 2616 / RFC 7230 中定义的不应被代理继续转发的响应头。
+/// Response headers defined in RFC 2616 / RFC 7230 that a proxy should not forward.
 const HOP_BY_HOP_RESPONSE_HEADERS: &[&str] = &[
     "connection",
     "keep-alive",
@@ -46,7 +46,8 @@ const HOP_BY_HOP_RESPONSE_HEADERS: &[&str] = &[
     "upgrade",
 ];
 
-/// 移除响应侧 hop-by-hop 头，以及 `Connection` 中点名的扩展头。
+/// Remove response-side hop-by-hop headers, as well as the extension headers named in
+/// `Connection`.
 pub(crate) fn strip_hop_by_hop_response_headers(headers: &mut HeaderMap) {
     let connection_listed_headers: Vec<HeaderName> = headers
         .get_all(axum::http::header::CONNECTION)
@@ -67,18 +68,20 @@ pub(crate) fn strip_hop_by_hop_response_headers(headers: &mut HeaderMap) {
     }
 }
 
-/// 移除在重建响应体后会失真的实体头。
+/// Remove entity headers that become inaccurate after the response body is rebuilt.
 pub(crate) fn strip_entity_headers_for_rebuilt_body(headers: &mut HeaderMap) {
     headers.remove(axum::http::header::CONTENT_ENCODING);
     headers.remove(axum::http::header::CONTENT_LENGTH);
     headers.remove(axum::http::header::TRANSFER_ENCODING);
 }
 
-/// 读取响应体并在需要时解压，确保 headers 与返回 body 一致。
+/// Read the response body and decompress if needed, keeping headers consistent with the returned
+/// body.
 ///
-/// `body_timeout`: 整包超时。当非零时用 `tokio::time::timeout` 包住 `.bytes()` 调用，
-/// 防止上游发完响应头后卡住 body 导致请求永远挂住。
-/// 传入 `Duration::ZERO` 表示不启用超时（故障转移关闭时）。
+/// `body_timeout`: whole-body timeout. When non-zero, the `.bytes()` call is wrapped with
+/// `tokio::time::timeout`, to prevent upstream from stalling on the body after sending headers,
+/// which would hang the request forever. Passing `Duration::ZERO` disables the timeout (when
+/// failover is off).
 pub(crate) async fn read_decoded_body(
     response: ProxyResponse,
     tag: &str,
@@ -114,12 +117,13 @@ pub(crate) async fn read_decoded_body(
         log::debug!("[{tag}] 解压非流式响应: content-encoding={encoding}");
         match decompress_body_with_limit(&encoding, &raw_bytes, MAX_RESPONSE_BODY_BYTES) {
             Ok(Some(decompressed)) => {
-                // 解码器在预算耗尽处即截停，此处必然 ≤ MAX_RESPONSE_BODY_BYTES
+                // The decoder stops where the budget runs out, so this is necessarily ≤
+                // MAX_RESPONSE_BODY_BYTES
                 body_bytes = Bytes::from(decompressed);
                 decoded = true;
             }
-            // 不支持的编码：原样透传且保留 content-encoding 头，
-            // 让下游诊断/客户端知道这仍是压缩字节
+            // Unsupported encoding: pass through as is and keep the content-encoding header, so
+            // downstream diagnostics / the client know these are still compressed bytes
             Ok(None) => {}
             Err(DecompressError::TooLarge { .. }) => {
                 return Err(ProxyError::ResponseBodyTooLarge(MAX_RESPONSE_BODY_BYTES));
@@ -138,17 +142,19 @@ pub(crate) async fn read_decoded_body(
 }
 
 // ============================================================================
-// 公共接口
+// Public interface
 // ============================================================================
 
-/// 检测响应是否为 SSE 流式响应
+/// Detect whether the response is an SSE streaming response
 ///
-/// 上游标了 `text/event-stream` 就是流；客户端要的是流（`request_is_stream`）、
-/// 上游 2xx 却完全不带 Content-Type 时也按流处理。chatgpt.com 的 Codex
-/// Responses 回包就不带这个头：当成整包读会把实时输出攒到回合结束才一次性
-/// 交给客户端，SSE 文本按 JSON 解析失败，用量记成 0（会话日志导入随之去重
-/// 不上，同一回合出现两行）。只认“缺头”，不认任意非 JSON：网关忽略
-/// `stream: true`、回一个标成 `text/plain` 的 JSON 时，仍按整包解析用量。
+/// If upstream marks it `text/event-stream` it is a stream; it is also treated as a stream when
+/// the client asked for a stream (`request_is_stream`) and upstream returned 2xx with no
+/// Content-Type at all. The Codex Responses replies from chatgpt.com do not carry this header:
+/// reading it as a whole body would accumulate the live output and hand it to the client all at
+/// once when the turn ends, the SSE text would fail to parse as JSON, and usage would be recorded
+/// as 0 (session log import then fails to deduplicate, showing two rows for the same turn). Only a
+/// "missing header" counts, not arbitrary non-JSON: when a gateway ignores `stream: true` and
+/// returns JSON labeled `text/plain`, usage is still parsed from the whole body.
 #[inline]
 pub fn is_sse_response(response: &ProxyResponse, request_is_stream: bool) -> bool {
     response.is_sse()
@@ -157,7 +163,7 @@ pub fn is_sse_response(response: &ProxyResponse, request_is_stream: bool) -> boo
             && response.content_type().is_none())
 }
 
-/// 处理流式响应
+/// Handle a streaming response
 pub async fn handle_streaming(
     response: ProxyResponse,
     ctx: &RequestContext,
@@ -172,7 +178,8 @@ pub async fn handle_streaming(
         status.as_u16(),
         format_headers(response.headers())
     );
-    // 检查流式响应是否被压缩（SSE 通常不压缩，如果压缩则 SSE 解析会失败）
+    // Check whether the streaming response is compressed (SSE is usually not compressed; if it
+    // is, SSE parsing will fail)
     if let Some(encoding) = get_content_encoding(response.headers()) {
         log::warn!(
             "[{}] 流式响应含 content-encoding={encoding}，SSE 解析可能失败。\
@@ -186,21 +193,22 @@ pub async fn handle_streaming(
 
     let mut builder = axum::response::Response::builder().status(status);
 
-    // 复制响应头
+    // Copy the response headers
     for (key, value) in &response_headers {
         builder = builder.header(key, value);
     }
 
-    // 创建字节流
+    // Create the byte stream
     let stream = response.bytes_stream();
 
-    // 创建使用量收集器；关闭 usage logging 时不要在流式热路径上解析每个 SSE event。
+    // Create the usage collector; when usage logging is off, do not parse every SSE event on the
+    // streaming hot path.
     let usage_collector = create_usage_collector(ctx, state, status.as_u16(), parser_config);
 
-    // 获取流式超时配置
+    // Get the streaming timeout config
     let timeout_config = ctx.streaming_timeout_config();
 
-    // 创建带日志和超时的透传流
+    // Create the passthrough stream with logging and timeouts
     let logged_stream = create_logged_passthrough_stream(
         stream,
         ctx.tag,
@@ -219,16 +227,18 @@ pub async fn handle_streaming(
     }
 }
 
-/// 处理非流式响应
+/// Handle a non-streaming response
 pub async fn handle_non_streaming(
     response: ProxyResponse,
     ctx: &RequestContext,
     state: &ProxyState,
     parser_config: &UsageParserConfig,
-    // guard 在函数 scope 内持有，整包响应读取完成后随函数返回一并 drop
+    // The guard is held within the function scope and dropped when the function returns after the
+    // whole response has been read
     _connection_guard: Option<ActiveConnectionGuard>,
 ) -> Result<Response, ProxyError> {
-    // 整包超时：仅在故障转移开启且配置值非零时生效
+    // Whole-body timeout: only takes effect when failover is on and the configured value is
+    // non-zero
     let body_timeout =
         if ctx.app_config.auto_failover_enabled && ctx.app_config.non_streaming_timeout > 0 {
             Duration::from_secs(ctx.app_config.non_streaming_timeout as u64)
@@ -245,13 +255,15 @@ pub async fn handle_non_streaming(
         body_bytes.len()
     );
 
-    // 解析并记录使用量。关闭 usage logging 时直接跳过，避免非流式响应整包 JSON parse。
+    // Parse and record usage. Skip directly when usage logging is off, to avoid parsing the whole
+    // JSON of non-streaming responses.
     if usage_logging_enabled(state) {
         if let Ok(json_value) = serde_json::from_slice::<Value>(&body_bytes) {
-            // 解析使用量
+            // Parse usage
             if let Some(usage) = (parser_config.response_parser)(&json_value) {
-                // 归因优先级：usage 解析出的模型 → 响应 model 字段 → 映射后的出站
-                // 模型（路由接管真值）→ 客户端请求模型。空字符串视为缺失。
+                // Attribution priority: model parsed from usage → response model field → mapped
+                // outbound model (the true value under route takeover) → client-requested model.
+                // An empty string counts as missing.
                 let model = usage
                     .model
                     .clone()
@@ -317,7 +329,7 @@ pub async fn handle_non_streaming(
         log::debug!("[{}] usage logging 已关闭，跳过非流式 usage 解析", ctx.tag);
     }
 
-    // 构建响应
+    // Build the response
     let mut builder = axum::response::Response::builder().status(status);
     for (key, value) in response_headers.iter() {
         builder = builder.header(key, value);
@@ -330,9 +342,9 @@ pub async fn handle_non_streaming(
     })
 }
 
-/// 通用响应处理入口
+/// Common response handling entry point
 ///
-/// 根据响应类型自动选择流式或非流式处理
+/// Automatically chooses streaming or non-streaming handling by response type
 pub async fn process_response(
     response: ProxyResponse,
     ctx: &RequestContext,
@@ -349,12 +361,12 @@ pub async fn process_response(
 }
 
 // ============================================================================
-// SSE 使用量收集器
+// SSE usage collector
 // ============================================================================
 
 type UsageCallbackWithTiming = Arc<dyn Fn(Vec<Value>, Option<u64>) + Send + Sync + 'static>;
 
-/// SSE 使用量收集器
+/// SSE usage collector
 #[derive(Clone)]
 pub struct SseUsageCollector {
     inner: Arc<SseUsageCollectorInner>,
@@ -370,7 +382,8 @@ struct SseUsageCollectorInner {
 }
 
 impl SseUsageCollector {
-    /// 创建使用量收集器；`should_collect` 用来在 hot path 跳过与 usage 无关的事件。
+    /// Create the usage collector; `should_collect` is used to skip events unrelated to usage on
+    /// the hot path.
     pub fn new(
         start_time: std::time::Instant,
         should_collect: Option<StreamUsageEventFilter>,
@@ -396,11 +409,13 @@ impl SseUsageCollector {
             .unwrap_or(true)
     }
 
-    /// 观察一行 SSE data，记下首个输出事件的时间（`first_token_ms`）。
+    /// Observe one line of SSE data and record the time of the first output event
+    /// (`first_token_ms`).
     ///
-    /// 必须对每一行 data 调用，不能只看 usage 过滤器收下的事件：过滤器只挑带
-    /// usage 的事件，上游的开头事件不带 usage 时，首个被收下的就是结尾的
-    /// completed，生成时长被压到几毫秒，TPS 随之虚高。
+    /// Must be called for every data line, not only the events accepted by the usage filter: the
+    /// filter picks only events carrying usage, and when the upstream's opening events carry none,
+    /// the first accepted one is the final completed, so the generation duration is squeezed to a
+    /// few milliseconds and TPS is inflated.
     pub fn observe_data(&self, event_name: Option<&str>, data: &str) {
         if self.inner.first_output_time.get().is_some() {
             return;
@@ -410,13 +425,13 @@ impl SseUsageCollector {
         }
     }
 
-    /// 推送 SSE 事件
+    /// Push an SSE event
     pub async fn push(&self, event: Value) {
         let mut events = self.inner.events.lock().await;
         events.push(event);
     }
 
-    /// 完成收集并触发回调
+    /// Finish collecting and fire the callback
     pub async fn finish(&self) {
         if self.inner.finished.swap(true, Ordering::SeqCst) {
             return;
@@ -437,9 +452,10 @@ impl SseUsageCollector {
     }
 }
 
-/// 判断一行 SSE data 是否标志着模型开始输出（口径同 Sub2API 的 semantic TTFT）：
-/// 跳过只宣告响应开始或保活的元数据事件，其余非空事件都算。Chat Completions /
-/// Gemini 的分块没有事件类型，一律算。
+/// Whether one line of SSE data marks the model starting to output (same definition as Sub2API's
+/// semantic TTFT): skip metadata events that only announce the response start or keep the
+/// connection alive; all other non-empty events count. Chat Completions / Gemini chunks have no
+/// event type and always count.
 fn sse_data_starts_output(event_name: Option<&str>, data: &str) -> bool {
     let data = data.trim();
     if data.is_empty() || data == "[DONE]" {
@@ -489,10 +505,10 @@ impl Drop for SseUsageFinishGuard {
 }
 
 // ============================================================================
-// 内部辅助函数
+// Internal helper functions
 // ============================================================================
 
-/// 创建使用量收集器
+/// Create the usage collector
 pub(crate) fn create_usage_collector(
     ctx: &RequestContext,
     state: &ProxyState,
@@ -511,15 +527,15 @@ pub(crate) fn create_usage_collector(
     let state = state.clone();
     let provider_id = ctx.provider.id.clone();
     let request_model = ctx.request_model.clone();
-    // 流式事件缺失模型名时的归因兜底：映射后的出站模型（路由接管真值）优先，
-    // 其次才是客户端请求别名
+    // Attribution fallback when stream events lack a model name: the mapped outbound model (the
+    // true value under route takeover) comes first, then the client's requested alias
     let fallback_model = ctx
         .outbound_model
         .clone()
         .unwrap_or_else(|| ctx.request_model.clone());
-    // 用 ctx 的 app_type 而不是 parser_config 的：Claude Desktop 流式透传复用
-    // CLAUDE_PARSER_CONFIG（app_type_str="claude"），按 parser_config 记账会把
-    // claude-desktop 的行错记到 claude 名下，导致供应商计价覆盖解析不到。
+    // Use ctx's app_type rather than parser_config's: Claude Desktop streaming passthrough reuses
+    // CLAUDE_PARSER_CONFIG (app_type_str="claude"), and billing by parser_config would record
+    // claude-desktop rows under claude, so the provider pricing override would not resolve.
     let app_type_str = ctx.app_type_str;
     let tag = ctx.tag;
     let start_time = ctx.start_time;
@@ -590,7 +606,7 @@ pub(crate) fn create_usage_collector(
     ))
 }
 
-/// 异步记录使用量
+/// Record usage asynchronously
 fn spawn_log_usage(
     state: &ProxyState,
     ctx: &RequestContext,
@@ -612,7 +628,8 @@ fn spawn_log_usage(
     let app_type_str = ctx.app_type_str.to_string();
     let model = model.to_string();
     let request_model = request_model.to_string();
-    // 「按请求计价」模式的锚点：映射后的出站模型，无映射时等于 request_model
+    // Anchor of the "bill by request" mode: the mapped outbound model, equal to request_model
+    // when there is no mapping
     let outbound_model = ctx
         .outbound_model
         .clone()
@@ -647,12 +664,13 @@ pub(crate) fn usage_logging_enabled(state: &ProxyState) -> bool {
         .unwrap_or(true)
 }
 
-/// 内部使用量记录函数
+/// Internal usage recording function
 ///
-/// `outbound_model` 是「按请求计价」模式的锚点：实际发往上游的模型
-/// （路由接管映射后的真值，无映射时等于 request_model）。该模式的语义是
-/// 「按代理发出的请求计价、不信任上游回显」，接管场景下发出的请求模型是
-/// 映射后的 Y 而非客户端别名 X，按 X 计价会用错定价表行。
+/// `outbound_model` is the anchor of the "bill by request" mode: the model actually sent upstream
+/// (the true value after route takeover mapping, equal to request_model without mapping). The
+/// semantics of that mode are "bill by the request the proxy sends, do not trust the upstream
+/// echo"; under takeover the sent request model is the mapped Y rather than the client alias X,
+/// and billing by X would use the wrong pricing table row.
 #[allow(clippy::too_many_arguments)]
 async fn log_usage_internal(
     state: &ProxyState,
@@ -682,9 +700,9 @@ async fn log_usage_internal(
         usage.cache_creation_tokens
     );
 
-    // #7818：使用量写入要拿 Database 的单把 std::sync::Mutex<Connection> 并做
-    // 磁盘 IO，同步执行会卡住 tokio worker，移到阻塞线程池执行。计费模式
-    // 读取走同一把锁，一并移入。
+    // #7818: writing usage takes the Database's single std::sync::Mutex<Connection> and does disk
+    // I/O; running it synchronously would stall the tokio worker, so it is moved to the blocking
+    // thread pool. Reading the billing mode takes the same lock and is moved there too.
     let db = state.db.clone();
     let provider_id = provider_id.to_string();
     let app_type = app_type.to_string();
@@ -693,8 +711,9 @@ async fn log_usage_internal(
     let outbound_model = outbound_model.to_string();
     let write = tokio::task::spawn_blocking(move || {
         let logger = UsageLogger::new(&db);
-        // 计费模式读取的 DAO 是伪 async（无真实挂起点、直接取阻塞锁），
-        // 在阻塞线程上 block_on 不会停转运行时
+        // The DAO that reads the billing mode is pseudo-async (no real suspension point, it takes
+        // the blocking lock directly), so block_on on a blocking thread does not stall the
+        // runtime
         let pricing_model_source = tokio::runtime::Handle::current()
             .block_on(logger.resolve_pricing_model_source(&app_type));
         let pricing_model = if pricing_model_source == PRICING_SOURCE_REQUEST {
@@ -727,7 +746,7 @@ async fn log_usage_internal(
     }
 }
 
-/// 创建带日志记录和超时控制的透传流
+/// Create the passthrough stream with logging and timeout control
 pub fn create_logged_passthrough_stream(
     stream: impl Stream<Item = Result<Bytes, std::io::Error>> + Send + 'static,
     tag: &'static str,
@@ -745,7 +764,7 @@ pub fn create_logged_passthrough_stream(
             collector.is_some() || log::log_enabled!(log::Level::Debug);
         let mut is_first_chunk = true;
 
-        // 超时配置
+        // Timeout config
         let first_byte_timeout = if timeout_config.first_byte_timeout > 0 {
             Some(Duration::from_secs(timeout_config.first_byte_timeout))
         } else {
@@ -760,7 +779,7 @@ pub fn create_logged_passthrough_stream(
         tokio::pin!(stream);
 
         loop {
-            // 选择超时时间：首字节超时或静默期超时
+            // Choose the timeout: first byte timeout or idle period timeout
             let timeout_duration = if is_first_chunk {
                 first_byte_timeout
             } else {
@@ -771,9 +790,9 @@ pub fn create_logged_passthrough_stream(
                 Some(duration) => {
                     match tokio::time::timeout(duration, stream.next()).await {
                         Ok(Some(chunk)) => Some(chunk),
-                        Ok(None) => None, // 流结束
+                        Ok(None) => None, // Stream ended
                         Err(_) => {
-                            // 超时
+                            // Timeout
                             let timeout_type = if is_first_chunk { "首字节" } else { "静默期" };
                             log::error!("[{tag}] 流式响应{}超时 ({}秒)", timeout_type, duration.as_secs());
                             yield Err(std::io::Error::other(format!("流式响应{timeout_type}超时")));
@@ -781,7 +800,7 @@ pub fn create_logged_passthrough_stream(
                         }
                     }
                 }
-                None => stream.next().await, // 无超时限制
+                None => stream.next().await, // No timeout limit
             };
 
             match chunk_result {
@@ -796,13 +815,14 @@ pub fn create_logged_passthrough_stream(
                     if inspect_sse_events {
                         crate::proxy::sse::append_utf8_safe(&mut buffer, &mut utf8_remainder, &bytes);
 
-                        // 尝试解析并记录完整的 SSE 事件
+                        // Try to parse and record complete SSE events
                         while let Some(event_text) = take_sse_block(&mut buffer) {
                             if !event_text.trim().is_empty() {
                                 let event_name = event_text
                                     .lines()
                                     .find_map(|line| strip_sse_field(line, "event"));
-                                // 提取 data 部分；只有 usage collector 存在时才解析 JSON。
+                                // Extract the data part; parse JSON only when a usage collector
+                                // exists.
                                 for line in event_text.lines() {
                                     if let Some(data) = strip_sse_field(line, "data") {
                                         if let Some(c) = &collector {
@@ -842,7 +862,7 @@ pub fn create_logged_passthrough_stream(
                     break;
                 }
                 None => {
-                    // 流正常结束
+                    // Stream ended normally
                     break;
                 }
             }
@@ -938,15 +958,16 @@ mod tests {
             Some("message_start"),
             r#"{"type":"message_start"}"#
         ));
-        // Chat Completions / Gemini 分块没有事件类型
+        // Chat Completions / Gemini chunks have no event type
         assert!(sse_data_starts_output(
             None,
             r#"{"choices":[{"delta":{"content":"hi"}}]}"#
         ));
     }
 
-    /// 回归：上游 response.created 不带 usage 时，首个被 usage 过滤器收下的是
-    /// 结尾的 completed；首 token 时间必须仍落在首个输出事件上。
+    /// Regression: when the upstream response.created carries no usage, the first event accepted
+    /// by the usage filter is the final completed; the first token time must still fall on the
+    /// first output event.
     #[tokio::test]
     async fn first_token_ms_tracks_first_output_not_first_usage_event() {
         let start = std::time::Instant::now();
@@ -1022,9 +1043,10 @@ mod tests {
 
     #[tokio::test]
     async fn read_decoded_body_rejects_compressed_bomb_without_full_expansion() {
-        // 128 MiB+1 全零 payload 的 gzip 只有 ~130 KiB：原始读取上限拦不住它，
-        // 只有解压侧的有界解码能拒绝。若解码退化为"先完整展开再比较"，
-        // 展开后长度 > MAX_RESPONSE_BODY_BYTES 的 payload 会成功返回（测试失败）。
+        // The gzip of a 128 MiB+1 all-zero payload is only ~130 KiB: the raw read limit cannot
+        // stop it, only bounded decoding on the decompression side can reject it. If decoding
+        // degraded to "fully expand first, then compare", a payload whose expanded length >
+        // MAX_RESPONSE_BODY_BYTES would return successfully (test fails).
         let payload = vec![0u8; MAX_RESPONSE_BODY_BYTES + 1];
         let mut encoder = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::default());
         std::io::Write::write_all(&mut encoder, &payload).unwrap();
@@ -1057,7 +1079,7 @@ mod tests {
 
     #[test]
     fn stream_request_without_content_type_is_treated_as_sse() {
-        // chatgpt.com 的 Codex Responses 回包不带 Content-Type。
+        // The Codex Responses replies from chatgpt.com carry no Content-Type.
         let response = response_with_content_type(http::StatusCode::OK, None);
         assert!(is_sse_response(&response, true));
         assert!(!is_sse_response(&response, false));
@@ -1071,7 +1093,8 @@ mod tests {
         );
         assert!(is_sse_response(&sse, false));
 
-        // 网关忽略 stream: true 时回的 JSON（无论标成什么）仍按整包解析用量。
+        // The JSON a gateway returns when ignoring stream: true (whatever it is labeled) still
+        // has usage parsed from the whole body.
         for content_type in ["application/json", "text/plain"] {
             let response = response_with_content_type(http::StatusCode::OK, Some(content_type));
             assert!(!is_sse_response(&response, true), "{content_type}");
@@ -1237,7 +1260,8 @@ mod tests {
         db.set_pricing_model_source(app_type, "response").await?;
         seed_pricing(&db)?;
         {
-            // 旧版写下的全局倍率仍留在列里，新版不再读取
+            // The global multiplier written by old versions stays in the column; the new version
+            // no longer reads it
             let conn = crate::database::lock_conn!(db.conn);
             conn.execute(
                 "UPDATE proxy_config SET default_cost_multiplier = '1.5' WHERE app_type = ?1",
@@ -1246,7 +1270,8 @@ mod tests {
             .map_err(|e| AppError::Database(e.to_string()))?;
         }
 
-        // 旧版的供应商级覆盖仍在 meta 里（给旧设备往返保留），新版不再读取
+        // The old version's provider-level override is still in meta (kept for round-tripping
+        // with old devices); the new version no longer reads it
         let meta = ProviderMeta {
             cost_multiplier: Some("2".to_string()),
             pricing_model_source: Some("request".to_string()),
@@ -1292,7 +1317,7 @@ mod tests {
             .map_err(|e| AppError::Database(e.to_string()))?;
 
         assert_eq!(Decimal::from_str(&cost_multiplier).unwrap(), Decimal::ONE);
-        // 按全局的「返回模型」计价：resp-model $1/M，不乘倍率
+        // Billed by the global "returned model": resp-model $1/M, no multiplier applied
         assert_eq!(
             Decimal::from_str(&total_cost).unwrap(),
             Decimal::from_str("1").unwrap()
@@ -1330,8 +1355,9 @@ mod tests {
             message_id: None,
         };
 
-        // 路由接管场景：客户端请求 req-model（$2/M），代理实际发出 outbound-model
-        // （$4/M），上游回显 resp-model。「按请求计价」必须锚定实际发出的模型。
+        // Route takeover scenario: the client requests req-model ($2/M), the proxy actually sends
+        // outbound-model ($4/M), and upstream echoes resp-model. "Bill by request" must be
+        // anchored on the model actually sent.
         log_usage_internal(
             &state,
             "provider-3",
@@ -1358,10 +1384,10 @@ mod tests {
             )
             .map_err(|e| AppError::Database(e.to_string()))?;
 
-        // model / request_model 列不受计价锚点影响
+        // The model / request_model columns are not affected by the pricing anchor
         assert_eq!(model, "resp-model");
         assert_eq!(request_model, "req-model");
-        // 按 outbound-model（$4/M）计价，而不是 req-model（$2/M）或 resp-model（$1/M）
+        // Billed by outbound-model ($4/M), not req-model ($2/M) or resp-model ($1/M)
         assert_eq!(
             Decimal::from_str(&total_cost).unwrap(),
             Decimal::from_str("4").unwrap()
@@ -1375,8 +1401,8 @@ mod tests {
 
         let db = Arc::new(Database::memory()?);
 
-        // proxy_config 没有 claude-desktop 行；它的计费模式必须继承 claude，
-        // 而不是静默落回工厂默认（response）
+        // proxy_config has no claude-desktop row; its billing mode must inherit claude's rather
+        // than silently falling back to the factory default (response)
         db.set_pricing_model_source("claude", "request").await?;
 
         let logger = UsageLogger::new(&db);
@@ -1386,12 +1412,13 @@ mod tests {
         Ok(())
     }
 
-    // #7818 回归闸门：使用量写入必须离开异步执行器线程。
-    // Database 全局只有单把 std::sync::Mutex<Connection>，先让专用线程占住
-    // 这把锁模拟慢盘/竞争。修复前，log_usage_internal 会在当前 tokio worker
-    // 上同步等锁，单线程（current_thread）运行时被整个卡死，下方的心跳
-    // sleep 只能在锁释放（约 500ms）后才会醒来；修复后写入走阻塞线程池，
-    // sleep 照常在 100ms 触发。
+    // #7818 regression gate: usage writes must leave the async executor thread. The Database has
+    // only a single global std::sync::Mutex<Connection>; first let a dedicated thread hold this
+    // lock to simulate a slow disk / contention. Before the fix, log_usage_internal waited for
+    // the lock synchronously on the current tokio worker, stalling the single-threaded
+    // (current_thread) runtime entirely, so the heartbeat sleep below could only wake after the
+    // lock was released (about 500ms); after the fix the write goes to the blocking thread pool
+    // and the sleep fires at 100ms as usual.
     #[tokio::test]
     async fn log_usage_write_does_not_block_the_async_runtime() -> Result<(), AppError> {
         use std::thread;
@@ -1420,7 +1447,8 @@ mod tests {
         let blocker = thread::spawn(move || {
             let _guard = blocker_db.conn.lock().expect("占锁失败");
             locked_tx.send(()).expect("通知占锁失败");
-            // 无论被测代码走哪条路径都定时释放，测试不会挂死
+            // Releases on a timer whichever path the code under test takes, so the test cannot
+            // hang
             thread::sleep(Duration::from_millis(500));
         });
         locked_rx.recv().expect("接收占锁通知失败");
@@ -1454,7 +1482,7 @@ mod tests {
             "使用量写入阻塞了异步执行器 {heartbeat:?}（应移到阻塞线程池执行）"
         );
 
-        // 锁释放后记录最终仍要落库
+        // After the lock is released, the record must still be saved to the database in the end
         let conn = crate::database::lock_conn!(db.conn);
         let count: i64 = conn
             .query_row(

@@ -1,11 +1,12 @@
-//! Claude Code 会话日志使用追踪
+//! Claude Code session log usage tracking
 //!
-//! 从 ~/.claude/projects/ 下的 JSONL 会话文件中提取 token 使用数据，
-//! 实现无代理模式下的使用统计。
+//! Extracts token usage data from the JSONL session files under ~/.claude/projects/, providing
+//! usage statistics in non-proxy mode.
 //!
-//! ## 数据流
+//! ## Data flow
 //! ```text
-//! ~/.claude/projects/*/*.jsonl → 增量解析 → 去重 → 费用计算 → proxy_request_logs 表
+//! ~/.claude/projects/*/*.jsonl → incremental parsing → dedup → cost calculation →
+//! proxy_request_logs table
 //! ```
 
 use crate::config::get_claude_config_dir;
@@ -28,7 +29,7 @@ use std::sync::atomic::{AtomicI64, Ordering};
 use std::sync::OnceLock;
 use std::time::SystemTime;
 
-/// 同步结果
+/// Sync result
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SessionSyncResult {
@@ -58,44 +59,49 @@ pub fn session_sync_mutex() -> &'static tokio::sync::Mutex<()> {
     LOCK.get_or_init(|| tokio::sync::Mutex::new(()))
 }
 
-/// 最近一次完整扫描（[`sync_all_unlocked`]，后台定时和手动同步都走它）完成的时间，
-/// 毫秒时间戳；0 表示本次启动后还没扫过。只在内存里：启动时会立刻扫一轮。
+/// Time of the last completed full scan ([`sync_all_unlocked`], used by both periodic background
+/// and manual sync), as a millisecond timestamp; 0 means no scan has happened since this launch.
+/// In memory only: a round is scanned immediately at startup.
 static LAST_SYNC_COMPLETED_AT_MS: AtomicI64 = AtomicI64::new(0);
 
-/// 记下一次扫描完成的时间；只会往后走（并发调用时不会被较早的时间覆盖）。
+/// Record the time of a completed scan; it only moves forward (concurrent calls don't let an
+/// earlier time overwrite it).
 pub(crate) fn record_sync_completed(at_ms: i64) {
     LAST_SYNC_COMPLETED_AT_MS.fetch_max(at_ms, Ordering::Relaxed);
 }
 
-/// 最近一次完整扫描完成的时间（毫秒时间戳）；本次启动后还没扫过时为 `None`。
+/// Time of the last completed full scan (millisecond timestamp); `None` if no scan has happened
+/// since this launch.
 pub fn last_sync_completed_at() -> Option<i64> {
     let value = LAST_SYNC_COMPLETED_AT_MS.load(Ordering::Relaxed);
     (value > 0).then_some(value)
 }
 
-/// session_log_sync 表一行的内存快照。
+/// In-memory snapshot of one row of the session_log_sync table.
 ///
-/// 各解析器在一轮扫描开头用 [`load_sync_cursors`] 一次性预取全表，替代
-/// 逐文件的单行查询（文件数随历史只增不减，逐文件查询意味着每轮上千次
-/// 取锁）。`last_synced_at` 对 Pi 路径是编码后的 revision，其余路径是
-/// 真实同步时间戳。
+/// Each parser prefetches the whole table once with [`load_sync_cursors`] at the start of a scan
+/// round, replacing per-file single-row queries (the file count only grows with history, and
+/// per-file queries mean thousands of lock acquisitions per round). `last_synced_at` is an encoded
+/// revision for the Pi path, and a real sync timestamp for the other paths.
 #[derive(Debug, Clone, Copy, Default)]
 pub(crate) struct SyncCursor {
     pub last_modified: i64,
     pub last_line_offset: i64,
     pub last_byte_offset: Option<i64>,
-    /// 游标边界前尾部字节的指纹（仅 Claude 路径写入），用于识别文件被
-    /// 外部重写；NULL 表示无指纹可校验。
+    /// Fingerprint of the tail bytes before the cursor boundary (written only by the Claude path),
+    /// used to detect the file being rewritten externally; NULL means there is no fingerprint to
+    /// check.
     pub last_tail_fingerprint: Option<i64>,
     pub last_synced_at: i64,
 }
 
-/// 一次性预取 session_log_sync 全表游标。
+/// Prefetch all session_log_sync cursors at once.
 ///
-/// 失败必须中止本轮同步，不能回退空表当新库处理：`rollup_and_prune` 会把
-/// 30 天前的明细汇总后删除，request_id 去重只查明细表，对已剪条目失明——
-/// 空表回退意味着全量重导，被剪的旧条目会在下次 rollup 时再次累加进汇总，
-/// 永久放大统计。
+/// A failure must abort this sync round and must not fall back to an empty table treated as a new
+/// database: `rollup_and_prune` summarizes details older than 30 days and then deletes them, and
+/// request_id dedup only checks the detail table, so it is blind to pruned entries. An empty-table
+/// fallback would mean a full reimport, and pruned old entries would be added to the summary again
+/// at the next rollup, permanently inflating the statistics.
 pub(crate) fn load_sync_cursors(db: &Database) -> Result<HashMap<String, SyncCursor>, AppError> {
     let conn = lock_conn!(db.conn);
     let mut stmt = conn
@@ -132,8 +138,8 @@ fn merge_sync_step(
     }
 }
 
-/// 调用方必须持有 [`session_sync_mutex`]。此函数是同步内核，供后台任务、
-/// 手动同步和 Codex 重建共享，避免 tokio Mutex 重入。
+/// The caller must hold [`session_sync_mutex`]. This function is the synchronous core, shared by
+/// the background task, manual sync and Codex rebuild, to avoid reentering the tokio Mutex.
 pub fn sync_all_unlocked(db: &Database) -> SessionSyncResult {
     let mut result = SessionSyncResult::default();
     merge_sync_step(&mut result, "Claude", sync_claude_session_logs(db));
@@ -178,7 +184,7 @@ pub(crate) fn notify_sync_result(result: &SessionSyncResult) {
     }
 }
 
-/// 数据来源分布
+/// Data source distribution
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct DataSourceSummary {
@@ -187,7 +193,7 @@ pub struct DataSourceSummary {
     pub total_cost_usd: String,
 }
 
-/// 从 JSONL 中解析出的 assistant 消息使用数据
+/// Usage data of assistant messages parsed from JSONL
 #[derive(Debug)]
 struct ParsedAssistantUsage {
     message_id: String,
@@ -202,14 +208,17 @@ struct ParsedAssistantUsage {
     session_id: Option<String>,
 }
 
-/// 估算出的请求耗时短于这个毫秒数就不要：真实请求不可能这么快，多半是起点取错了。
+/// An estimated request duration shorter than this many milliseconds is discarded: a real request
+/// can't be that fast, so the start point was most likely picked wrong.
 const MIN_PLAUSIBLE_LATENCY_MS: i64 = 100;
 
-/// 估算出的请求耗时长于这个毫秒数也不要：中间多半夹了休眠或长时间的重试等待。
+/// An estimated request duration longer than this many milliseconds is discarded too: most likely
+/// a sleep or a long retry wait is in between.
 const MAX_PLAUSIBLE_LATENCY_MS: i64 = 60 * 60 * 1000;
 
-/// 会话日志没有请求计时，耗时只能拿两个时间戳相减估出来（含首字等待）。
-/// 落在合理范围之外的返回 None，入库时写 0，表示没有计时。
+/// Session logs have no request timing, so the duration can only be estimated by subtracting two
+/// timestamps (including time to first token). Values outside the reasonable range return None,
+/// and 0 is written on import, meaning no timing.
 ///
 /// Shared by the Claude and Codex session parsers.
 pub(crate) fn estimated_latency_ms(start_ms: i64, end_ms: i64) -> Option<i64> {
@@ -225,11 +234,13 @@ pub(crate) fn parse_timestamp_millis(timestamp: &str) -> Option<i64> {
         .map(|dt| dt.timestamp_millis())
 }
 
-/// 一行日志在对话链上的位置，只留估算请求耗时用得到的三样。
+/// A log line's position on the conversation chain, keeping only the three things needed to
+/// estimate request duration.
 struct ChainNode {
     parent: Option<uuid::Uuid>,
     timestamp_ms: Option<i64>,
-    /// `attachment` 行的时间戳不可靠（有的是回复开始后才补记的），找请求起点时跳过。
+    /// The timestamp of `attachment` lines is unreliable (some are recorded after the reply has
+    /// already started), so they are skipped when looking for the request start.
     is_attachment: bool,
 }
 
@@ -259,15 +270,18 @@ fn record_chain_node(chain: &mut ChainNodes, value: &serde_json::Value) {
     );
 }
 
-/// 增量读取时往游标前回看的字节数。回复的第一块常常紧跟在游标后面，而它的
-/// 起点行（用户消息、工具结果）在游标前面：工具结果先落盘，回复要等整条
-/// 结束才一次写完。起点行比这个窗口还大（比如带图片的工具结果）时，那一条
-/// 请求就不估耗时。
+/// Number of bytes to look back before the cursor on incremental reads. The first block of a reply
+/// often follows right after the cursor while its start line (user message, tool result) is before
+/// the cursor: tool results are written to disk first, and the reply is written all at once only
+/// when it fully ends. When the start line is larger than this window (such as a tool result with
+/// an image), that request gets no duration estimate.
 const CHAIN_SEED_BYTES: i64 = 256 * 1024;
 
-/// 把游标前一小段里的行记进对话链和回复计时（只取这两样，不导入）。回复的
-/// 前几块可能已经被上一轮读走，这一轮要靠它们才知道回复从哪一块开始。返回后
-/// 文件位置停在 `offset`。回看读不出来不算错，只是少估几条耗时。
+/// Record the lines in a short stretch before the cursor into the conversation chain and reply
+/// timing (take only these two, no import). The first few blocks of a reply may already have been
+/// read by the previous round, and this round needs them to know from which block the reply
+/// starts. On return the file position stops at `offset`. Failing to read the look-back isn't an
+/// error, just a few fewer duration estimates.
 fn read_chain_seed(
     file: &mut fs::File,
     offset: i64,
@@ -291,7 +305,8 @@ fn read_chain_seed(
 
     let mut lines = window.split(|b| *b == b'\n');
     if offset > len {
-        // 窗口不是从文件头开始，第一段多半是半行
+        // The window doesn't start at the beginning of the file, so the first segment is most
+        // likely half a line
         lines.next();
     }
     for line in lines {
@@ -305,7 +320,7 @@ fn read_chain_seed(
     Ok(())
 }
 
-/// assistant 行的 `message.id`；别的行返回 None。
+/// The `message.id` of an assistant line; returns None for other lines.
 fn assistant_message_id(value: &serde_json::Value) -> Option<&str> {
     if value.get("type").and_then(|t| t.as_str()) != Some("assistant") {
         return None;
@@ -313,22 +328,29 @@ fn assistant_message_id(value: &serde_json::Value) -> Option<&str> {
     value.get("message")?.get("id")?.as_str()
 }
 
-/// 一条回复（同一个 message.id 的所有内容块）的计时线索。
+/// Timing clues of one reply (all content blocks with the same message.id).
 struct MessageTiming {
-    /// 文件里最先出现的那一块的父行，请求起点沿它往上找。
+    /// The parent line of the block that appears first in the file; the request start is searched
+    /// upwards from it.
     first_parent: Option<uuid::Uuid>,
-    /// 最先出现的那一块是不是这条回复的第一块。不是的话（前面的块在回看窗口
-    /// 之外）起点会取晚、速度偏高，宁可不估。旧版日志没有 `apiBlockIndex`，按是处理。
+    /// Whether the block that appears first is the first block of this reply. If not (the earlier
+    /// blocks are outside the look-back window), the start would be taken too late and the speed
+    /// would be too high, so better not to estimate. Old logs have no `apiBlockIndex`; treat them
+    /// as yes.
     starts_at_first_block: bool,
-    /// 回复开始输出的时刻，即首字：第一块是思考块时，用它写完的时刻减去 Claude Code
-    /// 记的 `thinkingDurationMs`（从这一块的 content_block_start 计到 content_block_stop）。
-    /// 第一块是文字或工具调用时，块的时间戳只是它写完的时刻，推不出首字，为 None。
+    /// The moment the reply starts outputting, i.e. the first token: when the first block is a
+    /// thinking block, it is the time it finished writing minus the `thinkingDurationMs` recorded
+    /// by Claude Code (counted from this block's content_block_start to content_block_stop). When
+    /// the first block is text or a tool call, the block's timestamp is only the time it finished
+    /// writing, the first token can't be derived, and it is None.
     first_output_ms: Option<i64>,
-    /// 各块时间戳（块写完的时刻）里最晚的一个，即回复结束。
+    /// The latest of the block timestamps (the time the block finished writing), i.e. the end of
+    /// the reply.
     end_ms: Option<i64>,
 }
 
-/// 把一个内容块记进它所属回复的计时：最先出现的块定起点，各块里最晚的定结束。
+/// Record a content block into the timing of its reply: the block that appears first sets the
+/// start, and the latest of the blocks sets the end.
 fn record_block_timing(
     timings: &mut HashMap<String, MessageTiming>,
     value: &serde_json::Value,
@@ -354,8 +376,9 @@ fn record_block_timing(
     timing.end_ms = timing.end_ms.max(block_end_ms);
 }
 
-/// 思考块开始的时刻：块写完的时刻减去 `thinkingDurationMs`。不是思考块、
-/// 没有这个字段（旧版 Claude Code）时返回 None。
+/// The moment a thinking block started: the time the block finished writing minus
+/// `thinkingDurationMs`. Returns None when it isn't a thinking block or has no such field (old
+/// Claude Code).
 fn thinking_block_start_ms(value: &serde_json::Value, block_end_ms: i64) -> Option<i64> {
     let duration_ms = value.get("thinkingDurationMs")?.as_i64()?;
     let first_block_type = value
@@ -367,7 +390,8 @@ fn thinking_block_start_ms(value: &serde_json::Value, block_end_ms: i64) -> Opti
     (first_block_type == "thinking" && duration_ms > 0).then(|| block_end_ms - duration_ms)
 }
 
-/// 首字时间：起点到开始输出。必须落在 (0, 耗时] 之间，否则说明起点或首字取错了。
+/// Time to first token: from the start to when output begins. It must fall within (0, duration],
+/// otherwise the start or first token was picked wrong.
 pub(crate) fn estimated_first_token_ms(
     start_ms: i64,
     first_output_ms: i64,
@@ -377,11 +401,12 @@ pub(crate) fn estimated_first_token_ms(
     (first_token > 0 && first_token <= latency_ms).then_some(first_token)
 }
 
-/// 沿父链往上最多走这么多行。
+/// Walk at most this many lines up the parent chain.
 const MAX_CHAIN_HOPS: usize = 32;
 
-/// 请求起点：从回复第一块的父行往上，跳过 `attachment`，第一个别的行（用户
-/// 消息、工具结果、出错重试的 system 行）的时间戳。
+/// Request start: walk up from the parent line of the reply's first block, skipping `attachment`;
+/// the timestamp of the first other line (user message, tool result, system line for an error
+/// retry).
 fn resolve_request_start_ms(chain: &ChainNodes, first_parent: Option<uuid::Uuid>) -> Option<i64> {
     let mut cursor = first_parent?;
     for _ in 0..MAX_CHAIN_HOPS {
@@ -394,7 +419,7 @@ fn resolve_request_start_ms(chain: &ChainNodes, first_parent: Option<uuid::Uuid>
     None
 }
 
-/// 同步 Claude Code 会话日志到使用统计数据库
+/// Sync Claude Code session logs into the usage statistics database
 pub fn sync_claude_session_logs(db: &Database) -> Result<SessionSyncResult, AppError> {
     let projects_dir = get_claude_config_dir().join("projects");
     if !projects_dir.exists() {
@@ -417,7 +442,7 @@ pub fn sync_claude_session_logs(db: &Database) -> Result<SessionSyncResult, AppE
         errors: vec![],
     };
 
-    // 收集所有 .jsonl 文件
+    // Collect all .jsonl files
     let jsonl_files = collect_jsonl_files(&projects_dir);
     let cursors = load_sync_cursors(db)?;
 
@@ -441,8 +466,9 @@ pub fn sync_claude_session_logs(db: &Database) -> Result<SessionSyncResult, AppE
                     result.errors.push(msg);
                 }
                 if let Some(reason) = file_sync.pinned_rewrite {
-                    // 永久跳过（防已剪明细双算），不会有下轮重试——须让
-                    // 手动同步的用户看到，不能显示为无事发生的成功
+                    // Permanently skipped (to prevent double counting pruned details), with no
+                    // retry next round: the user running a manual sync must see it, and it must
+                    // not be shown as a success where nothing happened
                     result.errors.push(format!(
                         "{}: 检测到文件被外部{reason}，改写区间已跳过以防重复计数（不会再导入）",
                         file_path.display()
@@ -469,17 +495,18 @@ pub fn sync_claude_session_logs(db: &Database) -> Result<SessionSyncResult, AppE
     Ok(result)
 }
 
-/// 收集目录下所有 .jsonl 文件（含子 agent 文件）
+/// Collect all .jsonl files under a directory (including subagent files)
 ///
-/// 扫描固定深度，不使用递归，避免死循环：
-///   projects_dir/项目目录/*.jsonl                                      (主会话)
-///   projects_dir/项目目录/SESSION_ID/subagents/*.jsonl                  (Task/Agent 子 agent)
-///   projects_dir/项目目录/SESSION_ID/subagents/workflows/wf_*/*.jsonl   (Workflow 子 agent)
+/// Scan a fixed depth without recursion, to avoid infinite loops:
+///   projects_dir/PROJECT_DIR/*.jsonl                                      (main session)
+///   projects_dir/PROJECT_DIR/SESSION_ID/subagents/*.jsonl                  (Task/Agent subagent)
+///   projects_dir/PROJECT_DIR/SESSION_ID/subagents/workflows/wf_*/*.jsonl   (Workflow subagent)
 ///
-/// 最后一层是 Claude Code Workflow 功能产生的子 agent transcript，比普通子
-/// agent 多嵌套一层 `workflows/wf_<ID>/`。漏掉这一层会让 Workflow 的 token
-/// 用量完全不计入统计；`journal.jsonl` 不含 `type=="assistant"` 行，解析时
-/// 会被 `sync_single_file` 天然跳过，因此这里无需按文件名过滤。
+/// The last level is the subagent transcript produced by the Claude Code Workflow feature, nested
+/// one level `workflows/wf_<ID>/` deeper than ordinary subagents. Missing this level would leave
+/// Workflow token usage entirely uncounted; `journal.jsonl` contains no `type=="assistant"` lines
+/// and is naturally skipped by `sync_single_file` during parsing, so there is no need to filter by
+/// file name here.
 fn collect_jsonl_files(projects_dir: &Path) -> Vec<PathBuf> {
     let mut files = Vec::new();
 
@@ -493,21 +520,21 @@ fn collect_jsonl_files(projects_dir: &Path) -> Vec<PathBuf> {
         if !path.is_dir() {
             continue;
         }
-        // 每个项目目录下的 .jsonl 文件
+        // The .jsonl files under each project directory
         if let Ok(sub_entries) = fs::read_dir(&path) {
             for sub_entry in sub_entries.flatten() {
                 let sub_path = sub_entry.path();
                 if sub_path.extension().and_then(|e| e.to_str()) == Some("jsonl") {
-                    // 主会话 JSONL 文件
+                    // Main session JSONL file
                     files.push(sub_path);
                 } else if sub_path.is_dir() {
-                    // 扫描子 agent 目录: 项目/SESSION_ID/subagents/*.jsonl
+                    // Scan the subagent directory: project/SESSION_ID/subagents/*.jsonl
                     let subagents_dir = sub_path.join("subagents");
                     if subagents_dir.is_dir() {
                         push_jsonl_children(&subagents_dir, &mut files);
 
-                        // 额外下探 Workflow 子 agent:
-                        // 项目/SESSION_ID/subagents/workflows/wf_<ID>/*.jsonl
+                        // Additionally descend into Workflow subagents:
+                        // project/SESSION_ID/subagents/workflows/wf_<ID>/*.jsonl
                         let workflows_dir = subagents_dir.join("workflows");
                         if workflows_dir.is_dir() {
                             if let Ok(wf_entries) = fs::read_dir(&workflows_dir) {
@@ -528,7 +555,7 @@ fn collect_jsonl_files(projects_dir: &Path) -> Vec<PathBuf> {
     files
 }
 
-/// 将 `dir` 下直接子层的所有 `.jsonl` 文件追加到 `files`（不递归）。
+/// Append all `.jsonl` files at the direct child level of `dir` to `files` (no recursion).
 fn push_jsonl_children(dir: &Path, files: &mut Vec<PathBuf>) {
     if let Ok(entries) = fs::read_dir(dir) {
         for entry in entries.flatten() {
@@ -540,29 +567,33 @@ fn push_jsonl_children(dir: &Path, files: &mut Vec<PathBuf>) {
     }
 }
 
-/// 单文件同步结果
+/// Single file sync result
 #[derive(Debug, Default)]
 struct ClaudeFileSync {
     imported: u32,
     skipped: u32,
-    /// 文件尾部有未以 `\n` 终结的残段（写入方可能正在追加）。残段若能
-    /// 解析成功仍会导入（request_id 去重防重复），但游标不越过它，
-    /// 待下轮补全后重新确认。
+    /// The file ends with a fragment not terminated by `\n` (the writer may be appending). If the
+    /// fragment parses successfully it is still imported (request_id dedup prevents duplicates),
+    /// but the cursor doesn't pass it, and it is rechecked once completed next round.
     incomplete_tail: bool,
-    /// 解析中途 IO 读错误。已提交部分照常入库、游标盖旧 mtime 让下轮
-    /// 续读，但必须向上层报告：手动同步没有"下一轮"，静默返回会让用户
-    /// 把未读完的文件当成同步成功。
+    /// IO read error partway through parsing. The committed part is saved as usual and the cursor
+    /// is stamped with the old mtime so the next round continues reading, but it must be reported
+    /// upwards: manual sync has no "next round", and returning silently would let the user take a
+    /// partly read file for a successful sync.
     read_error: Option<String>,
-    /// 检测到外部截断/重写、游标已钉至当前 EOF（值为原因描述）。旧区间
-    /// 被永久跳过以防已剪明细双算——这不是 deferred（下轮不会重试），
-    /// 必须走 errors 上报让用户知道发生了不可恢复的跳过。
+    /// External truncation/rewrite detected and the cursor pinned to the current EOF (the value
+    /// describes the reason). The old range is permanently skipped to prevent double counting
+    /// pruned details. This is not deferred (there is no retry next round), so it must be reported
+    /// through errors to let the user know an unrecoverable skip happened.
     pinned_rewrite: Option<&'static str>,
 }
 
-/// 游标边界指纹覆盖的尾部字节数（与 Pi 的 `REVISION_TAIL_BYTES` 同值）。
+/// Number of tail bytes covered by the cursor boundary fingerprint (same value as Pi's
+/// `REVISION_TAIL_BYTES`).
 const TAIL_FINGERPRINT_BYTES: i64 = 4096;
 
-/// 游标边界前尾部字节的指纹。域标签防止与其他用途的哈希混淆。
+/// Fingerprint of the tail bytes before the cursor boundary. The domain tag prevents confusion
+/// with hashes used for other purposes.
 fn claude_tail_fingerprint(tail: &[u8]) -> i64 {
     let mut hasher = Sha256::new();
     hasher.update(b"claude-session-tail-v1");
@@ -573,8 +604,8 @@ fn claude_tail_fingerprint(tail: &[u8]) -> i64 {
     ))
 }
 
-/// 读取 `end` 之前最多 [`TAIL_FINGERPRINT_BYTES`] 字节；返回后文件位置
-/// 恰好停在 `end`，增量路径可直接从这里继续读。
+/// Read at most [`TAIL_FINGERPRINT_BYTES`] bytes before `end`; on return the file position stops
+/// exactly at `end`, and the incremental path can continue reading from here.
 fn read_tail_before(file: &mut fs::File, end: i64) -> Result<Vec<u8>, AppError> {
     let len = end.clamp(0, TAIL_FINGERPRINT_BYTES);
     let mut tail = vec![0u8; len as usize];
@@ -587,7 +618,8 @@ fn read_tail_before(file: &mut fs::File, end: i64) -> Result<Vec<u8>, AppError> 
     Ok(tail)
 }
 
-/// 向滚动尾部缓冲追加已提交的行字节，只保留末尾指纹窗口大小。
+/// Append the committed line bytes to the rolling tail buffer, keeping only the trailing
+/// fingerprint window size.
 fn push_committed_tail(tail_buf: &mut Vec<u8>, bytes: &[u8]) {
     tail_buf.extend_from_slice(bytes);
     let max = TAIL_FINGERPRINT_BYTES as usize;
@@ -596,24 +628,28 @@ fn push_committed_tail(tail_buf: &mut Vec<u8>, bytes: &[u8]) {
     }
 }
 
-/// 同步单个 JSONL 文件。
+/// Sync a single JSONL file.
 ///
-/// 增量语义：游标是字节偏移（`last_byte_offset`），文件追加时 seek 到
-/// 游标只读新增尾部，避免活跃会话文件每轮被整文件重读。游标只推进到
-/// 最后一个完整行（以 `\n` 结尾）之后——按行号计数的旧游标会把未写完
-/// 的半行也计入，导致该行补全后被跳过、记录永久丢失。
+/// Incremental semantics: the cursor is a byte offset (`last_byte_offset`); when the file is
+/// appended to, seek to the cursor and read only the new tail, to avoid rereading active session
+/// files entirely every round. The cursor only advances past the last complete line (ending with
+/// `\n`): the old line-number-based cursor also counted a half-written line, so that line was
+/// skipped once completed and the record was permanently lost.
 ///
-/// `last_byte_offset` 为 NULL（升级前的行号游标）时按旧行号跳过前 L 行、
-/// 转换为字节位置后继续增量。不能回退全量重读：`rollup_and_prune` 会把
-/// 30 天前的明细汇总后删除，request_id 去重只查明细表、对已剪条目失明，
-/// 重导会在下次 rollup 时二次累加、永久放大统计。代价是旧行号游标半行
-/// bug 吞掉的历史行无法找回（无持久账本时与已剪条目不可区分，双算比
-/// 丢行更糟）。
+/// When `last_byte_offset` is NULL (a line number cursor from before the upgrade), skip the first
+/// L lines by the old line number, convert to a byte position and continue incrementally. A full
+/// reread must not be the fallback: `rollup_and_prune` summarizes details older than 30 days and
+/// then deletes them, request_id dedup only checks the detail table and is blind to pruned
+/// entries, and a reimport would add them again at the next rollup, permanently inflating the
+/// statistics. The price is that history lines swallowed by the old line-cursor half-line bug
+/// can't be recovered (without a persistent ledger they can't be told apart from pruned entries,
+/// and double counting is worse than losing lines).
 ///
-/// 同一双算风险决定了对非追加变化（Claude Code 正常路径纯追加，此情形
-/// 只来自外部干预）的处理：截断（游标超过文件大小）与重写（游标边界前
-/// 尾部指纹失配——同尺寸/更大的替换靠 size 检测不出来）都把游标钉到
-/// 当前 EOF、不重放任何旧区间，之后的追加恢复正常增量。
+/// The same double counting risk decides how non-append changes are handled (the normal Claude
+/// Code path is pure append, so this case only comes from external intervention): truncation
+/// (cursor beyond the file size) and rewrite (tail fingerprint mismatch before the cursor
+/// boundary; same-size/larger replacements can't be detected by size) both pin the cursor to the
+/// current EOF and replay no old range, and later appends resume normal incremental reading.
 fn sync_single_file(
     db: &Database,
     file_path: &Path,
@@ -621,7 +657,7 @@ fn sync_single_file(
 ) -> Result<ClaudeFileSync, AppError> {
     let file_path_str = file_path.to_string_lossy().to_string();
 
-    // 获取文件元数据
+    // Get file metadata
     let metadata = fs::metadata(file_path)
         .map_err(|e| AppError::Config(format!("无法读取文件元数据: {e}")))?;
     let file_modified = metadata_modified_nanos(&metadata);
@@ -631,7 +667,7 @@ fn sync_single_file(
     let last_byte_offset = cursor.and_then(|c| c.last_byte_offset);
     let last_fingerprint = cursor.and_then(|c| c.last_tail_fingerprint);
 
-    // 文件未变化则跳过
+    // Skip if the file hasn't changed
     if file_modified <= last_modified {
         return Ok(ClaudeFileSync::default());
     }
@@ -639,17 +675,19 @@ fn sync_single_file(
     let mut file =
         fs::File::open(file_path).map_err(|e| AppError::Config(format!("无法打开文件: {e}")))?;
 
-    // 非追加变化检测（仅字节游标路径）。检出后游标钉到当前 EOF、旧偏移
-    // 一概不重放（见函数文档：重放会把已剪明细双算进汇总）。指纹为 NULL
-    // （升级存量行转换后的首轮之前）时无从校验，按纯追加处理——这是旧
-    // 行号游标本就存在的暴露面，首轮写入后即有指纹。
+    // Non-append change detection (byte cursor path only). Once detected, pin the cursor to the
+    // current EOF and replay none of the old offsets (see the function doc: replaying would
+    // double count pruned details into the summary). When the fingerprint is NULL (before the
+    // first round after converting an existing row on upgrade) there is nothing to check, so
+    // treat it as pure append. This is an exposure the old line number cursor already had, and
+    // there is a fingerprint after the first write.
     let mut chain = ChainNodes::new();
     let mut timings: HashMap<String, MessageTiming> = HashMap::new();
     let (start_byte, legacy_lines, mut tail_buf) = match last_byte_offset {
         Some(offset) => {
             let truncated = !(0..=file_size).contains(&offset);
-            // seed 同时用于指纹校验与滚动尾部缓冲；读取后文件位置恰好
-            // 停在 offset，无需再显式 seek
+            // The seed is used both for fingerprint checking and the rolling tail buffer; after
+            // reading, the file position stops exactly at offset, so no explicit seek is needed
             let seed = if truncated {
                 None
             } else {
@@ -683,7 +721,8 @@ fn sync_single_file(
             read_chain_seed(&mut file, offset, &mut chain, &mut timings)?;
             (offset, 0, seed.unwrap_or_default())
         }
-        // 旧行号游标：从头按行转换（下方转换段），tail 缓冲从空积累
+        // Old line number cursor: convert line by line from the start (the conversion section
+        // below), with the tail buffer accumulating from empty
         None => (
             0,
             cursor.map_or(0, |c| c.last_line_offset.max(0)),
@@ -693,17 +732,20 @@ fn sync_single_file(
 
     let mut reader = BufReader::new(file);
 
-    // 游标只推进到最后一个完整行之后
+    // The cursor only advances past the last complete line
     let mut committed_offset = start_byte;
     let mut incomplete_tail = false;
     let mut buf: Vec<u8> = Vec::new();
 
-    // 旧行号 → 字节位置转换：只数字节不解析不导入。旧 `lines()` 把无换行
-    // 的尾段也计入行号，这里 read_until 的每次返回同样计一行，字节位置与
-    // 旧游标精确对齐。文件行数不足 L（截断）时停在 EOF，等价旧游标对
-    // 截断文件的"新内容行号偏小被跳过"语义。转换必须完整走完才能写游标：
-    // 中途读错误若照常落库，last_line_offset 会被清 0、剩余待跳行数丢失，
-    // 下轮会把旧代码已导入过的行当新行重导——所以这里出错直接整文件失败。
+    // Old line number → byte position conversion: only count bytes, neither parse nor import. The
+    // old `lines()` also counted a tail segment without a newline as a line, and here each return
+    // of read_until likewise counts as one line, so the byte position matches the old cursor
+    // exactly. If the file has fewer than L lines (truncated), stop at EOF, equivalent to the old
+    // cursor's "new content with smaller line numbers is skipped" semantics for truncated files.
+    // The conversion must complete before the cursor can be written: if a read error midway were
+    // saved as usual, last_line_offset would be cleared to 0 and the remaining lines to skip
+    // would be lost, and next round the lines the old code already imported would be reimported
+    // as new. So an error here fails the whole file outright.
     let mut skipped_legacy_lines: i64 = 0;
     while skipped_legacy_lines < legacy_lines {
         buf.clear();
@@ -728,9 +770,10 @@ fn sync_single_file(
             Ok(0) => break,
             Ok(n) => n,
             Err(e) => {
-                // IO 错误：已提交的部分照常入库；游标写旧 mtime 让下轮
-                // mtime 门放行、从 committed_offset 续读（见写入处）。
-                // 错误消息带回上层：手动同步没有下一轮，须让用户看到
+                // IO error: the committed part is saved as usual; the cursor is written with the
+                // old mtime so the next round's mtime gate lets it through and continues reading
+                // from committed_offset (see the write site). The error message is carried back
+                // up: manual sync has no next round, so the user must see it
                 read_error = Some(e.to_string());
                 break;
             }
@@ -751,17 +794,18 @@ fn sync_single_file(
             Err(_) => continue,
         };
 
-        // 提取 session ID (从 system 或首条消息)
+        // Extract the session ID (from system or the first message)
         if current_session_id.is_none() {
             if let Some(sid) = value.get("sessionId").and_then(|v| v.as_str()) {
                 current_session_id = Some(sid.to_string());
             }
         }
 
-        // 每一行都记进对话链，估算请求耗时时沿它找起点
+        // Record every line into the conversation chain; the start is searched along it when
+        // estimating request duration
         record_chain_node(&mut chain, &value);
 
-        // 只处理 assistant 类型的消息
+        // Only handle messages of type assistant
         if value.get("type").and_then(|t| t.as_str()) != Some("assistant") {
             continue;
         }
@@ -818,15 +862,15 @@ fn sync_single_file(
             session_id: current_session_id.clone(),
         };
 
-        // 按 message.id 去重：优先保留有 stop_reason 的条目，否则保留最新的
+        // Dedup by message.id: prefer entries with stop_reason, otherwise keep the newest
         let should_replace = match messages.get(&msg_id) {
             None => true,
             Some(existing) => {
-                // 新条目有 stop_reason 而旧条目没有 → 替换
+                // The new entry has stop_reason and the old one doesn't → replace
                 if parsed.stop_reason.is_some() && existing.stop_reason.is_none() {
                     true
                 }
-                // 两个都有或都没有 stop_reason → 取 output_tokens 更大的
+                // Both have or both lack stop_reason → take the one with the larger output_tokens
                 else if parsed.stop_reason.is_some() == existing.stop_reason.is_some() {
                     parsed.output_tokens > existing.output_tokens
                 } else {
@@ -840,8 +884,9 @@ fn sync_single_file(
         }
     }
 
-    // 写入数据库：单次取锁 + 事务，插入与游标推进原子提交，
-    // 避免逐条插入时反复抢占连接锁
+    // Write to the database: one lock acquisition + transaction, committing inserts and cursor
+    // advancement atomically, to avoid repeatedly grabbing the connection lock for per-row
+    // inserts
     let mut imported: u32 = 0;
     let mut skipped: u32 = 0;
 
@@ -851,18 +896,22 @@ fn sync_single_file(
         .map_err(|e| AppError::Database(format!("启动会话用量导入事务失败: {e}")))?;
 
     for msg in messages.values() {
-        // 只要产生了真实计费 token 就导入，不再强制要求 stop_reason 或 output>0。
+        // Import whenever real billable tokens were produced, no longer requiring stop_reason or
+        // output>0.
         //
-        // Anthropic 在受理请求时即对 input + cache_read + cache_creation 计费
-        // （这些在请求开始就确定），output 按实际生成量计。Workflow / 子 agent 的
-        // 并行短命请求经常只写了 message_start 快照（output=1、stop_reason=None）
-        // 却没有写最终块，但其 cache/input 成本已被真实计费。旧逻辑用 stop_reason
-        // 非空 + output>0 双重过滤，会把这类请求整条丢弃，实测系统性低估约 4.1%，
-        // 且 92% 集中在 workflow/subagent。这里改为「任一计费维度 > 0 即导入」。
+        // Anthropic bills input + cache_read + cache_creation when it accepts a request (these
+        // are determined at the start of the request), and output by the actual amount generated.
+        // Parallel short-lived requests of Workflow / subagents often write only the
+        // message_start snapshot (output=1, stop_reason=None) without the final block, yet their
+        // cache/input cost was really billed. The old logic double-filtered on non-empty
+        // stop_reason + output>0 and dropped such requests entirely; measured, it systematically
+        // undercounted by about 4.1%, 92% of it concentrated in workflow/subagent. It is now
+        // "import if any billing dimension > 0".
         //
-        // 去重选择逻辑（上方按 message.id 取 stop_reason 优先 / output 最大者）保持
-        // 不变：它选出的代表行的 input/cache 本就准确；request_id = session:msg_id
-        // 主键 + INSERT OR IGNORE 保证一个 message 仍只落库一次，放宽 gate 不会双算。
+        // The dedup selection logic (above, by message.id preferring stop_reason / the largest
+        // output) is unchanged: the representative row it picks already has accurate input/cache;
+        // the request_id = session:msg_id primary key + INSERT OR IGNORE guarantees a message is
+        // still saved only once, so relaxing the gate doesn't double count.
         let has_billable_tokens = msg.input_tokens > 0
             || msg.output_tokens > 0
             || msg.cache_read_tokens > 0
@@ -877,8 +926,9 @@ fn sync_single_file(
             msg.message_id
         );
 
-        // 耗时估算：只给写完整了的回复算（有 stop_reason），而且要看得到它的第一块
-        // （这一批里，或游标前的回看窗口里），否则起点对不上
+        // Duration estimation: computed only for completely written replies (with stop_reason),
+        // and the first block must be visible (in this batch or in the look-back window before
+        // the cursor), otherwise the start point doesn't match
         let timing = timings
             .get(&msg.message_id)
             .filter(|timing| msg.stop_reason.is_some() && timing.starts_at_first_block)
@@ -895,7 +945,8 @@ fn sync_single_file(
             });
 
         match upsert_session_log_entry_on_conn(&tx, &request_id, msg, timing) {
-            // 补全已有的行也算进 imported：数据变了，界面要跟着刷新
+            // Completing an existing row also counts towards imported: the data changed, and the
+            // UI needs to refresh with it
             Ok(SessionRowOutcome::Inserted | SessionRowOutcome::Updated) => imported += 1,
             Ok(SessionRowOutcome::Skipped) => skipped += 1,
             Err(e) => {
@@ -905,16 +956,19 @@ fn sync_single_file(
         }
     }
 
-    // 更新同步状态（字节游标）。读错误时盖旧 mtime 而非当前值：盖当前值
-    // 会让下轮在 mtime 门被跳过，未读完的完整行要等文件再次变化才有机会。
-    // incomplete_tail 无需此处理——半行补全必然伴随 append 抬高 mtime。
+    // Update the sync state (byte cursor). On a read error stamp the old mtime rather than the
+    // current one: the current value would get it skipped at the mtime gate next round, and the
+    // unread complete lines would only get a chance when the file changes again. incomplete_tail
+    // needs no handling here: completing a half line necessarily comes with an append that raises
+    // the mtime.
     let stamped_modified = if read_error.is_some() {
         last_modified
     } else {
         file_modified
     };
-    // tail_buf 始终恰好是 committed_offset 前的末段字节：增量路径以边界
-    // seed 起始，之后只在游标推进（完整行）时追加
+    // tail_buf is always exactly the last bytes before committed_offset: the incremental path
+    // starts from the boundary seed, and after that appends only when the cursor advances
+    // (complete lines)
     let fingerprint = claude_tail_fingerprint(&tail_buf);
     update_claude_sync_state_on_conn(
         &tx,
@@ -935,8 +989,9 @@ fn sync_single_file(
     })
 }
 
-/// 写入 Claude 路径的字节游标。`last_line_offset` 固定写 0：字节游标语义
-/// 下行号不再维护，置 0 明确表示"行号游标不可用"。
+/// Write the byte cursor of the Claude path. `last_line_offset` is always written as 0: line
+/// numbers are no longer maintained under byte cursor semantics, and setting it to 0 explicitly
+/// says "the line number cursor is unavailable".
 fn update_claude_sync_state_on_conn(
     conn: &rusqlite::Connection,
     file_path: &str,
@@ -968,10 +1023,10 @@ fn update_claude_sync_state_on_conn(
     Ok(())
 }
 
-/// 获取 session_log_sync 表中某条目的同步进度。
+/// Get the sync progress of an entry in the session_log_sync table.
 ///
-/// 生产路径已改为 [`load_sync_cursors`] 批量预取；保留此单行查询给测试
-/// 断言游标状态用。
+/// The production path now uses the batch prefetch of [`load_sync_cursors`]; this single-row query
+/// is kept for tests that assert the cursor state.
 #[cfg(test)]
 pub(crate) fn get_sync_state(db: &Database, file_path: &str) -> Result<(i64, i64), AppError> {
     let conn = lock_conn!(db.conn);
@@ -983,10 +1038,11 @@ pub(crate) fn get_sync_state(db: &Database, file_path: &str) -> Result<(i64, i64
     Ok(result.unwrap_or((0, 0)))
 }
 
-/// 返回文件 mtime 的纳秒时间戳。
+/// Return the file mtime as a nanosecond timestamp.
 ///
-/// `session_log_sync.last_modified` 旧数据是秒级时间戳；新写入纳秒值不需要
-/// schema 迁移，旧值会自然触发一次增量重扫，并继续依赖行 offset 避免重复导入。
+/// Old `session_log_sync.last_modified` data is a second-level timestamp; writing nanosecond
+/// values needs no schema migration, the old values naturally trigger one incremental rescan, and
+/// the line offset is still relied on to avoid duplicate imports.
 pub(crate) fn metadata_modified_nanos(metadata: &fs::Metadata) -> i64 {
     metadata
         .modified()
@@ -996,7 +1052,7 @@ pub(crate) fn metadata_modified_nanos(metadata: &fs::Metadata) -> i64 {
         .unwrap_or(0)
 }
 
-/// 更新 session_log_sync 表中某条目的同步进度。
+/// Update the sync progress of an entry in the session_log_sync table.
 ///
 /// Shared by all session_usage_* parsers.
 pub(crate) fn update_sync_state(
@@ -1009,8 +1065,8 @@ pub(crate) fn update_sync_state(
     update_sync_state_on_conn(&conn, file_path, last_modified, last_offset)
 }
 
-/// [`update_sync_state`] 的免锁版本，供调用方在已持锁的事务内把游标推进
-/// 与数据插入绑成原子提交。
+/// The lock-free version of [`update_sync_state`], for callers to bind cursor advancement and data
+/// insertion into an atomic commit within a transaction where they already hold the lock.
 pub(crate) fn update_sync_state_on_conn(
     conn: &rusqlite::Connection,
     file_path: &str,
@@ -1031,25 +1087,28 @@ pub(crate) fn update_sync_state_on_conn(
     Ok(())
 }
 
-/// 一条回复写库的结果。
+/// Result of writing one reply to the database.
 #[derive(Debug, PartialEq, Eq)]
 enum SessionRowOutcome {
     Inserted,
-    /// 这条回复早先按中间块入过库，这次补全了用量或耗时；或者补全后发现它和
-    /// 路由服务记的是同一次请求，把先前那一行删了。
+    /// This reply had earlier been saved from an intermediate block, and this time the usage or
+    /// duration was completed; or after completion it turned out to be the same request the
+    /// routing service recorded, so the earlier row was deleted.
     Updated,
     Skipped,
 }
 
-/// 按日志时间戳估出来的计时：耗时（含首字等待）和首字时间（推不出来为 None）。
-/// Claude 和 Codex 的会话日志导入共用。
+/// Timing estimated from log timestamps: duration (including time to first token) and time to
+/// first token (None when it can't be derived). Shared by the Claude and Codex session log
+/// imports.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct EstimatedTiming {
     pub(crate) latency_ms: i64,
     pub(crate) first_token_ms: Option<i64>,
 }
 
-/// 已经在库里的那一行里，判断要不要补全用得到的几样。
+/// The few things from the row already in the database needed to decide whether it needs
+/// completing.
 struct StoredSessionRow {
     data_source: String,
     output_tokens: i64,
@@ -1079,7 +1138,8 @@ fn find_stored_session_row(
     .map_err(|e| AppError::Database(format!("查询已入库的会话日志失败: {e}")))
 }
 
-/// 一条回复按定价算出来的五项成本：输入、输出、缓存读、缓存写、合计。
+/// The five costs of one reply computed from pricing: input, output, cache read, cache write,
+/// total.
 fn session_costs(conn: &rusqlite::Connection, msg: &ParsedAssistantUsage) -> [String; 5] {
     let usage = TokenUsage {
         input_tokens: msg.input_tokens,
@@ -1105,15 +1165,17 @@ fn session_costs(conn: &rusqlite::Connection, msg: &ParsedAssistantUsage) -> [St
     }
 }
 
-/// 补全一条已经入库的回复。
+/// Complete a reply already saved to the database.
 ///
-/// 子代理的日志是逐块写的，前面的块只带当时的中间用量（输出 token 只有个位数）。
-/// 同步恰好落在一条回复写到一半的时候，就会按中间值入库；最终块到了以后要把
-/// 输出 token、成本和耗时补上，否则这条回复的输出永远少记。输入和缓存 token
-/// 在第一块里就是准的。
+/// A subagent's log is written block by block, and earlier blocks only carry the intermediate
+/// usage at the time (output tokens in single digits). If a sync happens to land while a reply is
+/// half written, it is saved with intermediate values; once the final block arrives, the output
+/// tokens, cost and duration need to be filled in, otherwise this reply's output is forever
+/// undercounted. Input and cache tokens are already accurate in the first block.
 ///
-/// 只动会话日志导入的明细行。30 天前的明细已经汇总后删除，但一条回复的各块
-/// 不会隔这么久才写完，所以不存在「补全一条已汇总的回复」的情况。
+/// Only touches detail rows imported from session logs. Details older than 30 days are already
+/// summarized and deleted, but the blocks of one reply aren't written that far apart, so
+/// "completing an already summarized reply" doesn't happen.
 fn refresh_session_log_entry_on_conn(
     conn: &rusqlite::Connection,
     request_id: &str,
@@ -1129,7 +1191,8 @@ fn refresh_session_log_entry_on_conn(
     let latency_ms = timing.map_or(stored.latency_ms, |timing| {
         timing.latency_ms.max(stored.latency_ms)
     });
-    // 首字只看第一块，后面的块补进来不会变；先前没推出来的才补
+    // Time to first token only looks at the first block and doesn't change when later blocks are
+    // filled in; only fill it if it couldn't be derived before
     let first_token_ms = stored
         .first_token_ms
         .or(timing.and_then(|timing| timing.first_token_ms));
@@ -1147,8 +1210,9 @@ fn refresh_session_log_entry_on_conn(
         return Ok(SessionRowOutcome::Updated);
     }
 
-    // 入库时用量还是中间值，对不上路由服务记的那一行；补全后对上了，说明这次
-    // 请求路由服务已经记过，先前入库的这一行是重复的
+    // The usage was still intermediate at import time and didn't match the routing service's row;
+    // now that it matches after completion, the routing service has already recorded this
+    // request, and the row saved earlier is a duplicate
     if has_matching_proxy_usage_log(conn, dedup_key)? {
         conn.execute(
             "DELETE FROM proxy_request_logs WHERE request_id = ?1",
@@ -1186,11 +1250,12 @@ fn refresh_session_log_entry_on_conn(
     Ok(SessionRowOutcome::Updated)
 }
 
-/// 把一条回复写进 proxy_request_logs：没入过库就插入，入过库就按需补全
-/// （见 [`refresh_session_log_entry_on_conn`]）。
+/// Write one reply into proxy_request_logs: insert if not yet saved, complete as needed if already
+/// saved (see [`refresh_session_log_entry_on_conn`]).
 ///
-/// 调用方持有连接锁（通常在事务内）。`timing` 是按日志时间戳估出来的
-/// 请求耗时（含首字等待）和首字时间，估不出来传 None。
+/// The caller holds the connection lock (usually inside a transaction). `timing` is the request
+/// duration (including time to first token) and time to first token estimated from log timestamps;
+/// pass None when they can't be estimated.
 fn upsert_session_log_entry_on_conn(
     conn: &rusqlite::Connection,
     request_id: &str,
@@ -1244,7 +1309,7 @@ fn upsert_session_log_entry_on_conn(
         ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23, ?24)",
             rusqlite::params![
                 request_id,
-                "_session",         // provider_id: 标记为会话来源
+                "_session",         // provider_id: marks it as session-sourced
                 "claude",           // app_type
                 msg.model,
                 msg.model,          // request_model = model
@@ -1257,13 +1322,13 @@ fn upsert_session_log_entry_on_conn(
                 cache_read_cost,
                 cache_creation_cost,
                 total_cost,
-                timing.map_or(0, |t| t.latency_ms), // latency_ms: 按时间戳估算，0 = 没有计时
-                timing.and_then(|t| t.first_token_ms), // first_token_ms: 按时间戳估算，推不出来为 NULL
-                200i64,             // status_code: 会话日志中的请求只要产生计费 token 即视为成功
+                timing.map_or(0, |t| t.latency_ms), // latency_ms: estimated from timestamps, 0 = no timing
+                timing.and_then(|t| t.first_token_ms), // first_token_ms: estimated from timestamps, NULL when it can't be derived
+                200i64,             // status_code: a request in the session log counts as successful as long as it produced billable tokens
                 Option::<String>::None, // error_message
                 msg.session_id,
                 Some("session_log"), // provider_type
-                1i64,               // is_streaming: Claude Code 通常使用流式
+                1i64,               // is_streaming: Claude Code usually uses streaming
                 "1.0",              // cost_multiplier
                 created_at,
                 "session_log",      // data_source
@@ -1278,7 +1343,7 @@ fn upsert_session_log_entry_on_conn(
     })
 }
 
-/// 从 model_pricing 表查找模型定价（支持模糊匹配）
+/// Look up the model pricing from the model_pricing table (with fuzzy matching)
 fn find_model_pricing_for_session(
     conn: &rusqlite::Connection,
     model_id: &str,
@@ -1286,7 +1351,7 @@ fn find_model_pricing_for_session(
     find_model_pricing(conn, model_id)
 }
 
-/// 查询数据来源分布统计
+/// Query data source distribution statistics
 pub fn get_data_source_breakdown(db: &Database) -> Result<Vec<DataSourceSummary>, AppError> {
     let conn = lock_conn!(db.conn);
 
@@ -1336,7 +1401,8 @@ mod tests {
 
     #[test]
     fn last_sync_completed_at_only_moves_forward() {
-        // 别的测试会跑 sync_all_unlocked 记下「现在」，这里用一小时后的时间避开它们
+        // Other tests run sync_all_unlocked and record "now", so a time one hour later is used
+        // here to stay clear of them
         let later = chrono::Utc::now().timestamp_millis() + 3_600_000;
         record_sync_completed(later);
         assert_eq!(last_sync_completed_at(), Some(later));
@@ -1392,10 +1458,11 @@ mod tests {
 
     #[test]
     fn test_dedup_by_message_id() {
-        // 同一个 message.id 有多条，应该取 stop_reason 有值的那条
+        // There are several entries with the same message.id, and the one with a stop_reason
+        // value should be taken
         let mut messages: HashMap<String, ParsedAssistantUsage> = HashMap::new();
 
-        // 中间条目（无 stop_reason）
+        // Intermediate entry (no stop_reason)
         let intermediate = ParsedAssistantUsage {
             message_id: "msg_1".to_string(),
             model: "claude-opus-4-6".to_string(),
@@ -1410,7 +1477,7 @@ mod tests {
         };
         messages.insert("msg_1".to_string(), intermediate);
 
-        // 最终条目（有 stop_reason）
+        // Final entry (with stop_reason)
         let final_entry = ParsedAssistantUsage {
             message_id: "msg_1".to_string(),
             model: "claude-opus-4-6".to_string(),
@@ -1424,7 +1491,7 @@ mod tests {
             session_id: None,
         };
 
-        // 应该替换
+        // Should replace
         let should_replace = final_entry.stop_reason.is_some()
             && messages.get("msg_1").unwrap().stop_reason.is_none();
         assert!(should_replace);
@@ -1516,8 +1583,9 @@ mod tests {
 
     #[test]
     fn test_collect_jsonl_files_includes_workflow_subagents() {
-        // Claude Code Workflow 把子 agent transcript 嵌在
-        // 项目/SESSION_ID/subagents/workflows/wf_<ID>/ 下，比普通子 agent 深一层。
+        // Claude Code Workflow nests subagent transcripts under
+        // project/SESSION_ID/subagents/workflows/wf_<ID>/, one level deeper than ordinary
+        // subagents.
         let tmp = std::env::temp_dir().join(format!("cc-switch-test-{}", uuid::Uuid::new_v4()));
         let project = tmp.join("project");
         let session_dir = project.join("test-session");
@@ -1528,7 +1596,8 @@ mod tests {
         fs::write(project.join("main.jsonl"), "{}").unwrap();
         fs::write(subagents_dir.join("agent-plain.jsonl"), "{}").unwrap();
         fs::write(wf_dir.join("agent-wf.jsonl"), "{}").unwrap();
-        // journal.jsonl 也会被收集，但解析时因无 assistant 行而产出 0 条
+        // journal.jsonl is collected too, but yields 0 entries on parsing because it has no
+        // assistant lines
         fs::write(wf_dir.join("journal.jsonl"), "{}").unwrap();
 
         let files = collect_jsonl_files(&tmp);
@@ -1537,7 +1606,7 @@ mod tests {
             .map(|p| p.to_string_lossy().to_string())
             .collect();
 
-        // 主会话 + 普通子 agent + Workflow 子 agent(agent-wf + journal) = 4
+        // Main session + ordinary subagent + Workflow subagent (agent-wf + journal) = 4
         assert_eq!(files.len(), 4);
         assert!(paths.iter().any(|p| p.contains("main.jsonl")));
         assert!(paths.iter().any(|p| p.contains("agent-plain.jsonl")));
@@ -1549,7 +1618,7 @@ mod tests {
         fs::remove_dir_all(&tmp).ok();
     }
 
-    /// 构造一行带计费 token 的 assistant JSONL
+    /// Build one line of assistant JSONL with billable tokens
     fn assistant_line(msg_id: &str, output_tokens: u32) -> String {
         format!(
             r#"{{"type":"assistant","message":{{"id":"{msg_id}","model":"claude-opus-4-8","usage":{{"input_tokens":10,"output_tokens":{output_tokens},"cache_read_input_tokens":100,"cache_creation_input_tokens":50}},"stop_reason":"end_turn"}},"timestamp":"2026-06-07T13:01:23Z","sessionId":"session-x"}}"#
@@ -1570,8 +1639,9 @@ mod tests {
     }
 
     fn bump_mtime(path: &Path) {
-        // 测试内两次写入可能落在文件系统 mtime 精度的同一 tick 里，
-        // 显式后移 mtime 确保第二轮扫描不被 mtime 门挡住
+        // Two writes within the test may fall within the same tick of filesystem mtime precision,
+        // so move the mtime later explicitly to make sure the second scan isn't blocked by the
+        // mtime gate
         let later = SystemTime::now() + std::time::Duration::from_secs(2);
         let file = fs::OpenOptions::new().append(true).open(path).unwrap();
         file.set_times(fs::FileTimes::new().set_modified(later))
@@ -1600,7 +1670,8 @@ mod tests {
         let size_after_first = fs::metadata(&file).unwrap().len() as i64;
         assert_eq!(byte_cursor(&db, &file), Some(size_after_first));
 
-        // 追加两行后只导入新增，游标推进到新末尾
+        // After appending two lines only the new ones are imported, and the cursor advances to
+        // the new end
         let mut content = fs::read(&file).unwrap();
         content.extend_from_slice(format!("{}\n", assistant_line("msg_c", 7)).as_bytes());
         fs::write(&file, &content).unwrap();
@@ -1616,8 +1687,9 @@ mod tests {
 
     #[test]
     fn test_complete_tail_without_newline_imports_but_holds_cursor() -> Result<(), AppError> {
-        // 尾段是完整 JSON 但没有换行符：应当导入（不丢数据），但游标停在
-        // 上一个完整行末尾；补全换行后重扫靠 request_id 去重不双算
+        // The tail segment is complete JSON but has no newline: it should be imported (no data
+        // loss), but the cursor stops at the end of the previous complete line; after the newline
+        // is added, the rescan relies on request_id dedup to avoid double counting
         let db = Database::memory()?;
         let tmp = std::env::temp_dir().join(format!("cc-switch-test-{}", uuid::Uuid::new_v4()));
         fs::create_dir_all(&tmp).unwrap();
@@ -1638,7 +1710,8 @@ mod tests {
             "游标不得越过未终结的尾段"
         );
 
-        // 补全换行 + 追加新行：尾段被重扫但去重，只导入新行
+        // Add the newline + append a new line: the tail segment is rescanned but deduplicated,
+        // and only the new line is imported
         let mut content = fs::read(&file).unwrap();
         content.extend_from_slice(format!("\n{}\n", assistant_line("msg_c", 7)).as_bytes());
         fs::write(&file, &content).unwrap();
@@ -1653,9 +1726,11 @@ mod tests {
 
     #[test]
     fn test_partial_line_completed_later_is_not_lost() -> Result<(), AppError> {
-        // 回归（行号游标的数据丢失 bug）：写入方掉在半行时，旧实现把半行
-        // 计入行号游标，补全后该行因 line_offset 已计数被永久跳过。字节
-        // 游标只推进到最后一个完整行，补全后必须导入
+        // Regression (data loss bug of the line number cursor): when the writer dropped half a
+        // line, the old implementation counted the half line in the line number cursor, and once
+        // completed that line was permanently skipped because line_offset had already counted it.
+        // The byte cursor only advances to the last complete line, and after completion it must
+        // be imported
         let db = Database::memory()?;
         let tmp = std::env::temp_dir().join(format!("cc-switch-test-{}", uuid::Uuid::new_v4()));
         fs::create_dir_all(&tmp).unwrap();
@@ -1692,11 +1767,12 @@ mod tests {
 
     #[test]
     fn test_truncated_file_pins_cursor_at_eof_without_replay() -> Result<(), AppError> {
-        // 文件被外部截断（游标超过新大小）：游标钉到当前 EOF、不重放旧
-        // 区间。关键场景：明细已被 rollup_and_prune 剪掉（这里导入后删掉
-        // 模拟），request_id 去重失明——若回退从头重扫，截断文件里残留的
-        // msg_a 会重导并在下次 rollup 二次累加。代价（刻意）：msg_a 也
-        // 不再重放，丢行优于双算
+        // File externally truncated (cursor beyond the new size): the cursor is pinned to the
+        // current EOF and the old range isn't replayed. Key scenario: the details have been
+        // pruned by rollup_and_prune (simulated here by deleting after import), so request_id
+        // dedup is blind. If it fell back to rescanning from the start, the msg_a left in the
+        // truncated file would be reimported and added again at the next rollup. The (deliberate)
+        // price: msg_a is not replayed either; losing a line beats double counting
         let db = Database::memory()?;
         let tmp = std::env::temp_dir().join(format!("cc-switch-test-{}", uuid::Uuid::new_v4()));
         fs::create_dir_all(&tmp).unwrap();
@@ -1713,7 +1789,7 @@ mod tests {
         .unwrap();
         assert_eq!(sync_with_cursor(&db, &file)?.imported, 2);
 
-        // 模拟 rollup 剪掉明细
+        // Simulate rollup pruning the details
         {
             let conn = lock_conn!(db.conn);
             conn.execute("DELETE FROM proxy_request_logs", [])?;
@@ -1741,7 +1817,7 @@ mod tests {
             assert_eq!(rows, 0, "已剪明细不得被重导");
         }
 
-        // 钉住后追加恢复正常增量
+        // After pinning, appends resume normal incremental reading
         let mut content = fs::read(&file).unwrap();
         content.extend_from_slice(format!("{}\n", assistant_line("msg_c", 7)).as_bytes());
         fs::write(&file, &content).unwrap();
@@ -1755,9 +1831,10 @@ mod tests {
 
     #[test]
     fn test_same_size_rewrite_detected_by_tail_fingerprint() -> Result<(), AppError> {
-        // 同尺寸重写靠 size 检测不出来（游标仍在范围内），只有游标边界前
-        // 的尾部指纹能发现。检出后同样钉 EOF 不重放：重写内容里可能混着
-        // 已剪的旧事件，从旧偏移切入或回头重扫都会双算
+        // A same-size rewrite can't be detected by size (the cursor is still in range); only the
+        // tail fingerprint before the cursor boundary can find it. Once detected, likewise pin to
+        // EOF without replaying: the rewritten content may mix in already pruned old events, and
+        // either cutting in from the old offset or rescanning would double count
         let db = Database::memory()?;
         let tmp = std::env::temp_dir().join(format!("cc-switch-test-{}", uuid::Uuid::new_v4()));
         fs::create_dir_all(&tmp).unwrap();
@@ -1767,7 +1844,8 @@ mod tests {
         assert_eq!(sync_with_cursor(&db, &file)?.imported, 1);
         let original_size = fs::metadata(&file).unwrap().len() as i64;
 
-        // 等长不同内容的重写（msg_x 与 msg_a 同字节数）
+        // Rewrite with equal length and different content (msg_x has the same byte count as
+        // msg_a)
         fs::write(&file, format!("{}\n", assistant_line("msg_x", 5))).unwrap();
         bump_mtime(&file);
         assert_eq!(
@@ -1800,7 +1878,8 @@ mod tests {
         }
         assert_eq!(byte_cursor(&db, &file), Some(original_size));
 
-        // 指纹已按新内容更新：之后的追加恢复正常增量
+        // The fingerprint has been updated to the new content: later appends resume normal
+        // incremental reading
         let mut content = fs::read(&file).unwrap();
         content.extend_from_slice(format!("{}\n", assistant_line("msg_c", 7)).as_bytes());
         fs::write(&file, &content).unwrap();
@@ -1814,11 +1893,12 @@ mod tests {
 
     #[test]
     fn test_legacy_line_cursor_converts_without_reimport() -> Result<(), AppError> {
-        // 升级路径：存量行只有行号游标（last_byte_offset 为 NULL）→ 按行号
-        // 跳过前 L 行转换为字节位置，只导入其后的新行。关键场景：msg_a 的
-        // 明细行已被 rollup_and_prune 剪掉（这里刻意不预插），request_id
-        // 去重对它失明——若退化为全量重读，msg_a 会被重导并在下次 rollup
-        // 时二次累加
+        // Upgrade path: existing rows only have a line number cursor (last_byte_offset is NULL) →
+        // skip the first L lines by line number, convert to a byte position, and import only the
+        // new lines after it. Key scenario: msg_a's detail row has been pruned by
+        // rollup_and_prune (deliberately not pre-inserted here), so request_id dedup is blind to
+        // it. If this degraded to a full reread, msg_a would be reimported and added a second
+        // time at the next rollup
         let db = Database::memory()?;
         let tmp = std::env::temp_dir().join(format!("cc-switch-test-{}", uuid::Uuid::new_v4()));
         fs::create_dir_all(&tmp).unwrap();
@@ -1835,7 +1915,8 @@ mod tests {
         )
         .unwrap();
 
-        // 旧版本游标：行号=1（msg_a 旧代码导入过、明细已剪），无字节游标，mtime 旧值
+        // Old version cursor: line number=1 (msg_a was imported by the old code, its detail
+        // pruned), no byte cursor, old mtime
         {
             let conn = lock_conn!(db.conn);
             conn.execute(
@@ -1871,8 +1952,10 @@ mod tests {
 
     #[test]
     fn test_legacy_line_cursor_beyond_eof_imports_nothing() -> Result<(), AppError> {
-        // 行号游标超过文件行数（截断/重写后变短）：转换停在 EOF，不导入
-        // 任何行——等价旧行号游标对截断文件的"新内容行号偏小被跳过"语义
+        // The line number cursor exceeds the file's line count (shorter after
+        // truncation/rewrite): the conversion stops at EOF and imports no lines, equivalent to
+        // the old line number cursor's "new content with smaller line numbers is skipped"
+        // semantics for truncated files
         let db = Database::memory()?;
         let tmp = std::env::temp_dir().join(format!("cc-switch-test-{}", uuid::Uuid::new_v4()));
         fs::create_dir_all(&tmp).unwrap();
@@ -1900,16 +1983,18 @@ mod tests {
 
     #[test]
     fn test_sync_imports_billable_message_without_stop_reason() -> Result<(), AppError> {
-        // 回归：stop_reason 缺失但有真实 cache/input 成本的 message（Workflow /
-        // 子 agent 常见的「只有 message_start 快照、没写最终块」形态）必须被计入，
-        // 不能因缺 stop_reason 或 output==0 而整条丢弃；全 0 token 的占位行仍应跳过。
+        // Regression: a message with no stop_reason but real cache/input cost (the "only the
+        // message_start snapshot, no final block" form common in Workflow / subagents) must be
+        // counted and must not be dropped entirely for lacking stop_reason or output==0;
+        // placeholder rows with all-zero tokens should still be skipped.
         let db = Database::memory()?;
         let tmp = std::env::temp_dir().join(format!("cc-switch-test-{}", uuid::Uuid::new_v4()));
         fs::create_dir_all(&tmp).unwrap();
         let file = tmp.join("agent-wf.jsonl");
 
-        // 第一行：无 stop_reason、output=1，但 cache_read/cache_creation 很大 → 应导入
-        // 第二行：全部 token 为 0 → 应跳过（无计费意义）
+        // Line 1: no stop_reason, output=1, but large cache_read/cache_creation → should be
+        // imported
+        // Line 2: all tokens are 0 → should be skipped (no billing significance)
         let billable = r#"{"type":"assistant","message":{"id":"msg_nostop","model":"claude-opus-4-8","usage":{"input_tokens":2,"output_tokens":1,"cache_read_input_tokens":48719,"cache_creation_input_tokens":2061}},"timestamp":"2026-06-07T13:01:23Z","sessionId":"session-wf"}"#;
         let empty = r#"{"type":"assistant","message":{"id":"msg_empty","model":"claude-opus-4-8","usage":{"input_tokens":0,"output_tokens":0,"cache_read_input_tokens":0,"cache_creation_input_tokens":0}},"timestamp":"2026-06-07T13:01:24Z","sessionId":"session-wf"}"#;
         fs::write(&file, format!("{billable}\n{empty}\n")).unwrap();
@@ -1946,7 +2031,7 @@ mod tests {
         fs::create_dir_all(&tmp).unwrap();
         let file = tmp.join("session.jsonl");
 
-        // cache_creation_input_tokens = 5m 写入 + 1h 写入
+        // cache_creation_input_tokens = 5m writes + 1h writes
         let line = r#"{"type":"assistant","message":{"id":"msg_1h","model":"claude-opus-4-8","usage":{"input_tokens":2,"output_tokens":1,"cache_read_input_tokens":0,"cache_creation_input_tokens":1000,"cache_creation":{"ephemeral_5m_input_tokens":400,"ephemeral_1h_input_tokens":600}},"stop_reason":"end_turn"},"timestamp":"2026-06-07T13:01:23Z","sessionId":"session-1h"}"#;
         fs::write(&file, format!("{line}\n")).unwrap();
         assert_eq!(sync_single_file(&db, &file, None)?.imported, 1);
@@ -1972,7 +2057,7 @@ mod tests {
         format!("00000000-0000-4000-8000-0000000000{n:02x}")
     }
 
-    /// 一行不带用量的日志（用户消息、工具结果、attachment），只有链信息
+    /// A log line without usage (user message, tool result, attachment), carrying only chain info
     fn chain_line(kind: &str, uuid: u8, parent: Option<u8>, timestamp: &str) -> String {
         let parent = parent.map_or("null".to_string(), |p| format!("\"{}\"", chain_uuid(p)));
         format!(
@@ -1981,8 +2066,8 @@ mod tests {
         )
     }
 
-    /// 一条回复里的一个内容块；同一条回复的各块共用 message.id 和最终用量
-    /// （主会话的写法：整条回复结束时一次写完）
+    /// One content block of a reply; the blocks of one reply share message.id and the final usage
+    /// (the main session's way: written all at once when the whole reply ends)
     fn assistant_block(
         msg_id: &str,
         uuid: u8,
@@ -1993,7 +2078,8 @@ mod tests {
         assistant_block_with(msg_id, uuid, parent, block_index, timestamp, 900, true)
     }
 
-    /// 子代理的写法是逐块写：非末块只带当时的输出 token，也没有 stop_reason
+    /// The subagent's way is block by block: non-final blocks only carry the output tokens at the
+    /// time, and no stop_reason
     fn assistant_block_with(
         msg_id: &str,
         uuid: u8,
@@ -2011,7 +2097,8 @@ mod tests {
         )
     }
 
-    /// 回复的第一块是思考块：带 Claude Code 记的 `thinkingDurationMs`
+    /// The first block of the reply is a thinking block: it carries the `thinkingDurationMs`
+    /// recorded by Claude Code
     fn thinking_block(
         msg_id: &str,
         uuid: u8,
@@ -2045,7 +2132,7 @@ mod tests {
         bump_mtime(file);
     }
 
-    /// (输出 token, 合计成本, 耗时)
+    /// (output tokens, total cost, duration)
     fn stored_row(db: &Database, msg_id: &str) -> Option<(i64, String, i64)> {
         let conn = db.conn.lock().unwrap();
         conn.query_row(
@@ -2080,14 +2167,16 @@ mod tests {
         let db = Database::memory()?;
         let (tmp, file) = temp_session_file();
         let lines = [
-            // 起点：工具结果
+            // Start: tool result
             chain_line("user", 1, None, "2026-06-07T13:00:00.000Z"),
             chain_line("attachment", 2, Some(1), "2026-06-07T13:00:00.003Z"),
-            // 回复开始后才补记的 attachment，时间戳比第一块还晚，不能当起点
+            // An attachment recorded after the reply had started, with a timestamp later than the
+            // first block, must not be used as the start
             chain_line("attachment", 3, Some(2), "2026-06-07T13:00:05.001Z"),
             assistant_block("msg_t", 4, 3, 0, "2026-06-07T13:00:05.000Z"),
             assistant_block("msg_t", 5, 4, 1, "2026-06-07T13:00:07.000Z"),
-            // 并行工具调用：前一个工具的结果插在同一条回复的两块中间
+            // Parallel tool calls: the previous tool's result is inserted between two blocks of
+            // the same reply
             chain_line("user", 6, Some(5), "2026-06-07T13:00:08.000Z"),
             assistant_block("msg_t", 7, 6, 2, "2026-06-07T13:00:12.500Z"),
         ];
@@ -2106,14 +2195,16 @@ mod tests {
         let db = Database::memory()?;
         let (tmp, file) = temp_session_file();
         let lines = [
-            // 思考 3 秒、5 秒时写完：首字在 2 秒
+            // 3 seconds of thinking, written out at second 5: the first token is at second 2
             chain_line("user", 1, None, "2026-06-07T13:00:00.000Z"),
             thinking_block("msg_think", 2, 1, "2026-06-07T13:00:05.000Z", 3_000, true),
             assistant_block("msg_think", 3, 2, 1, "2026-06-07T13:00:09.000Z"),
-            // 第一块是工具调用：块的时间戳只是它写完的时刻，推不出首字
+            // The first block is a tool call: the block's timestamp is only the time it finished
+            // writing, so the first token can't be derived
             chain_line("user", 4, Some(3), "2026-06-07T13:00:10.000Z"),
             assistant_block("msg_tool", 5, 4, 0, "2026-06-07T13:00:14.000Z"),
-            // 思考时长比整段还长，起点对不上，不要
+            // The thinking duration is longer than the whole stretch and the start doesn't match,
+            // so discard
             chain_line("user", 6, Some(5), "2026-06-07T13:00:20.000Z"),
             thinking_block("msg_bad", 7, 6, "2026-06-07T13:00:22.000Z", 5_000, true),
         ];
@@ -2135,7 +2226,8 @@ mod tests {
     fn test_first_token_is_filled_in_when_a_partial_reply_completes() -> Result<(), AppError> {
         let db = Database::memory()?;
         let (tmp, file) = temp_session_file();
-        // 子代理逐块写：同步落在第一块之后，这时还没有 stop_reason，不估计时
+        // Subagent writes block by block: the sync lands after the first block, where there is no
+        // stop_reason yet, so no timing estimate
         fs::write(
             &file,
             [
@@ -2149,7 +2241,8 @@ mod tests {
         sync_with_cursor(&db, &file)?;
         assert_eq!(first_token_of(&db, "msg_sub"), None);
 
-        // 最后一块到了：耗时和首字一起补上（首字靠游标前回看到的第一块）
+        // The last block arrives: fill in duration and time to first token together (the first
+        // token relies on the first block seen by looking back before the cursor)
         append_lines(
             &file,
             &[assistant_block_with(
@@ -2172,8 +2265,8 @@ mod tests {
 
     #[test]
     fn test_latency_start_is_found_before_the_cursor() -> Result<(), AppError> {
-        // 工具结果先落盘、被上一轮同步读走；回复结束时才整条写出，
-        // 它的起点行在游标前面
+        // The tool result is written to disk first and read by the previous sync round; the reply
+        // is written as a whole only when it ends, and its start line is before the cursor
         let db = Database::memory()?;
         let (tmp, file) = temp_session_file();
         let before = [
@@ -2208,11 +2301,12 @@ mod tests {
         let (tmp, file) = temp_session_file();
         let lines = [
             chain_line("user", 1, None, "2026-06-07T13:00:00.000Z"),
-            // 看不到第一块：最先出现的是第 2 块，它的父行是插进来的工具结果
+            // The first block can't be seen: the earliest one that appears is block 2, and its
+            // parent line is an inserted tool result
             assistant_block("msg_no_first", 2, 1, 2, "2026-06-07T13:00:09.000Z"),
-            // 父行不在文件里
+            // The parent line isn't in the file
             assistant_block("msg_orphan", 3, 9, 0, "2026-06-07T13:00:20.000Z"),
-            // 起点和结束挨得太近，不像一次真实请求
+            // The start and end are too close together to look like a real request
             chain_line("user", 4, None, "2026-06-07T13:01:00.000Z"),
             assistant_block("msg_instant", 5, 4, 0, "2026-06-07T13:01:00.020Z"),
         ];
@@ -2232,7 +2326,8 @@ mod tests {
     fn test_partial_subagent_reply_is_completed_by_its_final_block() -> Result<(), AppError> {
         let first_block = [
             chain_line("user", 1, None, "2026-06-07T13:00:00.000Z"),
-            // 逐块写：第一块落盘时输出 token 还只是开头的几个
+            // Block-by-block writing: when the first block hits disk, the output tokens are only
+            // the first few
             assistant_block_with("msg_s", 2, 1, 0, "2026-06-07T13:00:02.000Z", 5, false),
         ];
         let final_block = [assistant_block_with(
@@ -2245,7 +2340,7 @@ mod tests {
             true,
         )];
 
-        // 同步恰好落在两块之间
+        // The sync happens to land between two blocks
         let db = Database::memory()?;
         let (tmp, file) = temp_session_file();
         append_lines(&file, &first_block);
@@ -2258,7 +2353,7 @@ mod tests {
         let second = sync_with_cursor(&db, &file)?;
         assert_eq!((second.imported, second.skipped), (1, 0));
 
-        // 对照：整条回复在一轮同步里读到
+        // Control case: the whole reply is read within one sync round
         let whole_db = Database::memory()?;
         let (whole_tmp, whole_file) = temp_session_file();
         append_lines(&whole_file, &first_block);
@@ -2269,7 +2364,7 @@ mod tests {
         assert_eq!(completed, stored_row(&whole_db, "msg_s"));
         assert_eq!(completed.map(|row| (row.0, row.2)), Some((4_660, 30_000)));
 
-        // 再同步一轮不会重复补
+        // Syncing another round doesn't complete it again
         bump_mtime(&file);
         let third = sync_with_cursor(&db, &file)?;
         assert_eq!((third.imported, third.skipped), (0, 0));
@@ -2281,8 +2376,9 @@ mod tests {
 
     #[test]
     fn test_latency_is_extended_when_later_blocks_arrive() -> Result<(), AppError> {
-        // 主会话的各块都带最终用量；同步读在一次写入的中途时，先按前几块算了
-        // 较短的耗时，后面的块到了要补上
+        // The main session's blocks all carry the final usage; when a sync reads in the middle of
+        // one write, a shorter duration is computed from the first few blocks first, and must be
+        // filled in when later blocks arrive
         let db = Database::memory()?;
         let (tmp, file) = temp_session_file();
         append_lines(
@@ -2321,11 +2417,11 @@ mod tests {
                 assistant_block_with("msg_p", 2, 1, 0, "2026-06-07T13:00:02.000Z", 5, false),
             ],
         );
-        // 中间值对不上路由服务记的那一行，先入了库
+        // The intermediate values don't match the routing service's row, so it was saved first
         sync_with_cursor(&db, &file)?;
         assert!(stored_row(&db, "msg_p").is_some());
 
-        // 请求结束后路由服务记下了同一次请求
+        // After the request ends, the routing service records the same request
         {
             let conn = lock_conn!(db.conn);
             conn.execute(

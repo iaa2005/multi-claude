@@ -1,15 +1,18 @@
 import { invoke } from "@tauri-apps/api/core";
 
 /**
- * Profile 操作的应用分组（与后端 services/profile.rs 的 ProfileScope 严格对应）
+ * App groups for Profile operations (strictly corresponding to ProfileScope in
+ * the backend's services/profile.rs)
  *
- * 项目实体全应用共享，但快照/应用/当前指针按组进行；Claude Code 与
- * Claude Desktop 的供应商独立切换，因此各自有独立分组。
+ * The project entity is shared by all apps, but snapshot / apply / current
+ * pointer work per group; the providers of Claude Code and Claude Desktop are
+ * switched independently, so each has its own group.
  */
 export type ProfileScope = "claude" | "claude-desktop" | "codex";
 
 /**
- * 按 app 分槽的载荷容器（与后端 services/profile.rs 的 PerApp<T> 严格对应）
+ * Payload container with per-app slots (strictly corresponding to PerApp<T> in
+ * the backend's services/profile.rs)
  */
 export interface PerApp<T> {
   claude: T;
@@ -18,10 +21,12 @@ export interface PerApp<T> {
 }
 
 /**
- * 项目 Profile 的配置快照（与后端 ProfilePayload 严格对应）
+ * Config snapshot of a project Profile (strictly corresponding to the backend's
+ * ProfilePayload)
  *
- * 所有槽位 null = 该侧从未拍过快照（应用时不动），与"拍到的就是空集"
- * （空数组，应用时清空启用）严格区分。
+ * A null slot = that side was never snapshotted (left alone on apply), strictly
+ * distinguished from "what was captured is the empty set" (empty array, which
+ * clears enablement on apply).
  */
 export interface ProfilePayload {
   providers: PerApp<string | null>;
@@ -38,10 +43,12 @@ export interface Profile {
   updatedAt?: number;
 }
 
-/** 每个分组当前激活的项目 id（未使用项目时为 null）
+/**
+ * The currently active project id of each group (null when no project is used)
  *
- * 注意：JSON key 是 camelCase（claudeDesktop），与 ProfileScope 的 kebab-case
- * 字符串不同——后者用于命令参数，前者用于响应字段。
+ * Note: JSON keys are camelCase (claudeDesktop), unlike the kebab-case strings
+ * of ProfileScope: the latter are used in command arguments, the former in
+ * response fields.
  */
 export interface CurrentProfileIds {
   claude: string | null;
@@ -56,22 +63,24 @@ export interface ProfilesResponse {
 
 export const profilesApi = {
   /**
-   * 获取所有项目及各分组当前激活项目 id
+   * Get all projects and the currently active project id of each group
    */
   async list(): Promise<ProfilesResponse> {
     return await invoke("list_profiles");
   },
 
   /**
-   * 创建新项目（只拍发起页所属分组的当前状态，其余分组槽位留空）
+   * Create a new project (only captures the current state of the originating
+   * page's group; other groups' slots stay empty)
    */
   async create(name: string, scope: ProfileScope): Promise<Profile> {
     return await invoke("create_profile", { name, scope });
   },
 
   /**
-   * 更新项目：重命名（作用于共享实体）和/或以当前状态重拍快照
-   * （resnapshot 只覆盖 scope 分组的槽位，其余分组原样保留）
+   * Update a project: rename (acts on the shared entity) and / or re-capture
+   * the snapshot with the current state (resnapshot only overwrites the slots
+   * of the scope group, keeping the other groups as they are)
    */
   async update(
     id: string,
@@ -86,22 +95,23 @@ export const profilesApi = {
   },
 
   /**
-   * 删除项目
+   * Delete a project
    */
   async delete(id: string): Promise<void> {
     return await invoke("delete_profile", { id });
   },
 
   /**
-   * 应用项目快照（只作用于发起页所属分组内的应用），返回 warnings
-   * （best-effort，部分失败不中断）
+   * Apply a project snapshot (only acts on the apps in the originating page's
+   * group), returning warnings (best-effort, partial failures don't abort)
    */
   async apply(id: string, scope: ProfileScope): Promise<string[]> {
     return await invoke("apply_profile", { id, scope });
   },
 
   /**
-   * 不使用项目：仅清除某分组的激活标记，不改动任何配置
+   * Use no project: only clear a group's active marker, without changing any
+   * config
    */
   async clearCurrent(scope: ProfileScope): Promise<void> {
     return await invoke("clear_current_profile", { scope });

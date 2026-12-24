@@ -36,7 +36,7 @@ import type { AppMode } from "@/types/proxy";
 import { cn } from "@/lib/utils";
 
 interface RoutingSectionProps {
-  /** 「前往」打开这个应用的供应商页 */
+  /** "前往" (Go) opens this app's provider page */
   onOpenApp: (app: AppId) => void;
 }
 
@@ -45,7 +45,8 @@ const isValidListenAddress = (address: string): boolean => {
   if (/^(\d{1,3}\.){3}\d{1,3}$/.test(address)) {
     return address.split(".").every((part) => Number(part) <= 255);
   }
-  // IPv6 字面量：必须含 `:` 且能在 [..] 包装后被 URL 解析器接受（后端会把 `::` 改写成 `::1`）
+  // IPv6 literal: must contain `:` and be accepted by the URL parser after [..]
+  // wrapping (the backend rewrites `::` to `::1`)
   if (!address.includes(":")) return false;
   try {
     new URL(`http://[${address}]/`);
@@ -55,7 +56,7 @@ const isValidListenAddress = (address: string): boolean => {
   }
 };
 
-/** 客户端地址：空（按监听地址）、IP 或主机名；`0.0.0.0` / `::` 客户端连不上 */
+/** Client address: empty (follow the listen address), an IP or a hostname; clients can't connect to `0.0.0.0` / `::` */
 const isValidClientHost = (host: string): boolean => {
   if (host === "") return true;
   if (host === "0.0.0.0" || host === "::") return false;
@@ -67,7 +68,7 @@ const isValidClientHost = (host: string): boolean => {
   );
 };
 
-/** 没设客户端地址时写给客户端的主机，和后端 `proxy_origin` 一致 */
+/** The host written to clients when no client address is set, consistent with the backend `proxy_origin` */
 const defaultClientHost = (listenAddress: string): string =>
   listenAddress === "0.0.0.0"
     ? "127.0.0.1"
@@ -84,8 +85,10 @@ function formatUptime(seconds: number, t: TFunction) {
 }
 
 /**
- * 设置 → 本地路由（v7）：服务（状态、统计、启停、监听地址、请求日志）→ 正在使用路由的应用
- * → 全部回到直连 → 故障转移参数 → 整流与优化。进出路由在各应用页的模式 tab 里。
+ * Settings → Local routing (v7): service (status, statistics, start/stop,
+ * listen address, request log) → apps using routing → all back to direct →
+ * failover parameters → rectification and optimization. Entering and leaving
+ * routing is on the mode tabs of each app page.
  */
 export function RoutingSection({ onOpenApp }: RoutingSectionProps) {
   const { t } = useTranslation();
@@ -165,7 +168,8 @@ export function RoutingSection({ onOpenApp }: RoutingSectionProps) {
         listenPort: portValue,
       });
     } catch {
-      // useUpdateGlobalProxyConfig 的 onSuccess / onError 已经弹过 toast
+      // The onSuccess / onError of useUpdateGlobalProxyConfig already showed a
+      // toast
     }
   };
 
@@ -182,7 +186,7 @@ export function RoutingSection({ onOpenApp }: RoutingSectionProps) {
     try {
       await saveClientHostMutation.mutateAsync(trimmed);
     } catch {
-      // useSetProxyClientHost 的 onSuccess / onError 已经弹过 toast
+      // The onSuccess / onError of useSetProxyClientHost already showed a toast
     }
   };
 
@@ -321,7 +325,8 @@ export function RoutingSection({ onOpenApp }: RoutingSectionProps) {
                 <Button
                   variant="neutral"
                   size="regular"
-                  // 和输入框顶边对齐：上面的小标题 18 + 间距 4
+                  // Align with the top edge of the input: the subheading above
+                  // is 18 + 4 spacing
                   className="mt-[22px]"
                   disabled={!listenDirty || updateConfig.isPending}
                   onClick={() => void saveListen()}
@@ -470,7 +475,7 @@ export function RoutingSection({ onOpenApp }: RoutingSectionProps) {
         </div>
       </SettingsBlock>
 
-      {/* 可恢复的操作（路由目标、队列、聚合名单都保留），不用红色 */}
+      {/* Recoverable operation (routing target, queue and aggregation member list are all kept), so no red */}
       <ConfirmDialog
         isOpen={confirmExitAll}
         variant="info"

@@ -50,8 +50,11 @@ const API_FORMAT_LABELS: Record<
 };
 
 /**
- * 下载链接里的 `iconUrl`，按上传图标的流程重新编码成 96×96 PNG。
- * 任何一步失败都返回 undefined，确认框退回链接里的内置图标或首字母，不提示用户。
+ * Download the `iconUrl` in the link and re-encode it as a 96×96 PNG following
+ * the uploaded icon flow.
+ * Failure at any step returns undefined, and the confirmation dialog falls back
+ * to the built-in icon in the link or the initial letter, without telling the
+ * user.
  */
 async function loadLinkIcon(url: string): Promise<string | undefined> {
   try {
@@ -64,10 +67,12 @@ async function loadLinkIcon(url: string): Promise<string | undefined> {
 }
 
 /**
- * 「导入后立即生效」开关的初始值：链接里的 `enabled` 只是建议，导入时以开关为准。
+ * Initial value of the "导入后立即生效" (take effect immediately after import) switch:
+ * `enabled` in the link is only a suggestion; on import the switch decides.
  *
- * 累加式应用（OpenCode、OpenClaw、Hermes、Pi）的开关决定写不写进应用配置，旧链接没写时
- * 一直是写进去的，初始值保持打开；切换式应用和提示词默认关闭。
+ * For additive apps (OpenCode, OpenClaw, Hermes, Pi) the switch decides whether
+ * it is written into the app config; old links without it were always written,
+ * so the initial value stays on; switching apps and prompts default to off.
  */
 function initialActivation(request: DeepLinkImportRequest): boolean {
   if (
@@ -88,8 +93,11 @@ export function DeepLinkImportDialog() {
   const [isOpen, setIsOpen] = useState(false);
   const [activateAfterImport, setActivateAfterImport] = useState(false);
 
-  // 链接带 iconUrl 时，确认框一打开就下载图标并直接预览，不再单独询问；
-  // 导入时等这次下载结束（最多几秒），拿到的图标随请求交给后端，后端保存时再完整校验
+  // When the link has an iconUrl, download the icon and preview it directly as
+  // soon as the confirmation dialog opens, without asking separately; on
+  // import, wait for this download to finish (a few seconds at most), and the
+  // obtained icon is handed to the backend with the request, where the backend
+  // fully validates it again on save
   const [linkIcon, setLinkIcon] = useState<string>();
   const linkIconTaskRef = useRef<Promise<string | undefined>>();
   useEffect(() => {
@@ -109,7 +117,7 @@ export function DeepLinkImportDialog() {
     };
   }, [request]);
 
-  // 容错判断：MCP 导入结果可能缺少 type 字段
+  // Fault-tolerant check: the MCP import result may lack the type field
   const isMcpImportResult = (
     value: unknown,
   ): value is {
@@ -127,23 +135,30 @@ export function DeepLinkImportDialog() {
     );
   };
 
-  // effect 只随挂载/卸载运行，不能依赖 t：启动时校正语言会换掉 t，effect 一重建，
-  // 正在处理的链接就被丢下。翻译函数从 ref 读最新值。
+  // The effect runs only on mount / unmount and must not depend on t: language
+  // correction at startup replaces t, and once the effect is rebuilt the link
+  // being processed is dropped. The translation function reads the latest value
+  // from a ref.
   const tRef = useRef(t);
   useEffect(() => {
     tRef.current = t;
   }, [t]);
-  // 已显示过的链接编号：同一条链接的重复通知只弹一次框
+  // Link numbers already shown: repeated notifications for the same link open
+  // the dialog only once
   const shownIdRef = useRef<number | null>(null);
 
   useEffect(() => {
     let disposed = false;
-    // 串行处理：同一时间只有一次读取在进行，期间来的通知只记一笔，处理完再读一次。
-    // 并发读取的话，迟到的旧结果会盖掉已经显示并清除的新链接，新链接就再也取不回来了
+    // Serial processing: only one read is in progress at a time; notifications
+    // arriving meanwhile are just noted, and another read is done after
+    // processing. With concurrent reads, a late old result would overwrite a
+    // new link already shown and cleared, and the new link could never be
+    // retrieved again
     let running = false;
     let rerun = false;
 
-    // 返回是否真的显示了；被卸载打断时返回 false，链接留在后端等下次读取
+    // Returns whether it was actually shown; returns false when interrupted by
+    // unmount, and the link stays in the backend for the next read
     const showPending = async (pending: PendingDeepLink): Promise<boolean> => {
       if (pending.kind === "error") {
         if (disposed) return false;
@@ -168,26 +183,31 @@ export function DeepLinkImportDialog() {
         }
       }
       if (disposed) return false;
-      // 与请求一起初始化，避免弹窗先显示旧开关状态，再由 effect 更新。
+      // Initialize together with the request, to avoid the dialog showing the
+      // old switch state first and then being updated by an effect.
       setActivateAfterImport(initialActivation(next));
       setRequest(next);
       setIsOpen(true);
       return true;
     };
 
-    // 读取不清除，显示之后才按编号确认清除：读到后、显示前被打断，链接也不会丢
+    // Reading doesn't clear; only after showing is it confirmed and cleared by
+    // number: if interrupted after reading and before showing, the link isn't
+    // lost
     const processOnce = async () => {
       try {
         const entry = await deeplinkApi.peekPendingDeeplink();
         if (!entry || disposed) return;
         if (entry.id === shownIdRef.current) {
-          // 显示过但上次确认没送达
+          // Shown, but the last confirmation wasn't delivered
           await deeplinkApi.ackPendingDeeplink(entry.id);
           return;
         }
         if (!(await showPending(entry.link))) return;
         shownIdRef.current = entry.id;
-        // 处理期间若来了新链接，后端编号已变，这次确认不会清掉它，下一轮读取会显示它
+        // If a new link arrives during processing, the backend number has
+        // changed, so this confirmation won't clear it and the next read round
+        // will show it
         await deeplinkApi.ackPendingDeeplink(entry.id);
       } catch (error) {
         console.error("Failed to process pending deep link:", error);
@@ -214,7 +234,8 @@ export function DeepLinkImportDialog() {
     const unlisten = listen("deeplink-pending", () => {
       void processPending();
     });
-    // 冷启动或窗口重建时，链接早于本组件挂载到达，挂载后主动读一次
+    // On cold start or window rebuild the link arrives before this component
+    // mounts, so actively read once after mounting
     void unlisten.then(() => processPending());
 
     return () => {
@@ -223,7 +244,8 @@ export function DeepLinkImportDialog() {
     };
   }, []);
 
-  // 托盘列出供应商和当前项，导入（以及打开开关时的切换）后要重建
+  // The tray lists providers and the current item, so it must be rebuilt after
+  // import (and the switch when the toggle is on)
   const refreshTrayMenu = async () => {
     try {
       await providersApi.updateTrayMenu();
@@ -241,7 +263,9 @@ export function DeepLinkImportDialog() {
     setIsImporting(true);
 
     try {
-      // 供应商和提示词的「立即生效」由用户在确认框里决定，覆盖链接里的值
+      // "立即生效" (take effect immediately) for providers and prompts is decided
+      // by the user in the confirmation dialog, overriding the value in the
+      // link
       let payload: DeepLinkImportRequest =
         request.resource === "provider" || request.resource === "prompt"
           ? { ...request, enabled: activateAfterImport }
@@ -260,7 +284,8 @@ export function DeepLinkImportDialog() {
         importedIds: string[];
         failed: Array<{ id: string; error: string }>;
       }) => {
-        // 强制刷新 MCP 相关缓存，确保管理页重新从数据库加载
+        // Force-refresh MCP related caches, so the management page reloads from
+        // the database
         await queryClient.invalidateQueries({
           queryKey: ["mcp", "all"],
           refetchType: "all",
@@ -333,7 +358,8 @@ export function DeepLinkImportDialog() {
           });
         }
       } else if (isMcpImportResult(result)) {
-        // 兜底处理：旧版本后端可能未返回 type 字段
+        // Fallback handling: an old backend version may not return the type
+        // field
         await refreshMcp(result);
       } else {
         // Legacy return type (string ID) - assume provider
@@ -371,8 +397,10 @@ export function DeepLinkImportDialog() {
       ? `${request.apiKey.substring(0, 4)}${"*".repeat(20)}`
       : "****";
 
-  // 主地址是套餐地址且链接没带脚本时，按套餐额度查询（与后端 `link_coding_plan_provider`
-  // 一致：所有应用都认，只有 ZenMux 限 Claude）
+  // When the primary address is a plan address and the link carries no script,
+  // query the plan quota (consistent with the backend's
+  // `link_coding_plan_provider`: all apps recognize it, only ZenMux is limited
+  // to Claude)
   const detectedCodingPlan = detectCodingPlanProvider(
     request?.endpoint?.split(",")[0]?.trim(),
   );
@@ -383,8 +411,9 @@ export function DeepLinkImportDialog() {
       ? CODING_PLAN_PROVIDERS.find((cp) => cp.id === detectedCodingPlan)
       : undefined;
 
-  // 导入后用量查询是否启用：链接写了 usageEnabled 就照办；没写时带脚本或是套餐地址即启用
-  // （与后端一致）
+  // Whether usage query is enabled after import: follow the link's usageEnabled
+  // if written; if not, enabled when there is a script or a plan address
+  // (consistent with the backend)
   const usageWillBeEnabled =
     request?.usageEnabled ??
     (Boolean(request?.usageScript) || Boolean(codingPlan));
@@ -403,9 +432,11 @@ export function DeepLinkImportDialog() {
   );
 
   /**
-   * env 行：值经 `maskValue` 脱敏，键命中加载器控制变量时标记。
+   * env rows: values are masked with `maskValue`, and keys matching loader
+   * control variables are flagged.
    *
-   * `break-all` 而非 `truncate`——被截断的值等于没展示。
+   * `break-all` rather than `truncate`: a truncated value is as good as not
+   * shown.
    */
   const EnvRow = ({ envKey, value }: { envKey: string; value: string }) => {
     const risk = classifyEnvKey(envKey);
@@ -457,13 +488,13 @@ export function DeepLinkImportDialog() {
       <DialogContent className="sm:max-w-[500px]" zIndex="top">
         {request && (
           <>
-            {/* 标题显式左对齐，避免默认居中样式影响 */}
+            {/* The title is explicitly left-aligned, to avoid the effect of the default centered style */}
             <DialogHeader className="text-left sm:text-left">
               <DialogTitle>{getTitle()}</DialogTitle>
               <DialogDescription>{getDescription()}</DialogDescription>
             </DialogHeader>
 
-            {/* 主体内容整体右移，略大于标题内边距，让内容看起来不贴边 */}
+            {/* Shift the body content right as a whole, slightly more than the title padding, so the content doesn't look stuck to the edge */}
             <div className="space-y-4 px-8 py-4 max-h-[60vh] overflow-y-auto [scrollbar-width:thin] [&::-webkit-scrollbar]:w-1.5 [&::-webkit-scrollbar]:block [&::-webkit-scrollbar-thumb]:rounded-full [&::-webkit-scrollbar-thumb]:bg-subtle">
               {request.resource === "prompt" && (
                 <PromptConfirmation
@@ -485,7 +516,7 @@ export function DeepLinkImportDialog() {
                   {/* Provider Icon - enlarge and center near the top */}
                   {(request.icon || request.iconUrl) && (
                     <div className="flex justify-center pt-2 pb-1">
-                      {/* 下载中或下载失败时显示内置图标或首字母 */}
+                      {/* Show the built-in icon or initial letter while downloading or when the download fails */}
                       <ProviderIcon
                         icon={linkIcon ?? request.icon}
                         name={request.name || request.icon || ""}
@@ -575,10 +606,10 @@ export function DeepLinkImportDialog() {
                     </div>
                   </div>
 
-                  {/* Model Fields - 根据应用类型显示不同的模型字段 */}
+                  {/* Model Fields - show different model fields by app type */}
                   {request.app === "claude" ? (
                     <>
-                      {/* Claude 四种模型字段 */}
+                      {/* Claude's four model fields */}
                       {request.haikuModel && (
                         <div className="grid grid-cols-3 items-center gap-4">
                           <div className="font-medium text-sm text-fg-2">
@@ -622,7 +653,7 @@ export function DeepLinkImportDialog() {
                     </>
                   ) : (
                     <>
-                      {/* Codex 和 Gemini 使用通用 model 字段 */}
+                      {/* Codex and Gemini use the generic model field */}
                       {request.model && (
                         <div className="grid grid-cols-3 items-center gap-4">
                           <div className="font-medium text-sm text-fg-2">
@@ -736,7 +767,7 @@ export function DeepLinkImportDialog() {
                                   <pre className="text-xs font-mono bg-surface p-2 rounded overflow-auto max-h-24 whitespace-pre-wrap break-all">
                                     {parsedConfig.tomlConfig}
                                   </pre>
-                                  {/* 后端按白名单收（deeplink/codex_link.rs、grok_link.rs），原文不会整份导入 */}
+                                  {/* The backend accepts by allowlist (deeplink/codex_link.rs, grok_link.rs); the original text is not imported wholesale */}
                                   <p className="text-xs text-fg-2">
                                     {parsedConfig.type === "codex"
                                       ? t("deeplink.codexConfigScopeHint")
@@ -780,12 +811,16 @@ export function DeepLinkImportDialog() {
                   )}
 
                   {/*
-                    Usage Script Configuration (v3.9+)
-                    区块门槛必须与后端 `build_provider_meta` 的持久化条件对齐：
-                    任一 usage 字段存在即落库。若只按 usageScript 开门，一条仅携带
-                    usageAccessToken/usageUserId 等字段的链接会在对话框毫无展示的
-                    情况下把凭据写进供应商配置——展示是用户同意机制的承重部分。
-                  */}
+                   * Usage Script Configuration (v3.9+)
+                   * The section's gating condition must match the persistence
+                   * condition of the backend's `build_provider_meta`:
+                   * if any usage field exists, it is saved to the database. If
+                   * the section opened only on usageScript, a link carrying
+                   * only fields such as usageAccessToken/usageUserId would
+                   * write credentials into the provider config with nothing
+                   * shown in the dialog; showing them is a load-bearing part of
+                   * the user consent mechanism.
+                   */}
                   {(request.usageScript ||
                     codingPlan ||
                     request.usageEnabled !== undefined ||
@@ -806,10 +841,13 @@ export function DeepLinkImportDialog() {
                           </div>
                           <div className="col-span-2 text-sm">
                             {/*
-                            与后端 `build_provider_meta` 严格对齐：链接写了就照办，
-                            没写时带脚本或是套餐地址即启用。徽章必须显示实际会发生
-                            的事，不能比后端更乐观，也不能更保守。
-                          */}
+                             * Strictly aligned with the backend's
+                             * `build_provider_meta`: follow the link if it
+                             * says, and if not, enabled when there is a script
+                             * or a plan address. The badge must show what will
+                             * actually happen, and be neither more optimistic
+                             * nor more conservative than the backend.
+                             */}
                             <span
                               className={`inline-flex items-center px-2 py-0.5 rounded-md text-xs font-medium ${
                                 usageWillBeEnabled
@@ -840,10 +878,13 @@ export function DeepLinkImportDialog() {
                       {request.usageScript && (
                         <>
                           {/*
-                        脚本正文必须完整展示。这段是会执行的 JavaScript，而 payload
-                        常常整条藏在中间——`whitespace-pre-wrap break-all` + 可滚动容器，
-                        不用 truncate，任何字符都不得被 CSS 藏起来。
-                      */}
+                           * The script body must be shown in full. This is
+                           * JavaScript that will be executed, and the payload
+                           * often hides entirely in the middle:
+                           * `whitespace-pre-wrap break-all` + a scrollable
+                           * container, no truncate, and no character may be
+                           * hidden by CSS.
+                           */}
                           <div className="space-y-1">
                             <div className="font-medium text-sm text-fg-2">
                               {t("deeplink.usageScriptCode")}
@@ -857,10 +898,13 @@ export function DeepLinkImportDialog() {
                           </div>
 
                           {/*
-                        无条件显示，不看 `usageEnabled`：代码无论启用与否都会被写入供应商
-                        配置，用户之后在应用内一键即可开启。挂条件等于让攻击者省略参数就能
-                        关掉这条警告。
-                      */}
+                           * Shown unconditionally, regardless of
+                           * `usageEnabled`: the code is written into the
+                           * provider config whether or not it is enabled, and
+                           * the user can turn it on with one click later in the
+                           * app. Attaching a condition would let an attacker
+                           * turn off this warning just by omitting a parameter.
+                           */}
                           <div className="text-warning-text text-sm flex items-start gap-2">
                             <span aria-hidden="true">⚠️</span>
                             <span>{t("deeplink.usageScriptWarning")}</span>
@@ -951,9 +995,13 @@ export function DeepLinkImportDialog() {
                   )}
 
                   {/*
-                    导入后是否立即生效由用户决定，链接里的 enabled 只是初始值。切换式应用打开后
-                    会立即切到这家，客户端流量随之改走链接里的地址，所以打开时要给出提示。
-                  */}
+                   * Whether it takes effect immediately after import is the
+                   * user's decision; enabled in the link is only the initial
+                   * value. Turning it on for a switching app switches to this
+                   * provider immediately, and client traffic then goes to the
+                   * address in the link, so a notice must be shown when turning
+                   * it on.
+                   */}
                   <div className="flex items-center justify-between gap-4 pt-2 border-t border-border">
                     <label
                       htmlFor="deeplink-activate-after-import"

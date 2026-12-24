@@ -16,9 +16,9 @@ import { modelsDevQueryOptions } from "@/lib/modelsDev";
 import { cn } from "@/lib/utils";
 
 export interface FetchedModelSelection {
-  /** 新勾上的模型，按弹窗里的顺序 */
+  /** Newly ticked models, in the order shown in the dialog */
   add: string[];
-  /** 取消勾选的已配置模型 */
+  /** Unticked configured models */
   remove: string[];
 }
 
@@ -29,19 +29,21 @@ interface ModelMetadataSourceProps {
 
 interface FetchedModelPickerProps {
   models: FetchedModel[];
-  /** 列表里已有的模型 ID（调用方按自己的规则归一，如去掉 [1m]） */
+  /** Model IDs already in the list (normalized by the caller's own rules, e.g. removing [1m]) */
   configuredModelIds: string[];
   onApply: (selection: FetchedModelSelection) => void;
   onFetch: () => void;
   isFetching: boolean;
   /**
-   * 按这个地址和预设查每个模型的窗口、推理、图片输入，显示在行里（只读）。
-   * 和加入后补参数用的是同一套查法，看到的就是会补进去的值。
+   * Look up each model's window, reasoning and image input by this address and
+   * preset, shown in the row (read-only).
+   * Uses the same lookup as filling parameters after adding, so what you see is
+   * what will be filled in.
    */
   metadataSource?: ModelMetadataSourceProps;
 }
 
-/** 窗口按 2 的幂整除时用 1024 进位（262144 → 256K），否则按 1000（200000 → 200K）。 */
+/** Use 1024 units when the window divides evenly by a power of 2 (262144 → 256K), otherwise 1000 (200000 → 200K). */
 function formatContextWindow(tokens: number): string {
   const base = tokens % 1024 === 0 ? 1024 : 1000;
   if (tokens >= base * base) {
@@ -52,11 +54,17 @@ function formatContextWindow(tokens: number): string {
 }
 
 /**
- * 模型列表标题旁的「获取模型列表」按钮和选择弹窗。
+ * The "Fetch model list" button next to the model list title and the selection
+ * dialog.
  *
- * 拉取成功后自动打开弹窗；拉过之后按钮变成「选择模型」，直接打开，弹窗里再刷新。
- * 勾选状态就是「在不在列表里」：打开时已配置的模型都勾着，取消勾选即移除；点「应用」
- * 才把增删交给调用方，取消则什么都不改。配置里有、供应商没返回的模型单独列在最前面。
+ * The dialog opens automatically after a successful fetch; once fetched, the
+ * button becomes "Select models" and opens directly, with refresh inside the
+ * dialog.
+ * The tick state is simply "whether it is in the list": configured models are
+ * all ticked on open, and unticking removes them; additions and removals are
+ * only handed to the caller on "Apply", and cancel changes nothing. Models that
+ * are configured but not returned by the provider are listed separately at the
+ * top.
  */
 export function FetchedModelPicker({
   models,
@@ -68,7 +76,8 @@ export function FetchedModelPicker({
 }: FetchedModelPickerProps) {
   const { t } = useTranslation();
   const [open, setOpen] = useState(false);
-  // 点按钮发起的拉取：结束时拿到新列表才打开弹窗（预检失败、出错、空列表都不打开）
+  // Fetch started by clicking the button: open the dialog only if a new list is
+  // obtained at the end (not opened on a failed pre-check, error or empty list)
   const [awaiting, setAwaiting] = useState<FetchedModel[] | null>(null);
 
   useEffect(() => {
@@ -106,7 +115,7 @@ export function FetchedModelPicker({
           : t("providerForm.fetchModels")}
       </Button>
 
-      {/* 弹窗内容只在打开时挂载：每次打开按当时的列表重新起草勾选 */}
+      {/* The dialog content is only mounted while open: each opening redrafts the ticks from the current list */}
       <V7Dialog open={open} width={560} onOpenChange={setOpen}>
         <FetchedModelPickerBody
           models={models}
@@ -163,7 +172,8 @@ function FetchedModelPickerBody({
   const allIds = [...extraIds, ...models.map((model) => model.id)];
   const selectedCount = allIds.filter((id) => draft.has(id)).length;
 
-  // 拉到模型列表时表单已经预取过 models.dev，通常已在缓存里。
+  // The form has already prefetched models.dev by the time the model list is
+  // fetched, so it is usually in the cache.
   const { data: modelsDev } = useQuery({
     ...modelsDevQueryOptions,
     enabled: !!metadataSource,
@@ -217,7 +227,8 @@ function FetchedModelPickerBody({
     });
   };
 
-  // 厂商列定宽，参数列才能上下对齐；没有一个模型带厂商时不占位。
+  // The vendor column has a fixed width so the parameter column aligns
+  // vertically; it takes no space when no model has a vendor.
   const showOwner = models.some((model) => model.ownedBy);
   const renderRow = (id: string, ownedBy: string | null, first: boolean) => (
     <li key={id} className={cn(!first && "border-t border-border")}>

@@ -1,6 +1,6 @@
-//! 使用统计服务
+//! Usage statistics service
 //!
-//! 提供使用量数据的聚合查询功能
+//! Provides aggregate queries over usage data
 
 use crate::database::{lock_conn, Database};
 use crate::error::AppError;
@@ -16,7 +16,7 @@ use std::collections::HashMap;
 use std::str::FromStr;
 use std::sync::LazyLock;
 
-/// 使用量汇总
+/// Usage summary
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct UsageSummary {
@@ -62,8 +62,9 @@ fn derive_real_total_and_hit_rate(
     (real_total, hit_rate)
 }
 
-/// 汇总查询的一行（请求数、花费、四类 Token、成功数）转成 [`UsageSummary`]。
-/// 列顺序须与 `get_usage_summary` / `get_session_usage_summary` 的 SELECT 一致。
+/// Convert one row of a summary query (request count, cost, the four token types, success count)
+/// into [`UsageSummary`].
+/// The column order must match the SELECT of `get_usage_summary` / `get_session_usage_summary`.
 fn usage_summary_from_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<UsageSummary> {
     let total_requests: i64 = row.get(0)?;
     let total_cost: f64 = row.get(1)?;
@@ -99,7 +100,7 @@ fn usage_summary_from_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<UsageSumm
     })
 }
 
-/// 每日统计
+/// Daily statistics
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct DailyStats {
@@ -113,7 +114,7 @@ pub struct DailyStats {
     pub total_cache_read_tokens: u64,
 }
 
-/// Provider 统计
+/// Provider statistics
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ProviderStats {
@@ -121,38 +122,53 @@ pub struct ProviderStats {
     pub app_type: String,
     pub provider_name: String,
     pub request_count: u64,
-    /// 真实消耗 Tokens（新增输入 + 输出 + 缓存写入 + 缓存命中），与指标卡同口径。
+    /// Real consumed tokens (new input + output + cache writes + cache hits), same definition as
+    /// the metric card.
     pub total_tokens: u64,
     pub total_cost: String,
     pub success_rate: f32,
     pub avg_latency_ms: u64,
-    /// 速度的分子：满足条件（有首字、输出 >= 100 token、耗时 > 首字）的明细请求的输出 token 之和。
-    /// 汇总速度 = speed_output_tokens / (speed_generation_ms / 1000)，不是逐条平均。
-    /// 日汇总（rollup）没有逐条计时，不计入。
+    /// Numerator of the speed: the sum of output tokens of the detail requests that meet the
+    /// conditions (has a first token, output >= 100 tokens, duration > first token).
+    /// Summary speed = speed_output_tokens / (speed_generation_ms / 1000), not a per-request
+    /// average.
+    /// Daily rollups have no per-request timing and are not counted.
     pub speed_output_tokens: u64,
-    /// 速度的分母：同一批请求的 (latency_ms - first_token_ms) 之和，单位毫秒。
+    /// Denominator of the speed: the sum of (latency_ms - first_token_ms) of the same requests, in
+    /// milliseconds.
     pub speed_generation_ms: u64,
-    /// 估算速度的分子：会话日志导入的请求里，有估算耗时、输出 >= 200 token 的那些的输出之和。
-    /// 和上面那组分开累计：估算的耗时含首字等待，口径不同，不能加在一起。
+    /// Numerator of the estimated speed: the sum of output of those session-log-imported requests
+    /// that have an estimated duration and output >= 200 tokens.
+    /// Accumulated separately from the group above: the estimated duration includes the wait for
+    /// the first token, a different definition, so they cannot be added together.
     pub est_speed_output_tokens: u64,
-    /// 估算速度的分母：同一批请求的 latency_ms 之和，单位毫秒。
+    /// Denominator of the estimated speed: the sum of latency_ms of the same requests, in
+    /// milliseconds.
     pub est_speed_duration_ms: u64,
-    /// 首字时间中位数（毫秒）：经路由服务、成功的流式明细请求；没有这样的请求时为 None。
+    /// Median time to first token (milliseconds): successful streaming detail requests served by
+    /// routing; None when there are no such requests.
     pub first_token_median_ms: Option<u64>,
-    /// 估算首字中位数（毫秒）：会话日志导入、按时间戳推出了首字的明细请求。
-    /// 和上面分开：口径不同，界面上只在没有精确值时显示，带 ≈。
+    /// Estimated median time to first token (milliseconds): detail requests imported from session
+    /// logs for which the first token was derived from timestamps.
+    /// Separate from the above: a different definition; the UI shows it only when there is no
+    /// exact value, marked with ≈.
     pub est_first_token_median_ms: Option<u64>,
 }
 
-/// 计速度的门槛：输出少于这个数的请求（工具调用这类）不算速度，避免 0.1 秒回 15 个 token 算出离谱的数。
+/// Threshold for counting speed: requests with less output than this (tool calls and the like) do
+/// not count towards speed, to avoid absurd numbers from returning 15 tokens in 0.1 seconds.
 pub const SPEED_MIN_OUTPUT_TOKENS: i64 = 100;
 
-/// 生成窗口（耗时 − 首字）短于这个毫秒数时不算速度：中转站缓冲后一次性吐出、
-/// 或短回复整段落在同一个网络包里，算出来的是传输突发而不是生成速度。
+/// Speed is not counted when the generation window (duration − first token) is shorter than this
+/// many milliseconds: a relay buffered and emitted everything at once, or a short reply arrived
+/// entirely in the same network packet, so what is computed is the transmission burst rather than
+/// the generation speed.
 pub const SPEED_MIN_GENERATION_MS: i64 = 100;
 
-/// 明细行能不能计速度的 SQL 条件（和前端 `isSpeedEligible` 同口径）。会话日志导入的行
-/// 也可能有首字（按时间戳推出来的），所以先按来源分开，不能只看有没有首字。
+/// SQL condition for whether a detail row can count towards speed (same definition as the frontend
+/// `isSpeedEligible`). Session-log-imported rows may also have a first token (derived from
+/// timestamps), so separate by source first; looking only at whether there is a first token is not
+/// enough.
 fn speed_eligible_sql(alias: &str) -> String {
     let data_source = data_source_expr(alias);
     format!(
@@ -162,17 +178,24 @@ fn speed_eligible_sql(alias: &str) -> String {
     )
 }
 
-/// 估算速度的输出门槛：估算的耗时含首字等待，输出越少首字占比越大、算出来越偏低，
-/// 所以比精确口径的门槛高。实测 200–300 token 的请求比长请求低约四分之一，
-/// 100–200 的低约四成；而 Codex 的请求只有四分之一超过 500，门槛再高大半行都是空的。
+/// Output threshold for the estimated speed: the estimated duration includes the wait for the
+/// first token, and the less output there is, the larger the first token's share and the lower the
+/// result, so the threshold is higher than for the exact definition. Measured: requests of 200–300
+/// tokens come out about a quarter lower than long requests, and those of 100–200 about 40% lower;
+/// but only a quarter of Codex requests exceed 500, so raising the threshold further would leave
+/// half the rows empty.
 pub const SPEED_ESTIMATE_MIN_OUTPUT_TOKENS: i64 = 200;
 
-/// 估算耗时短于这个毫秒数时不估速度：输出 200 token 以上却不到 1 秒，多半是起点取晚了。
+/// Speed is not estimated when the estimated duration is shorter than this many milliseconds: more
+/// than 200 tokens of output in under 1 second most likely means the start point was taken too
+/// late.
 pub const SPEED_ESTIMATE_MIN_DURATION_MS: i64 = 1000;
 
-/// 明细行能不能估速度的 SQL 条件（和前端 `isSpeedEstimateEligible` 同口径）：
-/// 会话日志导入的行，耗时是导入时按日志时间戳估的。估算速度仍按整段耗时算（含首字
-/// 等待），不减推出来的首字：只有部分请求推得出首字，减了会让同一行里两种算法混在一起。
+/// SQL condition for whether a detail row can estimate speed (same definition as the frontend
+/// `isSpeedEstimateEligible`): session-log-imported rows, whose duration was estimated from log
+/// timestamps at import. The estimated speed is still computed over the whole duration (including
+/// the wait for the first token), without subtracting the derived first token: only some requests
+/// can derive a first token, and subtracting it would mix two algorithms within the same row.
 fn speed_estimate_eligible_sql(alias: &str) -> String {
     let data_source = data_source_expr(alias);
     format!(
@@ -182,7 +205,8 @@ fn speed_estimate_eligible_sql(alias: &str) -> String {
     )
 }
 
-/// 明细行能不能计首字时间的 SQL 条件：经路由服务、成功、有首字计时（流式请求）。
+/// SQL condition for whether a detail row can count towards time to first token: served by
+/// routing, successful, with first token timing (streaming requests).
 fn first_token_eligible_sql(alias: &str) -> String {
     let data_source = data_source_expr(alias);
     format!(
@@ -191,18 +215,23 @@ fn first_token_eligible_sql(alias: &str) -> String {
     )
 }
 
-/// 估算首字的 SQL 条件：会话日志导入、导入时按时间戳推出了首字的行。
-/// 和路由的精确首字分开取中位数：估算的起点是上一条日志写盘的时刻，含客户端
-/// 组装请求的时间，系统性偏高。
+/// SQL condition for the estimated first token: session-log-imported rows for which the first
+/// token was derived from timestamps at import.
+/// Its median is taken separately from the exact first token of routing: the estimate starts at
+/// the moment the previous log entry was written to disk, which includes the client's time
+/// assembling the request, so it is systematically high.
 fn est_first_token_eligible_sql(alias: &str) -> String {
     let data_source = data_source_expr(alias);
     format!("{data_source} <> 'proxy' AND {alias}.first_token_ms IS NOT NULL")
 }
 
-/// 按分组键取首字时间的中位数（毫秒）。首字时间长尾明显，偶尔一次排队就是十几秒，
-/// 平均值会被拉高，所以用中位数；SQLite 没有中位数函数，取出排好序的值在这里算。
-/// `key_sql` 是分组键表达式，`from_sql` 是 `FROM ... JOIN ...`，`detail_where` 是统计查询
-/// 明细部分的 `WHERE ...`（可为空），`params` 是它的参数。
+/// Get the median time to first token (milliseconds) per group key. Time to first token has a
+/// pronounced long tail, with the occasional queued request taking over ten seconds, which pulls
+/// the average up, so the median is used; SQLite has no median function, so the sorted values are
+/// fetched and computed here.
+/// `key_sql` is the group key expression, `from_sql` is `FROM ... JOIN ...`, `detail_where` is the
+/// `WHERE ...` of the detail part of the statistics query (may be empty), and `params` are its
+/// parameters.
 fn first_token_medians(
     conn: &Connection,
     key_sql: &str,
@@ -236,7 +265,7 @@ fn first_token_medians(
     Ok(grouped
         .into_iter()
         .map(|(key, values)| {
-            // 已按值升序取出
+            // Already fetched in ascending order of value
             let mid = values.len() / 2;
             let median = if values.len() % 2 == 0 {
                 (values[mid - 1] + values[mid]) / 2
@@ -248,28 +277,30 @@ fn first_token_medians(
         .collect())
 }
 
-/// 模型统计
+/// Model statistics
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ModelStats {
     pub model: String,
     pub request_count: u64,
-    /// 真实消耗 Tokens（新增输入 + 输出 + 缓存写入 + 缓存命中），与指标卡同口径。
+    /// Real consumed tokens (new input + output + cache writes + cache hits), same definition as
+    /// the metric card.
     pub total_tokens: u64,
     pub total_cost: String,
     pub avg_cost_per_request: String,
     pub success_rate: f32,
-    /// 速度的分子分母，口径同 [`ProviderStats::speed_output_tokens`] 那四个字段。
+    /// Numerator and denominator of the speed, same definition as the four fields like
+    /// [`ProviderStats::speed_output_tokens`].
     pub speed_output_tokens: u64,
     pub speed_generation_ms: u64,
     pub est_speed_output_tokens: u64,
     pub est_speed_duration_ms: u64,
-    /// 首字时间中位数，口径同 [`ProviderStats`] 的那两个字段。
+    /// Median time to first token, same definition as the two fields of [`ProviderStats`].
     pub first_token_median_ms: Option<u64>,
     pub est_first_token_median_ms: Option<u64>,
 }
 
-/// 请求日志过滤器
+/// Request log filter
 #[derive(Debug, Clone, Default, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct LogFilters {
@@ -281,7 +312,7 @@ pub struct LogFilters {
     pub end_date: Option<i64>,
 }
 
-/// 分页请求日志响应
+/// Paginated request log response
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct PaginatedLogs {
@@ -291,7 +322,7 @@ pub struct PaginatedLogs {
     pub page_size: u32,
 }
 
-/// 请求日志详情
+/// Request log details
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct RequestLogDetail {
@@ -325,22 +356,23 @@ pub struct RequestLogDetail {
     pub created_at: i64,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub data_source: Option<String>,
-    /// 写入时实际用于计价的模型名。None = v11 前的历史行，"" = 未计价的错误行。
+    /// The model name actually used for pricing at write time. None = historical row from before
+    /// v11, "" = unpriced error row.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub pricing_model: Option<String>,
 }
 
-/// 把 26 列的查询结果映射为 `RequestLogDetail`。
+/// Map a 26-column query result into `RequestLogDetail`.
 ///
-/// 调用方的 SELECT **必须**按以下顺序返回 26 列：
-/// `request_id, provider_id, provider_name, app_type, model, request_model,
-///  cost_multiplier, input_tokens, output_tokens, cache_read_tokens,
-///  cache_creation_tokens, input_cost_usd, output_cost_usd, cache_read_cost_usd,
-///  cache_creation_cost_usd, total_cost_usd, is_streaming, latency_ms,
-///  first_token_ms, duration_ms, status_code, error_message, created_at,
-///  data_source, pricing_model, input_token_semantics`
+/// The caller's SELECT **must** return 26 columns in the following order:
+/// `request_id, provider_id, provider_name, app_type, model, request_model, cost_multiplier,
+/// input_tokens, output_tokens, cache_read_tokens, cache_creation_tokens, input_cost_usd,
+/// output_cost_usd, cache_read_cost_usd, cache_creation_cost_usd, total_cost_usd, is_streaming,
+/// latency_ms, first_token_ms, duration_ms, status_code, error_message, created_at, data_source,
+/// pricing_model, input_token_semantics`
 ///
-/// 不需要 provider_name 时（如 backfill）SELECT `NULL AS provider_name` 占位即可。
+/// When provider_name is not needed (such as in backfill), SELECT `NULL AS provider_name` as a
+/// placeholder.
 fn row_to_request_log_detail(row: &rusqlite::Row<'_>) -> rusqlite::Result<RequestLogDetail> {
     Ok(RequestLogDetail {
         request_id: row.get(0)?,
@@ -394,11 +426,11 @@ fn provider_name_coalesce(log_alias: &str, provider_alias: &str) -> String {
 
 pub(crate) const SESSION_PROXY_DEDUP_WINDOW_SECONDS: i64 = 10 * 60;
 
-/// SQL 片段：把指定别名的 `data_source` 包成 COALESCE，NULL 视作 'proxy'。
+/// SQL fragment: wrap the `data_source` of the given alias in COALESCE, treating NULL as 'proxy'.
 ///
-/// 防御 schema v9 之前可能写入的 NULL data_source 行（见
-/// `tests::create_legacy_nullable_logs_table`）。所有用到 data_source 的查询
-/// 都应通过此 helper 生成片段，避免遗漏。
+/// Guards against NULL data_source rows possibly written before schema v9 (see
+/// `tests::create_legacy_nullable_logs_table`). All queries that use data_source should generate
+/// the fragment through this helper, so none are missed.
 fn data_source_expr(log_alias: &str) -> String {
     format!("COALESCE({log_alias}.data_source, 'proxy')")
 }
@@ -409,35 +441,42 @@ fn dedup_app_type_match_sql(left: &str, right: &str) -> String {
     )
 }
 
-/// SQL 标量表达式：把 Claude Desktop 网关的 `claude-desktop` app_type 在“展示口径”
-/// 上折叠进 `claude`，其余 app_type 原样返回。
+/// SQL scalar expression: fold the Claude Desktop gateway's `claude-desktop` app_type into
+/// `claude` in the "display definition"; other app_types are returned as is.
 ///
-/// 背景：Desktop 网关流量在记账层按各自入口写为 `app_type='claude-desktop'`，
-/// 以保留路由接管的账单审计精度（不要回退这一点）。但 Dashboard 把它当作
-/// Claude Code 呈现——它本质就是跑在 Desktop 壳里的内嵌 Claude Code 运行时，
-/// 且 Desktop 聊天用量永远不经过本软件，单列只会让用户误以为是“桌面版全部用量”。
+/// Background: Desktop gateway traffic is written at the accounting layer as
+/// `app_type='claude-desktop'` by its own entry point, to keep the billing audit precision of
+/// routing takeover (do not revert this). But the Dashboard presents it as Claude Code -- it is
+/// essentially the embedded Claude Code runtime running inside the Desktop shell, and Desktop chat
+/// usage never passes through this software, so listing it separately would only mislead users
+/// into thinking it is "all usage of the desktop app".
 ///
-/// 用法：把任一参与“按应用筛选/分组”的 `app_type` 列包进此表达式即可，
-/// 这样 `= 'claude'` 过滤会同时命中 `claude-desktop`、`GROUP BY` 会把两者合并，
-/// 而不改动任何已存储的行（详情面板仍读原始 `app_type`）。
+/// Usage: wrap any `app_type` column taking part in "filter/group by app" in this expression, so
+/// that a `= 'claude'` filter also hits `claude-desktop` and `GROUP BY` merges the two, without
+/// modifying any stored row (the detail panel still reads the raw `app_type`).
 ///
-/// 注意：包裹后该列上的索引在此比较中失效，但这些都是已带时间过滤的聚合扫描，
-/// app_type 本就不是主访问路径，可接受。仅用于读侧；跨源去重使用更窄的
-/// [`dedup_app_type_match_sql`]，额度检查（`check_provider_limits`）仍保留原始精确比较。
+/// Note: once wrapped, the index on the column is not effective in this comparison, but these are
+/// all aggregate scans that already have a time filter, and app_type is not the main access path
+/// anyway, so this is acceptable. For the read side only; cross-source deduplication uses the
+/// narrower [`dedup_app_type_match_sql`], and the quota check (`check_provider_limits`) still
+/// keeps the raw exact comparison.
 ///
-/// MultiClaude：**不再折叠**。上游折叠的前提是「Desktop 聊天用量永远不经过本软件」，
-/// 但 MultiClaude 把 Desktop 整个接到自己的 gateway（3P 模式下 Chat、Cowork、Code 的
-/// 推理都走这里），`claude-desktop` 的行就是 Desktop 的完整用量，单列才看得清 Desktop
-/// 花了多少。函数保留成恒等式，调用点不用动，以后想改口径只改这里。跨源去重
-/// （[`dedup_app_type_match_sql`]）照旧：Desktop 内嵌 Claude Code 的会话行仍和代理行去重。
+/// MultiClaude: **no longer folds**. The premise of upstream's folding is that "Desktop chat usage
+/// never passes through this software", but MultiClaude connects the whole of Desktop to its own
+/// gateway (in 3P mode the inference of Chat, Cowork and Code all goes through here), so the
+/// `claude-desktop` rows are Desktop's complete usage, and only listing them separately shows
+/// clearly how much Desktop spends. The function is kept as an identity so that call sites need
+/// not change, and a later change of definition only touches this place. Cross-source
+/// deduplication ([`dedup_app_type_match_sql`]) stays as before: session rows of Desktop's
+/// embedded Claude Code are still deduplicated against proxy rows.
 fn folded_app_type_sql(column: &str) -> String {
     column.to_string()
 }
 
-/// SQL 片段：把日志/汇总行 LEFT JOIN 到 providers 表以取得供应商名称。
-/// `proxy_request_logs` 与 `usage_daily_rollups` 的 (provider_id, app_type)
-/// 形状相同，两者皆可作为 `log_alias`。providers 主键即 (id, app_type)，
-/// 连接至多 1:1，不会放大行数。
+/// SQL fragment: LEFT JOIN the log/rollup rows to the providers table to get the provider name.
+/// The (provider_id, app_type) shape of `proxy_request_logs` and `usage_daily_rollups` is the
+/// same, and either can serve as `log_alias`. The providers primary key is (id, app_type), so the
+/// join is at most 1:1 and does not multiply the row count.
 fn providers_join(log_alias: &str, provider_alias: &str) -> String {
     format!(
         "LEFT JOIN providers {provider_alias} \
@@ -446,19 +485,21 @@ fn providers_join(log_alias: &str, provider_alias: &str) -> String {
     )
 }
 
-/// SQL 标量表达式：行的「有效计价模型」—— pricing_model 非空优先，NULL/'' 回落
-/// model。这是 `get_model_stats` 的分组键，也是 Dashboard 模型筛选的匹配口径：
-/// 筛选值来自模型统计列表，两边必须用同一表达式才能选得中。
+/// SQL scalar expression: the "effective pricing model" of a row -- a non-empty pricing_model
+/// first, NULL/'' falling back to model. This is the group key of `get_model_stats` and also the
+/// matching definition of the Dashboard model filter: the filter values come from the model
+/// statistics list, and both sides must use the same expression for a selection to match.
 fn effective_model_sql(alias: &str) -> String {
     format!("COALESCE(NULLIF({alias}.pricing_model, ''), {alias}.model)")
 }
 
-/// 把 Dashboard 顶部的 Provider/模型筛选追加到查询条件。
+/// Append the Provider/model filters at the top of the Dashboard to the query conditions.
 ///
-/// Provider 按展示名精确匹配（复用 [`provider_name_coalesce`]，会话占位行的
-/// 可读名如 "Claude (Session)" 也能选中）；模型按 [`effective_model_sql`] 匹配。
-/// 注意：传入 `provider_name` 时调用方必须把 [`providers_join`] 拼进 FROM，
-/// 否则 `{provider_alias}.name` 无法解析。
+/// Provider is matched exactly by display name (reusing [`provider_name_coalesce`], so readable
+/// names of session placeholder rows such as "Claude (Session)" can be selected too); model is
+/// matched by [`effective_model_sql`].
+/// Note: when passing `provider_name`, the caller must splice [`providers_join`] into FROM,
+/// otherwise `{provider_alias}.name` cannot be resolved.
 fn push_provider_model_filters(
     conditions: &mut Vec<String>,
     params: &mut Vec<Box<dyn rusqlite::ToSql>>,
@@ -523,20 +564,25 @@ pub(crate) fn effective_usage_log_filter(log_alias: &str) -> String {
     )
 }
 
-/// 参与跨源去重的会话日志来源（和 [`effective_usage_log_filter`] 同口径）。
+/// Session log sources that take part in cross-source deduplication (same definition as
+/// [`effective_usage_log_filter`]).
 const DEDUP_SESSION_SOURCES_SQL: &str =
     "'session_log', 'codex_session', 'gemini_session', 'opencode_session'";
 
-/// Dashboard 读路径用的去重条件：语义和 [`effective_usage_log_filter`] 完全一致，
-/// 只是先看时间窗口里两类日志各有多少，再挑便宜的写法。
+/// The deduplication condition used by the Dashboard read path: semantically identical to
+/// [`effective_usage_log_filter`], except that it first looks at how many logs of each kind are in
+/// the time window, then picks the cheaper form.
 ///
-/// - 窗口里没有成功的代理日志、或没有会话日志：不可能有重复，直接不加条件。
-/// - 代理日志更少：先从代理日志出发找出重复的会话行（一次性子查询），
-///   主查询只做 `rowid NOT IN`，不再逐行关联。会话日志占绝大多数时快很多。
-/// - 会话日志更少：保留原来的逐行 `EXISTS`。
+/// - No successful proxy logs in the window, or no session logs: duplicates are impossible, add no
+///   condition.
+/// - Fewer proxy logs: first start from the proxy logs to find the duplicate session rows (a
+///   one-off subquery), and the main query only does `rowid NOT IN` instead of correlating row by
+///   row. Much faster when session logs are the vast majority.
+/// - Fewer session logs: keep the original row-by-row `EXISTS`.
 ///
-/// 时间边界放宽 [`SESSION_PROXY_DEDUP_WINDOW_SECONDS`]，窗口外的代理行
-/// 不可能匹配窗口内的会话行；边界是整数，直接拼进 SQL。
+/// The time bounds are widened by [`SESSION_PROXY_DEDUP_WINDOW_SECONDS`]; proxy rows outside the
+/// window cannot match session rows inside it. The bounds are integers, spliced directly into the
+/// SQL.
 pub(crate) fn effective_usage_log_filter_for_range(
     conn: &Connection,
     log_alias: &str,
@@ -614,10 +660,13 @@ pub(crate) fn effective_usage_log_filter_for_range(
     ))
 }
 
-/// 请求日志总数缓存：每次刷新都 `COUNT(*)` 一遍明细，大范围下最耗时。
-/// 筛选条件、起点没变，且连接上没有任何写入（`total_changes` 没变，增删改都算）
-/// 时复用上次的总数；结束时间往后推时（「当天」这类活动窗口每次刷新都会变），
-/// 再确认新增的时间段里没有行。另设 [`LOG_COUNT_CACHE_TTL`] 兜底。
+/// Request log total count cache: running `COUNT(*)` over the details on every refresh is the most
+/// time-consuming part for large ranges.
+/// Reuse the last total when the filters and start point have not changed and there has been no
+/// write on the connection (`total_changes` unchanged; inserts, deletes and updates all count).
+/// When the end time moves later (an active window such as "today" changes on every refresh),
+/// additionally confirm that the newly added time span has no rows. [`LOG_COUNT_CACHE_TTL`] is a
+/// further safety net.
 pub(crate) struct LogCountCache {
     key: String,
     end_date: Option<i64>,
@@ -628,7 +677,8 @@ pub(crate) struct LogCountCache {
 
 const LOG_COUNT_CACHE_TTL: std::time::Duration = std::time::Duration::from_secs(60);
 
-/// 这条连接打开以来增删改过的总行数（SQLite 内置函数），任何写入都会让它变。
+/// Total number of rows inserted, deleted or updated since this connection was opened (a built-in
+/// SQLite function); any write changes it.
 fn connection_total_changes(conn: &Connection) -> Result<u64, AppError> {
     Ok(conn.query_row("SELECT total_changes()", [], |row| row.get::<_, i64>(0))? as u64)
 }
@@ -644,7 +694,7 @@ fn log_count_cache_key(filters: &LogFilters) -> String {
     )
 }
 
-/// 能复用缓存时返回缓存的总数。
+/// Return the cached total when the cache can be reused.
 fn cached_log_count(
     cache: &Option<LogCountCache>,
     conn: &Connection,
@@ -662,7 +712,7 @@ fn cached_log_count(
     match (entry.end_date, filters.end_date) {
         (cached, current) if cached == current => Ok(Some(entry.total)),
         (Some(cached), Some(current)) if current > cached => {
-            // 结束时间往后推了：新增区间里没有任何行，总数就不变
+            // The end time moved later: if the added range has no rows, the total is unchanged
             let has_new_rows: bool = conn.query_row(
                 "SELECT EXISTS(SELECT 1 FROM proxy_request_logs
                   WHERE created_at > ?1 AND created_at <= ?2)",
@@ -675,12 +725,13 @@ fn cached_log_count(
     }
 }
 
-/// 跨源去重指纹键。
+/// Fingerprint key for cross-source deduplication.
 ///
-/// `cache_creation_tokens`：Gemini/OpenCode 会话日志和旧版 Codex rollout 不暴露
-/// 该字段，调用方传 0 表示"未知"，匹配器会放行 proxy 侧任意 cache_creation_tokens
-/// 值。反过来，v3.17.0 之前的代理不记录 Codex 缓存写入，legacy 语义且写入量为 0
-/// 的 Codex 代理行也放行任意 session 写入量。
+/// `cache_creation_tokens`: Gemini/OpenCode session logs and old Codex rollouts do not expose this
+/// field; the caller passes 0 to mean "unknown", and the matcher lets through any
+/// cache_creation_tokens value on the proxy side. Conversely, proxies before v3.17.0 did not
+/// record Codex cache writes, so Codex proxy rows with legacy semantics and 0 writes also let
+/// through any session write amount.
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct DedupKey<'a> {
     pub app_type: &'a str,
@@ -692,10 +743,10 @@ pub(crate) struct DedupKey<'a> {
     pub created_at: i64,
 }
 
-/// session 日志写入前的统一去重判定。
+/// Unified deduplication decision before writing session logs.
 ///
-/// 命中以下任一条件即跳过插入：① `request_id` 已存在；② 时间窗口内存在
-/// 与 `key` 匹配的 proxy 日志（指纹去重）。
+/// Skip the insert if any of the following holds: ① `request_id` already exists; ② within the time
+/// window there is a proxy log matching `key` (fingerprint deduplication).
 pub(crate) fn should_skip_session_insert(
     conn: &Connection,
     request_id: &str,
@@ -713,8 +764,8 @@ fn proxy_request_id_exists(conn: &Connection, request_id: &str) -> Result<bool, 
         .map_err(|e| AppError::Database(format!("查询 request_id 失败: {e}")))
 }
 
-// 会话重导每个 token 事件都要跑一次这条查询；SQL 文本静态化让
-// prepare_cached 稳定命中，也省掉每行的 format! 分配。
+// Session reimport runs this query once for every token event; a static SQL text lets
+// prepare_cached hit reliably and also saves a format! allocation per row.
 static MATCHING_PROXY_USAGE_LOG_SQL: LazyLock<String> = LazyLock::new(|| {
     let l_data_source = data_source_expr("l");
     let app_type_match = dedup_app_type_match_sql("l.app_type", "?1");
@@ -777,18 +828,23 @@ pub(crate) fn has_matching_proxy_usage_log(
         .map_err(|e| AppError::Database(format!("查询重复代理用量日志失败: {e}")))
 }
 
-/// grokbuild 会话导入的接管活动守卫：给定时刻 ±窗口内存在任何 grokbuild
-/// 代理直录行，即认为当时处于代理接管态，会话事件应整体跳过——同一请求
-/// 已由代理逐请求记账，会话侧再入账必双算。
+/// Takeover activity guard for grokbuild session import: if any grokbuild row recorded directly by
+/// the proxy exists within the given moment ± window, the proxy takeover is considered active at
+/// that time and the session event should be skipped entirely -- the same request has already been
+/// accounted per request by the proxy, so recording it again on the session side is bound to count
+/// it twice.
 ///
-/// 不复用 [`has_matching_proxy_usage_log`] 的指纹匹配：Grok 会话事件是
-/// 逐轮聚合值，与代理逐请求行的 token 值结构性不相等，指纹永不命中。
-/// 这里按"接管态检测"而非"行匹配"设计，故不过滤 status_code——失败的
-/// 代理请求同样证明流量正走代理。
+/// The fingerprint matching of [`has_matching_proxy_usage_log`] is not reused: Grok session events
+/// are per-turn aggregates, structurally unequal to the token values of the proxy's per-request
+/// rows, so the fingerprint would never hit. This is designed as "takeover state detection" rather
+/// than "row matching", which is why status_code is not filtered -- a failed proxy request equally
+/// proves that traffic is going through the proxy.
 ///
-/// 已知局限（有意取舍，方向保守只漏不双）：窗口不含 session 维度，任一
-/// grokbuild 代理行会给 ±窗口内的全部会话事件投下阴影——接管/官方两态在
-/// 十分钟内交替或并行使用时，官方侧轮次会被跳过（漏记而非双算）。
+/// Known limitation (a deliberate trade-off, conservative in direction: it only misses and never
+/// double counts): the window has no session dimension, so any grokbuild proxy row casts a shadow
+/// over all session events within ± window -- when the takeover and official states alternate or
+/// are used in parallel within ten minutes, turns on the official side are skipped (undercounted
+/// rather than double counted).
 pub(crate) fn has_recent_grokbuild_proxy_activity(
     conn: &Connection,
     created_at: i64,
@@ -943,7 +999,7 @@ fn local_day_start_rfc3339(day: NaiveDate) -> String {
 }
 
 impl Database {
-    /// 获取使用量汇总
+    /// Get the usage summary
     pub fn get_usage_summary(
         &self,
         start_date: Option<i64>,
@@ -1069,11 +1125,14 @@ impl Database {
         Ok(result)
     }
 
-    /// 单个会话的用量汇总（会话阅读页头部）：总 Token 和花费的口径同 Dashboard。
+    /// Usage summary of a single session (header of the session reading page): the definition of
+    /// total tokens and cost is the same as on the Dashboard.
     ///
-    /// 只数会话日志导入的行：它们带客户端自己的会话 ID，经不经过路由都会导入；
-    /// 代理行的会话 ID 是代理侧推断的，未必对得上，两边都数还会重复。
-    /// 明细 30 天后汇总进按天表并删除（按天表没有会话维度），更早的会话查不到。
+    /// Only session-log-imported rows are counted: they carry the client's own session ID and are
+    /// imported whether or not traffic went through routing. The session ID of proxy rows is
+    /// inferred on the proxy side and may not match, and counting both would also duplicate.
+    /// Details are aggregated into the daily table and deleted after 30 days (the daily table has
+    /// no session dimension), so older sessions cannot be found.
     pub fn get_session_usage_summary(
         &self,
         app_type: &str,
@@ -1081,8 +1140,9 @@ impl Database {
     ) -> Result<UsageSummary, AppError> {
         let conn = lock_conn!(self.conn);
         let fresh_input = fresh_input_sql("l");
-        // 会话口径仍把 Desktop 折叠进 Claude Code：Desktop 里跑的就是同一个 Claude Code
-        // 会话，按会话看用量时两边的行都属于它。Dashboard 的分应用口径不折叠。
+        // The session definition still folds Desktop into Claude Code: what runs in Desktop is
+        // the very same Claude Code session, and when looking at usage by session, rows from both
+        // belong to it. The per-app definition of the Dashboard does not fold.
         let app_type_expr =
             "CASE WHEN l.app_type = 'claude-desktop' THEN 'claude' ELSE l.app_type END";
         let data_source = data_source_expr("l");
@@ -1108,11 +1168,12 @@ impl Database {
         Ok(result)
     }
 
-    /// 按 app_type 维度拆分的使用量汇总，用于 Dashboard 的分应用展示条。
-    /// 返回所有有数据的 app_type，按 real_total_tokens 降序。
+    /// Usage summary split by the app_type dimension, used for the per-app display bar of the
+    /// Dashboard.
+    /// Returns all app_types with data, in descending order of real_total_tokens.
     ///
-    /// Single SQL with `GROUP BY app_type` — avoids the N+1 round-trip that
-    /// would result from invoking `get_usage_summary` once per app_type.
+    /// Single SQL with `GROUP BY app_type` — avoids the N+1 round-trip that would result from
+    /// invoking `get_usage_summary` once per app_type.
     pub fn get_usage_summary_by_app(
         &self,
         start_date: Option<i64>,
@@ -1179,7 +1240,8 @@ impl Database {
 
         let fresh_input_detail = fresh_input_sql("l");
         let fresh_input_rollup = fresh_input_sql("r");
-        // 折叠 claude-desktop → claude：内层投影成同一桶名，外层 GROUP BY 自然合并。
+        // Fold claude-desktop → claude: the inner layer projects to the same bucket name, and the
+        // outer GROUP BY merges naturally.
         let detail_app_type = folded_app_type_sql("l.app_type");
         let rollup_app_type = folded_app_type_sql("r.app_type");
 
@@ -1277,7 +1339,8 @@ impl Database {
         Ok(summaries)
     }
 
-    /// 获取每日趋势（滑动窗口，<=24h 按小时，>24h 按天，窗口与汇总一致）
+    /// Get the daily trend (sliding window, by hour for <=24h and by day for >24h, with the same
+    /// window as the summary)
     pub fn get_daily_trends(
         &self,
         start_date: Option<i64>,
@@ -1619,10 +1682,12 @@ impl Database {
         Ok(stats)
     }
 
-    /// 最早有用量记录的那一天（本地日期 `YYYY-MM-DD`），明细和日聚合一起看；没有记录时为 `None`。
+    /// The earliest day with usage records (local date `YYYY-MM-DD`), looking at details and daily
+    /// rollups together; `None` when there are no records.
     ///
-    /// 给「全部」的按年热力图定起始年份用，所以不套跨源去重：被去重掉的会话行
-    /// 和对应的代理行只差几分钟，不会改变最早的日期。
+    /// Used to set the starting year of the per-year heatmap for "All", so cross-source
+    /// deduplication is not applied: a deduplicated session row differs from its corresponding
+    /// proxy row by only a few minutes and does not change the earliest date.
     pub fn get_first_usage_date(
         &self,
         app_type: Option<&str>,
@@ -1713,7 +1778,7 @@ impl Database {
         Ok(first.map(|day| day.format("%Y-%m-%d").to_string()))
     }
 
-    /// 获取 Provider 统计
+    /// Get Provider statistics
     pub fn get_provider_stats(
         &self,
         start_date: Option<i64>,
@@ -1839,7 +1904,8 @@ impl Database {
             ORDER BY total_cost DESC"
         );
 
-        // 分组键用不会出现在 ID 里的 0x1F 拼接，和下面主查询的 (provider_id, app_type) 对上
+        // The group key is concatenated with 0x1F, which does not occur in IDs, to match the
+        // (provider_id, app_type) of the main query below
         let (first_token_ms, est_first_token_ms) = {
             let detail_refs: Vec<&dyn rusqlite::ToSql> =
                 detail_params.iter().map(|p| p.as_ref()).collect();
@@ -1906,7 +1972,7 @@ impl Database {
         Ok(stats)
     }
 
-    /// 获取模型统计
+    /// Get model statistics
     pub fn get_model_stats(
         &self,
         start_date: Option<i64>,
@@ -1986,10 +2052,12 @@ impl Database {
 
         // UNION detail logs + rollup data
         //
-        // 分组键用「有效计价模型」：pricing_model 非空时优先（成本就是按它的
-        // 定价算的，金额与定价表自洽），NULL/'' 回落 model。默认 response 计价
-        // 模式下两者相同，行为不变；request 模式 + 路由接管下，钱挂在实际计价
-        // 基准名下，而不是上游回显/客户端别名名下。
+        // The group key is the "effective pricing model": a non-empty pricing_model takes
+        // precedence (the cost was computed with its pricing, so the amount is consistent with
+        // the pricing table), and NULL/'' falls back to model. In the default response pricing
+        // mode the two are the same and behavior does not change; in request mode + routing
+        // takeover, the money is attributed to the name of the actual pricing basis rather than
+        // to the name echoed by the upstream / the client alias.
         let real_total_detail = real_total_tokens_sql("l");
         let real_total_rollup = real_total_tokens_sql("r");
         let detail_model = effective_model_sql("l");
@@ -2108,7 +2176,7 @@ impl Database {
         Ok(stats)
     }
 
-    /// 获取请求日志列表（分页）
+    /// Get the request log list (paginated)
     pub fn get_request_logs(
         &self,
         filters: &LogFilters,
@@ -2126,13 +2194,15 @@ impl Database {
         let mut params: Vec<Box<dyn rusqlite::ToSql>> = Vec::new();
 
         if let Some(ref app_type) = filters.app_type {
-            // 仅过滤口径折叠 claude-desktop→claude；行投影仍返回原始 app_type，
-            // 详情面板据此展示真实入口（路由接管账单审计需要）。
+            // Only the filtering definition folds claude-desktop→claude; the row projection still
+            // returns the raw app_type, so that the detail panel can show the real entry point
+            // (needed for billing audits of routing takeover).
             conditions.push(format!("{} = ?", folded_app_type_sql("l.app_type")));
             params.push(Box::new(app_type.clone()));
         }
-        // 与 Dashboard 顶部下拉筛选同口径：Provider 按展示名精确匹配（会话占位
-        // 行如 "Claude (Session)" 也能命中），模型按有效计价模型匹配。
+        // Same definition as the dropdown filter at the top of the Dashboard: Provider matched
+        // exactly by display name (session placeholder rows such as "Claude (Session)" can also
+        // match), model matched by effective pricing model.
         push_provider_model_filters(
             &mut conditions,
             &mut params,
@@ -2160,7 +2230,7 @@ impl Database {
             format!("WHERE {}", conditions.join(" AND "))
         };
 
-        // 获取总数
+        // Get the total count
         let count_sql = format!(
             "SELECT COUNT(*) FROM proxy_request_logs l
              LEFT JOIN providers p ON l.provider_id = p.id AND l.app_type = p.app_type
@@ -2187,7 +2257,7 @@ impl Database {
         };
         drop(count_cache);
 
-        // 获取数据
+        // Get the data
         let offset = page * page_size;
         params.push(Box::new(page_size as i64));
         params.push(Box::new(offset as i64));
@@ -2229,7 +2299,7 @@ impl Database {
         })
     }
 
-    /// 获取单个请求详情
+    /// Get the details of a single request
     pub fn get_request_detail(
         &self,
         request_id: &str,
@@ -2262,7 +2332,7 @@ impl Database {
         }
     }
 
-    /// 检查 Provider 使用限额
+    /// Check the Provider usage limits
     pub fn check_provider_limits(
         &self,
         provider_id: &str,
@@ -2270,7 +2340,7 @@ impl Database {
     ) -> Result<ProviderLimitStatus, AppError> {
         let conn = lock_conn!(self.conn);
 
-        // 获取 provider 的限额设置
+        // Get the provider's limit settings
         let (limit_daily, limit_monthly) = conn
             .query_row(
                 "SELECT meta FROM providers WHERE id = ? AND app_type = ?",
@@ -2295,7 +2365,7 @@ impl Database {
             })
             .unwrap_or((None, None));
 
-        // 计算今日使用量 (detail logs + rollup)
+        // Compute today's usage (detail logs + rollup)
         let daily_usage: f64 = conn
             .query_row(
                 "SELECT COALESCE(SUM(cost), 0) FROM (
@@ -2314,7 +2384,7 @@ impl Database {
             )
             .unwrap_or(0.0);
 
-        // 计算本月使用量 (detail logs + rollup)
+        // Compute this month's usage (detail logs + rollup)
         let monthly_usage: f64 = conn
             .query_row(
                 "SELECT COALESCE(SUM(cost), 0) FROM (
@@ -2352,7 +2422,7 @@ impl Database {
     }
 }
 
-/// Provider 限额状态
+/// Provider limit status
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ProviderLimitStatus {
@@ -2380,7 +2450,8 @@ impl Database {
         Self::backfill_missing_usage_costs_on_conn(&conn, None)
     }
 
-    /// 仅回填指定 model_id 相关的零成本行；用于单条定价更新后的精准回填。
+    /// Backfill only the zero-cost rows related to the given model_id; used for targeted backfill
+    /// after a single pricing update.
     pub(crate) fn backfill_missing_usage_costs_for_model(
         &self,
         model_id: &str,
@@ -2412,10 +2483,12 @@ impl Database {
             rows.collect::<Result<Vec<_>, _>>()?
         };
 
-        // 精准回填的行筛选必须与查价层共用 candidates 归一化：SQL 精确匹配会漏掉
-        // 以原始别名落库的行（如 openrouter/anthropic/claude-sonnet-4.5:free），
-        // 这些行查价时能归一化命中新定价，却在筛选层被挡掉，导致导入定价后
-        // 历史成本要等下次全量回填才更新。误纳无害——查不到价的行会被跳过。
+        // The row filter of targeted backfill must share the candidates normalization with the
+        // price lookup layer: exact SQL matching would miss rows saved to the database under the
+        // raw alias (such as openrouter/anthropic/claude-sonnet-4.5:free). Price lookup can
+        // normalize them to match the new pricing, but the filter layer would block them, so
+        // after importing pricing the historical cost would not be updated until the next full
+        // backfill. Wrongly including rows is harmless -- rows with no price found are skipped.
         if let Some(model_id) = only_model_id {
             let target = model_pricing_candidates(model_id);
             logs.retain(|log| log_pricing_scope_matches(log, &target));
@@ -2446,7 +2519,8 @@ impl Database {
         Ok(updated)
     }
 
-    /// 尝试为单条 log 回填成本字段。返回是否实际写入（true=已 UPDATE，false=跳过）。
+    /// Try to backfill the cost fields of a single log. Returns whether something was actually
+    /// written (true=UPDATE done, false=skipped).
     fn maybe_backfill_log_costs(
         conn: &Connection,
         log: &mut RequestLogDetail,
@@ -2480,10 +2554,13 @@ impl Database {
 
         let million = rust_decimal::Decimal::from(1_000_000u64);
 
-        // 与 CostCalculator::calculate_for_app 保持一致的计算逻辑：
-        // 1. 历史 cache-inclusive 行只包含 cache read；新 total 行还包含 cache write。
-        // 2. Claude/Anthropic 的 input_tokens 已经是 fresh input，不能再次扣减
-        // 3. 各项成本是基础成本（不含倍率），倍率只作用于最终总价
+        // Calculation logic kept consistent with CostCalculator::calculate_for_app:
+        // 1. Historical cache-inclusive rows include only cache read; new total rows also include
+        //    cache write.
+        // 2. The input_tokens of Claude/Anthropic is already fresh input and must not be
+        //    subtracted again
+        // 3. Each cost item is the base cost (without the multiplier); the multiplier applies
+        //    only to the final total price
         let cache_inclusive_app =
             crate::services::sql_helpers::is_cache_inclusive_app(log.app_type.as_str());
         let billable_input_tokens =
@@ -2507,7 +2584,7 @@ impl Database {
         let cache_creation_cost = rust_decimal::Decimal::from(log.cache_creation_tokens as u64)
             * pricing.cache_creation
             / million;
-        // 总成本 = 基础成本之和 × 倍率
+        // Total cost = sum of base costs × multiplier
         let base_total = input_cost + output_cost + cache_read_cost + cache_creation_cost;
         let total_cost = base_total * multiplier;
 
@@ -2573,11 +2650,14 @@ impl Database {
         cache: &mut HashMap<String, PricingInfo>,
         log: &RequestLogDetail,
     ) -> Result<Option<PricingInfo>, AppError> {
-        // 写入时的计价基准已落库（v11+）：回填只按它重算，找不到就保持 0 成本
-        // 等补价。不能换用 model/request_model 猜——路由接管 + request 计价模式下
-        // 三者可能各不相同（model=上游回显、request_model=客户端别名、
-        // pricing_model=实际出站模型），换基准会按错误价格永久固化。
-        // 占位符（"" = 未计价错误行 / "unknown"）视同缺失，走历史行逻辑。
+        // The pricing basis at write time has been saved to the database (v11+): backfill
+        // recalculates only by it, and if it is not found, keeps cost 0 until the price is added.
+        // model/request_model must not be used as a guess -- under routing takeover + request
+        // pricing mode all three may differ (model = upstream echo, request_model = client alias,
+        // pricing_model = actual outbound model), and switching the basis would permanently
+        // freeze a wrong price.
+        // Placeholders ("" = unpriced error row / "unknown") are treated as missing and follow
+        // the historical row logic.
         if let Some(pricing_model) = log
             .pricing_model
             .as_deref()
@@ -2590,11 +2670,12 @@ impl Database {
             return Ok(Some(pricing));
         }
 
-        // 仅当 model 列是占位符（解析失败留下的 ""/"unknown" 等）时才回退到
-        // request_model 定价。model 是真实模型名但缺定价时必须保持 0 成本等待
-        // 补价：路由接管下 request_model 是客户端别名（如 claude-sonnet-4-6），
-        // 按别名回填会把真实上游模型的 tokens 按错误价格永久固化（行一旦有成本
-        // 就不再进入回填范围）。
+        // Fall back to request_model pricing only when the model column is a placeholder
+        // (""/"unknown" and the like left by a parse failure). When model is a real model name
+        // but lacks pricing, the cost must stay 0 until the price is added: under routing
+        // takeover request_model is the client alias (such as claude-sonnet-4-6), and backfilling
+        // by the alias would permanently freeze the tokens of the real upstream model at a wrong
+        // price (once a row has a cost it no longer enters the backfill scope).
         if !is_placeholder_pricing_model(&log.model) {
             return Ok(None);
         }
@@ -2645,9 +2726,11 @@ pub(crate) fn find_model_pricing_row(
     Ok(None)
 }
 
-/// 精准回填的行筛选：log 的任一模型字段归一化后与目标模型的 candidates 相交，
-/// 或可按查价层的前缀规则命中目标，即视为相关。镜像 find_model_pricing_row 的
-/// 匹配语义，宁可误纳（后续查价会兜底）不可漏筛。
+/// Row filter for targeted backfill: a row is related if any of its model fields, after
+/// normalization, intersects the candidates of the target model, or can hit the target under the
+/// prefix rule of the price lookup layer. Mirrors the matching semantics of
+/// find_model_pricing_row; better to include wrongly (the later price lookup is the safety net)
+/// than to miss.
 fn log_pricing_scope_matches(log: &RequestLogDetail, target_candidates: &[String]) -> bool {
     [
         Some(log.model.as_str()),
@@ -2882,13 +2965,14 @@ fn strip_model_date_suffix(model_id: &str) -> Option<String> {
     if base.is_empty() || !suffix.chars().all(|c| c.is_ascii_digit()) {
         return None;
     }
-    // 8 位 YYYYMMDD（如 -20250615；OpenAI / Claude / 通义千问等）。
+    // 8-digit YYYYMMDD (such as -20250615; OpenAI / Claude / Tongyi Qianwen and others).
     if suffix.len() == 8 {
         return Some(base.to_string());
     }
-    // 6 位 YYMMDD（如 -260628；火山方舟 doubao-seed-*、部分国产厂商）。
-    // 6 位比 8 位更易误伤非日期尾巴（如 -123456 的版本号），故额外校验
-    // 月 01-12、日 01-31 才剥离；剥不动时退回 None 由上层精确匹配兜底。
+    // 6-digit YYMMDD (such as -260628; Volcano Ark doubao-seed-*, some Chinese vendors).
+    // 6 digits are more likely than 8 to wrongly hit a non-date tail (such as a version number
+    // like -123456), so strip only after additionally validating month 01-12 and day 01-31; when
+    // it cannot be stripped, return None and let the exact match above serve as fallback.
     if suffix.len() == 6 {
         let month: u32 = suffix[2..4].parse().unwrap_or(0);
         let day: u32 = suffix[4..6].parse().unwrap_or(0);
@@ -3034,7 +3118,8 @@ mod tests {
         Ok(())
     }
 
-    /// 日志总数缓存：没有写入时复用；插入、删除或结束时间推后有新行时都要重数。
+    /// Log total count cache: reused when there are no writes; must be recounted after inserts,
+    /// deletes, or when the end time moves later and there are new rows.
     #[test]
     fn test_request_log_total_cache_invalidates_on_writes() -> Result<(), AppError> {
         let db = Database::memory()?;
@@ -3065,21 +3150,22 @@ mod tests {
             ..LogFilters::default()
         };
         assert_eq!(db.get_request_logs(&filters, 0, 10)?.total, 2);
-        // 没有写入：复用缓存，结果不变
+        // No writes: reuse the cache, the result is unchanged
         assert_eq!(db.get_request_logs(&filters, 0, 10)?.total, 2);
 
-        // 插入后必须重数
+        // Must recount after an insert
         insert("c", 3_000)?;
         assert_eq!(db.get_request_logs(&filters, 0, 10)?.total, 3);
 
-        // 删除后也要重数
+        // Must also recount after a delete
         {
             let conn = lock_conn!(db.conn);
             conn.execute("DELETE FROM proxy_request_logs WHERE request_id = 'a'", [])?;
         }
         assert_eq!(db.get_request_logs(&filters, 0, 10)?.total, 2);
 
-        // 结束时间往后推：新增区间里没有行就复用，有行（之前就存在的未来时间行）就重数
+        // End time moved later: reuse if the added range has no rows, recount if it has rows
+        // (rows with a future time that already existed)
         filters.end_date = Some(6_000);
         assert_eq!(db.get_request_logs(&filters, 0, 10)?.total, 2);
         insert("d", 9_000)?;
@@ -3091,7 +3177,8 @@ mod tests {
         Ok(())
     }
 
-    /// 范围版去重条件不管选哪种写法，结果都必须和逐行 EXISTS 的原写法一致。
+    /// Whichever form the range version of the deduplication condition picks, the result must
+    /// match the original row-by-row EXISTS form.
     #[test]
     fn test_range_filter_matches_original_dedup() -> Result<(), AppError> {
         let conn = Connection::open_in_memory()?;
@@ -3111,7 +3198,7 @@ mod tests {
             Option<&'static str>,
         );
         let rows: &[LogRow] = &[
-            // 和 proxy-1 重复（应被去掉）
+            // Duplicates proxy-1 (should be removed)
             (
                 "p1",
                 "claude",
@@ -3136,7 +3223,7 @@ mod tests {
                 1100,
                 Some("session_log"),
             ),
-            // claude-desktop 的代理行也能去掉 claude 会话行
+            // A claude-desktop proxy row can also remove a claude session row
             (
                 "p2",
                 "claude-desktop",
@@ -3161,7 +3248,7 @@ mod tests {
                 5300,
                 Some("session_log"),
             ),
-            // codex 会话没有 cache_creation：0 视作未知
+            // The codex session has no cache_creation: 0 is treated as unknown
             ("p3", "codex", "gpt", 30, 4, 2, 9, 200, 9000, Some("proxy")),
             (
                 "s3",
@@ -3175,7 +3262,7 @@ mod tests {
                 9100,
                 Some("codex_session"),
             ),
-            // 超出 10 分钟窗口：保留
+            // Outside the 10-minute window: kept
             (
                 "s4",
                 "claude",
@@ -3188,7 +3275,7 @@ mod tests {
                 1000 + 601,
                 Some("session_log"),
             ),
-            // 代理行失败：不参与去重，会话行保留
+            // The proxy row failed: does not take part in deduplication, the session row is kept
             (
                 "p5",
                 "claude",
@@ -3213,7 +3300,7 @@ mod tests {
                 20010,
                 Some("session_log"),
             ),
-            // 模型名 unknown 也算匹配
+            // A model name of unknown also counts as a match
             ("p6", "claude", "unknown", 8, 8, 8, 8, 200, 30000, None),
             (
                 "s6",
@@ -3227,7 +3314,7 @@ mod tests {
                 30010,
                 Some("session_log"),
             ),
-            // 不相关的会话行，让会话行多于代理行
+            // Unrelated session rows, to make session rows outnumber proxy rows
             (
                 "s7",
                 "claude",
@@ -3289,7 +3376,8 @@ mod tests {
         };
 
         let original = effective_usage_log_filter("l");
-        // 全量（代理少于会话 → NOT IN）、只含代理行、只含会话行（直接跳过）
+        // Full range (fewer proxy rows than session rows → NOT IN), proxy rows only, session rows
+        // only (skipped directly)
         for (start, end) in [(0, 50000), (900, 1050), (40000, 40002), (1100, 9100)] {
             let ranged = effective_usage_log_filter_for_range(&conn, "l", Some(start), Some(end))?;
             assert_eq!(
@@ -3411,7 +3499,7 @@ mod tests {
 
         {
             let conn = lock_conn!(db.conn);
-            // 一条 Claude Code 行 + 一条 Claude Desktop 网关行，同一时间窗。
+            // One Claude Code row + one Claude Desktop gateway row, in the same time window.
             insert_usage_log(
                 &conn,
                 "cc-1",
@@ -3444,7 +3532,8 @@ mod tests {
             )?;
         }
 
-        // ① 分应用汇总：Desktop 单独一个桶（MultiClaude 的 Desktop 推理全走 gateway）。
+        // ① Per-app summary: Desktop gets its own bucket (MultiClaude's Desktop inference all
+        // goes through the gateway).
         let by_app = db.get_usage_summary_by_app(None, None, None, None)?;
         assert_eq!(by_app.len(), 2, "claude 和 claude-desktop 各一个桶");
         for app in ["claude", "claude-desktop"] {
@@ -3455,26 +3544,26 @@ mod tests {
             assert_eq!(bucket.summary.total_requests, 1, "{app}");
         }
 
-        // ② 选中 claude 过滤：只算 Claude Code 自己的行。
+        // ② Filter claude selected: only Claude Code's own rows are counted.
         let claude_summary = db.get_usage_summary(None, None, Some("claude"), None, None)?;
         assert_eq!(claude_summary.total_requests, 1);
         let desktop_summary =
             db.get_usage_summary(None, None, Some("claude-desktop"), None, None)?;
         assert_eq!(desktop_summary.total_requests, 1);
 
-        // ③ 请求日志按 claude-desktop 过滤只返回 Desktop 的行。
+        // ③ Filtering the request log by claude-desktop returns only Desktop rows.
         let logs = db.get_request_logs(
             &LogFilters {
                 app_type: Some("claude-desktop".to_string()),
                 ..Default::default()
             },
-            0, // 页码从 0 开始
+            0, // Page numbers start from 0
             50,
         )?;
         assert_eq!(logs.total, 1);
         assert!(logs.data.iter().all(|r| r.app_type == "claude-desktop"));
 
-        // ④ 折叠不外溢：codex 过滤为空。
+        // ④ Folding does not spill over: the codex filter is empty.
         let codex_summary = db.get_usage_summary(None, None, Some("codex"), None, None)?;
         assert_eq!(codex_summary.total_requests, 0);
 
@@ -3560,7 +3649,7 @@ mod tests {
                     "104.375000",
                 ],
             ),
-            // Pro 系列无缓存折扣，缓存列记 0
+            // The Pro series has no cache discount; the cache columns are recorded as 0
             (
                 "gpt-5.5-pro",
                 "codex",
@@ -3573,7 +3662,8 @@ mod tests {
                     "210.000000",
                 ],
             ),
-            // 剥日期后缀后精确命中 gpt-4o-mini，不会落到更短的 gpt-4o
+            // After stripping the date suffix it hits gpt-4o-mini exactly and does not fall to
+            // the shorter gpt-4o
             (
                 "gpt-4o-mini-2024-07-18",
                 "codex",
@@ -3700,9 +3790,11 @@ mod tests {
 
     #[test]
     fn test_backfill_deducts_cache_read_for_grokbuild_total_rows() -> Result<(), AppError> {
-        // 回归：回填侧的 cache-inclusive 判定曾硬编码 codex|gemini 漏掉
-        // grokbuild，导致 TOTAL 行按全量 input 计价、cache_read 双算。
-        // 判定收敛到 sql_helpers::is_cache_inclusive_app 后按 450 fresh 计价。
+        // Regression: the cache-inclusive check on the backfill side once hard-coded codex|gemini
+        // and missed grokbuild, so TOTAL rows were priced on the full input and cache_read was
+        // counted twice.
+        // After the check was consolidated into sql_helpers::is_cache_inclusive_app, pricing uses
+        // 450 fresh.
         let db = Database::memory()?;
         {
             let conn = lock_conn!(db.conn);
@@ -3738,7 +3830,7 @@ mod tests {
             [],
             |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
         )?;
-        // grok-4.5 定价 2/6/0.30：input = (700-250)×2/1M，cache_read = 250×0.3/1M
+        // grok-4.5 pricing 2/6/0.30: input = (700-250)×2/1M, cache_read = 250×0.3/1M
         assert_eq!(input_cost, "0.000900");
         assert_eq!(cache_read_cost, "0.000075");
         assert_eq!(total_cost, "0.001575");
@@ -3832,8 +3924,9 @@ mod tests {
 
         {
             let conn = lock_conn!(db.conn);
-            // 路由接管场景：model 是上游回显的真实模型（缺定价），request_model
-            // 是客户端别名（有定价）。回填不得按别名定价，必须保持 0 成本等待补价。
+            // Routing takeover scenario: model is the real model echoed by the upstream (no
+            // pricing) and request_model is the client alias (has pricing). Backfill must not
+            // price by the alias and must keep cost 0 until the price is added.
             conn.execute(
                 "INSERT INTO proxy_request_logs (
                     request_id, provider_id, app_type, model, request_model,
@@ -3851,7 +3944,8 @@ mod tests {
             )?;
         }
 
-        // request_model（claude-sonnet-4-6）有定价，但 model 是真实模型名：不得回退
+        // request_model (claude-sonnet-4-6) has pricing, but model is a real model name: must not
+        // fall back
         assert_eq!(db.backfill_missing_usage_costs()?, 0);
 
         {
@@ -3864,7 +3958,8 @@ mod tests {
             )?;
             assert_eq!(total_cost, "0");
 
-            // 补上真实模型定价后，回填必须按真实模型价格修复（0 成本行未被污染固化）
+            // After pricing for the real model is added, backfill must repair by the real model's
+            // price (the 0-cost row was not polluted and frozen)
             conn.execute(
                 "INSERT INTO model_pricing (model_id, display_name, input_cost_per_million, output_cost_per_million)
                  VALUES ('takeover-real-model-unpriced', 'Takeover Real Model', '0.6', '2.5')",
@@ -3892,9 +3987,11 @@ mod tests {
 
         {
             let conn = lock_conn!(db.conn);
-            // request 计价模式 + 接管：写入时锚定出站模型 kimi-k2-novel（当时缺价），
-            // 但上游回显了别名 → model/request_model 都是 claude-sonnet-4-6（有定价）。
-            // 回填必须按落库的 pricing_model 重算，不得换用 model 列的别名价格。
+            // request pricing mode + takeover: anchored at write time to the outbound model
+            // kimi-k2-novel (no price at the time), but the upstream echoed the alias →
+            // model/request_model are both claude-sonnet-4-6 (has pricing).
+            // Backfill must recalculate by the saved pricing_model and must not switch to the
+            // alias price of the model column.
             conn.execute(
                 "INSERT INTO proxy_request_logs (
                     request_id, provider_id, app_type, model, request_model, pricing_model,
@@ -3912,7 +4009,8 @@ mod tests {
             )?;
         }
 
-        // pricing_model（kimi-k2-novel）缺价：不得回退到 model 列的别名价格
+        // pricing_model (kimi-k2-novel) has no price: must not fall back to the alias price of
+        // the model column
         assert_eq!(db.backfill_missing_usage_costs()?, 0);
 
         {
@@ -3924,7 +4022,8 @@ mod tests {
             )?;
         }
 
-        // 按 pricing_model 也能定位到该行（model/request_model 都不是 kimi-k2-novel）
+        // The row can also be located by pricing_model (neither model nor request_model is
+        // kimi-k2-novel)
         assert_eq!(
             db.backfill_missing_usage_costs_for_model("kimi-k2-novel")?,
             1
@@ -3948,8 +4047,10 @@ mod tests {
 
         {
             let conn = lock_conn!(db.conn);
-            // 代理日志按上游原文落库：带路由前缀和 :free 后缀的别名形式。
-            // 精准回填的筛选必须归一化后匹配，否则这类行要等全量回填才更新。
+            // Proxy logs are saved to the database with the upstream's original text: alias forms
+            // with a routing prefix and a :free suffix.
+            // The targeted backfill filter must match after normalization, otherwise such rows
+            // are only updated by a full backfill.
             insert_usage_log(
                 &conn,
                 "openrouter-alias-zero-cost",
@@ -3967,7 +4068,7 @@ mod tests {
             )?;
         }
 
-        // 定价缺失时不应回填
+        // Must not backfill when pricing is missing
         assert_eq!(db.backfill_missing_usage_costs()?, 0);
 
         {
@@ -3979,7 +4080,8 @@ mod tests {
             )?;
         }
 
-        // 按归一化 ID 精准回填，应命中以原始别名落库的行
+        // Targeted backfill by the normalized ID should hit rows saved to the database under the
+        // raw alias
         assert_eq!(
             db.backfill_missing_usage_costs_for_model("kimi-k2-novel")?,
             1
@@ -4040,7 +4142,7 @@ mod tests {
     fn test_get_usage_summary() -> Result<(), AppError> {
         let db = Database::memory()?;
 
-        // 插入测试数据
+        // Insert test data
         {
             let conn = lock_conn!(db.conn);
             conn.execute(
@@ -4096,7 +4198,8 @@ mod tests {
                     7000,
                     "0.20",
                 ),
-                // 代理行即便会话 ID 相同也不数，避免与会话日志重复
+                // Proxy rows are not counted even with the same session ID, to avoid duplicating
+                // session logs
                 ("p1", "claude", "sess-a", "proxy", 10, 200, 5000, "0.10"),
                 ("s3", "claude", "sess-b", "session_log", 1, 1, 1, "9.00"),
                 ("s4", "codex", "sess-a", "codex_session", 1, 1, 0, "9.00"),
@@ -4124,7 +4227,8 @@ mod tests {
         Ok(())
     }
 
-    /// 最早日期：明细和日聚合取较早的一天，筛选与 Dashboard 同口径（claude-desktop 单独一个应用）。
+    /// Earliest date: take the earlier of details and daily rollups; filtering follows the same
+    /// definition as the Dashboard (claude-desktop is a separate app).
     #[test]
     fn test_get_first_usage_date_spans_rollups_and_logs() -> Result<(), AppError> {
         let db = Database::memory()?;
@@ -4176,7 +4280,8 @@ mod tests {
             db.get_first_usage_date(None, None, None)?.as_deref(),
             Some("2023-12-31")
         );
-        // claude 只算自己的行（2024-03-05 的日聚合），Desktop 单独算。
+        // claude counts only its own rows (the daily rollup of 2024-03-05); Desktop is counted
+        // separately.
         assert_eq!(
             db.get_first_usage_date(Some("claude"), None, None)?
                 .as_deref(),
@@ -4290,8 +4395,9 @@ mod tests {
 
         {
             let conn = lock_conn!(db.conn);
-            // providers 也有 created_at / cost_multiplier 列：详情查询的列必须带表别名，
-            // 否则 SQLite 报 ambiguous column name，整个命令失败。
+            // providers also has created_at / cost_multiplier columns: the columns of the detail
+            // query must carry the table alias, otherwise SQLite reports ambiguous column name
+            // and the whole command fails.
             conn.execute(
                 "INSERT INTO providers (id, app_type, name, settings_config, created_at) VALUES
                  ('prov-a', 'claude', 'Packy', '{}', 1)",
@@ -4389,7 +4495,8 @@ mod tests {
                 200,
                 "2.0",
             )?;
-            // 会话占位行：providers 表无此 id，展示名走 CASE 映射。
+            // Session placeholder rows: the providers table has no such id, so the display name
+            // goes through the CASE mapping.
             insert_usage_log(
                 &conn,
                 "s-1",
@@ -4405,7 +4512,8 @@ mod tests {
                 200,
                 "0.5",
             )?;
-            // 计价模型与请求模型不同的行：模型筛选必须按有效计价模型命中。
+            // A row whose pricing model differs from the request model: the model filter must
+            // match by the effective pricing model.
             insert_usage_log(
                 &conn,
                 "a-2",
@@ -4426,7 +4534,7 @@ mod tests {
                 [],
             )?;
 
-            // rollup 历史日行：无范围过滤时全部计入。
+            // Historical rollup daily rows: all counted when there is no range filter.
             conn.execute(
                 "INSERT INTO usage_daily_rollups (
                     date, app_type, provider_id, model,
@@ -4439,52 +4547,54 @@ mod tests {
             )?;
         }
 
-        // ① 汇总按 Provider 展示名过滤：明细 + rollup 都命中。
+        // ① Filter the summary by Provider display name: both details and rollup match.
         let packy = db.get_usage_summary(None, None, None, Some("Packy"), None)?;
         assert_eq!(packy.total_requests, 7, "a-1 + a-2 + rollup 5");
 
-        // ② 汇总按模型过滤（有效计价模型口径）。
+        // ② Filter the summary by model (effective pricing model definition).
         let deepseek = db.get_usage_summary(None, None, None, None, Some("deepseek-v3"))?;
         assert_eq!(deepseek.total_requests, 8, "b-1 + rollup 7");
 
-        // ③ pricing_model 优先于 model：alias-model 查不到，real-model 查得到。
+        // ③ pricing_model takes precedence over model: alias-model is not found, real-model is.
         let by_alias = db.get_usage_summary(None, None, None, None, Some("alias-model"))?;
         assert_eq!(by_alias.total_requests, 0);
         let by_real = db.get_usage_summary(None, None, None, None, Some("real-model"))?;
         assert_eq!(by_real.total_requests, 1);
 
-        // ④ 会话占位行可按可读名选中。
+        // ④ Session placeholder rows can be selected by their readable name.
         let session = db.get_usage_summary(None, None, None, Some("Claude (Session)"), None)?;
         assert_eq!(session.total_requests, 1);
 
-        // ⑤ Provider 统计 + 模型过滤：只剩 DeepSeek 一行。
+        // ⑤ Provider statistics + model filter: only the DeepSeek row remains.
         let provider_stats = db.get_provider_stats(None, None, None, None, Some("deepseek-v3"))?;
         assert_eq!(provider_stats.len(), 1);
         assert_eq!(provider_stats[0].provider_name, "DeepSeek");
         assert_eq!(provider_stats[0].request_count, 8);
 
-        // ⑥ 模型统计 + Provider 过滤：只剩 Packy 名下的模型。
+        // ⑥ Model statistics + Provider filter: only the models under Packy remain.
         let model_stats = db.get_model_stats(None, None, None, Some("Packy"), None)?;
         let models: Vec<&str> = model_stats.iter().map(|m| m.model.as_str()).collect();
         assert!(models.contains(&"claude-sonnet-4-6"));
         assert!(models.contains(&"real-model"));
         assert!(!models.contains(&"deepseek-v3"));
 
-        // ⑦ 分应用汇总（Hero 卡片数据源）同样受过滤影响。
+        // ⑦ The per-app summary (data source of the Hero cards) is affected by the filters as
+        // well.
         let by_app = db.get_usage_summary_by_app(None, None, Some("Packy"), None)?;
         assert_eq!(by_app.len(), 1);
         assert_eq!(by_app[0].app_type, "claude");
         assert_eq!(by_app[0].summary.total_requests, 7);
 
-        // ⑧ 趋势（>24h 走天分桶 + rollup 分支）。
+        // ⑧ Trend (>24h takes the daily bucket + rollup branch).
         let t_start = local_ts(2026, 6, 8, 0, 0, 0);
         let t_end = local_ts(2026, 6, 10, 23, 59, 0);
         let trends = db.get_daily_trends(Some(t_start), Some(t_end), None, Some("Packy"), None)?;
         let total_req: u64 = trends.iter().map(|d| d.request_count).sum();
         assert_eq!(total_req, 7, "明细 2 + rollup 5");
 
-        // ⑨ 趋势 ≤24h 走小时分桶分支（?1/?2/?3 编号参数与追加过滤混用的路径），
-        //    同时验证 Provider + 模型组合过滤。
+        // ⑨ Trend ≤24h takes the hourly bucket branch (the path that mixes numbered parameters
+        // ?1/?2/?3 with appended filters), and also verifies the combined Provider + model
+        // filter.
         let h_start = local_ts(2026, 6, 10, 0, 0, 0);
         let h_end = local_ts(2026, 6, 10, 20, 0, 0);
         let hourly = db.get_daily_trends(
@@ -4497,7 +4607,8 @@ mod tests {
         let hourly_req: u64 = hourly.iter().map(|d| d.request_count).sum();
         assert_eq!(hourly_req, 1, "仅 a-1 命中（a-2 计价模型不同）");
 
-        // ⑩ 请求日志列表与下拉同口径：精确名 + 有效计价模型。
+        // ⑩ The request log list follows the same definition as the dropdown: exact name +
+        // effective pricing model.
         let logs = db.get_request_logs(
             &LogFilters {
                 provider_name: Some("Packy".to_string()),
@@ -4938,7 +5049,8 @@ mod tests {
     #[test]
     fn test_effective_usage_dedup_matches_legacy_codex_proxy_without_cache_writes(
     ) -> Result<(), AppError> {
-        // v3.17.0 之前的代理不记录 Codex 缓存写入；新语义代理行仍要求写入量一致。
+        // Proxies before v3.17.0 did not record Codex cache writes; proxy rows with the new
+        // semantics still require matching write amounts.
         let db = Database::memory()?;
         {
             let conn = lock_conn!(db.conn);
@@ -4983,7 +5095,8 @@ mod tests {
             )?;
         }
 
-        // 逐行 EXISTS 和按窗口的 rowid NOT IN 两种写法都要去掉 session-vs-legacy。
+        // Both the row-by-row EXISTS form and the windowed rowid NOT IN form must remove
+        // session-vs-legacy.
         let conn = lock_conn!(db.conn);
         let ranged = effective_usage_log_filter_for_range(&conn, "l", None, None)?;
         assert!(ranged.contains("NOT IN"));
@@ -5007,7 +5120,7 @@ mod tests {
     fn test_get_model_stats() -> Result<(), AppError> {
         let db = Database::memory()?;
 
-        // 插入测试数据
+        // Insert test data
         {
             let conn = lock_conn!(db.conn);
             conn.execute(
@@ -5064,10 +5177,10 @@ mod tests {
                     ],
                 )
             };
-            // fast：精确速度 1000 token / 10000 ms，另有一条失败请求
+            // fast: exact speed 1000 tokens / 10000 ms, plus one failed request
             insert("fast-ok", "fast", 1_000, 11_000, Some(1_000), 200, "proxy")?;
             insert("fast-err", "fast", 0, 500, None, 500, "proxy")?;
-            // slow：只有会话日志，估算速度 400 token / 8000 ms
+            // slow: session logs only, estimated speed 400 tokens / 8000 ms
             insert("slow-a", "slow", 400, 8_000, None, 200, "session_log")?;
         }
 
@@ -5113,7 +5226,8 @@ mod tests {
                         "codex",
                         model,
                         10,
-                        // 会话日志的用量和路由的一样会被当成重复记录滤掉，错开
+                        // Session log usage that is the same as routing's would be filtered out
+                        // as duplicate records, so offset it
                         if source == "proxy" { 500 } else { 777 },
                         "0",
                         20_000,
@@ -5124,20 +5238,21 @@ mod tests {
                     ],
                 )
             };
-            // p1 / m1：奇数个样本取中间那个，长尾不拉高
+            // p1 / m1: with an odd number of samples take the middle one; the long tail does not
+            // pull it up
             insert("a", "p1", "m1", Some(1_000), 200, "proxy")?;
             insert("b", "p1", "m1", Some(2_000), 200, "proxy")?;
             insert("c", "p1", "m1", Some(15_000), 200, "proxy")?;
-            // 不计：失败、非流式、会话日志
+            // Not counted: failed, non-streaming, session logs
             insert("err", "p1", "m1", Some(100), 500, "proxy")?;
             insert("non-stream", "p1", "m1", None, 200, "proxy")?;
             insert("session", "p1", "m1", Some(50), 200, "codex_session")?;
-            // 会话日志推出来的首字：单独取中位数
+            // First token derived from session logs: median taken separately
             insert("est-a", "p1", "m1", Some(3_000), 200, "codex_session")?;
-            // p2 / m2：偶数个样本取中间两个的平均
+            // p2 / m2: with an even number of samples take the average of the middle two
             insert("d", "p2", "m2", Some(1_000), 200, "proxy")?;
             insert("e", "p2", "m2", Some(3_000), 200, "proxy")?;
-            // p3 / m3：没有可计的请求
+            // p3 / m3: no countable requests
             insert("f", "p3", "m3", None, 200, "proxy")?;
         }
 
@@ -5153,9 +5268,10 @@ mod tests {
         assert_eq!(median_of("p2"), Some(2_000));
         assert_eq!(median_of("p3"), None);
         let p1 = providers.iter().find(|s| s.provider_id == "p1").unwrap();
-        // 会话日志两条：50 和 3000
+        // Two session log entries: 50 and 3000
         assert_eq!(p1.est_first_token_median_ms, Some(1_525));
-        // 会话日志推出来的首字不算精确速度：进速度的只有路由的 a、b、c、err 四条
+        // A first token derived from session logs does not count towards exact speed: only the
+        // four routing rows a, b, c, err go into speed
         assert_eq!(p1.speed_output_tokens, 2_000);
 
         let models = db.get_model_stats(None, None, None, None, None)?;
@@ -5170,7 +5286,7 @@ mod tests {
         assert_eq!(median_of("m2"), Some(2_000));
         assert_eq!(median_of("m3"), None);
 
-        // 带筛选条件时 WHERE 要接上，不能拼出两个 WHERE
+        // With filter conditions, WHERE must be chained on, and two WHEREs must not be produced
         let filtered = db.get_provider_stats(None, None, Some("codex"), None, Some("m2"))?;
         assert_eq!(filtered.len(), 1);
         assert_eq!(filtered[0].first_token_median_ms, Some(2_000));
@@ -5315,17 +5431,17 @@ mod tests {
                     params![id, "p1", "claude", "m", 10, output, "0", latency, first, 200, 1000],
                 )
             };
-            // 计入：1000 token / (11000 - 1000) ms
+            // Counted: 1000 tokens / (11000 - 1000) ms
             insert("ok-a", 1000, 11_000, Some(1_000))?;
-            // 计入：300 token / (4000 - 1000) ms
+            // Counted: 300 tokens / (4000 - 1000) ms
             insert("ok-b", 300, 4_000, Some(1_000))?;
-            // 不计：输出不到 100
+            // Not counted: output below 100
             insert("short", 50, 2_000, Some(100))?;
-            // 不计：没有首字（会话日志 / 非流式）
+            // Not counted: no first token (session log / non-streaming)
             insert("no-ttft", 5_000, 9_000, None)?;
-            // 不计：耗时不大于首字
+            // Not counted: duration not greater than the first token time
             insert("zero-gen", 500, 1_000, Some(1_000))?;
-            // 不计：生成窗口不到 100ms，是传输突发
+            // Not counted: generation window below 100ms, it is a transmission burst
             insert("burst", 500, 1_050, Some(1_000))?;
         }
 
@@ -5334,7 +5450,8 @@ mod tests {
         assert_eq!(stats[0].request_count, 6);
         assert_eq!(stats[0].speed_output_tokens, 1_300);
         assert_eq!(stats[0].speed_generation_ms, 13_000);
-        // 路由服务的行没有首字（非流式）也不算估算速度
+        // A routing-served row without a first token (non-streaming) does not count towards
+        // estimated speed either
         assert_eq!(stats[0].est_speed_output_tokens, 0);
         assert_eq!(stats[0].est_speed_duration_ms, 0);
 
@@ -5359,15 +5476,15 @@ mod tests {
                     ],
                 )
             };
-            // 计入：2000 token / 20000 ms
+            // Counted: 2000 tokens / 20000 ms
             insert("ok-a", 2_000, 20_000, "session_log")?;
-            // 计入：500 token / 5000 ms
+            // Counted: 500 tokens / 5000 ms
             insert("ok-b", 200, 5_000, "session_log")?;
-            // 不计：输出不到 200
+            // Not counted: output below 200
             insert("short", 199, 5_000, "session_log")?;
-            // 不计：没估出耗时
+            // Not counted: no duration could be estimated
             insert("no-timing", 3_000, 0, "session_log")?;
-            // 不计：耗时不到 1 秒
+            // Not counted: duration under 1 second
             insert("too-fast", 800, 900, "session_log")?;
         }
 
@@ -5375,7 +5492,7 @@ mod tests {
         assert_eq!(stats.len(), 1);
         assert_eq!(stats[0].est_speed_output_tokens, 2_200);
         assert_eq!(stats[0].est_speed_duration_ms, 25_000);
-        // 估算的不混进精确口径
+        // Estimated values are not mixed into the exact definition
         assert_eq!(stats[0].speed_output_tokens, 0);
         assert_eq!(stats[0].speed_generation_ms, 0);
 
@@ -5617,7 +5734,7 @@ mod tests {
 
         {
             let conn = lock_conn!(db.conn);
-            // Claude：input 不含缓存。真实消耗 = 100 + 200 + 1000 + 5000
+            // Claude: input does not include cache. Real consumption = 100 + 200 + 1000 + 5000
             insert_usage_log(
                 &conn,
                 "claude-1",
@@ -5633,7 +5750,8 @@ mod tests {
                 200,
                 "0.10",
             )?;
-            // Codex：input 已含缓存命中 600。真实消耗 = (1000 - 600) + 50 + 600
+            // Codex: input already includes 600 cache hits. Real consumption = (1000 - 600) + 50
+            // + 600
             insert_usage_log(
                 &conn,
                 "codex-1",
@@ -5649,7 +5767,8 @@ mod tests {
                 200,
                 "0.05",
             )?;
-            // 日汇总行同样要带上缓存。真实消耗 = (900 - 300) + 40 + 300 + 0
+            // Daily rollup rows must carry the cache too. Real consumption = (900 - 300) + 40 +
+            // 300 + 0
             conn.execute(
                 "INSERT INTO usage_daily_rollups (
                     date, app_type, provider_id, model,
@@ -5788,7 +5907,8 @@ mod tests {
 
     #[test]
     fn test_strip_model_date_suffix_handles_six_digit_yymmdd() {
-        // 火山方舟 6 位 YYMMDD 后缀应被剥离（doubao 全系都用这种格式）。
+        // The Volcano Ark 6-digit YYMMDD suffix should be stripped (the whole doubao series uses
+        // this format).
         assert_eq!(
             strip_model_date_suffix("doubao-seed-2-1-pro-260628").as_deref(),
             Some("doubao-seed-2-1-pro")
@@ -5797,21 +5917,23 @@ mod tests {
             strip_model_date_suffix("doubao-seed-1-6-250615").as_deref(),
             Some("doubao-seed-1-6")
         );
-        // 8 位 YYYYMMDD 仍照旧剥离。
+        // 8-digit YYYYMMDD is still stripped as before.
         assert_eq!(
             strip_model_date_suffix("claude-3-5-sonnet-20241022").as_deref(),
             Some("claude-3-5-sonnet")
         );
-        // 月/日非法的 6 位尾巴（版本号等）不剥离，避免误伤。
-        assert_eq!(strip_model_date_suffix("foo-bar-123456"), None); // 月=34
-        assert_eq!(strip_model_date_suffix("widget-209900"), None); // 月=99
-        assert_eq!(strip_model_date_suffix("gizmo-251200"), None); // 日=00
+        // 6-digit tails with an invalid month/day (version numbers and the like) are not
+        // stripped, to avoid false positives.
+        assert_eq!(strip_model_date_suffix("foo-bar-123456"), None); // month=34
+        assert_eq!(strip_model_date_suffix("widget-209900"), None); // month=99
+        assert_eq!(strip_model_date_suffix("gizmo-251200"), None); // day=00
     }
 
     #[test]
     fn test_pricing_resolves_volcengine_dated_model_to_bare_seed_row() -> Result<(), AppError> {
-        // 回归：火山真实用量带 6 位日期后缀（doubao-seed-2-1-pro-260628），
-        // 必须能归一化命中定价表里的裸名 seed 行（doubao-seed-2-1-pro），否则成本显示 $0。
+        // Regression: real Volcano usage carries a 6-digit date suffix
+        // (doubao-seed-2-1-pro-260628), which must be normalized to hit the bare-name seed row in
+        // the pricing table (doubao-seed-2-1-pro), otherwise the cost shows $0.
         let db = Database::memory()?;
         let conn = lock_conn!(db.conn);
 
@@ -5865,7 +5987,7 @@ mod tests {
         let db = Database::memory()?;
         let conn = lock_conn!(db.conn);
 
-        // 准备额外定价数据，覆盖前缀/后缀清洗场景
+        // Prepare extra pricing data covering the prefix/suffix cleaning scenarios
         conn.execute(
             "INSERT OR REPLACE INTO model_pricing (
                 model_id, display_name, input_cost_per_million, output_cost_per_million,
@@ -5881,14 +6003,14 @@ mod tests {
             ],
         )?;
 
-        // 测试精确匹配（seed_model_pricing 已预置 claude-sonnet-4-5-20250929）
+        // Test exact matching (seed_model_pricing already preset claude-sonnet-4-5-20250929)
         let result = find_model_pricing_row(&conn, "claude-sonnet-4-5-20250929")?;
         assert!(
             result.is_some(),
             "应该能精确匹配 claude-sonnet-4-5-20250929"
         );
 
-        // 清洗：去除前缀和冒号后缀
+        // Cleaning: remove the prefix and the colon suffix
         let result = find_model_pricing_row(&conn, "anthropic/claude-haiku-4.5")?;
         assert!(
             result.is_some(),
@@ -5900,7 +6022,7 @@ mod tests {
             "带前缀+冒号后缀的模型应清洗后匹配到 kimi-k2-0905"
         );
 
-        // 清洗：@ 替换为 -（seed_model_pricing 已预置 gpt-5.2-codex-low）
+        // Cleaning: replace @ with - (seed_model_pricing already preset gpt-5.2-codex-low)
         let result = find_model_pricing_row(&conn, "gpt-5.2-codex@low")?;
         assert!(
             result.is_some(),
@@ -5922,7 +6044,7 @@ mod tests {
             "Gemini 日期后缀模型应能回退到 gemini-3-pro-preview 基础定价"
         );
 
-        // Claude Desktop route 短 ID：应通过前缀匹配到带日期的定价
+        // Claude Desktop route short ID: should match the dated pricing through prefix matching
         let result = find_model_pricing_row(&conn, "claude-haiku-4-5")?;
         assert!(
             result.is_some(),
@@ -5934,14 +6056,14 @@ mod tests {
             "聚合商点号格式 anthropic/claude-opus-4.8 应能匹配到 claude-opus-4-8"
         );
 
-        // Claude Desktop 旧版/异常包装的非 Anthropic route：claude-gpt-5.5 → gpt-5.5
+        // Old/abnormally wrapped non-Anthropic route of Claude Desktop: claude-gpt-5.5 → gpt-5.5
         let result = find_model_pricing_row(&conn, "claude-gpt-5.5")?;
         assert!(
             result.is_some(),
             "带 claude- 包装的非 Anthropic 模型应能剥离后匹配到真实模型定价"
         );
 
-        // Bedrock/Vertex 常见形态：provider 前缀 + -vN 后缀 + :0 修饰
+        // Common Bedrock/Vertex shapes: provider prefix + -vN suffix + :0 modifier
         let result =
             find_model_pricing_row(&conn, "global.anthropic.claude-haiku-4-5-20251001-v1:0")?;
         assert!(
@@ -5959,18 +6081,19 @@ mod tests {
             "Vertex 风格 Claude Opus 4.8 模型 ID 应能归一化到基础 Claude 模型定价"
         );
 
-        // Reasoning effort 后缀：没有专门价格时回退到基础模型
+        // Reasoning effort suffix: fall back to the base model when there is no dedicated price
         let result = find_model_pricing_row(&conn, "gpt-5.4@low")?;
         assert!(
             result.is_some(),
             "缺少专门 effort 价格时应回退到 gpt-5.4 基础模型定价"
         );
 
-        // Kimi Code 是订阅/额度模型，不应伪装成公开按 token 计费模型
+        // Kimi Code is a subscription/quota model and should not be disguised as a public
+        // per-token billed model
         let result = find_model_pricing_row(&conn, "kimi-for-coding")?;
         assert!(result.is_none(), "kimi-for-coding 没有固定 token 单价");
 
-        // 测试不存在的模型
+        // Test a nonexistent model
         let result = find_model_pricing_row(&conn, "unknown-model-123")?;
         assert!(result.is_none(), "不应该匹配不存在的模型");
 

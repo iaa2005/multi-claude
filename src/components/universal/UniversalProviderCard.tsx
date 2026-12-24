@@ -22,7 +22,7 @@ export function UniversalProviderCard({
 }: UniversalProviderCardProps) {
   const { t } = useTranslation();
 
-  // 获取启用的应用列表
+  // Get the list of enabled apps
   const enabledApps: string[] = [
     provider.apps.claude ? "Claude" : null,
     provider.apps.codex ? "Codex" : null,
@@ -31,7 +31,7 @@ export function UniversalProviderCard({
 
   return (
     <div className="group relative rounded-xl border border-border/50 bg-surface p-4 transition-all hover:border-border hover:shadow-md">
-      {/* 头部：图标和名称 */}
+      {/* Header: icon and name */}
       <div className="flex items-start justify-between">
         <div className="flex items-center gap-3">
           <div className="flex h-10 w-10 items-center justify-center rounded-lg bg-subtle">
@@ -43,7 +43,7 @@ export function UniversalProviderCard({
           </div>
         </div>
 
-        {/* 操作按钮 */}
+        {/* Action buttons */}
         <div className="flex items-center gap-1 opacity-0 transition-opacity group-hover:opacity-100 group-focus-within:opacity-100">
           <HoverTip
             content={t("universalProvider.sync", {
@@ -102,7 +102,7 @@ export function UniversalProviderCard({
         </div>
       </div>
 
-      {/* 配置信息 */}
+      {/* Configuration information */}
       <div className="mt-4 space-y-2">
         {/* Base URL */}
         <div className="flex items-center gap-2 text-sm">
@@ -110,7 +110,7 @@ export function UniversalProviderCard({
           <span className="truncate text-fg-2">{provider.baseUrl || "-"}</span>
         </div>
 
-        {/* 启用的应用 */}
+        {/* Enabled apps */}
         <div className="flex flex-wrap gap-1.5">
           {enabledApps.map((app) => (
             <span
@@ -130,7 +130,7 @@ export function UniversalProviderCard({
         </div>
       </div>
 
-      {/* 备注 */}
+      {/* Notes */}
       {provider.notes && (
         <p className="mt-3 text-xs text-fg-2 line-clamp-2">{provider.notes}</p>
       )}

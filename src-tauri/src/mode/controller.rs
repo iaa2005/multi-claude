@@ -1,22 +1,27 @@
-//! 双模式控制器：进入、退出、分离、接上代理，以及代理内换路由。
+//! Dual-mode controller: entering, exiting, detaching, attaching the proxy, and changing the route
+//! within the proxy.
 //!
-//! 每个可代理的应用只有一个持久化的模式（`live-state.json`，设备本地）。所有操作都是
-//! 「DB + 模式状态 → 客户端文件」的投影，可以重复执行，没有一个依赖快照：
+//! Each proxyable app has exactly one persisted mode (`live-state.json`, local to the device).
+//! Every operation is a projection of "DB + mode state → client files", can be run repeatedly, and
+//! none depends on a snapshot:
 //!
-//! | 操作 | 客户端文件 | 模式状态 |
+//! | Operation | Client files | Mode state |
 //! |---|---|---|
-//! | 进入 | 写代理契约（路由供应商的） | proxy，接上，记下契约；路由没有值时用直连指针初始化 |
-//! | 退出 | 写回直连指针的供应商 | direct；路由保留 |
-//! | 分离（退出 MultiClaude） | 同退出 | 模式、路由不变，未接上 |
-//! | 接上（启动） | 按保存的路由写代理契约 | 接上 |
-//! | 换路由 | 契约没变就不碰；变了先改写客户端 | 路由、契约 |
+//! | Enter | write the proxy contract (of the routed provider) | proxy, attached, contract recorded; if the route has no value, initialize it from the direct pointer |
+//! | Exit | write back the provider of the direct pointer | direct; route kept |
+//! | Detach (quitting MultiClaude) | same as exit | mode and route unchanged, not attached |
+//! | Attach (startup) | write the proxy contract according to the saved route | attached |
+//! | Change route | untouched if the contract didn't change; otherwise rewrite the client first | route, contract |
 //!
-//! 四个应用的客户端文件都经写入引擎写，只改关键字段（和独有字段），文件和模式状态在
-//! 同一个操作里提交，崩溃后按 pending 前滚。进入代理前不回填：直连供应商的行不会因为
-//! 进出代理而改变。
+//! The client files of all four apps are written through the write engine, changing only key
+//! fields (and exclusive fields); files and mode state are committed in the same operation, and
+//! after a crash they are rolled forward from pending. There is no backfill before entering the
+//! proxy: the row of the direct provider does not change just because of entering and leaving the
+//! proxy.
 //!
-//! 调用方持有这个应用的代理切换锁（`ProxyService::lock_switch_for_app`）；写引擎的应用
-//! 写锁在更里面拿，两把锁不反向嵌套。
+//! The caller holds this app's proxy switch lock (`ProxyService::lock_switch_for_app`); the write
+//! engine's app write lock is taken further inside, and the two locks are never nested in the
+//! reverse order.
 
 use serde_json::{json, Value};
 use tokio::sync::OwnedMutexGuard;
@@ -43,7 +48,7 @@ use super::operation;
 use super::stack::{self, StackModel, StackView};
 use super::state::{op, Contract, Mode, ModeState, PendingTarget, StackState};
 
-/// 支持代理模式的应用。
+/// Apps that support proxy mode.
 pub const PROXY_APPS: [AppType; 6] = [
     AppType::Claude,
     AppType::ClaudeDesktop,
@@ -76,7 +81,8 @@ fn route_provider(
     }
 }
 
-/// 代理模式且已接上时的路由供应商和读到的模式状态；否则 `None`。
+/// The routed provider and the mode state that was read, when in proxy mode and attached;
+/// otherwise `None`.
 fn attached_route(
     state: &AppState,
     app: &AppType,
@@ -88,11 +94,11 @@ fn attached_route(
     Ok(route_provider(state, app, &mode)?.map(|route| (mode, route)))
 }
 
-/// 客户端文件现在对应的是谁。
+/// Whom the client files currently correspond to.
 enum LiveNow {
-    /// 直连投影（或还没写过任何东西）。
+    /// Direct projection (or nothing has ever been written).
     Direct(Option<Provider>),
-    /// 代理契约；`route` 是写入契约时的路由供应商。
+    /// Proxy contract; `route` is the routed provider at the time the contract was written.
     Proxy {
         contract: Option<Contract>,
         route: Option<Provider>,
@@ -102,7 +108,8 @@ enum LiveNow {
 impl LiveNow {
     fn of(state: &AppState, app: &AppType, mode: &ModeState) -> Result<Self, String> {
         if mode.attached {
-            // 旧版接管留下的状态没有路由记录，那时路由就是直连指针。
+            // State left by an old-version takeover has no route record; the route at that time
+            // was the direct pointer.
             let route = match route_provider(state, app, mode)? {
                 Some(route) => Some(route),
                 None => direct_provider(state, app)?,
@@ -116,7 +123,7 @@ impl LiveNow {
         }
     }
 
-    /// live 里现在由哪个供应商带进来的独有字段。
+    /// The provider that brought in the exclusive fields currently in live.
     fn claude_exclusive_owner(&self) -> Option<ClaudeProjection> {
         match self {
             Self::Direct(provider) => provider
@@ -138,12 +145,13 @@ impl LiveNow {
         }
     }
 
-    /// 客户端文件现在就是这份契约（`key` 相同）。
+    /// The client files currently are exactly this contract (same `key`).
     fn has_contract(&self, key: &str) -> bool {
         matches!(self, Self::Proxy { contract: Some(contract), .. } if contract.key == key)
     }
 
-    /// live 现在是哪个直连供应商写进去的（Grok 在没有写入记录时据此推断要删的表）。
+    /// Which direct provider live was last written by (Grok uses this to infer which table to
+    /// delete when there is no write record).
     fn direct_owner(&self) -> Option<&Provider> {
         match self {
             Self::Direct(provider) => provider.as_ref(),
@@ -151,7 +159,7 @@ impl LiveNow {
         }
     }
 
-    /// Codex 的 live 现在是谁写进去的。
+    /// Who wrote Codex's live as it is now.
     fn codex_owner(&self) -> Owner<'_> {
         match self {
             Self::Direct(provider) => provider.as_ref().map_or(Owner::None, Owner::Provider),
@@ -180,9 +188,11 @@ fn claude_proxy_auth(provider: &Provider) -> ProxyAuth {
     }
 }
 
-/// `stack` 是发布的 Stack 模型，`stack_default` 是四档别名指向的模型（Stack 模式下默认那家
-/// 列表里的第一个，见 [`stack::claude_route_default`]；路由模式为 `None`）。`others` 是其余
-/// 发布模型的成员，它们的兼容开关按 [`with_member_switches`] 并进契约。
+/// `stack` is the published Stack models; `stack_default` is the model the four tier aliases point
+/// to (in Stack mode, the first one in the default provider's list, see
+/// [`stack::claude_route_default`]; `None` in routing mode). `others` is the members publishing
+/// the remaining models; their compatibility switches are merged into the contract according to
+/// [`with_member_switches`].
 fn claude_contract(
     route: &Provider,
     proxy_url: &str,
@@ -213,14 +223,17 @@ fn claude_contract(
 
 const CLAUDE_MAX_CONTEXT_ENV: &str = "CLAUDE_CODE_MAX_CONTEXT_TOKENS";
 
-/// `/model` 选择器的配置（顶层关键字段）。`replaceBuiltInOptions` 让选择器只剩 Default 和
-/// 这里列的行：内置的 Opus / Sonnet / Haiku 行都指向默认那家的模型，留着就是几行重复，
-/// 还会把那个模型自己的行去重吃掉。四档别名仍然要写，Default、`--model opus` 和子代理靠它们。
+/// Configuration of the `/model` picker (a top-level key field). `replaceBuiltInOptions` leaves
+/// the picker with only Default and the rows listed here: the built-in Opus / Sonnet / Haiku rows
+/// all point to the default provider's models, so keeping them would just duplicate rows and also
+/// deduplicate away that model's own row. The four tier aliases still have to be written, since
+/// Default, `--model opus` and subagents rely on them.
 const CLAUDE_MODEL_PICKER: &str = "modelPicker";
 
-/// 发布了 Stack 模型时：`/model` 换成 Stack 模型列表；`CLAUDE_CODE_MAX_CONTEXT_TOKENS` 改由
-/// Stack 模型决定（[`stack_window`]）。四档别名也写成 Stack id，同样受 MAX 约束。没有发布
-/// Stack 模型时契约和原来逐字节一致。
+/// When Stack models are published: `/model` is replaced with the Stack model list;
+/// `CLAUDE_CODE_MAX_CONTEXT_TOKENS` is decided by the Stack models instead ([`stack_window`]). The
+/// four tier aliases are also written as Stack ids and are likewise bound by MAX. Without
+/// published Stack models the contract is byte-for-byte the same as before.
 fn with_stack_models(projection: &mut ClaudeProjection, stack: &[StackModel]) {
     if stack.is_empty() {
         return;
@@ -248,13 +261,15 @@ fn with_stack_models(projection: &mut ClaudeProjection, stack: &[StackModel]) {
     }
 }
 
-/// Stack 模式写的 `CLAUDE_CODE_MAX_CONTEXT_TOKENS`。Claude Code 只有这一个全局窗口：
-/// - 小于 1M 的值只管不带 `[1M]` 的模型，带标记的照样按 1M；
-/// - 大于 1M 的值对所有 Stack id 生效（带不带标记都是），窗口小的模型会被当成大的，
-///   到了上限不压缩而是直接报错。
+/// The `CLAUDE_CODE_MAX_CONTEXT_TOKENS` written in Stack mode. Claude Code has only this one
+/// global window:
+/// - a value below 1M only governs models without `[1M]`; marked ones still count as 1M;
+/// - a value above 1M applies to all Stack ids (marked or not); models with a smaller window are
+///   treated as large, and on reaching the limit they error out instead of compacting.
 ///
-/// 所以取所有模型里最小的窗口：只有每个模型都超过 1M 时才会写超过 1M 的值。全是 1M 不用写；
-/// 最小的是没填、按默认算的 200K 时也不写。
+/// So take the smallest window of all models: a value above 1M is written only when every model
+/// exceeds 1M. When all are exactly 1M nothing needs writing; nothing is written either when the
+/// smallest is 200K because it was left blank and computed by default.
 fn stack_window(stack: &[StackModel]) -> Option<u64> {
     let window = stack.iter().map(|model| model.window).min()?;
     let marker_is_enough = window == ONE_M_WINDOW && stack.iter().all(|model| model.one_m);
@@ -265,22 +280,26 @@ fn stack_window(stack: &[StackModel]) -> Option<u64> {
     (!marker_is_enough && !guessed).then_some(window)
 }
 
-/// 关掉某个功能的兼容开关：任何一家要关，契约就关（值取第一个要关的那家的）。上游不支持的
-/// 功能开着会让那家每个请求都报错，关掉对别家只是少一个功能。
+/// A compatibility switch that turns a feature off: if any provider needs it off, the contract
+/// turns it off (the value is taken from the first one that needs it off). Leaving on a feature
+/// the upstream doesn't support makes every request to that provider error, whereas turning it off
+/// only costs the others one feature.
 const CLAUDE_STACK_ANY_MEMBER_SWITCHES: &[&str] = &[
     "CLAUDE_CODE_DISABLE_EXPERIMENTAL_BETAS",
     "CLAUDE_CODE_DISABLE_ARTIFACT",
     "CLAUDE_CODE_AUTO_MODE_SERVER",
 ];
 
-/// 打开某个功能的兼容开关：每一家都开了才开，有一家没开就去掉。
+/// A compatibility switch that turns a feature on: it is on only if every provider has it on, and
+/// removed if any one doesn't.
 const CLAUDE_STACK_ALL_MEMBER_SWITCHES: &[&str] = &[
     "ENABLE_TOOL_SEARCH",
     "CLAUDE_CODE_ALWAYS_ENABLE_EFFORT",
     "CLAUDE_CODE_ENABLE_FINE_GRAINED_TOOL_STREAMING",
 ];
 
-/// 环境变量当开关读：`1` / `true` / `yes` / `on` 为开，`0` / `false` / `no` / `off` / 空为关。
+/// Read an environment variable as a switch: `1` / `true` / `yes` / `on` mean on, `0` / `false` /
+/// `no` / `off` / empty mean off.
 fn env_switch_on(value: &Value) -> Option<bool> {
     match value {
         Value::Bool(on) => Some(*on),
@@ -294,7 +313,8 @@ fn env_switch_on(value: &Value) -> Option<bool> {
     }
 }
 
-/// 这一家要的是关掉功能的那一边：`CLAUDE_CODE_AUTO_MODE_SERVER` 设成关，其余开关设成开。
+/// This provider wants the side that disables the feature: `CLAUDE_CODE_AUTO_MODE_SERVER` set to
+/// off, the other switches set to on.
 fn asks_to_turn_off(key: &str, value: &Value) -> bool {
     let on = env_switch_on(value);
     if key == "CLAUDE_CODE_AUTO_MODE_SERVER" {
@@ -304,10 +324,14 @@ fn asks_to_turn_off(key: &str, value: &Value) -> bool {
     }
 }
 
-/// Stack 模式下其余成员的兼容开关。Claude Code 只有一份 `settings.json`，这些开关在客户端发
-/// 请求时生效、代理补不上，只写默认那家的话，选中别家的模型就带着那家不支持的功能出去。按
-/// 开关的性质合并（[`CLAUDE_STACK_ANY_MEMBER_SWITCHES`]、[`CLAUDE_STACK_ALL_MEMBER_SWITCHES`]）；
-/// `CLAUDE_CODE_EXTRA_BODY`、关思考这类和窗口类的仍只跟默认那家（窗口由 Stack 模型决定）。
+/// Compatibility switches of the remaining members in Stack mode. Claude Code has only one
+/// `settings.json`; these switches take effect when the client sends a request and the proxy
+/// cannot make up for them, so if only the default provider's were written, selecting another
+/// provider's model would go out with features that provider doesn't support. Merge according to
+/// the nature of the switch ([`CLAUDE_STACK_ANY_MEMBER_SWITCHES`],
+/// [`CLAUDE_STACK_ALL_MEMBER_SWITCHES`]); things like `CLAUDE_CODE_EXTRA_BODY`, disabling thinking
+/// and the window ones still follow only the default provider (the window is decided by the Stack
+/// models).
 fn with_member_switches(
     exclusive: &mut serde_json::Map<String, Value>,
     others: &[serde_json::Map<String, Value>],
@@ -340,12 +364,12 @@ fn with_member_switches(
     }
 }
 
-/// 这个应用已落定的 Stack 名单。
+/// This app's settled Stack member list.
 pub(crate) fn settled_stack(app: &AppType) -> Result<StackState, String> {
     super::state::stack(&DeviceStore::for_device(), app.as_str()).map_err(err)
 }
 
-/// 日志里的模式名。
+/// The mode name in logs.
 fn mode_label(proxy: bool, stack: bool) -> &'static str {
     match (proxy, stack) {
         (false, _) => "直连",
@@ -354,7 +378,7 @@ fn mode_label(proxy: bool, stack: bool) -> &'static str {
     }
 }
 
-/// 日志里写没写客户端文件。
+/// Whether client files were written, for the log.
 fn rewrite_label(rewritten: bool) -> &'static str {
     if rewritten {
         "已重写"
@@ -363,7 +387,7 @@ fn rewrite_label(rewritten: bool) -> &'static str {
     }
 }
 
-/// 发布 Stack 模型的成员（见 [`stack::published_members`]）。
+/// Members that publish Stack models (see [`stack::published_members`]).
 fn published_members(
     state: &AppState,
     app: &AppType,
@@ -373,18 +397,22 @@ fn published_members(
     stack::published_members(&state.db, app, stack, Some(route.id.as_str())).map_err(err)
 }
 
-/// 只落定状态，不碰客户端文件（未接上时换路由、故障转移记下新路由等）。
+/// Only settle the state without touching client files (changing the route while not attached,
+/// recording a new route after failover, etc.).
 fn commit_state(state: &AppState, app: &AppType, target: &PendingTarget) -> Result<(), String> {
     operation::commit_target(&state.db, &DeviceStore::for_device(), app.as_str(), target)
         .map_err(err)
 }
 
-/// 写代理契约。`target` 的 `contract` 由这里填好。契约没变时不碰客户端文件（返回假）；接上
-/// （启动时）一律重写：顺带核对路由供应商还能用（比如托管账号还在），并修正 MultiClaude
-/// 没运行期间客户端文件里的漂移。
+/// Write the proxy contract. The `contract` of `target` is filled in here. When the contract
+/// didn't change, the client files are not touched (returns false); attaching (at startup) always
+/// rewrites: it also checks that the routed provider is still usable (for example the managed
+/// account still exists) and fixes drift in the client files from the time MultiClaude wasn't
+/// running.
 ///
-/// `next_stack` 是这次操作之后的 Stack 名单：参与契约计算，随同一个操作落定
-/// （`PendingTarget::stack`）；`None` 按已落定的名单算。
+/// `next_stack` is the Stack member list after this operation: it takes part in the contract
+/// computation and is settled with the same operation (`PendingTarget::stack`); `None` computes
+/// with the settled list.
 async fn write_proxy(
     state: &AppState,
     app: &AppType,
@@ -395,13 +423,15 @@ async fn write_proxy(
     next_stack: Option<StackState>,
 ) -> Result<bool, String> {
     let (proxy_url, codex_base_url) = state.proxy_service.build_proxy_urls().await?;
-    // 改用 MultiClaude 的目录时契约可能没变（指针只在 live 里），也要重写。
+    // When switching to MultiClaude's catalog the contract may not have changed (the pointer is
+    // only in live), and it must be rewritten all the same.
     let force = op_name == op::ATTACH || op_name == op::CATALOG;
     let stack = match &next_stack {
         Some(next) => next.clone(),
         None => settled_stack(app)?,
     };
-    // 各应用把 `contract` 填进 `target` 之后，模式状态和新名单一起落定。
+    // After each app fills `contract` into `target`, the mode state and the new member list are
+    // settled together.
     let pending = |target: ModeState| PendingTarget {
         state: Some(target),
         stack: next_stack.clone(),
@@ -500,8 +530,9 @@ async fn write_proxy(
             unchanged
         }
         AppType::ClaudeDesktop => {
-            // 聚合：profile 不带 inferenceModels，模型表由 /v1/models 动态给出——增删
-            // 成员立即进模型选择器，不用重启 Desktop。路由：写那一家的模型表。
+            // Aggregation: the profile has no inferenceModels, and the model table is given
+            // dynamically by /v1/models, so added or removed members show up in the model picker
+            // immediately without restarting Desktop. Routing: write that provider's model table.
             if stack.enabled {
                 crate::claude_desktop_config::apply_aggregated(&state.db).map_err(err)?;
             } else {
@@ -549,7 +580,7 @@ async fn write_proxy(
     Ok(!unchanged)
 }
 
-/// 写回直连投影（直连指针的供应商）。
+/// Write back the direct projection (the provider of the direct pointer).
 fn write_direct(
     state: &AppState,
     app: &AppType,
@@ -592,8 +623,9 @@ fn write_direct(
                 target,
                 pending_target.clone(),
             ) {
-                // 直连供应商写不出来（比如绑定的托管账号已被删除）也不能让客户端一直指着
-                // 代理：退一步只清空关键字段。
+                // Even if the direct provider cannot be written (for example the bound managed
+                // account has been deleted), the client must not be left pointing at the proxy:
+                // fall back to just clearing the key fields.
                 log::warn!("写回直连的 Codex 配置失败，只清空关键字段: {error}");
                 codex_direct::write_direct(
                     &state.db,
@@ -634,8 +666,9 @@ fn write_direct(
             .map_err(err)?;
         }
         AppType::ClaudeDesktop => {
-            // Desktop 的配置不在 live 投影里，由 claude_desktop_config 直接写文件：
-            // 直连那家是模型卡就按它写，是官方（或没有）就退回 1P。
+            // Desktop's config is not part of the live projection; claude_desktop_config writes
+            // its files directly: if the direct provider is a model card, write according to it;
+            // if it is official (or there is none), revert to 1P.
             match usable_direct(app, direct.as_ref()) {
                 Some(provider) => {
                     crate::claude_desktop_config::apply_provider(&state.db, provider)
@@ -660,8 +693,9 @@ fn write_direct(
     Ok(())
 }
 
-/// 直连供应商的投影。写不出来（没有、行里带着占位符、缺 Key）也不能让客户端一直指着
-/// 代理：退一步只清空关键字段（`empty`）。
+/// The projection of the direct provider. Even if it cannot be written (missing, the row carries
+/// placeholders, no key), the client must not be left pointing at the proxy: fall back to just
+/// clearing the key fields (`empty`).
 fn direct_or_empty<P>(
     app: &AppType,
     direct: Option<&Provider>,
@@ -681,8 +715,9 @@ fn direct_or_empty<P>(
         .unwrap_or_else(empty)
 }
 
-/// 能照写回 live 的直连供应商：行里本身带着占位符（旧版接管期间被导入的残留）的不行，
-/// 否则客户端会一直指着已经不在的本地代理。
+/// A direct provider that can be written back to live as is: one whose row carries a placeholder
+/// (a leftover imported during an old-version takeover) won't do, otherwise the client would keep
+/// pointing at a local proxy that is no longer there.
 fn usable_direct<'a>(app: &AppType, direct: Option<&'a Provider>) -> Option<&'a Provider> {
     direct.filter(|provider| {
         let polluted = crate::services::ProxyService::config_has_proxy_placeholder(
@@ -707,13 +742,16 @@ fn require_proxy_app(app: &AppType) -> Result<(), String> {
     }
 }
 
-/// 拿这个应用的代理切换锁，再补完它上一次没做完的写入。之后读到的模式、路由和直连
-/// 指针都是落定过的。写入函数在写锁里发现还有没补完的操作会补完后拒绝这次写入（见
-/// `operation::recover_before_write`），入口先补完，用户就不用重试一次。
+/// Take this app's proxy switch lock, then complete its last unfinished write. The mode, route and
+/// direct pointer read afterwards are all settled. If a write function finds an unfinished
+/// operation under the write lock, it completes it and then rejects the current write (see
+/// `operation::recover_before_write`); completing it at the entry point spares the user a retry.
 ///
-/// 补不完（比如本机设置文件写不进去、改不了指针）就拒绝这次操作：这时读到的还是补完前的
-/// 指针和模式，照着做下去（比如只存了一行、以为它不是当前供应商），等那次操作补完就和刚
-/// 做的对不上了。
+/// If it can't be completed (for example the local settings file can't be written and the pointer
+/// can't be changed), reject this operation: what would be read then is still the pointer and mode
+/// from before completion, and proceeding on that basis (for example only saving a row, believing
+/// it isn't the current provider) would no longer match what was just done once that operation is
+/// completed.
 pub(crate) async fn lock_settled(
     state: &AppState,
     app: &AppType,
@@ -735,7 +773,8 @@ pub(crate) async fn lock_settled(
     Ok(guard)
 }
 
-/// 同步代码里用的 [`lock_settled`]。不支持代理的应用没有模式可以被并发改掉，不拿锁。
+/// [`lock_settled`] for synchronous code. Apps that don't support the proxy have no mode that
+/// could be changed concurrently, so no lock is taken.
 pub(crate) fn lock_settled_blocking(
     state: &AppState,
     app: &AppType,
@@ -746,16 +785,18 @@ pub(crate) fn lock_settled_blocking(
     futures::executor::block_on(lock_settled(state, app)).map(Some)
 }
 
-/// 进入代理模式。`stack_mode` 为真是 Stack 模式（界面上和路由模式二选一，见
-/// [`StackState::enabled`]）：默认那家（代理路由）随之加入名单，名单里其余各家的模型发布给
-/// 客户端。已经在代理模式时按选的模式重写。
+/// Enter proxy mode. `stack_mode` true means Stack mode (in the UI it is an either-or with routing
+/// mode, see [`StackState::enabled`]): the default provider (the proxy route) is added to the
+/// member list, and the models of the other providers in the list are published to the client.
+/// When already in proxy mode, rewrite according to the selected mode.
 pub async fn enter(state: &AppState, app: &AppType, stack_mode: bool) -> Result<(), String> {
     enter_with_route(state, app, stack_mode, None).await
 }
 
-/// 同 [`enter`]，`route` 是确认框里选的路由目标（Stack 模式下是默认那家）；`None` 沿用上次
-/// 的路由，没有就用直连那家。已经在代理模式时（路由 ↔ Stack）在同一把切换锁里按新模式和
-/// 新目标重写，不经过直连。
+/// Same as [`enter`], where `route` is the routing target chosen in the confirmation dialog (the
+/// default provider in Stack mode); `None` reuses the last route, or the direct provider if there
+/// is none. When already in proxy mode (routing ↔ Stack), rewrite for the new mode and new target
+/// under the same switch lock, without going through direct.
 pub async fn enter_with_route(
     state: &AppState,
     app: &AppType,
@@ -807,8 +848,8 @@ async fn try_enter_with_route(
     result
 }
 
-/// `stack_mode` 为 `None` 时沿用已落定的模式（启动时接上）。`explicit_route` 是指定的路由
-/// 目标，`None` 沿用上次的路由。
+/// When `stack_mode` is `None`, reuse the settled mode (attaching at startup). `explicit_route` is
+/// the specified routing target; `None` reuses the last route.
 async fn enter_locked(
     state: &AppState,
     app: &AppType,
@@ -846,7 +887,7 @@ async fn enter_locked(
         }
         None => None,
     };
-    // 只给日志用，读不到不拦着进入。
+    // Only for logging; failing to read it does not block entering.
     let was_stack = settled_stack(app).is_ok_and(|stack| stack.enabled);
     let stack_on = stack_mode.unwrap_or(was_stack);
     let live_now = LiveNow::of(state, app, &mode)?;
@@ -892,7 +933,8 @@ async fn warn_if_official_route(state: &AppState, app: &AppType, route: &Provide
     }
 }
 
-/// 退出代理模式：客户端写回直连指针的供应商，路由保留。
+/// Exit proxy mode: write the client back to the provider of the direct pointer, keeping the
+/// route.
 pub async fn exit(state: &AppState, app: &AppType) -> Result<(), String> {
     require_proxy_app(app)?;
     {
@@ -906,8 +948,9 @@ pub async fn exit(state: &AppState, app: &AppType) -> Result<(), String> {
     Ok(())
 }
 
-/// 设置里在路由和 Stack 之间换：处于另一种模式（`stack` 为真是 Stack 模式）的 Claude Code、
-/// Codex 退回直连，名单留着。返回退回直连的应用。
+/// Toggling between routing and Stack in settings: Claude Code and Codex that are in the other
+/// mode (`stack` true means Stack mode) fall back to direct, keeping the member list. Returns the
+/// apps that fell back to direct.
 pub async fn exit_apps_in_mode(state: &AppState, stack: bool) -> Result<Vec<String>, String> {
     let mut exited = Vec::new();
     for app in PROXY_APPS.into_iter().filter(stack::supports_stack) {
@@ -923,15 +966,16 @@ pub async fn exit_apps_in_mode(state: &AppState, stack: bool) -> Result<Vec<Stri
         }
         exited.push(app.as_str().to_string());
     }
-    // 没有应用退出时服务不是这次用的：可能是用户手动开的，或者 Claude Desktop 的模型映射
-    // 在用，别停。
+    // When no app exited, the service wasn't used this time: the user may have started it
+    // manually, or Claude Desktop's model mapping is using it, so don't stop it.
     if !exited.is_empty() {
         stop_server_if_unused(state).await;
     }
     Ok(exited)
 }
 
-/// `keep_mode` 为真是分离（退出 MultiClaude）：模式和路由不变，只把客户端指回直连。
+/// `keep_mode` true means detaching (quitting MultiClaude): mode and route stay, only the client
+/// is pointed back to direct.
 fn exit_locked(state: &AppState, app: &AppType, keep_mode: bool) -> Result<(), String> {
     let mode = current::mode_state(app);
     if keep_mode && !mode.attached {
@@ -994,7 +1038,8 @@ fn write_direct_for_exit(
     )
 }
 
-/// 没有应用在代理模式、Claude Desktop 也没在用模型映射时，停掉代理服务。
+/// Stop the proxy service when no app is in proxy mode and Claude Desktop isn't using model
+/// mapping either.
 async fn stop_server_if_unused(state: &AppState) {
     if current::proxy_flags(PROXY_APPS).contains(&true)
         || crate::claude_desktop_config::current_provider_uses_proxy(&state.db)
@@ -1008,8 +1053,10 @@ async fn stop_server_if_unused(state: &AppState) {
     }
 }
 
-/// Claude Desktop 的当前供应商是模型映射卡、代理服务却没在跑时把它拉起来：启动、切到映射卡、
-/// 应用项目之后各调一次。拉不起来只记日志，Desktop 页的状态横幅会提示服务没在运行。
+/// Bring up the proxy service when Claude Desktop's current provider is a model-mapping card but
+/// the service isn't running: called once each after startup, switching to a mapping card and
+/// applying a project. If it can't be started, only log it; the status banner on the Desktop page
+/// will say the service isn't running.
 pub async fn ensure_desktop_mapping_service(state: &AppState) {
     if !crate::claude_desktop_config::current_provider_uses_proxy(&state.db)
         || state.proxy_service.is_running().await
@@ -1021,9 +1068,12 @@ pub async fn ensure_desktop_mapping_service(state: &AppState) {
     }
 }
 
-/// Claude Desktop 换卡（切换、应用项目）之后对齐代理服务：从映射卡换走时，别人也不用就停掉；
-/// 换上映射卡时拉起来。`was_mapping` 是换卡前的 `current_provider_uses_proxy`：只在映射卡
-/// 被换走时才去停，别的换卡不碰服务，免得停掉用户在设置页手动开的服务。
+/// Bring the proxy service in line after Claude Desktop changes cards (switching, applying a
+/// project): when switching away from a mapping card, stop it if nobody else uses it; when
+/// switching to a mapping card, start it. `was_mapping` is `current_provider_uses_proxy` from
+/// before the change: stop only when a mapping card was switched away from; other card changes
+/// leave the service alone, so a service the user started manually on the settings page isn't
+/// stopped.
 pub async fn sync_desktop_mapping_service(state: &AppState, was_mapping: bool) {
     if was_mapping && !crate::claude_desktop_config::current_provider_uses_proxy(&state.db) {
         stop_server_if_unused(state).await;
@@ -1031,7 +1081,8 @@ pub async fn sync_desktop_mapping_service(state: &AppState, was_mapping: bool) {
     ensure_desktop_mapping_service(state).await;
 }
 
-/// 「关闭本地路由」：全部退回直连，再停掉代理服务。
+/// "关闭本地路由" (turn off local routing): everything falls back to direct, then the proxy service is
+/// stopped.
 pub async fn exit_all(state: &AppState) -> Result<(), String> {
     let mut errors = Vec::new();
     for app in PROXY_APPS {
@@ -1058,8 +1109,8 @@ pub async fn exit_all(state: &AppState) -> Result<(), String> {
     }
 }
 
-/// 退出 MultiClaude 时：把接上代理的客户端都指回直连（模式不变，下次启动再接上），再停掉
-/// 代理服务。
+/// When quitting MultiClaude: point all clients attached to the proxy back to direct (mode
+/// unchanged, attached again on next startup), then stop the proxy service.
 pub async fn detach_all(state: &AppState) {
     for app in PROXY_APPS {
         let result = match lock_settled(state, &app).await {
@@ -1077,7 +1128,8 @@ pub async fn detach_all(state: &AppState) {
     }
 }
 
-/// 代理模式下手动换路由。调用方持有切换锁。直连指针不变。
+/// Manual route change in proxy mode. The caller holds the switch lock. The direct pointer is
+/// unchanged.
 pub async fn switch_route_locked(
     state: &AppState,
     app: &AppType,
@@ -1091,7 +1143,8 @@ pub async fn switch_route_locked(
         proxy_route: Some(target.id.clone()),
         ..mode.clone()
     };
-    // Stack 模式下默认那家也在名单里：设为默认的这家（比如托盘里点的）还没添加就一起加上。
+    // In Stack mode the default provider is in the member list too: if the provider being made
+    // default (for example clicked in the tray) has not been added yet, add it as well.
     let current = settled_stack(app)?;
     let mut next = current.clone();
     if next.enabled {
@@ -1122,7 +1175,8 @@ pub async fn switch_route_locked(
         )
         .await?
     };
-    // 编辑路由那家之后也走这里重算契约：路由没换、文件也没动的不记。
+    // Recompute the contract through here after editing the routed provider too: when the route
+    // didn't change and no file was touched, don't record it.
     if rewritten || !mode.routes_to(&target.id) {
         log::info!(
             "[MODE] {} {}：{}模式路由 {} → {}，客户端配置{}",
@@ -1138,7 +1192,8 @@ pub async fn switch_route_locked(
     Ok(())
 }
 
-/// 代理模式下手动换路由（拿切换锁）。不支持代理的官方供应商拒绝切入。
+/// Manual route change in proxy mode (takes the switch lock). Switching to an official provider
+/// that doesn't support the proxy is rejected.
 pub async fn switch_route(
     state: &AppState,
     app: &AppType,
@@ -1147,8 +1202,10 @@ pub async fn switch_route(
     switch_route_checked(state, app, provider_id, false).await
 }
 
-/// 开启故障转移时切到队列 P1（拿切换锁）。Stack 模式不做故障转移，拒绝：否则会换掉默认
-/// 那家。要在锁内、补完上次没做完的操作之后再看模式，锁外读到的可能是旧的。
+/// Switch to queue P1 when failover is enabled (takes the switch lock). Stack mode does no
+/// failover and rejects it: otherwise the default provider would be swapped out. The mode has to
+/// be checked inside the lock, after completing the last unfinished operation; what is read
+/// outside the lock may be stale.
 pub async fn switch_route_for_failover(
     state: &AppState,
     app: &AppType,
@@ -1177,8 +1234,10 @@ async fn switch_route_checked(
     switch_route_locked(state, app, &target).await
 }
 
-/// 指定代理路由（聚合模式下是默认那家），不管现在是什么模式。直连模式下只记下指针，下次进入
-/// 路由 / 聚合模式时用它，客户端文件和模式都不动；已经在代理模式时就是换路由，当场生效。
+/// Set the proxy route (the default provider in aggregation mode), whatever the current mode is.
+/// In direct mode only record the pointer, to be used the next time routing / aggregation mode is
+/// entered, leaving client files and mode untouched; when already in proxy mode it is a route
+/// change and takes effect right away.
 pub async fn set_route(state: &AppState, app: &AppType, provider_id: &str) -> Result<(), String> {
     require_proxy_app(app)?;
     let target =
@@ -1213,7 +1272,8 @@ pub async fn set_route(state: &AppState, app: &AppType, provider_id: &str) -> Re
     Ok(())
 }
 
-/// 代理模式下不能切到不支持代理的官方供应商（Codex 官方账号走客户端自己的登录，除外）。
+/// In proxy mode you cannot switch to an official provider that doesn't support the proxy (except
+/// the Codex official account, which uses the client's own login).
 pub fn reject_unsupported_official(app: &AppType, provider: &Provider) -> Result<(), String> {
     if provider.category.as_deref() == Some("official")
         && !crate::services::provider::official_provider_supports_proxy_takeover(app, provider)
@@ -1226,12 +1286,13 @@ pub fn reject_unsupported_official(app: &AppType, provider: &Provider) -> Result
     Ok(())
 }
 
-/// 增删 Stack 模型失败。
+/// Adding or removing a Stack model failed.
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct StackWriteError {
-    /// 已部分写入：客户端文件可能一半新一半旧，下次操作这个应用或重启 MultiClaude 时按
-    /// pending 补完，最终是新名单。为假时什么都没改。
+    /// Partially written: the client files may be half new and half old; they are completed from
+    /// pending the next time this app is operated on or MultiClaude restarts, ending up with the
+    /// new member list. When false, nothing was changed.
     pub partial: bool,
     pub message: String,
 }
@@ -1245,9 +1306,10 @@ impl StackWriteError {
     }
 }
 
-/// 能不能加进 Stack。不能是官方账号：Claude 官方订阅本来就不进代理；Codex 官方可以做路由，
-/// 但它靠客户端自己的登录做账号校验，不能当 Stack 目标。Codex 的行还要能解析：它的模型要
-/// 写进目录。
+/// Whether it can be added to the Stack. Official accounts can't: the Claude official subscription
+/// doesn't go through the proxy in the first place; Codex official can be a route, but it relies
+/// on the client's own login for account verification and can't be a Stack target. A Codex row
+/// also has to be parseable: its models must be written into the catalog.
 fn check_stack_member(app: &AppType, provider: &Provider) -> Result<(), String> {
     // Science's official card joins as "Claude on the subscription": the
     // gateway forwards Science's own signed requests to Anthropic unchanged.
@@ -1269,8 +1331,9 @@ fn check_stack_member(app: &AppType, provider: &Provider) -> Result<(), String> 
     Ok(())
 }
 
-/// Stack 模式下默认那家也在名单里（界面上是「已添加」）。官方账号只能做默认、不能加进 Stack，
-/// 配置解析不了的 Codex 行也不加（它做默认时写入本来就会失败）。
+/// In Stack mode the default provider is in the member list too (shown as "已添加" (added) in the
+/// UI). Official accounts can only be the default and can't be added to the Stack, and Codex rows
+/// whose config can't be parsed aren't added either (writing them as default would fail anyway).
 fn add_default(app: &AppType, stack: &mut StackState, route: &Provider) {
     if check_stack_member(app, route).is_err() {
         return;
@@ -1281,15 +1344,19 @@ fn add_default(app: &AppType, stack: &mut StackState, route: &Provider) {
     }
 }
 
-/// 增删一家 Stack 供应商。`enabled` 是目标值，不是「切换一下」：以为失败又点一次时，先补完
-/// 上一次的操作再应用同一个目标值，结果是空操作，不会反过来撤销。
+/// Add or remove one Stack provider. `enabled` is the target value, not a "toggle": when a user
+/// thinks it failed and clicks again, the previous operation is completed first and then the same
+/// target value applied, which is a no-op rather than an undo.
 ///
-/// 代理模式且已接上时，新名单参与契约计算，和客户端文件在同一个操作里提交（契约没变就
-/// 只落定名单）；否则只落定名单，下次进入代理模式时生效。移除时 key 留在登记簿里。
+/// In proxy mode and attached, the new member list takes part in the contract computation and is
+/// committed in the same operation as the client files (if the contract didn't change, only the
+/// list is settled); otherwise only the list is settled and it takes effect the next time proxy
+/// mode is entered. On removal the key stays in the registry.
 ///
-/// 成功时返回客户端看不到或看不全 Stack 模型的提示（见 [`StackView::notice`]）。失败分两种
-/// （见 [`StackWriteError::partial`]）：操作还没开始发布就失败，什么都没改；已经开始发布，
-/// pending 留着等前滚。
+/// On success, returns a notice when the client can't see the Stack models, or can't see all of
+/// them (see [`StackView::notice`]). There are two kinds of failure (see
+/// [`StackWriteError::partial`]): if the operation fails before publishing starts, nothing was
+/// changed; if publishing has started, pending remains, awaiting roll-forward.
 pub async fn set_stack_member(
     state: &AppState,
     app: &AppType,
@@ -1315,7 +1382,8 @@ pub async fn set_stack_member(
             == Some(true);
         return Err(StackWriteError { partial, message });
     }
-    // 名单已经落定：读不出提示也不能报成保存失败（界面会以为什么都没改）。
+    // The member list has already been settled: failing to read the notice must not be reported
+    // as a failed save (the UI would think nothing changed).
     Ok(match app {
         AppType::Codex => settled_stack(app)
             .ok()
@@ -1372,7 +1440,8 @@ async fn set_stack_member_locked(
     }
 }
 
-/// Stack 模式的状态、名单里的每一家和它发布的模型 id（给前端）。
+/// The state of Stack mode, each provider in the member list and the model ids it publishes (for
+/// the frontend).
 pub fn stack_views(state: &AppState, app: &AppType) -> Result<StackView, String> {
     if !stack::supports_stack(app) {
         return Ok(StackView::default());
@@ -1398,11 +1467,15 @@ pub fn stack_views(state: &AppState, app: &AppType) -> Result<StackView, String>
     })
 }
 
-/// [`stack_views`] 再加上 Codex 客户端是否可能缓存旧登录或模型列表（要读进程表，放到阻塞线程
-/// 池里）。账号与目录检测都不分模式：切换账号、直连↔路由切换也会让已启动的客户端拿着旧登录
-/// 或旧目录，同样要重启。路由那家自己管理目录时，重启也看不到 MultiClaude 的目录，已经有
-/// `notice` 说明，不再查目录。没有目录时（直连、路由那家没配目录）照样查：之前在 MultiClaude
-/// 的目录时启动的客户端还拿着它。
+/// [`stack_views`] plus whether the Codex client may be caching an old login or model list
+/// (requires reading the process table, so it goes to the blocking thread pool). Neither the
+/// account nor the catalog check depends on the mode: switching accounts and switching between
+/// direct and routing also leave an already started client holding the old login or old catalog,
+/// so it equally needs a restart. When the routed provider manages its catalog itself, a restart
+/// won't make MultiClaude's catalog visible either, and `notice` already explains that, so the
+/// catalog isn't checked. It is still checked when there is no catalog (direct, or the routed
+/// provider has no catalog configured): a client started while MultiClaude's catalog was in place
+/// still holds it.
 pub async fn stack_view_with_clients(state: &AppState, app: &AppType) -> Result<StackView, String> {
     let mut view = stack_views(state, app)?;
     if matches!(app, AppType::Codex) {
@@ -1419,14 +1492,16 @@ pub async fn stack_view_with_clients(state: &AppState, app: &AppType) -> Result<
     Ok(view)
 }
 
-/// Codex 在 Stack 模式下有要发布的 Stack 模型，客户端却看不到或看不全：路由那家自己管理模型
-/// 目录文件（Stack 模型不发布）；或者官方做默认、最近一次写目录时没拿到官方列表，或者拿到的
-/// 列表里没有能选的模型（本机 Codex 太旧）。
+/// In Stack mode Codex has Stack models to publish, but the client can't see them or can't see all
+/// of them: the routed provider manages its own model catalog file (Stack models aren't
+/// published); or official is the default and the last catalog write didn't obtain the official
+/// list, or the obtained list has no selectable model (the local Codex is too old).
 fn codex_stack_notice(state: &AppState, stack: &StackState) -> Option<&'static str> {
     codex_stack_notice_with_reasons(state, stack).map(|(notice, _)| notice)
 }
 
-/// [`codex_stack_notice`] 再加上没取到列表的原因码（见 [`StackView::notice_reasons`]）。
+/// [`codex_stack_notice`] plus the reason codes for failing to fetch the list (see
+/// [`StackView::notice_reasons`]).
 fn codex_stack_notice_with_reasons(
     state: &AppState,
     stack: &StackState,
@@ -1455,11 +1530,14 @@ fn codex_stack_notice_with_reasons(
     }
 }
 
-/// Codex Stack 模式下聚合的模型被路由那家自己的模型目录挡住（`routeOwnsCatalog`，用户在提示
-/// 上点了才调）：去掉它行里指向别的文件的 `model_catalog_json`，按当前路由重写，改用 MultiClaude
-/// 生成的目录。返回之后还剩的提示。
+/// In Codex Stack mode the aggregated models are blocked by the routed provider's own model
+/// catalog (`routeOwnsCatalog`, called only when the user clicks on the notice): remove the
+/// `model_catalog_json` in its row that points to another file, rewrite according to the current
+/// route, and use the catalog generated by MultiClaude instead. Returns the notice that still
+/// remains afterwards.
 ///
-/// 先改行再写客户端：写失败时下一次重写按新的行投影，指针照样清掉。
+/// Change the row first and then write the client: if the write fails, the next rewrite projects
+/// from the new row, and the pointer is cleared all the same.
 pub async fn adopt_codex_stack_catalog(state: &AppState) -> Result<Option<&'static str>, String> {
     let app = AppType::Codex;
     let _guard = lock_settled(state, &app).await.map_err(err)?;
@@ -1480,9 +1558,10 @@ pub async fn adopt_codex_stack_catalog(state: &AppState) -> Result<Option<&'stat
         .and_then(|stack| codex_stack_notice(state, &stack)))
 }
 
-/// 「经典子 agent」开关（`codex_stack_classic_subagents`）变了：Codex 在 Stack 模式下按新的
-/// 合并目录重写客户端（契约里有目录，没变就什么都不做）。不在 Stack 模式时目录里没有这个开关
-/// 管的行，等进 Stack 时自然按开关写。
+/// The "经典子 agent" (classic subagents) switch (`codex_stack_classic_subagents`) changed: in Stack
+/// mode, Codex rewrites the client with the new merged catalog (the catalog is in the contract, so
+/// if it didn't change nothing is done). Outside Stack mode the catalog has no rows governed by
+/// this switch; they are written according to it when Stack is entered.
 pub async fn resync_codex_stack_catalog(state: &AppState) -> Result<(), String> {
     let app = AppType::Codex;
     let _guard = lock_settled(state, &app).await.map_err(err)?;
@@ -1498,8 +1577,8 @@ pub async fn resync_codex_stack_catalog(state: &AppState) -> Result<(), String> 
         .map(|_| ())
 }
 
-/// 路由供应商的行或代理地址变了：按新契约重写客户端（契约没变就什么都不做）。调用方
-/// 持有切换锁。
+/// The routed provider's row or the proxy address changed: rewrite the client with the new
+/// contract (if the contract didn't change nothing is done). The caller holds the switch lock.
 pub async fn resync_route_locked(state: &AppState, app: &AppType) -> Result<(), String> {
     let Some((_, route)) = attached_route(state, app)? else {
         return Ok(());
@@ -1507,9 +1586,11 @@ pub async fn resync_route_locked(state: &AppState, app: &AppType) -> Result<(), 
     switch_route_locked(state, app, &route).await
 }
 
-/// 代理模式下存好了 `provider` 的行：它是代理路由时按新行重写代理契约；在 Stack 名单里时，
-/// 它发布的模型、窗口在契约里，按当前路由重算。契约没变就不碰客户端文件，其余情况什么
-/// 都不做。调用方持有切换锁。
+/// The row of `provider` was saved in proxy mode: if it is the proxy route, rewrite the proxy
+/// contract with the new row; if it is in the Stack member list, the models and window it
+/// publishes are in the contract, so recompute for the current route. If the contract didn't
+/// change, client files are untouched; in all other cases nothing is done. The caller holds the
+/// switch lock.
 pub async fn resync_saved_row_locked(
     state: &AppState,
     app: &AppType,
@@ -1537,15 +1618,17 @@ pub async fn resync_route(state: &AppState, app: &AppType) -> Result<(), String>
     resync_route_locked(state, app).await
 }
 
-/// 后台检查（MultiClaude 启动时和之后每 15 分钟）：Codex 官方做路由、发布了 Stack 模型时，
-/// 目标登录的官方模型缓存没有或过期了就刷新（一定联网）；客户端落后于缓存（列表刚变，
-/// 或者之前重写失败了）就重写客户端文件。
+/// Background check (at MultiClaude startup and every 15 minutes afterwards): when Codex official
+/// is the route and Stack models are published, refresh the official model cache of the target
+/// login if it is missing or expired (this always goes online); if the client is behind the cache
+/// (the list just changed, or an earlier rewrite failed), rewrite the client files.
 pub async fn check_codex_official_models(state: &AppState) {
     refresh_codex_official_models(state).await;
     resync_codex_if_behind(state).await;
 }
 
-/// 预测登录可能读钥匙串、刷新要跑子进程和联网：整个放到阻塞线程池里。
+/// Predicting the login may read the keychain, and refreshing runs a subprocess and goes online:
+/// all of it goes to the blocking thread pool.
 async fn refresh_codex_official_models(state: &AppState) {
     let state = state.clone();
     let _ = codex_direct::off_runtime(move || {
@@ -1568,8 +1651,9 @@ async fn refresh_codex_official_models(state: &AppState) {
     .await;
 }
 
-/// 缓存里的官方列表比客户端文件新：按当前路由重写（契约没变就什么都不做）。失败时标记
-/// 放回去，下一个检查点再试。
+/// The official list in the cache is newer than the client files: rewrite according to the current
+/// route (if the contract didn't change nothing is done). On failure put the flag back and retry
+/// at the next checkpoint.
 pub async fn resync_codex_if_behind(state: &AppState) {
     if !codex_official_models::take_client_behind() {
         return;
@@ -1580,7 +1664,8 @@ pub async fn resync_codex_if_behind(state: &AppState) {
     }
 }
 
-/// 现在（代理模式、接着、官方做路由、发布了 Stack 模型时）Codex 会用的登录。
+/// The login Codex would use right now (in proxy mode, attached, official as route, Stack models
+/// published).
 fn codex_official_login_now(
     state: &AppState,
     app: &AppType,
@@ -1606,8 +1691,10 @@ fn codex_official_login_now(
         .map_err(err)
 }
 
-/// 代理换了地址之后，按新地址重写每个接上代理的应用。一个应用失败（比如配置文件解析
-/// 不了）不影响其余应用：旧地址已经没人监听，跳过的应用会一直连不上。失败的汇总报错。
+/// After the proxy address changes, rewrite every app attached to the proxy with the new address.
+/// A failure in one app (for example an unparseable config file) doesn't affect the others: nobody
+/// is listening on the old address any more, so a skipped app would never connect. Failures are
+/// collected and reported.
 pub async fn resync_routes(state: &AppState) -> Result<(), String> {
     let mut failures = Vec::new();
     for app in PROXY_APPS {
@@ -1623,11 +1710,13 @@ pub async fn resync_routes(state: &AppState) -> Result<(), String> {
     }
 }
 
-/// 故障转移成功后记下新路由：只换代理的上游，不写客户端文件（契约兼容性本轮不检查）。
-/// 返回路由是否真的变了。
+/// Record the new route after a successful failover: only the proxy's upstream is changed, no
+/// client files are written (contract compatibility is not checked in this round). Returns whether
+/// the route actually changed.
 ///
-/// Stack 模式不做故障转移：这时到达的是进入 Stack 模式之前发出的请求的结果，已经过期，丢掉。
-/// 记下它会换掉默认那家，却不把它加进名单、也不重写发布给客户端的模型。
+/// Stack mode does no failover: what arrives then is the result of a request sent before Stack
+/// mode was entered, which is stale, so drop it. Recording it would swap out the default provider
+/// without adding it to the member list or rewriting the models published to the client.
 pub async fn record_failover_route(
     state: &AppState,
     app: &AppType,
@@ -1663,18 +1752,20 @@ pub async fn record_failover_route(
     Ok(true)
 }
 
-/// 启动时：先按旧版遗留的接管状态定下每个应用的模式（首次运行新版、降级后再升级），
-/// 再把代理模式的应用接上。要在补完上次未完成的写入之后、自动提取通用配置片段之后。
+/// At startup: first determine each app's mode from the takeover state left by old versions (first
+/// run of the new version, or upgrading again after a downgrade), then attach the apps in proxy
+/// mode. This must happen after completing the last unfinished write and after the automatic
+/// extraction of the common config snippet.
 ///
-/// | `proxy_config.enabled` | 备份行或占位符 | 处理 |
+/// | `proxy_config.enabled` | Backup row or placeholder | Action |
 /// |---|---|---|
-/// | 1 | 无 | 代理模式，接上 |
-/// | 1 | 有 | 不回放备份，直接写代理契约；备份行转存到本机文件后删除 |
-/// | 0 | 有 | 写回直连投影 |
-/// | 0 | 无 | 直连 |
+/// | 1 | none | proxy mode, attach |
+/// | 1 | present | don't replay the backup, write the proxy contract directly; dump the backup row to a local file, then delete it |
+/// | 0 | present | write back the direct projection |
+/// | 0 | none | direct |
 ///
-/// 有遗留物时以 `enabled` 为准（旧版是最后一个写入者）；没有时以 `live-state.json`
-/// 为准，它还没有值就按 `enabled` 定。
+/// When there are leftovers, `enabled` wins (the old version was the last writer); when there are
+/// none, `live-state.json` wins, and if it has no value yet, decide by `enabled`.
 pub async fn startup(state: &AppState) {
     for app in PROXY_APPS {
         let result = match lock_settled(state, &app).await {
@@ -1685,17 +1776,19 @@ pub async fn startup(state: &AppState) {
             log::error!("启动时恢复 {} 的模式失败: {error}", app.as_str());
         }
     }
-    // 接上失败退回直连的应用可能已经把代理拉起来了。
+    // An app whose attach failed and fell back to direct may already have brought up the proxy.
     stop_server_if_unused(state).await;
     ensure_desktop_mapping_service(state).await;
-    // 记一次新启动的 Codex 会读到的目录：兜住启动时补完的操作和 MultiClaude 没开时的外部修改。
+    // Record the catalog a newly started Codex would read: this covers operations completed at
+    // startup and external modifications made while MultiClaude wasn't running.
     codex_client_catalog::observe(&DeviceStore::for_device());
 }
 
 async fn startup_app(state: &AppState, app: &AppType) -> Result<(), String> {
     let had_backup = drain_legacy_backup(state, app).await;
     let mut mode = current::mode_state(app);
-    // 新版自己接上时写的占位符不算遗留物（比如重启更新时没来得及分离）。
+    // Placeholders written by the new version's own attach don't count as leftovers (for example
+    // when there was no time to detach during a restart for an update).
     let placeholder = !mode.attached && state.proxy_service.live_has_proxy_placeholder(app);
     let legacy = had_backup || placeholder;
     let (enabled, _) = state.db.get_proxy_flags_sync(app.as_str());
@@ -1706,7 +1799,8 @@ async fn startup_app(state: &AppState, app: &AppType) -> Result<(), String> {
     };
 
     if placeholder {
-        // 旧版留下的接管态：客户端里是旧契约。按「已接上」处理，下面的投影会整体换掉它。
+        // Takeover state left by an old version: the client holds the old contract. Treat it as
+        // "attached"; the projection below replaces it wholesale.
         mode.attached = true;
     }
 
@@ -1769,8 +1863,9 @@ async fn startup_app(state: &AppState, app: &AppType) -> Result<(), String> {
     Ok(())
 }
 
-/// 旧版的接管备份行：不回放，转存到本机文件后删除。留着的话，降级后旧版启动时会把这份
-/// 陈旧的快照写回客户端。
+/// The old version's takeover backup row: don't replay it; dump it to a local file and delete it.
+/// If it stayed, an old version started after a downgrade would write this stale snapshot back
+/// into the client.
 async fn drain_legacy_backup(state: &AppState, app: &AppType) -> bool {
     let backup = match state.db.get_live_backup(app.as_str()).await {
         Ok(Some(backup)) => backup,
@@ -1817,18 +1912,20 @@ async fn drain_legacy_backup(state: &AppState, app: &AppType) -> bool {
     true
 }
 
-/// 给前端：直连指针（代理模式下退出代理时写回的那家）。
+/// For the frontend: the direct pointer (in proxy mode, the provider written back when exiting the
+/// proxy).
 pub fn direct_provider_id(state: &AppState, app: &AppType) -> Result<Option<String>, AppError> {
     current::provider_for(&state.db, app, Purpose::Direct)
 }
 
-/// 应用页的模式行：现在生效的是哪种模式、路由到谁（直连模式下是上次路由的那家）、直连那家。
+/// The mode line of the app page: which mode is currently in effect, where it routes to (in direct
+/// mode, the provider last routed to), and the direct provider.
 #[derive(Debug, Clone, serde::Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AppModeView {
     /// `direct` / `route` / `stack`
     pub mode: &'static str,
-    /// 客户端文件指着代理（MultiClaude 运行时为真；退出时分离）
+    /// The client files point at the proxy (true while MultiClaude is running; detached on quit)
     pub attached: bool,
     pub route_provider_id: Option<String>,
     pub direct_provider_id: Option<String>,
@@ -1852,7 +1949,8 @@ pub fn app_mode_view(state: &AppState, app: &AppType) -> Result<AppModeView, Str
     })
 }
 
-/// 启动时没能接上代理、退回直连的应用。界面打开时取走一次，在应用页提示并给「重试」。
+/// Apps that failed to attach to the proxy at startup and fell back to direct. Taken once when the
+/// UI opens, to show a message on the app page with a "重试" (retry) action.
 #[derive(Debug, Clone, serde::Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct StartupAttachFailure {
@@ -1867,7 +1965,8 @@ fn startup_attach_failures() -> &'static std::sync::Mutex<Vec<StartupAttachFailu
     FAILURES.get_or_init(|| std::sync::Mutex::new(Vec::new()))
 }
 
-/// 看一眼启动时记下的接上失败（不清空）：托盘的问题区自己留一份，界面照样取走。
+/// Peek at the attach failures recorded at startup (without clearing): the tray's problem section
+/// keeps its own copy, and the UI still takes them.
 pub fn startup_attach_failures_snapshot() -> Vec<StartupAttachFailure> {
     startup_attach_failures()
         .lock()
@@ -1875,7 +1974,7 @@ pub fn startup_attach_failures_snapshot() -> Vec<StartupAttachFailure> {
         .clone()
 }
 
-/// 取走启动时记下的接上失败（取一次就清空）。
+/// Take the attach failures recorded at startup (cleared once taken).
 pub fn take_startup_attach_failures() -> Vec<StartupAttachFailure> {
     std::mem::take(
         &mut *startup_attach_failures()
@@ -1886,7 +1985,8 @@ pub fn take_startup_attach_failures() -> Vec<StartupAttachFailure> {
 
 #[cfg(test)]
 mod tests {
-    //! 代理契约里的凭据和模型别名（从旧的接管字段测试迁过来：#3784、#4919、#1049）。
+    //! Credentials and model aliases in the proxy contract (migrated from the old takeover field
+    //! tests: #3784, #4919, #1049).
     use super::*;
     use crate::provider::ProviderMeta;
     use serde_json::Map;
@@ -1900,7 +2000,8 @@ mod tests {
         Provider::with_id(id.to_string(), id.to_string(), json!({ "env": env }), None)
     }
 
-    /// Stack 模式下的契约独有字段：`route` 是默认那家，`others` 是其余发布模型的成员。
+    /// Contract exclusive fields in Stack mode: `route` is the default provider, `others` are the
+    /// members publishing the remaining models.
     fn stack_exclusive(route: &Provider, others: &[&Provider]) -> Map<String, Value> {
         let stack: Vec<StackModel> = std::iter::once(route)
             .chain(others.iter().copied())
@@ -1939,7 +2040,8 @@ mod tests {
             Some("1"),
         );
         assert_env_str(&exclusive, "CLAUDE_CODE_AUTO_MODE_SERVER", Some("0"));
-        // 请求体附加、关思考只跟默认那家，不并进来。
+        // Extra request body and disabling thinking follow only the default provider and are not
+        // merged in.
         assert_env_str(&exclusive, "CLAUDE_CODE_EXTRA_BODY", None);
         assert_env_str(&exclusive, "CLAUDE_CODE_DISABLE_THINKING", None);
     }
@@ -1998,7 +2100,8 @@ mod tests {
                 "CLAUDE_CODE_DISABLE_EXPERIMENTAL_BETAS": "1"
             }),
         );
-        // 没有发布 Stack 模型（路由模式）时契约和原来一样，不看别家。
+        // Without published Stack models (routing mode) the contract is the same as before,
+        // ignoring other providers.
         let (projection, _) =
             claude_contract(&route, "http://127.0.0.1:15721", &[], None, &[&other]);
         assert_env_str(&projection.exclusive, "ENABLE_TOOL_SEARCH", Some("true"));
@@ -2009,7 +2112,8 @@ mod tests {
         );
     }
 
-    /// 以 `live` 为底写入 `provider` 的代理契约，和进入代理时的补丁相同。
+    /// Write `provider`'s proxy contract on top of `live`, the same patch as when entering the
+    /// proxy.
     fn takeover(live: &Value, provider: &Provider) -> Value {
         let (projection, _) = claude_contract(provider, "http://127.0.0.1:15721", &[], None, &[]);
         let mut doc = live.clone();
@@ -2226,7 +2330,8 @@ mod tests {
         assert_env_str(env, "ANTHROPIC_DEFAULT_SONNET_MODEL_NAME", Some("gpt-5.4"));
         assert_env_str(env, "ANTHROPIC_DEFAULT_OPUS_MODEL", Some("claude-opus-5"));
         assert_env_str(env, "ANTHROPIC_DEFAULT_OPUS_MODEL_NAME", Some("gpt-5.4"));
-        // Codex 系只保留 AUTH_TOKEN；双键会触发 Claude Code 告警（#4919）
+        // The Codex family keeps only AUTH_TOKEN; having both keys triggers a Claude Code warning
+        // (#4919)
         assert_env_str(env, "ANTHROPIC_API_KEY", None);
         assert_env_str(env, "ANTHROPIC_AUTH_TOKEN", Some(PROXY_TOKEN_PLACEHOLDER));
     }
@@ -2248,7 +2353,7 @@ mod tests {
             ..Default::default()
         });
 
-        // 全新安装/热切换形态：传入的 env 没有任何 token 键。
+        // Fresh install / hot switch shape: the incoming env has no token key at all.
         let mut live_config = provider.settings_config.clone();
         live_config = takeover(&live_config, &provider);
 
@@ -2292,14 +2397,16 @@ mod tests {
             .expect("env should exist");
         assert_env_str(env, "ANTHROPIC_AUTH_TOKEN", Some(PROXY_TOKEN_PLACEHOLDER));
         assert_env_str(env, "ANTHROPIC_API_KEY", None);
-        // Claude Code 不读这个键：不是关键字段，归用户，契约不碰。
+        // Claude Code doesn't read this key: it isn't a key field, it belongs to the user, and
+        // the contract leaves it alone.
         assert_env_str(env, "OPENAI_API_KEY", Some("old-openai-key"));
     }
 
     #[test]
     fn managed_account_claude_takeover_codex_by_base_url_keeps_auth_token() {
-        // 无 provider_type meta、仅凭 base_url 识别为受管 codex 的供应商，
-        // 也必须保留 AUTH_TOKEN 占位符（与策略选择共用同一判定族）。
+        // A provider without provider_type meta that is recognized as a managed codex provider by
+        // base_url alone must also keep the AUTH_TOKEN placeholder (it shares the same family of
+        // checks as strategy selection).
         let provider = Provider::with_id(
             "codex-url-only".to_string(),
             "Codex (URL only)".to_string(),
@@ -2324,8 +2431,9 @@ mod tests {
         assert_env_str(env, "ANTHROPIC_AUTH_TOKEN", Some(PROXY_TOKEN_PLACEHOLDER));
     }
 
-    // #4919 复现场景：从第三方 Claude 供应商（live 已有 AUTH_TOKEN）切换到
-    // Codex 受管供应商时，只应保留 AUTH_TOKEN 占位符，不得同时写入 API_KEY。
+    // #4919 reproduction: when switching from a third-party Claude provider (live already has
+    // AUTH_TOKEN) to a Codex managed provider, only the AUTH_TOKEN placeholder should be kept and
+    // API_KEY must not be written as well.
     #[test]
     fn managed_account_claude_takeover_codex_from_third_party_keeps_single_auth_key() {
         let mut provider = Provider::with_id(
@@ -2468,9 +2576,10 @@ mod tests {
 
 #[cfg(test)]
 mod mode_tests {
-    //! 双模式的验收：进入 / 退出只动关键字段和独有字段；契约相同的换路由不碰客户端文件；
-    //! 代理路由和直连指针互相独立；每一步崩溃都能按 pending 补完；旧版遗留的接管状态
-    //! 在启动时迁移掉。
+    //! Dual-mode acceptance: entering / exiting only touches key fields and exclusive fields;
+    //! changing route with an identical contract doesn't touch client files; the proxy route and
+    //! the direct pointer are independent; a crash at any step can be completed from pending;
+    //! takeover state left by old versions is migrated away at startup.
     use super::*;
     use crate::database::Database;
     use crate::live::engine::DeviceStore;
@@ -2599,7 +2708,8 @@ mod mode_tests {
 }
 "#;
 
-    /// 回到直连后：值和用户的原文件相同；非关键字段的顺序不变（关键字段可能挪到末尾）。
+    /// After returning to direct: values are the same as in the user's original file; the order of
+    /// non-key fields is unchanged (key fields may move to the end).
     fn assert_back_to_user_settings() {
         let original: Value = serde_json::from_str(USER_SETTINGS).unwrap();
         let live = settings();
@@ -2653,7 +2763,7 @@ mod mode_tests {
 
         exit(&state, &AppType::Claude).await.expect("exit");
         assert_back_to_user_settings();
-        // 第一次写入可能挪动关键字段的位置，之后的往返字节稳定。
+        // The first write may move key fields around; round trips after that are byte-stable.
         let settled = fs::read(settings_path()).unwrap();
         enter(&state, &AppType::Claude, false)
             .await
@@ -2685,7 +2795,8 @@ mod mode_tests {
         let before = fs::read(settings_path()).unwrap();
         let mtime = fs::metadata(settings_path()).unwrap().modified().unwrap();
 
-        // 契约相同时客户端文件不读也不写：连读权限都拿掉，换路由照样成功。
+        // With an identical contract the client files are neither read nor written: even with
+        // read permission removed, the route change still succeeds.
         #[cfg(unix)]
         {
             use std::os::unix::fs::PermissionsExt;
@@ -2770,7 +2881,8 @@ mod mode_tests {
             .expect("enter again");
         assert_eq!(in_use(&state, &AppType::Claude).as_deref(), Some("b"));
 
-        // 退出 MultiClaude 再启动：分离时写回直连，启动时按保存的路由接上。
+        // Quit MultiClaude and start it again: detach writes back direct, startup attaches
+        // according to the saved route.
         detach_all(&state).await;
         assert!(!mode(&AppType::Claude).attached);
         assert_eq!(settings()["env"]["ANTHROPIC_BASE_URL"], "https://a.example");
@@ -2785,8 +2897,9 @@ mod mode_tests {
         exit(&state, &AppType::Claude).await.expect("exit");
     }
 
-    /// 保存当前供应商要等进入代理写完契约，之后按代理模式处理，不能拿进入前读到的直连
-    /// 模式把关键字段写回 live。
+    /// Saving the current provider must wait until entering the proxy has finished writing the
+    /// contract, then be handled according to proxy mode; the direct mode read before entering
+    /// must not be used to write key fields back into live.
     #[tokio::test(flavor = "multi_thread")]
     #[serial]
     async fn saving_the_current_provider_waits_for_entering_proxy_mode() {
@@ -2836,7 +2949,8 @@ mod mode_tests {
             "the saved row is what leaving proxy mode writes back"
         );
 
-        // 同步当前供应商（导入、云同步、统一供应商）同样等进入代理写完。
+        // Syncing the current provider (import, cloud sync, universal provider) likewise waits
+        // for entering the proxy to finish writing.
         let guard = lock_settled(state, &AppType::Claude).await.unwrap();
         let syncer = std::thread::spawn(move || {
             ProviderService::sync_current_provider_for_app(state, AppType::Claude)
@@ -2859,9 +2973,10 @@ mod mode_tests {
         exit(state, &AppType::Claude).await.expect("exit");
     }
 
-    /// 上一次的操作补不完（这里是落定状态失败）时，保存编辑器直接拒绝、行不动。否则按补完
-    /// 之前的指针判断「b 不是当前供应商」只存了行，等那次操作补完 b 成了当前供应商，live
-    /// 里却是它的旧 Key。
+    /// When the previous operation can't be completed (here, settling the state fails), saving in
+    /// the editor is rejected outright and the row is untouched. Otherwise it would judge "b is
+    /// not the current provider" from the pointer before completion and only save the row, and
+    /// once that operation completed and b became current, live would hold its old key.
     #[tokio::test]
     #[serial]
     async fn nothing_is_saved_while_the_previous_write_cannot_be_finished() {
@@ -3113,8 +3228,9 @@ mod mode_tests {
         assert!(!text.contains("PROXY_MANAGED"), "{text}");
     }
 
-    /// 代理换了端口：一个应用重写失败（配置文件解析不了），其余接上代理的应用照样按新
-    /// 地址重写，失败的应用在报错里。
+    /// The proxy port changed: rewriting one app fails (unparseable config file), the other
+    /// attached apps are still rewritten with the new address, and the failed app appears in the
+    /// error.
     #[tokio::test]
     #[serial]
     async fn a_new_proxy_address_reaches_every_app_even_if_one_fails() {
@@ -3163,8 +3279,9 @@ mod mode_tests {
         state.proxy_service.stop().await.unwrap();
     }
 
-    /// 客户端地址存在本机 settings.json，不进会同步到别的设备的库；保存时重写接上路由的
-    /// 客户端，第一次重写失败后改好客户端文件、原样再保存一次就是重试。
+    /// The client address is stored in the local settings.json, not in the database that syncs to
+    /// other devices; on save, clients attached to routing are rewritten, and if the first rewrite
+    /// fails, fixing the client file and saving again unchanged is the retry.
     #[tokio::test]
     #[serial]
     async fn saving_the_client_host_rewrites_routed_clients_and_retries_on_the_same_value() {
@@ -3252,7 +3369,7 @@ mod mode_tests {
         })
         .unwrap();
         let state = state_with(AppType::Codex, &[official.clone(), relay], "relay").await;
-        // 直连在 relay 上：config.toml 是 relay 的，auth.json 保留原生登录。
+        // Direct on a relay: config.toml is the relay's, auth.json keeps the native login.
         ProviderService::switch(&state, AppType::Codex, "relay").expect("direct relay");
         let config_path = crate::codex_config::get_codex_config_path();
         let auth_path = crate::codex_config::get_codex_auth_path();
@@ -3286,7 +3403,8 @@ mod mode_tests {
         ProviderService::switch(&state, AppType::Codex, &official.id).expect("route to official");
         let official_contract = fs::read_to_string(&config_path).unwrap();
         let doc: toml::Table = toml::from_str(&official_contract).unwrap();
-        // 和官方直连同一个会话桶（内置 openai）：不写选路，顶层改道到代理，客户端带自己的登录。
+        // Same session bucket as official direct (the built-in openai): don't write a route
+        // selection, redirect at the top level to the proxy, and the client brings its own login.
         assert!(doc.get("model_provider").is_none(), "{official_contract}");
         let base_url = doc["openai_base_url"].as_str().unwrap();
         assert!(
@@ -3300,7 +3418,8 @@ mod mode_tests {
         assert!(state
             .proxy_service
             .live_has_proxy_placeholder(&AppType::Codex));
-        // 第三方路由留下的 custom 表改成休眠形态：指向本地代理、只有占位 Key。
+        // The custom table left by third-party routing is changed to a dormant shape: pointing at
+        // the local proxy with only a placeholder key.
         let dormant = &doc["model_providers"]["custom"];
         assert_eq!(
             dormant["experimental_bearer_token"].as_str(),
@@ -3321,7 +3440,8 @@ mod mode_tests {
             .live_has_proxy_placeholder(&AppType::Codex));
     }
 
-    /// 官方做路由时会话和官方直连落在同一个桶：进出代理不换 Codex 选中的 provider id。
+    /// With official as the route, sessions fall into the same bucket as official direct: entering
+    /// and leaving the proxy doesn't change the provider id Codex has selected.
     #[tokio::test]
     #[serial]
     async fn codex_official_route_keeps_the_direct_session_bucket() {
@@ -3411,7 +3531,7 @@ mod mode_tests {
         }
     }
 
-    // ---------- Codex：只替换关键字段 ----------
+    // ---------- Codex: replace only key fields ----------
 
     fn codex_row(id: &str, url: &str, extra: &str) -> Provider {
         Provider::with_id(
@@ -3488,7 +3608,7 @@ mod mode_tests {
         })
     }
 
-    /// live 里 A 的关键字段之外，都是用户和 Codex 自己的东西。
+    /// Everything in live apart from A's key fields belongs to the user and to Codex.
     const CODEX_USER_LIVE: &str = r#"# 用户的注释
 approval_policy = "on-request"
 model_provider = "custom"
@@ -3527,7 +3647,7 @@ command = "fs-server"
         ]
     }
 
-    /// 关键字段之外的部分（用户的表、注释、MCP、项目信任）。
+    /// The part outside the key fields (the user's tables, comments, MCP, project trust).
     fn codex_user_parts(text: &str) -> Vec<&str> {
         [
             "# 用户的注释",
@@ -3559,7 +3679,8 @@ command = "fs-server"
         assert_eq!(route["base_url"].as_str(), Some("https://b.example/v1"));
         assert_eq!(route["experimental_bearer_token"].as_str(), Some("sk-b"));
         assert!(!on_b.contains("sk-a"), "A's key is gone: {on_b}");
-        // A 带进来的独有字段（值没被改过）删掉；嵌在 [agents] 里的模型名只删那一个键。
+        // The exclusive fields A brought in (with unmodified values) are deleted; for the model
+        // name nested in [agents], only that one key is deleted.
         assert!(doc.get("model_context_window").is_none(), "{on_b}");
         assert!(doc["agents"].get("default_subagent_model").is_none());
         assert_eq!(doc["agents"]["max_threads"].as_integer(), Some(4));
@@ -3576,16 +3697,17 @@ command = "fs-server"
         );
         assert_eq!(codex_user_parts(&on_a).len(), 6, "{on_a}");
 
-        // 第二轮往返字节稳定。
+        // Bytes are stable on the second round trip.
         ProviderService::switch(&state, AppType::Codex, "b").expect("to b again");
         assert_eq!(codex_text(), on_b);
         ProviderService::switch(&state, AppType::Codex, "a").expect("to a again");
         assert_eq!(codex_text(), on_a);
     }
 
-    /// 行里自己指定的模型目录指针跟着这一家走：切走时删掉，切到生成了目录的那家就换成
-    /// MultiClaude 自己的指针；代理契约带进来的，退出代理时同样删掉。用户直接写进 live 的
-    /// 指针一直留着。
+    /// The model catalog pointer specified in a row goes with that provider: deleted when
+    /// switching away, and replaced with MultiClaude's own pointer when switching to a provider
+    /// for which a catalog was generated; one brought in by the proxy contract is likewise deleted
+    /// when exiting the proxy. A pointer the user wrote directly into live is always kept.
     #[tokio::test]
     #[serial]
     async fn codex_a_row_catalog_pointer_leaves_with_its_provider() {
@@ -3616,14 +3738,16 @@ command = "fs-server"
         ProviderService::switch(&state, AppType::Codex, "c").expect("to c");
         assert_eq!(pointer(), None, "{}", codex_text());
 
-        // 代理模式：路由从 c 换到 a，契约带进 a 的指针；退出代理写回直连 c 时删掉。
+        // Proxy mode: the route changes from c to a, and the contract brings in a's pointer; it
+        // is deleted when exiting the proxy writes back direct c.
         enter(&state, &AppType::Codex, false).await.expect("enter");
         ProviderService::switch(&state, AppType::Codex, "a").expect("route to a");
         assert_eq!(pointer().as_deref(), Some("/work/a-catalog.json"));
         exit(&state, &AppType::Codex).await.expect("exit");
         assert_eq!(pointer(), None, "{}", codex_text());
 
-        // 指针是关键字段：手写进 live 的值不保留，有目录时换成 MultiClaude 的，没有就删。
+        // The pointer is a key field: a value hand-written into live is not kept; it is replaced
+        // with MultiClaude's when there is a catalog, and deleted when there is none.
         let with_user = format!("model_catalog_json = \"/work/mine.json\"\n{}", codex_text());
         fs::write(codex_config_path(), with_user).unwrap();
         ProviderService::switch(&state, AppType::Codex, "b").expect("to b");
@@ -3724,8 +3848,9 @@ command = "fs-server"
         assert_eq!(direct(&state, &AppType::Codex).as_deref(), Some("a"));
     }
 
-    /// 生效的 profile 显式选了内置的 `openai`：和官方卡不写 model_provider 去的是同一个
-    /// 地方，切到官方卡不拒绝；切到第三方仍然拒绝。
+    /// The active profile explicitly selects the built-in `openai`: it goes to the same place as
+    /// an official card that doesn't write model_provider, so switching to the official card isn't
+    /// rejected; switching to a third party still is.
     #[tokio::test]
     #[serial]
     async fn codex_a_profile_selecting_the_built_in_openai_allows_the_official_card() {
@@ -3760,8 +3885,9 @@ command = "fs-server"
     async fn codex_migration_retires_only_tables_cc_switch_wrote() {
         let _home = Home::new();
         set_preservation(true);
-        // 旧版按行的 id 整份写进来的表：a（id 和地址都对得上 a 的行）、b 的地址被用户改过、
-        // 被 profile 引用的 c、代理占位残留、用户自己的 ollama_local。
+        // Tables written wholesale under the row's id by old versions: a (id and address both
+        // match a's row), b whose address the user changed, c referenced by a profile, proxy
+        // placeholder leftovers, and the user's own ollama_local.
         let live = r#"model_provider = "a"
 model = "gpt-a"
 
@@ -3831,7 +3957,8 @@ model_provider = "c"
         )
         .expect("official");
 
-        // 官方 → b：删 auth.json（暂存登录）、改 config.toml、写模型目录，一起提交。
+        // Official → b: delete auth.json (stash the login), change config.toml and write the
+        // model catalog, committed together.
         for point in ["published:0", "published:1", "published:2", "target"] {
             ProviderService::switch(
                 &state,
@@ -3895,7 +4022,7 @@ model_provider = "c"
             "the login never goes into the row (it would sync to the cloud)"
         );
 
-        // 在官方卡上登出后切走再切回：保持登出。
+        // Log out on the official card, switch away and back: stays logged out.
         fs::remove_file(codex_auth_path()).unwrap();
         ProviderService::switch(&state, AppType::Codex, "a").expect("to a");
         ProviderService::switch(&state, AppType::Codex, &official.id).expect("to official");
@@ -3906,7 +4033,8 @@ model_provider = "c"
         crate::config::read_json_file(&codex_auth_path()).unwrap()
     }
 
-    /// 官方 → a：删掉 auth.json 之后失败。登录只在暂存的临时文件里，指针没动。
+    /// Official → a: fails after auth.json was deleted. The login exists only in the stashed temp
+    /// file, and the pointer didn't move.
     async fn codex_switch_interrupted_after_auth_json() -> (AppState, Provider) {
         set_preservation(false);
         seed_codex(CODEX_USER_LIVE, Some(&chatgpt_login("acct")));
@@ -3932,7 +4060,8 @@ model_provider = "c"
         let _home = Home::new();
         let (state, official) = codex_switch_interrupted_after_auth_json().await;
 
-        // 重试切到 b：先补完到 a，再按补完后的 auth.json 和暂存从 a 切到 b。
+        // Retry switching to b: first complete to a, then switch from a to b based on the
+        // completed auth.json and stash.
         ProviderService::switch(&state, AppType::Codex, "b").expect("retry");
         assert_eq!(direct(&state, &AppType::Codex).as_deref(), Some("b"));
         assert_eq!(codex_doc()["model"].as_str(), Some("gpt-b"));
@@ -3945,7 +4074,7 @@ model_provider = "c"
     async fn codex_an_interrupted_switch_keeps_the_login_when_codex_changed_config_toml() {
         let _home = Home::new();
         let (state, official) = codex_switch_interrupted_after_auth_json().await;
-        // 补完之前 Codex 自己改了 config.toml（信任了一个新项目）。
+        // Before completion, Codex itself changed config.toml (trusted a new project).
         let mut text = codex_text();
         text.push_str("\n[projects.\"/new\"]\ntrust_level = \"trusted\"\n");
         fs::write(codex_config_path(), &text).unwrap();
@@ -3965,9 +4094,11 @@ model_provider = "c"
         );
     }
 
-    /// 发布过的文件在补完之前又被客户端改掉（这里是用户在 Codex 里重新登录、写了新的
-    /// auth.json）：单看文件分不出发布开始过没有，按 pending 里的「已开始发布」照样前滚，
-    /// 还没写出去的登录暂存不能丢，客户端写的 auth.json 不动。
+    /// A published file was changed by the client again before completion (here the user logged in
+    /// again in Codex and wrote a new auth.json): the files alone can't tell whether publishing
+    /// had started, so go by "publishing started" in pending and roll forward anyway; the
+    /// not-yet-written login stash must not be lost, and the auth.json written by the client is
+    /// left alone.
     #[tokio::test]
     #[serial]
     async fn codex_an_interrupted_switch_keeps_the_stash_when_the_published_file_changed_again() {
@@ -4001,14 +4132,15 @@ model_provider = "c"
         let official = codex_official();
         let state = state_with(AppType::Codex, &[a, b, official.clone()], &official.id).await;
 
-        // 切到第三方要把 auth.json 里的登录存进暂存：停下，什么都不写。
+        // Switching to a third party requires stashing the login in auth.json: stop and write
+        // nothing.
         let err = ProviderService::switch(&state, AppType::Codex, "a").expect_err("refused");
         assert!(err.to_string().contains("codex-login-stash.json"), "{err}");
         assert_eq!(fs::read(&stash).unwrap(), broken);
         assert_eq!(codex_login_on_disk(), chatgpt_login("acct"));
         assert_eq!(codex_text(), CODEX_USER_LIVE);
 
-        // 用不着暂存的切换照常。
+        // Switches that don't need the stash proceed as usual.
         fs::remove_file(codex_auth_path()).unwrap();
         ProviderService::switch(&state, AppType::Codex, "b").expect("nothing to stash");
         assert_eq!(fs::read(&stash).unwrap(), broken);
@@ -4020,8 +4152,8 @@ model_provider = "c"
         let _home = Home::new();
         set_preservation(true);
         seed_codex("", Some(&chatgpt_login("acct-a")));
-        // 两张没绑托管账号的官方卡，行里各存着一个账号（旧版回填的，暂存第一次建立时
-        // 收进去）。
+        // Two official cards not bound to a managed account, each with an account stored in its
+        // row (backfilled by an old version, collected when the stash is first created).
         let official = |id: &str| {
             let mut row = Provider::with_id(
                 id.to_string(),
@@ -4079,7 +4211,7 @@ model_provider = "c"
         let c = claude("c", "https://c.example", json!({}));
         let state = state_with(AppType::Claude, &[a, b, c], "a").await;
 
-        // 切到 b：settings.json 已经写好，指针落定前失败。
+        // Switching to b: settings.json has been written, failure before the pointer is settled.
         failpoint::crash_at(Some("published:0"));
         let failed = ProviderService::switch(&state, AppType::Claude, "b");
         failpoint::crash_at(None);
@@ -4087,7 +4219,8 @@ model_provider = "c"
         assert_eq!(settings()["env"]["CLAUDE_CODE_DISABLE_ARTIFACT"], "1");
         assert_eq!(direct(&state, &AppType::Claude).as_deref(), Some("a"));
 
-        // 重试切到 c：先补完到 b，再按 b 删它带进来的独有字段。
+        // Retry switching to c: first complete to b, then delete the exclusive fields b brought
+        // in according to b.
         ProviderService::switch(&state, AppType::Claude, "c").expect("retry");
         assert_eq!(direct(&state, &AppType::Claude).as_deref(), Some("c"));
         let env = &settings()["env"];
@@ -4120,14 +4253,15 @@ model_provider = "c"
         let _home = Home::new();
         set_preservation(true);
         seed_codex(CODEX_USER_LIVE, None);
-        // b、c 在客户端看来一样（同一个模型名，没有独有字段），只是上游和 Key 不同。
+        // b and c look the same to the client (same model name, no exclusive fields); only the
+        // upstream and key differ.
         let [a, b] = codex_a_b();
         let mut c = codex_row("c", "https://c.example/v1", "");
         c.settings_config["config"] = json!(c.settings_config["config"]
             .as_str()
             .unwrap()
             .replace("gpt-c", "gpt-b"));
-        // d 和 b 只差模型名。
+        // d and b differ only in model name.
         let d = codex_row("d", "https://d.example/v1", "");
         let state = state_with(AppType::Codex, &[a, b, c, d], "b").await;
         enter(&state, &AppType::Codex, false).await.expect("enter");
@@ -4160,10 +4294,11 @@ model_provider = "c"
         );
         assert_eq!(in_use(&state, &AppType::Codex).as_deref(), Some("c"));
 
-        // 换到只有模型名不同的 d：契约变了，客户端先改写。
+        // Changing to d, which differs only in model name: the contract changed, so the client is
+        // rewritten first.
         ProviderService::switch(&state, AppType::Codex, "d").expect("route to d");
         assert_eq!(codex_doc()["model"].as_str(), Some("gpt-d"));
-        // 换到独有字段也不同的 a：同样改写。
+        // Changing to a, whose exclusive fields also differ: rewritten likewise.
         ProviderService::switch(&state, AppType::Codex, "a").expect("route to a");
         assert_eq!(codex_doc()["model"].as_str(), Some("gpt-a"));
         assert_eq!(direct(&state, &AppType::Codex).as_deref(), Some("b"));
@@ -4201,7 +4336,8 @@ model_provider = "c"
             )
         };
 
-        // 编辑非当前的 b：显示的是切到 b 之后的 config.toml（Key 在输入框里，不在 TOML 里）。
+        // Editing the non-current b: what is shown is config.toml after switching to b (the key
+        // is in the input field, not in the TOML).
         let b_row = state.db.get_provider_by_id("b", "codex").unwrap().unwrap();
         let view =
             ProviderService::editor_view(&state, AppType::Codex, &b_row.settings_config, None)
@@ -4240,7 +4376,7 @@ model_provider = "c"
             "{b_config}"
         );
 
-        // 编辑当前的 a：关键字段立刻换进 live。
+        // Editing the current a: the key fields go into live immediately.
         let a_row = state.db.get_provider_by_id("a", "codex").unwrap().unwrap();
         let view =
             ProviderService::editor_view(&state, AppType::Codex, &a_row.settings_config, None)
@@ -4254,7 +4390,8 @@ model_provider = "c"
         assert_eq!(codex_doc()["model"].as_str(), Some("gpt-a2"));
         assert!(codex_text().contains("[mcp_servers.git]"));
 
-        // 打开编辑器之后别的程序改了同一个键：保存时报冲突，什么都不写。
+        // Another program changed the same key after the editor was opened: saving reports a
+        // conflict and writes nothing.
         let a_row = state.db.get_provider_by_id("a", "codex").unwrap().unwrap();
         let view =
             ProviderService::editor_view(&state, AppType::Codex, &a_row.settings_config, None)
@@ -4275,9 +4412,10 @@ model_provider = "c"
         assert_eq!(codex_text(), outside);
     }
 
-    /// live 里用户自己写的独有字段（`model_verbosity` 这类）不归当前供应商：原样保存不会
-    /// 把它收进行，切走时也就不会删掉；在编辑器里删掉它就从 live 删；新加的独有字段归
-    /// 供应商。
+    /// Exclusive fields the user wrote into live themselves (things like `model_verbosity`) don't
+    /// belong to the current provider: saving unchanged doesn't pull them into the row, so
+    /// switching away doesn't delete them either; deleting one in the editor deletes it from live;
+    /// newly added exclusive fields belong to the provider.
     #[tokio::test]
     #[serial]
     async fn codex_editor_leaves_exclusive_fields_from_live_to_the_user() {
@@ -4324,7 +4462,7 @@ model_provider = "c"
                 .to_string()
         };
 
-        // 只改名、配置原样保存。
+        // Only rename; the config is saved unchanged.
         let (mut row, base) = open("a");
         row.name = "renamed".into();
         save(row, base.clone(), base).expect("save as is");
@@ -4336,7 +4474,7 @@ model_provider = "c"
             "{config}"
         );
 
-        // 删掉一个从 live 带进来的，再加一个供应商自己的。
+        // Delete one brought in from live, and add one of the provider's own.
         let (row, base) = open("a");
         let mut edited = base.clone();
         edited["config"] = json!(base["config"]
@@ -4368,8 +4506,10 @@ model_provider = "c"
         assert!(live.get("model_context_window").is_none());
     }
 
-    /// 打开编辑器之后客户端改了一个从 live 带进来的独有字段：用户没动它，保存时不收进行，
-    /// 也不把打开时的值写回去。live 里生效的 profile 选着路由表时，编辑和新增都照样能存。
+    /// After the editor was opened, the client changed an exclusive field brought in from live:
+    /// the user didn't touch it, so saving neither pulls it into the row nor writes back the value
+    /// from when it was opened. When the active profile in live selects a route table, both
+    /// editing and adding still save.
     #[tokio::test]
     #[serial]
     async fn codex_editor_leaves_what_the_user_did_not_touch_to_the_client() {
@@ -4437,9 +4577,10 @@ model_provider = "c"
         .expect("add with the profile active");
     }
 
-    /// 新增对话框打开之后，客户端改了一个从 live 带进来的独有字段：草稿里没有它，保存时不
-    /// 收进新供应商，切到新供应商再切走，客户端改的值还在。预设自己带的独有字段照样归新
-    /// 供应商。
+    /// After the add dialog was opened, the client changed an exclusive field brought in from
+    /// live: the draft doesn't have it, so saving doesn't pull it into the new provider, and after
+    /// switching to the new provider and away again the client's changed value is still there.
+    /// Exclusive fields that come with the preset still belong to the new provider.
     #[tokio::test]
     #[serial]
     async fn codex_add_dialog_leaves_a_live_field_changed_after_opening_to_the_client() {
@@ -4494,7 +4635,8 @@ model_provider = "c"
         ProviderService::switch(&state, AppType::Codex, "b").expect("to b");
         assert_eq!(codex_doc()["model_verbosity"].as_str(), Some("low"));
 
-        // 旧的调用方不带草稿：退回和 live 里用户自己的值比（live 没被改过时分得清）。
+        // Old callers don't pass the draft: fall back to comparing with the user's own values in
+        // live (which tells them apart when live wasn't modified).
         let mut legacy = codex_row(
             "d",
             "https://d.example/v1",
@@ -4525,8 +4667,9 @@ model_provider = "c"
         );
     }
 
-    /// 编辑器里把路由表从 custom 改名成别的表：那张表归供应商（按内容收成 custom 表），
-    /// 不当成全局设置写进 live，切走后表和里面的 Key 都不会留下。
+    /// In the editor the route table was renamed from custom to another table: that table belongs
+    /// to the provider (collected into the custom table by content) and isn't written into live as
+    /// a global setting; after switching away neither the table nor the key in it remains.
     #[tokio::test]
     #[serial]
     async fn codex_editor_route_table_renamed_in_the_editor_stays_with_the_provider() {
@@ -4586,7 +4729,8 @@ model_provider = "c"
         let state = state_with(AppType::Codex, &[a, official.clone()], &official.id).await;
         let config_before = codex_text();
 
-        // 计划删掉 auth.json 之后、发布之前，Codex CLI 刷新了登录。
+        // After planning to delete auth.json and before publishing, Codex CLI refreshed the
+        // login.
         let mut refreshed = chatgpt_login("acct");
         refreshed["tokens"]["refresh_token"] = json!("refresh-acct-2");
         let fresh = refreshed.to_string();
@@ -4662,7 +4806,7 @@ model_provider = "c"
         serde_json::from_slice(&fs::read(gemini_settings_path()).unwrap()).unwrap()
     }
 
-    /// `.env` 里用户自己的行（注释、非关键字段），按原顺序。
+    /// The user's own lines in `.env` (comments, non-key fields), in their original order.
     fn gemini_user_lines(text: &str) -> Vec<String> {
         text.lines()
             .filter(|line| {
@@ -4785,7 +4929,8 @@ model_provider = "c"
         assert!(env.contains("GEMINI_MODEL=m-a"), "{env}");
         assert_eq!(gemini_user_lines(&env), gemini_user_lines(GEMINI_USER_ENV));
 
-        // b 的模型名和 a 一样：契约相同，客户端文件不读也不写。
+        // b's model name is the same as a's: identical contract, so client files are neither read
+        // nor written.
         let before = fs::read(gemini_env_path()).unwrap();
         #[cfg(unix)]
         {
@@ -4857,7 +5002,8 @@ model_provider = "c"
         assert!(saved.settings_config["env"].get("DEBUG").is_none());
         assert!(saved.settings_config["config"].get("ui").is_none());
 
-        // 编辑非当前的 vertex：live 的关键字段不动，全局改动照写。
+        // Editing the non-current vertex: live's key fields are untouched, global changes are
+        // still written.
         let vertex = state
             .db
             .get_provider_by_id("vertex", "gemini")
@@ -4922,7 +5068,7 @@ model_provider = "c"
         toml::from_str(&grok_text()).unwrap()
     }
 
-    /// live 里的 `[model.*]` 表名（排好序）。
+    /// The `[model.*]` table names in live (sorted).
     fn grok_tables() -> Vec<String> {
         grok_doc()
             .get("model")
@@ -4969,7 +5115,7 @@ model_provider = "c"
         assert_eq!(grok_doc()["models"]["default"].as_str(), Some("grok-4.5"));
         assert_eq!(grok_tables(), vec!["grok-4.5", "mine"]);
 
-        // Grok 的 /settings 把默认模型改成了内置的 grok-4.6。
+        // Grok's /settings changed the default model to the built-in grok-4.6.
         let changed = grok_text().replace("default = \"grok-4.5\"", "default = \"grok-4.6\"");
         fs::write(grok_path(), changed).unwrap();
 
@@ -4978,7 +5124,7 @@ model_provider = "c"
         assert!(grok_doc().get("models").is_none(), "{}", grok_text());
         assert!(grok_text().starts_with("# mine\n[ui]\ntheme = \"dark\"\n"));
 
-        // 切回去照样能用。
+        // Switching back still works.
         ProviderService::switch(&state, AppType::GrokBuild, "a").expect("back to a");
         assert_eq!(grok_tables(), vec!["grok-4.5", "mine"]);
     }
@@ -5011,7 +5157,8 @@ model_provider = "c"
             grok_text()
         );
 
-        // 编辑当前供应商、把表名从 b 改成 grok-4.6：live 里只剩新表。
+        // Edit the current provider and rename the table from b to grok-4.6: only the new table
+        // remains in live.
         let mut b = state
             .db
             .get_provider_by_id("b", "grokbuild")
@@ -5027,7 +5174,7 @@ model_provider = "c"
     #[serial]
     async fn grok_without_a_write_record_infers_the_table_an_older_version_wrote() {
         let _home = Home::new();
-        // 旧版把 a 的行整份写进了 live：新版没有写入记录。
+        // The old version wrote a's row wholesale into live: the new version has no write record.
         let a = grok_row("a", "grok-4.5", "");
         let old = format!(
             "{}\n{}",
@@ -5077,7 +5224,8 @@ model_provider = "c"
             Some(format!("{proxy_url}/grokbuild/v1").as_str())
         );
 
-        // 换一家表名不同的路由：旧的代理表按写入记录删掉。
+        // Change to a route with a different table name: the old proxy table is deleted according
+        // to the write record.
         ProviderService::switch(&state, AppType::GrokBuild, "b").expect("route to b");
         assert_eq!(grok_tables(), vec!["b", "mine"]);
         assert!(
@@ -5192,7 +5340,7 @@ model_provider = "c"
         );
     }
 
-    // ---------- 新增对话框：和编辑器同一套规则 ----------
+    // ---------- Add dialog: same rules as the editor ----------
 
     async fn state_without_providers() -> AppState {
         let db = Arc::new(Database::memory().expect("memory db"));
@@ -5212,7 +5360,7 @@ model_provider = "c"
         edited: Value,
         base: Value,
     ) -> Result<bool, AppError> {
-        // 和新增对话框一样：`row` 是投影成 `base` 的草稿。
+        // Same as the add dialog: `row` is a draft projected into `base`.
         let draft = std::mem::replace(&mut row.settings_config, edited);
         ProviderService::add_from_editor(
             state,
@@ -5235,7 +5383,8 @@ model_provider = "c"
         seed_codex(CODEX_USER_LIVE, None);
         let state = state_with(AppType::Codex, &codex_a_b(), "a").await;
 
-        // 新增 c：显示的是切到 c 之后的 config.toml，全局部分来自 live。
+        // Adding c: what is shown is config.toml after switching to c, with the global part
+        // coming from live.
         let draft = codex_row("c", "https://c.example/v1", "");
         let view =
             ProviderService::editor_view(&state, AppType::Codex, &draft.settings_config, None)
@@ -5264,7 +5413,8 @@ model_provider = "c"
         );
     }
 
-    /// 新增对话框的底已经套了预设：预设带的独有字段归新供应商，live 里用户自己写的不归它。
+    /// The add dialog's base already has the preset applied: exclusive fields from the preset
+    /// belong to the new provider, and those the user wrote into live don't.
     #[tokio::test]
     #[serial]
     async fn codex_add_dialog_keeps_the_users_exclusive_fields_out_of_the_new_row() {
@@ -5398,7 +5548,7 @@ model_provider = "c"
             "{row_text}"
         );
 
-        // 第二个新增的供应商不动 live 的关键字段。
+        // The second added provider doesn't touch live's key fields.
         let draft = grok_row("b", "b", "");
         let view =
             ProviderService::editor_view(&state, AppType::GrokBuild, &draft.settings_config, None)
@@ -5409,7 +5559,7 @@ model_provider = "c"
         assert_eq!(grok_tables(), vec!["grok-4.5", "mine"]);
     }
 
-    // ---- Stack 模型（`mode::stack`） ----
+    // ---- Stack models (`mode::stack`) ----
 
     fn stack_rows() -> [Provider; 3] {
         [
@@ -5458,10 +5608,11 @@ model_provider = "c"
         state::stack(&DeviceStore::for_device(), "claude").unwrap()
     }
 
-    /// 用户自己可能打开的模型发现开关（聚合模式不再写它）。
+    /// The model discovery switch the user may have turned on themselves (aggregation mode no
+    /// longer writes it).
     const DISCOVERY_ENV: &str = "CLAUDE_CODE_ENABLE_GATEWAY_MODEL_DISCOVERY";
 
-    /// `/model` 里列的 Stack 模型 id；没有 `modelPicker` 时为 `None`。
+    /// Stack model ids listed in `/model`; `None` when there is no `modelPicker`.
     fn picker() -> Option<Vec<String>> {
         let picker = settings().get(CLAUDE_MODEL_PICKER)?.clone();
         assert_eq!(picker["replaceBuiltInOptions"], true, "{picker}");
@@ -5492,7 +5643,8 @@ model_provider = "c"
         let only_default_bytes = fs::read(settings_path()).unwrap();
         let only_default_contract = mode(&AppType::Claude).contract.unwrap();
 
-        // 进入 Stack 模式时默认那家（a）已经在名单里，照常发布；四档都指向它的第一个模型。
+        // When entering Stack mode the default provider (a) is already in the member list and is
+        // published as usual; all four tiers point to its first model.
         assert_eq!(stack_state().members, vec!["a"]);
         assert_eq!(
             picker(),
@@ -5539,7 +5691,7 @@ model_provider = "c"
             "128000"
         );
 
-        // 1M 的 Stack 模型不影响 MAX。
+        // 1M Stack models don't affect MAX.
         set_member(&state, "zhipu", true).await;
         assert_eq!(settings()["env"][CLAUDE_MAX_CONTEXT_ENV], "128000");
         set_member(&state, "kimi", false).await;
@@ -5553,7 +5705,8 @@ model_provider = "c"
         let env = settings()["env"].clone();
         assert!(env.get(CLAUDE_MAX_CONTEXT_ENV).is_none(), "{env}");
 
-        // 只剩默认那家：客户端文件和契约回到刚进入时的样子，登记簿保留。
+        // Only the default provider left: client files and contract return to how they were right
+        // after entering, and the registry is kept.
         set_member(&state, "zhipu", false).await;
         assert_eq!(fs::read(settings_path()).unwrap(), only_default_bytes);
         assert_eq!(
@@ -5586,8 +5739,9 @@ model_provider = "c"
         assert_eq!(discovery(), Some(json!("1")), "no stacked models");
     }
 
-    /// `modelPicker` 是关键字段：聚合模式下换成 Stack 模型列表，用户自己配的不保留；离开
-    /// 聚合模式（退出代理、直连切换）都清掉。
+    /// `modelPicker` is a key field: in aggregation mode it is replaced with the Stack model list
+    /// and the user's own configuration isn't kept; leaving aggregation mode (exiting the proxy,
+    /// direct switch) clears it.
     #[tokio::test]
     #[serial]
     async fn the_stack_model_picker_replaces_a_users_own_and_leaves_with_stack_mode() {
@@ -5615,7 +5769,7 @@ model_provider = "c"
         seed_settings(USER_SETTINGS);
         let state = state_with(AppType::Claude, &stack_rows(), "a").await;
 
-        // 不在代理模式：只存名单，客户端文件不动。
+        // Not in proxy mode: only store the member list, client files untouched.
         set_member(&state, "kimi", true).await;
         assert_eq!(fs::read_to_string(settings_path()).unwrap(), USER_SETTINGS);
         assert!(stack_state().is_member("kimi"));
@@ -5641,7 +5795,7 @@ model_provider = "c"
         enter(&state, &AppType::Claude, true).await.expect("enter");
         let before = fs::read(settings_path()).unwrap();
 
-        // 路由那家已经在名单里：再加一次什么都不变。
+        // The routed provider is already in the list: adding it again changes nothing.
         let views = set_member(&state, "a", true).await;
         assert_eq!(views.len(), 1);
         assert_eq!(fs::read(settings_path()).unwrap(), before);
@@ -5652,7 +5806,8 @@ model_provider = "c"
         assert_eq!(fs::read(settings_path()).unwrap(), with_kimi);
         assert_eq!(stack_state().members, vec!["a", "kimi"]);
 
-        // 换默认到名单里的 kimi：四档跟着指向 kimi 的第一个模型，两家都照常发布。
+        // Change the default to kimi, which is in the list: the four tiers follow to kimi's first
+        // model, and both providers are published as usual.
         ProviderService::switch(&state, AppType::Claude, "kimi").expect("switch route");
         assert!(picker().is_some());
         let env = settings()["env"].clone();
@@ -5678,14 +5833,15 @@ model_provider = "c"
         let state = state_with(AppType::Claude, &stack_rows(), "a").await;
         set_member(&state, "kimi", true).await;
 
-        // 路由模式：名单在也不发布。
+        // Routing mode: nothing is published even though the member list exists.
         enter(&state, &AppType::Claude, false)
             .await
             .expect("routing");
         assert_eq!(picker(), None);
         assert!(!stack_views(&state, &AppType::Claude).unwrap().active);
 
-        // 已经在代理模式时换成 Stack 模式：默认那家加入名单，其余的发布。
+        // Switching to Stack mode while already in proxy mode: the default provider is added to
+        // the list and the others are published.
         enter(&state, &AppType::Claude, true)
             .await
             .expect("stack mode");
@@ -5693,7 +5849,8 @@ model_provider = "c"
         assert!(stack_views(&state, &AppType::Claude).unwrap().active);
         assert_eq!(stack_state().members, vec!["kimi", "a"]);
 
-        // 换回路由模式：名单留着，客户端里的 Stack 模型去掉。
+        // Switching back to routing mode: the list is kept, and the Stack models are removed from
+        // the client.
         enter(&state, &AppType::Claude, false)
             .await
             .expect("routing again");
@@ -5701,7 +5858,7 @@ model_provider = "c"
         assert_eq!(stack_state().members, vec!["kimi", "a"]);
         assert!(!stack_state().enabled);
 
-        // 退出再以 Stack 模式进入：名单原样恢复。
+        // Exit and re-enter in Stack mode: the member list is restored as it was.
         exit(&state, &AppType::Claude).await.expect("exit");
         assert_back_to_user_settings();
         enter(&state, &AppType::Claude, true)
@@ -5722,7 +5879,8 @@ model_provider = "c"
         assert_eq!(view().mode, "direct");
         assert_eq!(view().direct_provider_id.as_deref(), Some("a"));
 
-        // 直连 → 路由，路由到确认框里选的那家；直连指针不动。
+        // Direct → routing, routing to the provider chosen in the confirmation dialog; the direct
+        // pointer doesn't move.
         enter_with_route(&state, &AppType::Claude, false, Some("kimi"))
             .await
             .expect("route to kimi");
@@ -5730,7 +5888,8 @@ model_provider = "c"
         assert_eq!(view().route_provider_id.as_deref(), Some("kimi"));
         assert_eq!(view().direct_provider_id.as_deref(), Some("a"));
 
-        // 路由 → Stack，默认换成另一家：同一把锁里一次写完，不经过直连。
+        // Routing → Stack with a different default provider: written in one go under the same
+        // lock, without going through direct.
         enter_with_route(&state, &AppType::Claude, true, Some("zhipu"))
             .await
             .expect("stack with zhipu");
@@ -5738,13 +5897,13 @@ model_provider = "c"
         assert_eq!(view().route_provider_id.as_deref(), Some("zhipu"));
         assert!(stack_state().members.contains(&"zhipu".to_string()));
 
-        // 回到直连：路由目标留着，下次进入沿用。
+        // Back to direct: the routing target is kept and reused on the next entry.
         exit(&state, &AppType::Claude).await.expect("exit");
         assert_eq!(view().mode, "direct");
         assert_eq!(view().route_provider_id.as_deref(), Some("zhipu"));
         assert_back_to_user_settings();
 
-        // 选了不存在的供应商：什么都不改。
+        // A nonexistent provider was selected: nothing changes.
         enter_with_route(&state, &AppType::Claude, false, Some("missing"))
             .await
             .expect_err("unknown provider");
@@ -5762,7 +5921,8 @@ model_provider = "c"
         let state = state_with(AppType::Claude, &[a, kimi, zhipu, official], "a").await;
         let view = || app_mode_view(&state, &AppType::Claude).expect("mode view");
 
-        // 直连模式：只记下指针。模式、直连指针、名单、客户端文件都不动。
+        // Direct mode: only record the pointer. Mode, direct pointer, member list and client
+        // files are all untouched.
         set_route(&state, &AppType::Claude, "kimi")
             .await
             .expect("remember kimi");
@@ -5773,7 +5933,8 @@ model_provider = "c"
         assert!(stack_state().is_empty());
         assert_back_to_user_settings();
 
-        // 不存在的、不能走代理的官方订阅：拒绝，记下的那家不变。
+        // A nonexistent one, or an official subscription that can't go through the proxy:
+        // rejected, and the recorded one stays.
         set_route(&state, &AppType::Claude, "missing")
             .await
             .expect_err("unknown provider");
@@ -5782,13 +5943,15 @@ model_provider = "c"
             .expect_err("official subscription");
         assert_eq!(view().route_provider_id.as_deref(), Some("kimi"));
 
-        // 进入聚合模式沿用记下的那家：它是默认，随之加入名单。
+        // Entering aggregation mode reuses the recorded one: it is the default and is added to
+        // the list.
         enter(&state, &AppType::Claude, true).await.expect("enter");
         assert_eq!(view().mode, "stack");
         assert_eq!(view().route_provider_id.as_deref(), Some("kimi"));
         assert_eq!(stack_state().members, vec!["kimi"]);
 
-        // 已经在聚合模式：当场换默认，新默认也加入名单。
+        // Already in aggregation mode: change the default right away, and the new default is also
+        // added to the list.
         set_route(&state, &AppType::Claude, "zhipu")
             .await
             .expect("set default");
@@ -5812,8 +5975,10 @@ model_provider = "c"
         assert!(!error.partial);
         assert_eq!(stack_state().members, vec!["a"]);
 
-        // 设为默认（比如托盘里点）一家还没添加的：一起加入名单，原来的默认留在名单里，
-        // 之后可以移除。四档指向新默认的第一个模型：1M 模型三档带标记，haiku 不带。
+        // Making a not-yet-added provider the default (for example clicked in the tray): it is
+        // added to the list, the previous default stays in the list and can be removed later. The
+        // four tiers point to the new default's first model: for a 1M model three tiers carry the
+        // marker, haiku doesn't.
         ProviderService::switch(&state, AppType::Claude, "zhipu").expect("set default");
         assert_eq!(stack_state().members, vec!["a", "zhipu"]);
         assert!(picker().is_some());
@@ -5846,7 +6011,8 @@ model_provider = "c"
         set_member(&state, "kimi", true).await;
         enter(&state, &AppType::Claude, true).await.expect("enter");
 
-        // 换成显示路由开关之前，Stack 模式的应用退回直连；路由模式的不动。
+        // Before changing the show-routing switch, apps in Stack mode fall back to direct; those
+        // in routing mode are untouched.
         assert!(exit_apps_in_mode(&state, false).await.unwrap().is_empty());
         assert!(current::is_proxy(&AppType::Claude));
         assert_eq!(
@@ -5886,17 +6052,20 @@ model_provider = "c"
             .expect("save mapping provider");
         crate::settings::set_current_provider(&desktop, Some("map")).expect("desktop current");
 
-        // Claude Code 退出路由时，Desktop 还在用模型映射，服务不能跟着停。
+        // When Claude Code exits routing while Desktop is still using model mapping, the service
+        // must not stop with it.
         enter(&state, &AppType::Claude, false).await.expect("enter");
         exit(&state, &AppType::Claude).await.expect("exit");
         assert!(state.proxy_service.is_running().await);
 
-        // 服务被手动停掉后，下一次检查（启动、切换、应用项目）会把它拉起来。
+        // After the service was stopped manually, the next check (startup, switching, applying a
+        // project) brings it up.
         state.proxy_service.stop().await.expect("stop");
         ensure_desktop_mapping_service(&state).await;
         assert!(state.proxy_service.is_running().await);
 
-        // 从映射卡换走时 Claude Code 还在路由：服务留着，等它退出路由时再停。
+        // When switching away from a mapping card while Claude Code is still routing: the service
+        // stays and is stopped when Claude Code exits routing.
         enter(&state, &AppType::Claude, false).await.expect("enter");
         crate::settings::set_current_provider(&desktop, None).expect("clear desktop current");
         state
@@ -5908,12 +6077,13 @@ model_provider = "c"
         exit(&state, &AppType::Claude).await.expect("exit");
         assert!(!state.proxy_service.is_running().await);
 
-        // 换卡前就不是映射卡：用户在设置页手动开的服务不碰。
+        // It wasn't a mapping card before the change either: a service the user started manually
+        // on the settings page is left alone.
         state.proxy_service.start().await.expect("manual start");
         sync_desktop_mapping_service(&state, false).await;
         assert!(state.proxy_service.is_running().await);
 
-        // 从映射卡换走、没人在用：顺手停掉。
+        // Switching away from a mapping card with nobody using it: stop it along the way.
         sync_desktop_mapping_service(&state, true).await;
         assert!(!state.proxy_service.is_running().await);
     }
@@ -5924,7 +6094,8 @@ model_provider = "c"
         let _home = Home::new();
         seed_settings(USER_SETTINGS);
         let state = state_with(AppType::Claude, &stack_rows(), "a").await;
-        // 各应用都直连，服务是用户手动开的（或者 Claude Desktop 的模型映射在用）。
+        // All apps are direct and the service was started manually by the user (or Claude
+        // Desktop's model mapping is using it).
         state.proxy_service.start().await.expect("start");
 
         assert!(exit_apps_in_mode(&state, true).await.unwrap().is_empty());
@@ -5941,7 +6112,8 @@ model_provider = "c"
         enter(&state, &AppType::Claude, true).await.expect("enter");
         let before = fs::read(settings_path()).unwrap();
 
-        // 进入 Stack 模式之前发出的路由请求，这时才转移到 kimi 成功。
+        // A routing request sent before entering Stack mode only now fails over to kimi
+        // successfully.
         assert!(!record_failover_route(&state, &AppType::Claude, "kimi")
             .await
             .expect("record failover"));
@@ -5961,7 +6133,8 @@ model_provider = "c"
             .expect("routing");
         set_member(&state, "kimi", true).await;
 
-        // 进入 Stack 模式做到一半失败：锁外读到的还是路由模式，拿切换锁补完之后才是 Stack 模式。
+        // Entering Stack mode failed halfway: what is read outside the lock is still routing
+        // mode; only after taking the switch lock and completing is it Stack mode.
         failpoint::crash_at(Some("published:0"));
         enter(&state, &AppType::Claude, true)
             .await
@@ -5975,7 +6148,7 @@ model_provider = "c"
         assert!(crate::mode::stack::stack_mode_now(&AppType::Claude));
         assert_eq!(in_use(&state, &AppType::Claude).as_deref(), Some("a"));
 
-        // 路由模式照常切到 P1。
+        // Routing mode switches to P1 as usual.
         enter(&state, &AppType::Claude, false)
             .await
             .expect("routing");
@@ -5992,7 +6165,7 @@ model_provider = "c"
         let _home = Home::new();
         seed_settings(USER_SETTINGS);
         let state = state_with(AppType::Claude, &stack_rows(), "a").await;
-        // 故障转移开着，队列里还有别家。
+        // Failover is on and there are other providers in the queue.
         let mut config = state.db.get_proxy_config_for_app("claude").await.unwrap();
         config.auto_failover_enabled = true;
         state.db.update_proxy_config_for_app(config).await.unwrap();
@@ -6033,7 +6206,7 @@ model_provider = "c"
         let ctx = context().await.expect("stack mode context");
         assert_eq!(chain(&ctx), vec!["a"]);
         assert!(!ctx.app_config.auto_failover_enabled);
-        // 队列留着，回到路由模式恢复。
+        // The queue is kept and resumes when returning to routing mode.
         assert_eq!(state.db.get_failover_queue("claude").unwrap().len(), 2);
     }
 
@@ -6077,14 +6250,15 @@ model_provider = "c"
                 .expect_err(point);
             failpoint::crash_at(None);
             assert_eq!(error.partial, partial, "{point}: {error:?}");
-            // 状态落定之前失败，已落定的名单还是旧的。
+            // Failure before the state is settled: the settled member list is still the old one.
             assert_eq!(
                 stack_state().is_member("kimi"),
                 point == "target",
                 "{point}"
             );
 
-            // 再发一次同样的目标值：先补完（或丢弃）上一次，再应用，结果都是新名单。
+            // Send the same target value again: first complete (or discard) the previous one,
+            // then apply; either way the result is the new list.
             set_member(&state, "kimi", true).await;
             assert!(stack_state().is_member("kimi"), "{point}");
             assert!(picker().is_some(), "{point}");
@@ -6104,7 +6278,8 @@ model_provider = "c"
         set_member(&state, "kimi", true).await;
         let stack = stack_state();
 
-        // 一个不带 `stack` 的 pending（旧版本写的、或者换路由这类操作）前滚时不清名单。
+        // Rolling forward a pending without `stack` (written by an old version, or an operation
+        // like changing route) doesn't clear the member list.
         commit_state(
             &state,
             &AppType::Claude,
@@ -6163,7 +6338,8 @@ model_provider = "c"
         let sonnet = || settings()["env"]["ANTHROPIC_DEFAULT_SONNET_MODEL"].clone();
         assert_eq!(sonnet(), "ccs-claude-a--claude-sonnet-4-6");
 
-        // 配了列表：整张照常发布，第一个占四档。
+        // List configured: the whole list is published as usual, and the first takes all four
+        // tiers.
         let mut a = state.db.get_provider_by_id("a", "claude").unwrap().unwrap();
         a.meta.get_or_insert_with(Default::default).stack_models = serde_json::from_value(
             json!([{ "model": "a-vision", "displayName": "A Vision" }, { "model": "claude-sonnet-4-6" }]),
@@ -6182,7 +6358,7 @@ model_provider = "c"
             "A Vision"
         );
 
-        // 调整顺序就换了默认模型。
+        // Reordering changes the default model.
         a.meta
             .as_mut()
             .unwrap()
@@ -6193,14 +6369,15 @@ model_provider = "c"
         ProviderService::update(&state, AppType::Claude, None, a.clone()).expect("reorder a");
         assert_eq!(sonnet(), "ccs-claude-a--claude-sonnet-4-6");
 
-        // 用户清空了列表：什么都不发布，四档回到路由契约的写法。
+        // The user emptied the list: nothing is published, and the four tiers return to the
+        // routing contract's form.
         a.meta.as_mut().unwrap().stack_models = Some(Vec::new());
         ProviderService::update(&state, AppType::Claude, None, a.clone()).expect("clear a");
         let views = stack_views(&state, &AppType::Claude).unwrap().members;
         assert!(views[0].model_ids.is_empty());
         assert!(!sonnet().as_str().unwrap().starts_with("ccs-claude-"));
 
-        // 没配列表：回到按映射发布，第一个是 `ANTHROPIC_MODEL`。
+        // No list configured: back to publishing by mapping, the first being `ANTHROPIC_MODEL`.
         a.meta.as_mut().unwrap().stack_models = None;
         ProviderService::update(&state, AppType::Claude, None, a).expect("unset a");
         assert_eq!(mode(&AppType::Claude).contract.unwrap(), mapped_contract);
@@ -6279,7 +6456,7 @@ model_provider = "c"
             Some(200000)
         );
 
-        // 默认那家（a）在名单最前面，不发布。
+        // The default provider (a) is first in the member list and publishes nothing.
         let views = set_codex_member(&state, "deepseek", true).await;
         assert!(views[0].route);
         assert_eq!(views[1].model_ids, vec!["ccs-deepseek/deepseek-v4-pro"]);
@@ -6293,7 +6470,8 @@ model_provider = "c"
             doc["model_catalog_json"].as_str(),
             Some(crate::codex_config::CC_SWITCH_CODEX_MODEL_CATALOG_FILENAME)
         );
-        // 窗口类全局键会覆盖每一行，改写进路由那家自己的行。
+        // Window-related global keys would override every row, so they are rewritten into the
+        // routed provider's own rows.
         assert!(doc.get("model_context_window").is_none(), "{doc:?}");
         assert!(
             doc.get("model_auto_compact_token_limit").is_none(),
@@ -6308,11 +6486,13 @@ model_provider = "c"
         assert_eq!(route["priority"], 1);
         assert_eq!(route["context_window"], 200000);
         assert_eq!(route["auto_compact_token_limit"], 150000);
-        // 路由那家的行保持模板的值（这里模板没有），加进第一家不会让路由上的会话被压缩。
+        // The routed provider's rows keep the template value (the template here has none), so
+        // adding the first provider doesn't cause sessions on the route to be compacted.
         assert_eq!(route["comp_hash"], Value::Null);
         assert_eq!(stacked["priority"], 2);
         assert_eq!(stacked["display_name"], "DeepSeek V4 Pro（DEEPSEEK）");
-        // DeepSeek 官方目录的 "3000" 不带过来，窗口按它自己的行算。
+        // The "3000" of the DeepSeek official catalog isn't brought over; the window is computed
+        // from its own row.
         assert_eq!(stacked["comp_hash"], "cc-switch");
         let window = stacked["context_window"].as_u64().unwrap();
         assert_eq!(
@@ -6320,7 +6500,7 @@ model_provider = "c"
             Some(window * 9 / 10)
         );
 
-        // 没有配置模型目录的行只发布它的 `model`。
+        // A row without a configured model catalog publishes only its `model`.
         let views = set_codex_member(&state, "zhipu", true).await;
         assert_eq!(views[2].model_ids, vec!["ccs-zhipu/gpt-zhipu"]);
         let slugs: Vec<String> = codex_catalog()["models"]
@@ -6338,7 +6518,8 @@ model_provider = "c"
             ]
         );
 
-        // 只剩默认那家：config.toml 和契约回到没有 Stack 模型时的样子。
+        // Only the default provider left: config.toml and the contract return to how they were
+        // without Stack models.
         set_codex_member(&state, "deepseek", false).await;
         set_codex_member(&state, "zhipu", false).await;
         assert_eq!(codex_text(), plain_text);
@@ -6350,8 +6531,9 @@ model_provider = "c"
             .live_has_proxy_placeholder(&AppType::Codex));
     }
 
-    /// 子代理模型：路由模式照写路由那家的；Stack 模式不写（子代理跟随主模型），只删这两个
-    /// 键，`[agents]` 里用户自己的设置不动；Stack 模型都移除后恢复。
+    /// Subagent model: routing mode writes the routed provider's as usual; Stack mode doesn't
+    /// write it (subagents follow the main model) and only deletes these two keys, leaving the
+    /// user's own settings in `[agents]`; restored once all Stack models are removed.
     #[tokio::test]
     #[serial]
     async fn codex_stack_mode_leaves_the_subagent_model_to_the_main_model() {
@@ -6409,8 +6591,9 @@ model_provider = "c"
             .collect()
     }
 
-    /// 「经典子 agent」开关：Stack 模式下立刻按开关重写合并目录，关掉后回到原来的目录；
-    /// 不在 Stack 模式时什么都不写。
+    /// The "经典子 agent" (classic subagents) switch: in Stack mode the merged catalog is rewritten
+    /// according to the switch immediately, and turning it off returns to the original catalog;
+    /// outside Stack mode nothing is written.
     #[tokio::test]
     #[serial]
     async fn classic_subagents_toggle_rewrites_the_stack_catalog() {
@@ -6418,7 +6601,7 @@ model_provider = "c"
         seed_codex("approval_policy = \"on-request\"\n", None);
         let state = state_with(AppType::Codex, &codex_stack_rows(), "a").await;
 
-        // 还没进 Stack：开关只存设置，不碰客户端文件。
+        // Not in Stack yet: the switch only stores the setting and doesn't touch client files.
         set_classic_subagents(true);
         let before = codex_text();
         resync_codex_stack_catalog(&state).await.expect("no-op");
@@ -6436,7 +6619,7 @@ model_provider = "c"
         assert_eq!(catalog_agent_versions(), vec![json!("v1"), json!("v1")]);
         assert_ne!(mode(&AppType::Codex).contract.unwrap(), native_contract);
 
-        // 之后增删 Stack 模型照样按开关写。
+        // Later additions and removals of Stack models are still written according to the switch.
         set_codex_member(&state, "zhipu", true).await;
         assert_eq!(
             catalog_agent_versions(),
@@ -6452,7 +6635,9 @@ model_provider = "c"
         exit(&state, &AppType::Codex).await.expect("exit");
     }
 
-    /// 路由那家自己管理模型目录文件：Stack 模型发布不了，名单照存，结果带提示而不是静默成功。
+    /// The routed provider manages its own model catalog file: Stack models can't be published;
+    /// the member list is still saved, and the result carries a notice rather than succeeding
+    /// silently.
     #[tokio::test]
     #[serial]
     async fn codex_route_with_its_own_catalog_reports_stack_models_unpublished() {
@@ -6480,14 +6665,15 @@ model_provider = "c"
             Some("routeOwnsCatalog")
         );
 
-        // 名单清空后不再提示。
+        // No more notice after the member list is emptied.
         let notice = set_stack_member(&state, &AppType::Codex, "deepseek", false)
             .await
             .expect("detach");
         assert_eq!(notice, None);
     }
 
-    /// 假的进程表和时钟（见 `codex_client_catalog::Env`），结束时换回真的。
+    /// Fake process table and clock (see `codex_client_catalog::Env`), switched back to the real
+    /// ones at the end.
     struct FakeClients {
         now_ms: Arc<std::sync::atomic::AtomicU64>,
         table: Arc<std::sync::Mutex<String>>,
@@ -6509,7 +6695,7 @@ model_provider = "c"
             Self { now_ms, table }
         }
 
-        /// 桌面版的 app-server，已经跑了 `etime`（`ps` 的格式）。
+        /// The desktop app's app-server, which has been running for `etime` (in `ps` format).
         fn desktop_running_for(&self, etime: &str) {
             *self.table.lock().unwrap() = format!(
                 "62347 {etime} /Applications/ChatGPT.app/Contents/Resources/codex-cli/CodexCLI.app/Contents/MacOS/codex -c features.code_mode_host=true app-server"
@@ -6535,7 +6721,8 @@ model_provider = "c"
             .stale_clients
     }
 
-    /// 直连切号也提示可能缓存旧登录，不要求生成模型目录。
+    /// Switching accounts in direct mode also warns that an old login may be cached, without
+    /// requiring a model catalog to be generated.
     #[tokio::test]
     #[serial]
     async fn codex_direct_account_switch_reports_the_cached_login() {
@@ -6572,7 +6759,8 @@ model_provider = "c"
         assert_eq!(stale_clients_of(&state).await, None);
     }
 
-    /// 桌面版在目录变化之前启动：Stack 视图带上 `staleClients`；之后启动的不算旧。
+    /// The desktop app started before the catalog changed: the Stack view carries `staleClients`;
+    /// ones started afterwards don't count as stale.
     #[tokio::test]
     #[serial]
     async fn codex_stack_view_reports_clients_on_an_old_catalog() {
@@ -6592,38 +6780,42 @@ model_provider = "c"
                 unverified: false
             })
         );
-        // 普通的 Stack 视图不读进程表。
+        // The plain Stack view doesn't read the process table.
         assert_eq!(
             stack_views(&state, &AppType::Codex).unwrap().stale_clients,
             None
         );
 
-        // 桌面版重开之后启动：读到的正是现在这份目录。
+        // Started after the desktop app was reopened: what it read is exactly the current
+        // catalog.
         clients.advance(10_000);
         clients.desktop_running_for("00:05");
         assert_eq!(stale_clients_of(&state).await, None);
 
-        // 目录又变了（再加一家）：刚才那个桌面版又旧了。
+        // The catalog changed again (one more provider added): the desktop app from just now is
+        // stale again.
         clients.advance(10_000);
         set_codex_member(&state, "zhipu", true).await;
         clients.desktop_running_for("00:15");
         assert!(stale_clients_of(&state).await.is_some());
 
-        // 换成路由模式，路由那家没有模型目录：指针撤掉了，桌面版还拿着 Stack 的目录，照样报。
+        // Switched to routing mode where the routed provider has no model catalog: the pointer is
+        // removed while the desktop app still holds the Stack catalog, so it is still reported.
         clients.advance(10_000);
         enter(&state, &AppType::Codex, false)
             .await
             .expect("routing");
         assert_eq!(codex_doc().get("model_catalog_json"), None);
         assert!(stale_clients_of(&state).await.is_some());
-        // 重开之后启动：读的是内置列表，和现在一致。
+        // Started after reopening: it reads the built-in list, which matches the current one.
         clients.advance(10_000);
         clients.desktop_running_for("00:05");
         assert_eq!(stale_clients_of(&state).await, None);
     }
 
-    /// 从带目录的路由退回没有目录的直连：路由时启动的客户端还拿着路由那家的目录，要报；
-    /// 从没进过代理的直连用户（一直没有目录）不报。
+    /// Falling back from routing with a catalog to direct without one: clients started while
+    /// routing still hold the routed provider's catalog, so report it; direct users who never went
+    /// through the proxy (never had a catalog) are not reported.
     #[tokio::test]
     #[serial]
     async fn codex_leaving_route_reports_clients_still_on_the_route_catalog() {
@@ -6642,7 +6834,7 @@ model_provider = "c"
             "a",
         )
         .await;
-        // 一直直连、没有目录：早就在跑的客户端不报。
+        // Always direct with no catalog: clients that have long been running are not reported.
         clients.desktop_running_for("10:00");
         assert_eq!(stale_clients_of(&state).await, None);
 
@@ -6671,8 +6863,10 @@ model_provider = "c"
         assert_eq!(stale_clients_of(&state).await, None);
     }
 
-    /// 直连切到路由模式后写进了模型目录，直连时启动的客户端还拿着旧配置：路由模式（非聚合）
-    /// 的视图也要报 `staleClients`；客户端重开、读到现在这份后不报。
+    /// After switching from direct to routing mode a model catalog was written, while a client
+    /// started in direct mode still holds the old config: the view in routing mode (not
+    /// aggregation) must also report `staleClients`; after the client is reopened and reads the
+    /// current one, it is no longer reported.
     #[tokio::test]
     #[serial]
     async fn codex_route_view_reports_clients_stale_after_a_mode_switch() {
@@ -6691,7 +6885,7 @@ model_provider = "c"
             "a",
         )
         .await;
-        // 客户端在直连时启动（这时没有目录指针）。
+        // The client was started in direct mode (when there was no catalog pointer).
         clients.desktop_running_for("10:00");
         assert_eq!(stale_clients_of(&state).await, None);
 
@@ -6712,14 +6906,15 @@ model_provider = "c"
             })
         );
 
-        // 客户端重开之后启动：读到的正是现在这份目录。
+        // Started after the client was reopened: what it read is exactly the current catalog.
         clients.advance(10_000);
         clients.desktop_running_for("00:05");
         assert_eq!(stale_clients_of(&state).await, None);
     }
 
-    /// 路由那家自己管理模型目录时（行的指针指向别处），路由模式的视图同样不查：MultiClaude 的
-    /// 目录不在线上，重启也看不到它。
+    /// When the routed provider manages its own model catalog (the row's pointer points
+    /// elsewhere), the routing mode view doesn't check either: MultiClaude's catalog isn't in use,
+    /// and a restart won't make it visible.
     #[tokio::test]
     #[serial]
     async fn codex_route_mode_with_its_own_catalog_does_not_report_clients() {
@@ -6768,8 +6963,10 @@ model_provider = "c"
         assert_eq!(view.stale_clients, None);
     }
 
-    /// 用户直接在 config.toml 里指定的模型目录：写入时照留，生成的目录不生效，同样要提示。
-    /// 手写进 config.toml 的指针挡不住聚合：进代理时按关键字段清掉，加进 Stack 后换上合并目录。
+    /// A model catalog the user specified directly in config.toml: it is kept on write, the
+    /// generated catalog has no effect, and a notice is likewise needed. A pointer hand-written
+    /// into config.toml can't block aggregation: it is cleared as a key field on entering the
+    /// proxy, and the merged catalog is put in after adding to the Stack.
     #[tokio::test]
     #[serial]
     async fn codex_a_hand_written_catalog_pointer_gives_way_to_the_stack_catalog() {
@@ -6793,8 +6990,9 @@ model_provider = "c"
         );
     }
 
-    /// 提示上的「改用 MultiClaude 的模型目录」：去掉路由那家行里的指针，契约带进 live 的那份
-    /// 跟着删掉，换上合并目录，不再提示。行里其余内容原样。
+    /// "改用 MultiClaude 的模型目录" (use MultiClaude's model catalog) on the notice: remove the pointer
+    /// in the routed provider's row, delete along with it the copy the contract brought into live,
+    /// put in the merged catalog, and stop showing the notice. The rest of the row stays as is.
     #[tokio::test]
     #[serial]
     async fn codex_adopting_the_catalog_drops_the_route_rows_own_pointer() {
@@ -6840,8 +7038,10 @@ model_provider = "c"
         assert_eq!(stack_views(&state, &AppType::Codex).unwrap().notice, None);
     }
 
-    /// 编辑器里的模型目录指针归这张卡：live 里手写的不显示、不收进行，保存当前卡时清掉；用户在
-    /// 编辑器里写的外来指针存进行、随卡写入；指向 MultiClaude 目录的指针不存（由写入方决定）。
+    /// The model catalog pointer in the editor belongs to this card: a hand-written one in live is
+    /// neither shown nor pulled into the row, and is cleared when saving the current card; a
+    /// foreign pointer the user writes in the editor is stored in the row and written with the
+    /// card; a pointer to MultiClaude's catalog isn't stored (the writer decides it).
     #[tokio::test]
     #[serial]
     async fn codex_editor_catalog_pointer_belongs_to_the_card() {
@@ -6910,7 +7110,8 @@ model_provider = "c"
         assert!(!row_config("a").contains("model_catalog_json"));
         assert_eq!(pointer(), None, "{}", codex_text());
 
-        // 手写 MultiClaude 自己的目录：a 没有模型映射，不生成目录，行里不存、live 里也不写。
+        // Hand-writing MultiClaude's own catalog: a has no model mapping, so no catalog is
+        // generated, it isn't stored in the row and isn't written into live either.
         let ours = crate::codex_config::get_codex_model_catalog_path()
             .display()
             .to_string();
@@ -6932,7 +7133,8 @@ model_provider = "c"
         assert_eq!(pointer(), None, "{}", codex_text());
     }
 
-    /// 普通保存入口（不带编辑器底）改了 Stack 里那家的模型目录：合并目录跟着重算。
+    /// The plain save entry point (without the editor base) changed the model catalog of a
+    /// provider in the Stack: the merged catalog is recomputed accordingly.
     #[tokio::test]
     #[serial]
     async fn editing_an_stacked_codex_provider_rewrites_the_catalog() {
@@ -6972,15 +7174,16 @@ model_provider = "c"
         let state = state_with(AppType::Codex, &rows, "a").await;
         enter(&state, &AppType::Codex, true).await.expect("enter");
 
-        // 配置解析不了的行不能加进 Stack，什么都不改。
+        // A row whose config can't be parsed can't be added to the Stack, and nothing changes.
         let error = set_stack_member(&state, &AppType::Codex, "broken", true)
             .await
             .unwrap_err();
         assert!(!error.partial);
         assert_eq!(stack_state_of(&AppType::Codex).members, vec!["a"]);
 
-        // 加进 Stack 之后才坏掉（比如云同步直接换了行）：只跳过这一家，其余照常发布，
-        // 重写和换路由都不受影响。
+        // It broke only after being added to the Stack (for example cloud sync replaced the row):
+        // only that provider is skipped, the others are published as usual, and rewrites and
+        // route changes are unaffected.
         set_codex_member(&state, "deepseek", true).await;
         set_codex_member(&state, "zhipu", true).await;
         assert_eq!(
@@ -7012,7 +7215,8 @@ model_provider = "c"
         );
     }
 
-    /// 行里的 TOML 坏在密钥那一行：解析诊断会带上这行原文，失败日志不能把它写进日志文件。
+    /// The TOML in the row is broken on the key line: the parse diagnostic includes that line
+    /// verbatim, so the failure log must not write it into the log file.
     #[tokio::test]
     #[serial]
     async fn failure_logs_drop_the_config_line_a_broken_row_quotes() {
@@ -7064,7 +7268,7 @@ model_provider = "c"
         state::stack(&DeviceStore::for_device(), app.as_str()).unwrap()
     }
 
-    // ---- Stack 模型：Codex 官方做路由 ----
+    // ---- Stack models: Codex official as route ----
 
     use crate::services::provider::codex_official_models::testing::{
         login as chatgpt, native_models, Calls, Fake,
@@ -7072,7 +7276,7 @@ model_provider = "c"
     use crate::services::provider::codex_official_models::{self as official_models, Fetch};
     use crate::services::subscription::CodexKeychainLogin;
 
-    /// 换上假的官方接口；结束时换回来。
+    /// Swap in a fake official endpoint; swapped back at the end.
     struct FakeModels {
         calls: Calls,
         now: Arc<std::sync::Mutex<u64>>,
@@ -7100,7 +7304,8 @@ model_provider = "c"
         )
     }
 
-    /// 同 [`fake_models`]，钥匙串由调用方持有，可以在拉取时换掉。
+    /// Same as [`fake_models`], with the keychain held by the caller so it can be replaced during
+    /// a fetch.
     fn fake_models_sharing(
         responses: Vec<Fetch>,
         keychain: Arc<std::sync::Mutex<CodexKeychainLogin>>,
@@ -7153,8 +7358,10 @@ model_provider = "c"
         rows
     }
 
-    /// 写目录那一刻钥匙串没读出来，聚合的模型暂不可用；钥匙串又读得出时缓存里的条目还新，
-    /// 后台检查不联网、直接按它重写（不等条目过了新鲜期）。
+    /// The keychain couldn't be read at the moment the catalog was written, so the aggregated
+    /// models are temporarily unavailable; when the keychain becomes readable again the cached
+    /// entry is still fresh, and the background check rewrites directly from it without going
+    /// online (not waiting for the entry to pass its freshness period).
     #[tokio::test]
     #[serial]
     async fn codex_a_fallback_recovers_from_a_fresh_entry_once_the_login_is_back() {
@@ -7211,10 +7418,11 @@ model_provider = "c"
         );
         let catalog = codex_catalog();
         let sol = &catalog["models"][0];
-        // 原生字段保留，旧的指令字段补上。
+        // Native fields are kept, and the old instructions field is added.
         assert_eq!(sol["comp_hash"], "3000");
         assert_eq!(sol["base_instructions"], "T");
-        // 取列表用的是 Codex 实际会用的登录；整个过程不写 auth.json。
+        // The list is fetched with the login Codex will actually use; auth.json is never written
+        // during the whole process.
         assert_eq!(
             fake.calls.lock().unwrap().clone(),
             vec![("ws|sub:alice".to_string(), "0.158.0".to_string(), None)]
@@ -7225,7 +7433,8 @@ model_provider = "c"
             .notice
             .is_none());
 
-        // 后台检查：一小时后是新的，不联网；七小时后刷新，列表变了就重写目录。
+        // Background check: after one hour it is still fresh and doesn't go online; after seven
+        // hours it refreshes, and rewrites the catalog if the list changed.
         *fake.now.lock().unwrap() = NOW + 3600;
         check_codex_official_models(&state).await;
         assert_eq!(fake.calls.lock().unwrap().len(), 1);
@@ -7242,15 +7451,16 @@ model_provider = "c"
         );
         assert!(catalog_slugs().contains(&"gpt-6-luna".to_string()));
 
-        // 名单清空：不再写目录。
+        // Member list emptied: the catalog is no longer written.
         set_codex_member(&state, "deepseek", false).await;
         assert!(codex_doc().get("model_catalog_json").is_none());
         exit(&state, &AppType::Codex).await.expect("exit");
         assert_eq!(fs::read(codex_auth_path()).unwrap(), auth_bytes);
     }
 
-    /// #8014：本机 Codex 太旧时服务端只回隐藏条目。照写的话官方模型在选择器里一个都
-    /// 看不到、只剩 Stack 模型；不写这种目录，并提示升级。
+    /// #8014: when the local Codex is too old the server returns only hidden entries. Writing them
+    /// as is would leave no official model visible in the picker, only Stack models; don't write
+    /// such a catalog, and prompt to upgrade.
     #[tokio::test]
     #[serial]
     async fn codex_official_list_without_a_listed_model_is_not_published() {
@@ -7276,8 +7486,9 @@ model_provider = "c"
         );
     }
 
-    /// 列表变了而重写失败（这里是 config.toml 恰好解析不了）：缓存已经是新的，下一次检查
-    /// 不再联网、拿到的也不会是「列表变了」，但仍按缓存补写客户端文件。
+    /// The list changed but the rewrite failed (here config.toml happens to be unparseable): the
+    /// cache is already new, so the next check doesn't go online again and won't get "list
+    /// changed" either, yet it still writes the client files from the cache.
     #[tokio::test]
     #[serial]
     async fn codex_a_failed_rewrite_after_a_refresh_is_retried_at_the_next_check() {
@@ -7287,7 +7498,7 @@ model_provider = "c"
         let break_config: Box<dyn Fn() + Send + Sync> = {
             let fetches = fetches.clone();
             Box::new(move || {
-                // 第二次拉取（后台刷新）时 config.toml 恰好坏了。
+                // config.toml happened to be broken during the second fetch (background refresh).
                 if fetches.fetch_add(1, std::sync::atomic::Ordering::SeqCst) == 1 {
                     fs::write(codex_config_path(), "model = [\n").unwrap();
                 }
@@ -7314,7 +7525,7 @@ model_provider = "c"
         assert_eq!(fake.calls.lock().unwrap().len(), 2, "the cache is fresh");
         assert!(catalog_slugs().contains(&"gpt-6-luna".to_string()));
 
-        // 补写成功后标记清掉：再检查什么都不做。
+        // The flag is cleared after the catch-up write succeeds: checking again does nothing.
         let written = codex_text();
         check_codex_official_models(&state).await;
         assert_eq!(codex_text(), written);
@@ -7325,7 +7536,8 @@ model_provider = "c"
     async fn codex_a_login_that_changes_before_the_write_stops_it() {
         let _home = Home::new();
         seed_codex("", Some(&chatgpt("ws", "alice")));
-        // 拿锁前按 alice 取了列表，之后 Codex 恰好换成同一工作区的 bob 登录。
+        // The list was fetched as alice before taking the lock, then Codex happened to switch to
+        // bob's login in the same workspace.
         let _fake = fake_models(
             vec![official_list(&[])],
             CodexKeychainLogin::Missing,
@@ -7347,8 +7559,8 @@ model_provider = "c"
         assert!(stack_state_of(&AppType::Codex).members.is_empty());
     }
 
-    /// 钥匙串不归写锁管：按 alice 取列表的时候 Codex 在钥匙串里换成了 bob，不能把 alice
-    /// 的列表写给 bob。
+    /// The keychain isn't governed by the write lock: while the list was being fetched as alice,
+    /// Codex switched to bob in the keychain, so alice's list must not be written for bob.
     #[tokio::test]
     #[serial]
     async fn codex_a_keychain_login_that_changes_during_the_fetch_stops_the_write() {
@@ -7379,7 +7591,7 @@ model_provider = "c"
         assert!(!crate::codex_config::get_codex_model_catalog_path().exists());
         assert!(stack_state_of(&AppType::Codex).members.is_empty());
 
-        // 重试按 bob 重新取。
+        // Retry by fetching again as bob.
         *fake.responses.lock().unwrap() = vec![official_list(&[])];
         set_codex_member(&state, "deepseek", true).await;
         assert_eq!(fake.calls.lock().unwrap()[1].0, "ws|sub:bob");
@@ -7392,7 +7604,7 @@ model_provider = "c"
         let _home = Home::new();
         let official = crate::database::CODEX_OFFICIAL_PROVIDER_ID;
 
-        // keyring：auth.json 里残留 alice，Codex 用的是钥匙串里的 bob。
+        // keyring: auth.json still holds alice, but Codex uses bob from the keychain.
         seed_codex(
             "cli_auth_credentials_store = \"keyring\"\n",
             Some(&chatgpt("ws", "alice")),
@@ -7406,7 +7618,8 @@ model_provider = "c"
         enter(&state, &AppType::Codex, true).await.expect("enter");
         set_codex_member(&state, "deepseek", true).await;
         assert_eq!(fake.calls.lock().unwrap()[0].0, "ws|sub:bob");
-        // 预测登录读一次，取完列表再读一次给拿锁后的核对用；写锁里不读。
+        // Predicting the login reads once, and it is read once more after fetching the list for
+        // the check after taking the lock; it isn't read inside the write lock.
         assert_eq!(
             fake.keychain_reads
                 .load(std::sync::atomic::Ordering::SeqCst),
@@ -7416,8 +7629,8 @@ model_provider = "c"
         set_codex_member(&state, "deepseek", false).await;
         drop(fake);
 
-        // auto：钥匙串读不出来（Windows、Linux，或访问被拒）时不知道 Codex 用的是谁，
-        // 不拿 auth.json 里的 alice 顶替。
+        // auto: when the keychain can't be read (Windows, Linux, or access denied) it is unknown
+        // who Codex uses, so don't substitute alice from auth.json.
         seed_codex(
             "cli_auth_credentials_store = \"auto\"\n",
             Some(&chatgpt("ws", "alice")),
@@ -7433,7 +7646,7 @@ model_provider = "c"
         set_codex_member(&state, "deepseek", false).await;
         drop(fake);
 
-        // auto：钥匙串里确定没有，Codex 退回 auth.json。
+        // auto: the keychain definitely has nothing, so Codex falls back to auth.json.
         seed_codex(
             "cli_auth_credentials_store = \"auto\"\n",
             Some(&chatgpt("ws", "alice")),
@@ -7446,7 +7659,8 @@ model_provider = "c"
         set_codex_member(&state, "deepseek", false).await;
         drop(fake);
 
-        // ephemeral：登录从不落盘，不拉取；没有自带列表时 Stack 模型暂不可用，也不写目录。
+        // ephemeral: the login is never written to disk, so don't fetch; without a bundled list
+        // the Stack models are temporarily unavailable and no catalog is written.
         seed_codex(
             "cli_auth_credentials_store = \"ephemeral\"\n",
             Some(&chatgpt("ws", "alice")),
@@ -7464,7 +7678,8 @@ model_provider = "c"
         set_codex_member(&state, "deepseek", false).await;
         drop(fake);
 
-        // 登录超过 8 天没刷新：不拉取，提示里说清是登录过期，而不是笼统的「读取不到」。
+        // The login hasn't been refreshed for more than 8 days: don't fetch, and state clearly in
+        // the notice that the login has expired rather than a generic "读取不到" (cannot read).
         let mut stale = chatgpt("ws", "alice");
         stale["last_refresh"] = serde_json::json!("2026-01-01T00:00:00Z");
         seed_codex("", Some(&stale));
@@ -7485,14 +7700,15 @@ model_provider = "c"
         seed_codex("", Some(&chatgpt("ws", "alice")));
         let fake = fake_models(vec![official_list(&[])], CodexKeychainLogin::Missing, None);
         let state = state_with(AppType::Codex, &codex_official_stack_rows(), "a").await;
-        // 直连切到第三方：登录存进暂存，auth.json 删掉。
+        // Direct switch to a third party: the login goes into the stash and auth.json is deleted.
         ProviderService::switch(&state, AppType::Codex, "a").expect("direct a");
         assert!(!codex_auth_path().exists());
         set_codex_member(&state, "deepseek", true).await;
         enter(&state, &AppType::Codex, true).await.expect("enter");
         assert!(fake.calls.lock().unwrap().is_empty(), "third-party route");
 
-        // 换路由到官方卡：auth.json 会从暂存还回 alice，列表按 alice 取。
+        // Changing route to the official card: auth.json gets alice back from the stash, and the
+        // list is fetched as alice.
         let official = crate::database::CODEX_OFFICIAL_PROVIDER_ID;
         ProviderService::switch(&state, AppType::Codex, official).expect("route to official");
         assert_eq!(fake.calls.lock().unwrap()[0].0, "ws|sub:alice");
@@ -7501,8 +7717,8 @@ model_provider = "c"
         assert_eq!(restored["tokens"]["account_id"], "ws");
     }
 
-    /// `src/config/codexTemplates.ts` 的 `getCodexCustomTemplate()`：Key 为空、
-    /// `requires_openai_auth = true`。新增对话框一打开就投影它。
+    /// `getCodexCustomTemplate()` of `src/config/codexTemplates.ts`: empty key,
+    /// `requires_openai_auth = true`. The add dialog projects it as soon as it opens.
     fn codex_keyless_template() -> Value {
         json!({
             "auth": { "OPENAI_API_KEY": "" },
@@ -7510,8 +7726,10 @@ model_provider = "c"
         })
     }
 
-    /// 没填 Key 的草稿：显示「切过去之后的样子」和只存行都不拿切换的安全闸拒绝，要进 live
-    /// 时（路由到它、直连切到它）照样拒绝，否则会把 ChatGPT 登录发给第三方。
+    /// A draft without a key: showing "what it will look like after switching" and saving the row
+    /// only are not blocked by the switch safety gate; when it is to go into live (routing to it,
+    /// direct switch to it) it is still rejected, otherwise the ChatGPT login would be sent to a
+    /// third party.
     #[tokio::test]
     #[serial]
     async fn codex_keyless_draft_is_shown_and_saved_but_never_written_to_live() {
@@ -7548,15 +7766,16 @@ model_provider = "c"
             view.settings
         };
 
-        // 直连（当前是官方卡）。
+        // Direct (currently the official card).
         view(&state, "direct");
-        // 代理的官方路由：live 顶层是 openai_base_url。
+        // The proxy's official route: the top level of live is openai_base_url.
         enter(&state, &AppType::Codex, false).await.expect("enter");
         let routed = codex_text();
         assert!(routed.contains("openai_base_url"), "{routed}");
         let shown = view(&state, "official proxy route");
 
-        // 表单确认过「不填 Key 也保存」：只存行，live 不动，占位 Key 不进行。
+        // The form confirmed "save without a key": only the row is stored, live is untouched, and
+        // the placeholder key doesn't go into the row.
         let draft = Provider::with_id("c".into(), "C".into(), template.clone(), None);
         add_from_editor(&state, AppType::Codex, draft, shown.clone(), shown)
             .expect("a keyless row can be saved");
@@ -7573,7 +7792,7 @@ model_provider = "c"
             "{c_config}"
         );
 
-        // 路由到它、直连切到它都拒绝，live 不动。
+        // Routing to it and direct switching to it are both rejected, and live is untouched.
         let err = ProviderService::switch(&state, AppType::Codex, "c").expect_err("route to c");
         assert!(err.to_string().contains("requires_openai_auth"), "{err}");
         assert_eq!(codex_text(), routed);
@@ -7588,8 +7807,8 @@ model_provider = "c"
         );
     }
 
-    /// 直连模式下编辑当前供应商：保存会把关键字段一起换进 live，这时去掉 Key 照样拒绝，行
-    /// 撤回、live 不动。
+    /// Editing the current provider in direct mode: saving also puts the key fields into live, so
+    /// removing the key is still rejected, the row is rolled back and live is untouched.
     #[tokio::test]
     #[serial]
     async fn codex_editing_the_current_provider_into_a_keyless_row_is_refused() {
@@ -7636,7 +7855,8 @@ model_provider = "c"
         );
     }
 
-    /// 新增第一个供应商会同时写进 live：没填 Key 照样拒绝，行不留。
+    /// Adding the first provider also writes it into live: without a key it is still rejected, and
+    /// the row isn't kept.
     #[tokio::test]
     #[serial]
     async fn codex_adding_a_keyless_first_provider_is_refused() {

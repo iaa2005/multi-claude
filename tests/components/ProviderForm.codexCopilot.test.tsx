@@ -212,7 +212,8 @@ describe("Codex Copilot provider form", () => {
 
   it("defaults to GPT-6 Astra and shows all five preset model mappings", () => {
     renderForm();
-    // 有模型列表时第一行就是默认模型，没有单独的默认模型框。
+    // With a model list the first row is the default model, and there is no
+    // separate default model box.
     expect(screen.getAllByDisplayValue("gpt-6-astra")).toHaveLength(1);
     expect(document.getElementById("codexDefaultModel")).toBeNull();
     for (const model of [
@@ -415,7 +416,8 @@ describe("Codex Copilot provider form", () => {
     expect(screen.getByTestId("selected-copilot-account")).toHaveTextContent(
       accountId ?? "default",
     );
-    // 没有模型列表的卡才有默认模型框（「?」按钮也叫默认模型）。
+    // Only cards without a model list have a default model box (the "?" button
+    // is also called default model).
     fireEvent.change(screen.getByRole("textbox", { name: "默认模型" }), {
       target: { value: "gpt-5.6-luna" },
     });
@@ -543,7 +545,8 @@ requires_openai_auth = true`;
       screen.queryByTestId("selected-copilot-account"),
     ).not.toBeInTheDocument();
 
-    // 普通 Responses 卡的高级区默认折叠，上游格式在里面。
+    // The advanced section of an ordinary Responses card is collapsed by
+    // default, with the upstream format inside.
     fireEvent.click(screen.getByRole("button", { name: /高级选项/ }));
     await selectFormat("openai_chat");
     fireEvent.click(screen.getByRole("button", { name: "save" }));

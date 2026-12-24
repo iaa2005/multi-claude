@@ -10,7 +10,7 @@ import type { AppMode } from "@/types/proxy";
 import { extractErrorMessage } from "@/utils/errorUtils";
 import { APP_DISPLAY_NAME } from "@/components/shell/AppGlyph";
 
-/** 这几个客户端只在启动时读配置：改写了客户端文件要提示重启（Claude Code 会自己重读）。 */
+/** These clients read config only at startup: rewriting client files requires prompting a restart (Claude Code rereads by itself). */
 const RESTART_TO_APPLY = new Set<AppId>(["codex", "gemini", "grokbuild"]);
 
 export interface ModeSnapshot {
@@ -19,8 +19,10 @@ export interface ModeSnapshot {
 }
 
 /**
- * 进入 / 离开路由和聚合模式。进入要先在确认框里确认；回到直连不弹框，toast 里给「撤销」，
- * 撤销按原来的模式和路由目标重新进入。
+ * Entering / leaving routing and aggregation modes. Entering requires
+ * confirmation in a dialog first; returning to direct shows no dialog, and the
+ * toast offers "撤销" (Undo), which re-enters with the previous mode and routing
+ * target.
  */
 export function useModeActions(app: AppId) {
   const { t } = useTranslation();
@@ -40,7 +42,7 @@ export function useModeActions(app: AppId) {
     providersApi.updateTrayMenu().catch(() => undefined);
   }, [app, queryClient]);
 
-  /** 进入路由 / 聚合模式；已经在另一种代理模式时后端一次写完，不经过直连。抛出错误给确认框显示。 */
+  /** Enter routing / aggregation mode; when already in the other proxy mode the backend writes it in one go, without going through direct. Errors are thrown for the confirmation dialog to display. */
   const enter = useCallback(
     async (
       mode: Exclude<AppMode, "direct">,
@@ -78,8 +80,9 @@ export function useModeActions(app: AppId) {
   );
 
   /**
-   * 回到直连。`useProviderId` 不为空时回到直连后改用这家（「回到直连并使用」）。
-   * `previous` 是离开前的模式，用来撤销。
+   * Return to direct. When `useProviderId` is non-empty, switch to that
+   * provider after returning to direct ("回到直连并使用", return to direct and use).
+   * `previous` is the mode before leaving, used for undo.
    */
   const exitToDirect = useCallback(
     async ({

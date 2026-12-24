@@ -25,8 +25,9 @@ const ThemeProviderContext = createContext<ThemeContextValue | undefined>(
 );
 
 /**
- * 切换 html 上的 light / dark。切换期间暂停所有过渡（`.theme-switching`），
- * 否则各处的 transition-colors 会让颜色一块块慢慢变过去。
+ * Switch light / dark on html. Pause all transitions during the switch
+ * (`.theme-switching`), otherwise the transition-colors everywhere would make
+ * colors change slowly piece by piece.
  */
 function applyColorScheme(isDark: boolean) {
   const root = window.document.documentElement;
@@ -39,7 +40,8 @@ function applyColorScheme(isDark: boolean) {
   root.classList.add("theme-switching");
   root.classList.toggle("dark", isDark);
   root.classList.toggle("light", !isDark);
-  // 强制重排一次，让不带过渡的新颜色先落定，再在第二帧恢复过渡。
+  // Force a reflow so the new colors settle without transitions, then restore
+  // transitions in the second frame.
   void window.document.body?.offsetHeight;
   window.requestAnimationFrame(() => {
     window.requestAnimationFrame(() => {

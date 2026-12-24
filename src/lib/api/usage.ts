@@ -103,7 +103,7 @@ export const usageApi = {
     });
   },
 
-  /** 最早有用量记录的本地日期 `YYYY-MM-DD`，没有记录时为 null */
+  /** Earliest local date `YYYY-MM-DD` with usage records; null when there are none */
   getUsageFirstDate: async (
     appType?: string,
     providerName?: string,
@@ -223,7 +223,7 @@ export const usageApi = {
     return invoke("sync_session_usage");
   },
 
-  /** 会话日志扫描（后台定时或手动同步）最近一次完成的时间（毫秒）；本次启动后还没扫过时为 null */
+  /** Time (milliseconds) of the latest completed session log scan (background timer or manual sync); null when not yet scanned since this startup */
   getSessionUsageLastSync: async (): Promise<number | null> => {
     return invoke("get_session_usage_last_sync");
   },

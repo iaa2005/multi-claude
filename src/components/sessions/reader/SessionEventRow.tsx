@@ -13,12 +13,12 @@ import { BlockText } from "./SessionStepDetails";
 import type { Translate } from "./toolSummary";
 import { messageText } from "./turns";
 
-/** PR 编号：文案里的 `#128` 或链接里的 `/pull/128` */
+/** PR number: `#128` in the text or `/pull/128` in a link */
 const prNumber = (block: EventBlock) =>
   /#(\d+)/.exec(block.text ?? "")?.[1] ??
   /\/pull\/(\d+)/.exec(block.url ?? "")?.[1];
 
-/** Codex 子代理事件 `agt_7Kq2: Found …` → 名称 + 正文 */
+/** Codex subagent event `agt_7Kq2: Found …` → name + body */
 const splitSubAgent = (text: string) => {
   const match = /^([^:\s]{1,40}):\s*([\s\S]*)$/.exec(text);
   return match ? { name: match[1], rest: match[2] } : { name: text, rest: "" };
@@ -26,7 +26,7 @@ const splitSubAgent = (text: string) => {
 
 interface EventDisplay {
   label: string;
-  /** 可展开的补充正文（压缩摘要、Hook 报错、子代理消息…） */
+  /** Expandable additional body (compaction summary, Hook error, subagent message…) */
   detail?: string;
   tone: "muted" | "danger";
 }
@@ -119,13 +119,15 @@ const LinkButton = ({
 export interface SessionEventRowProps {
   block: EventBlock;
   body?: string;
-  /** divider：轮间居中细字；inline：执行过程里的一行 */
+  /** divider: small centered text between turns; inline: a line within the execution process */
   variant?: "divider" | "inline";
 }
 
 /**
- * 事件行：中断 / 压缩 / 模型切换 / PR 链接 / Hook 错误 / 斜杠命令 / 子代理（§6.4 Event）。
- * Hook 错误与 Gemini error 用 danger 色；有补充正文的可点开。
+ * Event row: interrupt / compaction / model switch / PR link / Hook error /
+ * slash command / subagent (§6.4 Event).
+ * Hook errors and Gemini error use the danger color; ones with additional body
+ * can be clicked open.
  */
 export const SessionEventRow = memo(function SessionEventRow({
   block,
@@ -171,7 +173,8 @@ export const SessionEventRow = memo(function SessionEventRow({
       )}
     >
       {block.full ? (
-        // 长摘要只下发了预览，「显示全部」时按引用取全文
+        // Long summaries only send a preview; "Show all" fetches the full text
+        // by reference
         <BlockText
           preview={display.detail}
           truncated
@@ -225,9 +228,10 @@ export const SessionEventRow = memo(function SessionEventRow({
   );
 });
 
-// ─── 注入的上下文（决策 D10：默认隐藏，菜单开关显示） ────────────────────
+// ─── Injected context (decision D10: hidden by default, shown via menu toggle)
+// ────────────────────
 
-/** 注入内容的标签：AGENTS.md / environment_context / system-reminder / developer… */
+/** Labels of injected content: AGENTS.md / environment_context / system-reminder / developer… */
 export const injectedLabel = (message: SessionMessage) => {
   const text = messageText(message).trim();
   const agents = /^#\s*(AGENTS\.md|CLAUDE\.md|GEMINI\.md)\b/.exec(text);
@@ -251,7 +255,8 @@ export const SessionInjectedRow = memo(function SessionInjectedRow({
     block.type === "text" ? [block] : [],
   );
   const text = messageText(message);
-  // 超长注入文本只下发了预览：字数标「+」，展开后可按引用取全文
+  // Very long injected text only sends a preview: the character count is marked
+  // "+", and after expanding the full text can be fetched by reference
   const partial = texts.some((block) => block.full);
   const chars = `${text.length.toLocaleString()}${partial ? "+" : ""}`;
   return (

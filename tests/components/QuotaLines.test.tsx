@@ -27,7 +27,7 @@ const result = () =>
       ? "✗"
       : null;
 
-/** 让 refetch() 的 Promise 落定 */
+/** Let the refetch() Promise settle */
 const flush = () => act(async () => await Promise.resolve());
 
 describe("quota column refresh", () => {
@@ -47,16 +47,17 @@ describe("quota column refresh", () => {
     expect(onRefresh).toHaveBeenCalledTimes(1);
     expect(isSpinning()).toBe(true);
 
-    // 查询还在跑：过了最短时长也继续转，且不能再点
+    // The query is still running: keep spinning past the minimum duration, and
+    // it can't be clicked again
     rerender(<QuotaLines lines={lines} onRefresh={onRefresh} loading />);
     act(() => vi.advanceTimersByTime(MIN_REFRESH_SPIN_MS * 2));
     expect(isSpinning()).toBe(true);
     expect(screen.getByRole("button")).toHaveAttribute("aria-disabled", "true");
-    // 转圈时再点不会重复查
+    // Clicking again while spinning doesn't query again
     fireEvent.click(screen.getByRole("button"));
     expect(onRefresh).toHaveBeenCalledTimes(1);
 
-    // 查完 → ✓，停一会儿再消失
+    // Query done → ✓, stays a while and disappears
     rerender(<QuotaLines lines={lines} onRefresh={onRefresh} />);
     act(() => vi.advanceTimersByTime(0));
     expect(result()).toBe("✓");
@@ -72,11 +73,12 @@ describe("quota column refresh", () => {
     act(() => vi.advanceTimersByTime(MIN_REFRESH_SPIN_MS));
     act(() => vi.advanceTimersByTime(REFRESH_RESULT_MS));
 
-    // ✓ 消失后鼠标还停在上面：↻ 不跟着冒出来
+    // The mouse still rests there after ✓ disappears: ↻ doesn't pop up along
+    // with it
     expect(icon()).toHaveClass("hidden");
     expect(icon()).not.toHaveClass("group-hover:block");
 
-    // 移出再移进来才重新可见
+    // Visible again only after moving out and back in
     fireEvent.mouseLeave(button);
     expect(icon()).toHaveClass("group-hover:block");
   });
@@ -182,11 +184,12 @@ describe("quota column refresh", () => {
     ];
     render(<QuotaLines lines={withResets} onRefresh={onRefresh} />);
 
-    // 只有一个刷新按钮（键盘、读屏认它），重置次数自己是按钮
+    // There is only one refresh button (keyboard and screen readers recognize
+    // it), and reset counts are a button of their own
     expect(screen.getAllByRole("button")).toHaveLength(2);
     expect(icon()).toHaveClass("hidden");
 
-    // 同一行的「每周」也能悬停露 ↻、点了重查
+    // "Weekly" on the same line also reveals ↻ on hover and requeries on click
     const weekly = screen.getByText("每周 64%");
     fireEvent.mouseEnter(weekly);
     expect(icon()).not.toHaveClass("hidden");
@@ -219,7 +222,7 @@ describe("expanded quota bars", () => {
         ]}
       />,
     );
-    // 测试里 t() 返回 key
+    // t() returns the key in tests
     expect(screen.getByText("subscription.resetsIn")).toBeInTheDocument();
   });
 });

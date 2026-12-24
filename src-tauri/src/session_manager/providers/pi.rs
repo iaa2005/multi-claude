@@ -1090,7 +1090,8 @@ mod tests {
         assert_eq!(messages[2].content, "[Tool: bash] pwd");
         assert!(messages[3].content.starts_with("l1\nl2"));
 
-        // 截断的结果带 Jsonl 引用，字节区间正好是 toolResult 那一行
+        // The truncated result carries a Jsonl reference, whose byte range is exactly the
+        // toolResult line
         let Some(crate::session_manager::model::SessionBlock::ToolResult {
             full:
                 Some(crate::session_manager::model::ContentRef::Jsonl {

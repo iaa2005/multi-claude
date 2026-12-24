@@ -285,8 +285,9 @@ describe("Skills install and import mutation hooks", () => {
     });
   });
 
-  // #7994：「发现」重拉要从 GitHub 下载仓库，可能很久都不返回；导入只等
-  // installed / unmanaged，不能因为它一直 pending、把导入弹窗锁住
+  // #7994: re-fetching "发现" (Discover) downloads repos from GitHub and may not
+  // return for a long time; the import only waits for installed / unmanaged and
+  // must not lock the import dialog because discovery is still pending
   function spyImportInvalidations(queryClient: QueryClient) {
     let releaseLocal: (() => void) | undefined;
     const localPending = new Promise<void>((resolve) => {

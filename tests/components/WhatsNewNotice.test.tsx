@@ -67,7 +67,7 @@ function renderNotice() {
 
 const title = () => screen.queryByText("whatsNew.updatedTo");
 
-/** 「不该弹」的用例：等异步查询都落定后再断言 */
+/** "Shouldn't pop up" cases: assert only after the async queries have settled */
 const settle = () =>
   act(async () => {
     await new Promise((resolve) => setTimeout(resolve, 20));

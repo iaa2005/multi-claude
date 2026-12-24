@@ -129,7 +129,7 @@ describe("ModelsDevAutoSyncPanel", () => {
       ),
     ).toBeInTheDocument();
     expect(screen.getByRole("switch")).not.toBeChecked();
-    // 本地定价文件路径在 ⋯ 菜单里
+    // The local pricing file path is in the ⋯ menu
     await user.click(
       screen.getByRole("button", { name: "usage.pricing.moreActions" }),
     );

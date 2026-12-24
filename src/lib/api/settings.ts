@@ -22,7 +22,7 @@ export interface WebDavTestResult {
 export interface CodexUnifyHistoryRestoreResult {
   restoredJsonlFiles: number;
   restoredStateRows: number;
-  /** 还原被跳过的原因（如当前目录没有账本）；存在时不应报成功 */
+  /** Reason the restore was skipped (for example there is no ledger in the current directory); when present, success should not be reported */
   skippedReason?: string;
 }
 
@@ -39,32 +39,32 @@ export const settingsApi = {
     return await invoke("save_settings", { settings });
   },
 
-  /** 是否存在统一 Codex 会话历史的迁移备份（关闭弹窗据此显示"恢复备份"勾选） */
+  /** Whether a migration backup of the unified Codex session history exists (the disable popup shows the "恢复备份" (restore backup) checkbox accordingly) */
   async hasCodexUnifyHistoryBackup(): Promise<boolean> {
     return await invoke("has_codex_unify_history_backup");
   },
 
-  /** Codex 的 config.toml 是否用 [features] multi_agent_v2 强制了新版子 agent 工具 */
+  /** Whether Codex's config.toml forces the new subagent tools with [features] multi_agent_v2 */
   async codexForcesMultiAgentV2(): Promise<boolean> {
     return await invoke("codex_forces_multi_agent_v2");
   },
 
-  /** Codex 会话压缩开关（config.toml 的 [features] local_thread_store_compression） */
+  /** Codex session compression switch ([features] local_thread_store_compression in config.toml) */
   async getCodexSessionCompression(): Promise<boolean> {
     return await invoke("get_codex_session_compression");
   },
 
-  /** 开关 Codex 会话压缩，返回写入后的状态 */
+  /** Toggle Codex session compression and return the state after writing */
   async setCodexSessionCompression(enabled: boolean): Promise<boolean> {
     return await invoke("set_codex_session_compression", { enabled });
   },
 
-  /** Codex 会话目录当前占用的字节数 */
+  /** Bytes currently occupied by the Codex session directory */
   async getCodexSessionsDiskUsage(): Promise<number> {
     return await invoke("get_codex_sessions_disk_usage");
   },
 
-  /** 按迁移备份账本把当时迁入共享桶的官方会话还原回 openai 桶（幂等） */
+  /** Restore the official sessions that were migrated into the shared bucket back to the openai bucket according to the migration backup ledger (idempotent) */
   async restoreCodexUnifiedHistory(): Promise<CodexUnifyHistoryRestoreResult> {
     return await invoke("restore_codex_unified_history");
   },
@@ -306,15 +306,19 @@ export const settingsApi = {
     return await invoke("prepare_tool_uninstall", { tool, wslShellByTool });
   },
 
-  /** 探测各工具安装分布：枚举所有安装、标记冲突、生成锚定升级命令。
-   *  诊断按钮、升级前确认、升级后补诊共用此命令，各取所需字段。 */
+  /**
+   * Probe the installation distribution of each tool: enumerate all
+   * installations, mark conflicts and generate anchored upgrade commands. The
+   * diagnose button, the pre-upgrade confirmation and the post-upgrade
+   * rediagnosis share this command, each taking the fields it needs.
+   */
   async probeToolInstallations(
     tools: string[],
   ): Promise<ToolInstallationReport[]> {
     return await invoke("probe_tool_installations", { tools });
   },
 
-  /** 「应用」页展示路径、来源和多处安装（和升级前的预检分开调用）。 */
+  /** The "应用" (Apps) page shows path, source and multiple installations (called separately from the pre-upgrade check). */
   async listToolInstallations(
     tools: string[],
   ): Promise<ToolInstallationReport[]> {
@@ -355,7 +359,7 @@ export interface ToolUninstallPlan {
   wsl_distro: string | null;
 }
 
-/** 单处工具安装的诊断信息（多处安装冲突检测）。字段对应后端 ToolInstallation。 */
+/** Diagnostic info of a single tool installation (multiple installation conflict detection). Fields correspond to the backend's ToolInstallation. */
 export interface ToolInstallation {
   path: string;
   version: string | null;
@@ -365,8 +369,8 @@ export interface ToolInstallation {
   is_path_default: boolean;
 }
 
-/** 卸载对话框里的一处安装：能自动卸载就带 plan，否则给出原因。对应后端 ToolUninstallCandidate。 */
-/** 新版本要求的 Node（`engines.node` 原文）与这处安装用的 Node 版本。 */
+/** One installation in the uninstall dialog: carries a plan if it can be uninstalled automatically, otherwise gives the reason. Corresponds to the backend's ToolUninstallCandidate. */
+/** The Node required by the new version (`engines.node` verbatim) and the Node version this installation uses. */
 export interface NodeRequirementGap {
   required: string;
   current: string;
@@ -375,11 +379,11 @@ export interface NodeRequirementGap {
 export interface ToolUninstallCandidate extends ToolInstallation {
   plan: ToolUninstallPlan | null;
   unavailable_reason: string | null;
-  /** 工具自己的更新程序会把这份装回来（Grok 的 npm 模式），单独删掉只是暂时的。 */
+  /** The tool's own updater will install this copy again (Grok's npm mode), so deleting it alone is only temporary. */
   reinstalled_by_updater: boolean;
 }
 
-/** 一次"探测工具安装分布"的结果。字段对应后端 ToolInstallationReport。 */
+/** Result of one "probe tool installation distribution". Fields correspond to the backend's ToolInstallationReport. */
 export interface ToolInstallationReport {
   tool: string;
   installs: ToolInstallation[];
@@ -387,7 +391,7 @@ export interface ToolInstallationReport {
   needs_confirmation: boolean;
   command: string;
   anchored: boolean;
-  /** 默认那处是认不出安装渠道的原生可执行文件：不执行升级，command 为空。 */
+  /** The default one is a native executable whose installation channel can't be recognized: no upgrade is run, and command is empty. */
   unmanaged: boolean;
 }
 
@@ -472,7 +476,7 @@ export const backupsApi = {
     return await invoke("list_backup_locations");
   },
 
-  /** 删除一类备份，返回释放的字节数 */
+  /** Delete one category of backups, returning the bytes freed */
   async deleteBackupLocation(id: string): Promise<number> {
     return await invoke("delete_backup_location", { id });
   },

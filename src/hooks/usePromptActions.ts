@@ -7,7 +7,7 @@ import { promptsApi, type Prompt, type AppId } from "@/lib/api";
 const EMPTY_PROMPTS: Record<string, Prompt> = {};
 
 interface PromptActionsOptions {
-  /** false：成功时不弹通用 toast（提示词页自己写带后果和撤销的 toast）；失败照样提示 */
+  /** false: don't show the generic toast on success (the prompts page writes its own toast with consequences and undo); failures are still reported */
   notify?: boolean;
 }
 
@@ -27,7 +27,9 @@ export function usePromptActions(
   const reloadGenerationRef = useRef(0);
   const currentAppIdRef = useRef(appId);
   const promptsAppIdRef = useRef<AppId | null>(null);
-  // 最近一次从后端读到的列表（写操作之后调用方要拿新列表比对，比如启用时多出来的「原始提示词」）
+  // The list most recently read from the backend (after a write the caller
+  // needs to compare with the new list, for example the extra "原始提示词" (original
+  // prompt) that appears on enabling)
   const latestLoadedRef = useRef<{
     appId: AppId;
     prompts: Record<string, Prompt>;
@@ -71,7 +73,8 @@ export function usePromptActions(
       reloadGenerationRef.current === requestGeneration &&
       currentAppIdRef.current === requestAppId;
 
-    // 先显示上次的列表（本地缓存），后台读到最新的再替换；没有缓存才显示「加载中」
+    // Show the last list first (local cache) and replace it once the latest is
+    // read in the background; "加载中" (loading) is shown only without a cache
     const cacheKey = `prompts.${requestAppId}.v1`;
     const cached = readLocalCache<Record<string, Prompt>>(cacheKey);
     if (cached && promptsAppIdRef.current !== requestAppId) {
@@ -302,7 +305,7 @@ export function usePromptActions(
     }
   }, [appId, notify, reload, t]);
 
-  /** 最近一次读到的当前应用列表；还没读过或读的是别的应用时返回 null。 */
+  /** The most recently read list of the current app; returns null when nothing has been read yet or what was read belongs to another app. */
   const getLatestPrompts = useCallback((): Record<string, Prompt> | null => {
     const latest = latestLoadedRef.current;
     return latest && latest.appId === currentAppIdRef.current

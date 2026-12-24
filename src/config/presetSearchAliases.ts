@@ -1,6 +1,8 @@
 /**
- * 预设搜索的别名（中文名、公司名、旧名）：按预设的 `name` 查。只用于添加供应商时的搜索，
- * 不参与显示。新增预设时，名字里搜不到的常用叫法加在这里。
+ * Aliases for preset search (Chinese names, company names, old names): looked
+ * up by the preset's `name`. Only used for search when adding a provider, not
+ * for display. When adding a preset, put common names that can't be found by
+ * its name here.
  */
 export const PRESET_SEARCH_ALIASES: Record<string, string> = {
   "AWS Bedrock (AKSK)": "amazon 亚马逊",

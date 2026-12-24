@@ -5,7 +5,8 @@ import {
   type WhatsNewLanguage,
 } from "@/lib/whatsNew";
 
-// 规则见 src/whats-new/README.md：弹窗只放几句话，详细内容去官网看
+// For the rules see src/whats-new/README.md: the popup holds only a few
+// sentences, and details are on the website
 const MAX_ITEMS = 4;
 const MAX_LENGTH: Record<WhatsNewLanguage, number> = {
   zh: 40,
@@ -22,8 +23,10 @@ const files = import.meta.glob<unknown>("../../src/whats-new/*.json", {
 const isObject = (value: unknown): value is Record<string, unknown> =>
   typeof value === "object" && value !== null && !Array.isArray(value);
 
-// 弹窗渲染时直接读 item.type、item[语言]，结构不对会让整个应用落进错误页，
-// 所以这里对任意 JSON 都只报问题、不抛错。发版前 release.yml 也跑这份检查。
+// The popup reads item.type and item[language] directly when rendering, and a
+// wrong structure would drop the whole app into the error page, so here any
+// JSON is only reported as a problem and no error is thrown. release.yml also
+// runs this check before a release.
 function problemsOf(path: string, data: unknown): string[] {
   const name = path.split("/").pop()!;
   const problems: string[] = [];

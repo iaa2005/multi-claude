@@ -1,6 +1,6 @@
-//! 代理服务器模块
+//! Proxy server module
 //!
-//! 提供本地HTTP代理服务，支持多Provider故障转移和请求透传
+//! Provides a local HTTP proxy service supporting multi-Provider failover and request pass-through
 
 pub mod body_filter;
 pub mod cache_injector;
@@ -37,7 +37,7 @@ pub(crate) mod tool_media;
 pub(crate) mod types;
 pub mod usage;
 
-// 公开导出给外部使用（commands, services等模块需要）
+// Publicly exported for external use (needed by modules such as commands and services)
 #[allow(unused_imports)]
 pub use circuit_breaker::{
     CircuitBreaker, CircuitBreakerConfig, CircuitBreakerStats, CircuitState,
@@ -51,7 +51,8 @@ pub use session::{extract_session_id, SessionIdResult, SessionIdSource};
 #[allow(unused_imports)]
 pub use types::{ProxyConfig, ProxyServerInfo, ProxyStatus};
 
-// 内部模块间共享（供子模块使用）
-// 注意：这个导出用于模块内部，编译器可能警告未使用但实际被子模块使用
+// Shared between internal modules (for submodules)
+// Note: this export is for use inside the module; the compiler may warn it is unused although
+// submodules actually use it
 #[allow(unused_imports)]
 pub(crate) use types::*;

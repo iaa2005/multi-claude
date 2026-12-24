@@ -78,7 +78,7 @@ function renderQuota(
   );
 }
 
-/** 额度句子里数值单独包了一层 span（只给数值上色），按整句文字找最内层的元素 */
+/** The value in the quota sentence is wrapped in its own span (only the value is colored); find the innermost element by the whole sentence text */
 const sentence = (text: string) => (_: string, node: Element | null) =>
   node?.textContent === text &&
   !Array.from(node.children).some((child) => child.textContent === text);
@@ -93,21 +93,25 @@ describe("Claude Fable subscription quota", () => {
         resetsAt: "2026-09-12T00:00:00Z",
       },
     ]);
-    // 第一行固定是 5 小时，哪怕它剩得最多；其余两档并成一行，快用完的那段单独标橙
+    // The first line is always 5 hours, even if it has the most left; the other
+    // two tiers merge into one line, with the almost-used-up segment marked
+    // orange on its own
     const lines = screen.getByRole("button").children;
     expect(lines[0]).toHaveTextContent("5 小时剩余 88%");
     expect(lines[1]).toHaveTextContent("每周 75% · Fable 5%");
-    // 只有数值上色，档名跟着外层灰字
+    // Only the value is colored; the tier name follows the outer gray text
     expect(screen.getByText("75%")).toHaveClass("text-green-600");
     expect(screen.getByText("5%")).toHaveClass("text-orange-500");
     expect(screen.getByText("88%")).toHaveClass("text-green-600");
     expect(screen.getByText("88%").parentElement).toHaveClass("text-fg-2");
-    // 重置倒计时直接写在每行后面：5 小时那行没有重置时间，留空占位；合并行写最近的那次
+    // The reset countdown is written right after each line: the 5-hour line has
+    // no reset time and leaves an empty placeholder; the merged line writes the
+    // nearest one
     expect(screen.getByText("2d12h")).toBeInTheDocument();
     expect(
       screen.getAllByText(/后重置$/).map((node) => node.textContent),
     ).toEqual(["2d12h后重置"]);
-    // 悬停说明照旧逐档写全
+    // The hover note still writes every tier in full
     expect(screen.getByRole("button").getAttribute("title")).toContain(
       "Fable · 2d12h后重置",
     );
@@ -146,7 +150,7 @@ describe("Claude Fable subscription quota", () => {
       screen.getByRole("meter", { name: "5 小时: 剩余 88%" }),
     ).toHaveAttribute("aria-valuenow", "88");
     expect(screen.getByText("已用完")).toHaveClass("text-red-500");
-    // 展开时重置时间直接写在数值后面
+    // When expanded, the reset time is written right after the value
     expect(screen.getByText("2d12h后重置")).toBeInTheDocument();
   });
 
@@ -159,7 +163,7 @@ describe("Claude Fable subscription quota", () => {
     const lines = screen.getByRole("button").children;
     expect(lines[0]).toHaveTextContent("5 小时已用 12%");
     expect(lines[1]).toHaveTextContent("每周 25% · Fable 95%");
-    // 颜色仍按剩余：Fable 已用 95% = 剩余 5%
+    // Color still goes by remaining: Fable 95% used = 5% left
     expect(screen.getByText("95%")).toHaveClass("text-orange-500");
     expect(screen.getByText("12%")).toHaveClass("text-green-600");
   });
@@ -245,7 +249,7 @@ describe("ChatGPT saved limit resets", () => {
     const refetch = vi.fn();
     codex(true, refetch);
 
-    // 点重置次数：开下拉，不重查
+    // Clicking the reset count: opens the dropdown, no requery
     fireEvent.click(
       screen.getByRole("button", { name: "查看 2 次重置各自的到期时间" }),
     );
@@ -254,7 +258,7 @@ describe("ChatGPT saved limit resets", () => {
     expect(within(dialog).getAllByRole("listitem")).toHaveLength(2);
     expect(within(dialog).getByText("不会过期")).toBeInTheDocument();
 
-    // 第一行和同一行的「每周」照旧点了重查
+    // The first line and "Weekly" on the same line still requery on click
     fireEvent.click(screen.getByRole("button", { name: /点击重新查询/ }));
     expect(refetch).toHaveBeenCalledTimes(1);
   });
@@ -264,7 +268,7 @@ describe("ChatGPT saved limit resets", () => {
     expect(screen.getByText("重置")).toBeInTheDocument();
     expect(screen.getByText("剩余 2 次")).toBeInTheDocument();
     expect(screen.getByText(/到期$/)).toBeInTheDocument();
-    // 只有两档画额度条
+    // Draw quota bars only with two tiers
     expect(screen.getAllByRole("meter")).toHaveLength(2);
   });
 
@@ -293,7 +297,7 @@ describe("ChatGPT Credits balance", () => {
     expect(screen.getByText("Credits")).toBeInTheDocument();
     expect(screen.getByText("62,500")).toBeInTheDocument();
     expect(screen.getByText("约 $2500")).toBeInTheDocument();
-    // 只有两档画额度条
+    // Draw quota bars only with two tiers
     expect(screen.getAllByRole("meter")).toHaveLength(2);
   });
 
@@ -307,9 +311,11 @@ describe("ChatGPT Credits balance", () => {
     renderQuota(usedUp, true, credits);
     expect(screen.getByText("$2500")).toBeInTheDocument();
     expect(screen.getByText(sentence("每周 75%"))).toBeInTheDocument();
-    // 合并行只放得下两段：余额排在重置次数前面
+    // The merged line only fits two segments: balance is placed before reset
+    // counts
     expect(screen.queryByText(sentence("重置 2 次"))).not.toBeInTheDocument();
-    // 没有下拉段时整列是一个按钮，悬停说明里写全余额
+    // Without a dropdown segment the whole column is one button, and the hover
+    // note writes the balance in full
     expect(
       screen.getByRole("button", { name: /\$2500/ }).getAttribute("title"),
     ).toContain("Credits 余额 62,500");
@@ -331,7 +337,7 @@ describe("ChatGPT Credits balance", () => {
       screen.getByRole("button", { name: "查看 2 次重置各自的到期时间" }),
     );
     const dialog = screen.getByRole("dialog", { name: "存下的限额重置" });
-    // 两次到期日 + 一条余额
+    // Two expiry dates + one balance
     expect(within(dialog).getAllByRole("listitem")).toHaveLength(3);
     expect(within(dialog).getByText("Credits")).toBeInTheDocument();
     expect(within(dialog).getByText("62,500")).toBeInTheDocument();

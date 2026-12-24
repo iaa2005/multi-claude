@@ -1,6 +1,6 @@
-//! 模型列表获取命令
+//! Model list fetching commands
 //!
-//! 提供 Tauri 命令，供前端在供应商表单中获取可用模型列表。
+//! Provides Tauri commands for the frontend to get the available model list in the provider form.
 
 use crate::services::model_fetch::{self, FetchedModel};
 use serde::Serialize;
@@ -15,10 +15,11 @@ pub struct OpenCodeModelRef {
 
 const OPENCODE_MODELS_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(20);
 
-/// 获取 OpenCode 当前运行时可用的模型。
+/// Get the models currently available to the OpenCode runtime.
 ///
-/// 复用工具更新页的 CLI 定位逻辑执行 `opencode models`，因此会包含 OpenCode
-/// 已加载的 OAuth 模型与 Zen 免费模型，而不是只读取 opencode.json。
+/// Reuses the CLI location logic of the tool update page to run `opencode models`, so it includes
+/// the OAuth models OpenCode has loaded and the free Zen models, instead of only reading
+/// opencode.json.
 #[tauri::command]
 pub async fn get_opencode_models() -> Result<Vec<OpenCodeModelRef>, String> {
     tokio::task::spawn_blocking(|| {
@@ -87,10 +88,11 @@ fn parse_opencode_models(output: &str) -> Vec<OpenCodeModelRef> {
         .collect()
 }
 
-/// 获取供应商的可用模型列表
+/// Get the provider's available model list
 ///
-/// 使用 OpenAI 兼容的 GET /v1/models 端点。优先使用 `models_url` 精确覆写；
-/// 否则对 baseURL 生成候选列表（含「剥离 Anthropic 兼容子路径」兜底），按序尝试。
+/// Uses the OpenAI-compatible GET /v1/models endpoint. `models_url` is preferred as an exact
+/// override; otherwise a candidate list is generated from baseURL (including a "strip the
+/// Anthropic-compatible subpath" fallback) and tried in order.
 #[tauri::command(rename_all = "camelCase")]
 pub async fn fetch_models_for_config(
     base_url: String,
@@ -101,7 +103,8 @@ pub async fn fetch_models_for_config(
     api_format: Option<String>,
     request_headers: Option<BTreeMap<String, String>>,
 ) -> Result<Vec<FetchedModel>, String> {
-    // 与转发 / 检测路径共用 parse_custom_user_agent：非法 UA 静默忽略（不阻断取模型）。
+    // Shares parse_custom_user_agent with the forwarding / detection paths: an invalid UA is
+    // silently ignored (doesn't block fetching models).
     let user_agent = crate::provider::parse_custom_user_agent(custom_user_agent.as_deref())
         .ok()
         .flatten();

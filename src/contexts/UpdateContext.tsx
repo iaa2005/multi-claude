@@ -11,17 +11,17 @@ import { checkForUpdate } from "../lib/updater";
 import { extractErrorMessage } from "../utils/errorUtils";
 
 interface UpdateContextValue {
-  // 更新状态
+  // Update state
   hasUpdate: boolean;
   updateInfo: UpdateInfo | null;
   isChecking: boolean;
   error: string | null;
 
-  // 提示状态
+  // Notification state
   isDismissed: boolean;
   dismissUpdate: () => void;
 
-  // 操作方法
+  // Actions
   checkUpdate: () => Promise<boolean>;
   resetDismiss: () => void;
 }
@@ -30,7 +30,7 @@ const UpdateContext = createContext<UpdateContextValue | undefined>(undefined);
 
 export function UpdateProvider({ children }: { children: React.ReactNode }) {
   const DISMISSED_VERSION_KEY = "ccswitch:update:dismissedVersion";
-  const LEGACY_DISMISSED_KEY = "dismissedUpdateVersion"; // 兼容旧键
+  const LEGACY_DISMISSED_KEY = "dismissedUpdateVersion"; // Compatibility with the old key
 
   const [hasUpdate, setHasUpdate] = useState(false);
   const [updateInfo, setUpdateInfo] = useState<UpdateInfo | null>(null);
@@ -38,12 +38,12 @@ export function UpdateProvider({ children }: { children: React.ReactNode }) {
   const [error, setError] = useState<string | null>(null);
   const [isDismissed, setIsDismissed] = useState(false);
 
-  // 从 localStorage 读取已关闭的版本
+  // Read the dismissed version from localStorage
   useEffect(() => {
     const current = updateInfo?.availableVersion;
     if (!current) return;
 
-    // 读取新键；若不存在，尝试迁移旧键
+    // Read the new key; if absent, try to migrate the old key
     let dismissedVersion = localStorage.getItem(DISMISSED_VERSION_KEY);
     if (!dismissedVersion) {
       const legacy = localStorage.getItem(LEGACY_DISMISSED_KEY);
@@ -72,7 +72,8 @@ export function UpdateProvider({ children }: { children: React.ReactNode }) {
         setHasUpdate(true);
         setUpdateInfo(result.info);
 
-        // 检查是否已经关闭过这个版本的提醒
+        // Check whether the reminder for this version has already been
+        // dismissed
         let dismissedVersion = localStorage.getItem(DISMISSED_VERSION_KEY);
         if (!dismissedVersion) {
           const legacy = localStorage.getItem(LEGACY_DISMISSED_KEY);
@@ -83,18 +84,18 @@ export function UpdateProvider({ children }: { children: React.ReactNode }) {
           }
         }
         setIsDismissed(dismissedVersion === result.info.availableVersion);
-        return true; // 有更新
+        return true; // Update available
       } else {
         setHasUpdate(false);
         setUpdateInfo(null);
         setIsDismissed(false);
-        return false; // 已是最新
+        return false; // Already up to date
       }
     } catch (err) {
       console.error("检查更新失败:", err);
       setError(extractErrorMessage(err) || "检查更新失败");
       setHasUpdate(false);
-      throw err; // 抛出错误让调用方处理
+      throw err; // Throw the error for the caller to handle
     } finally {
       setIsChecking(false);
       isCheckingRef.current = false;
@@ -105,7 +106,7 @@ export function UpdateProvider({ children }: { children: React.ReactNode }) {
     setIsDismissed(true);
     if (updateInfo?.availableVersion) {
       localStorage.setItem(DISMISSED_VERSION_KEY, updateInfo.availableVersion);
-      // 清理旧键
+      // Clean up the old key
       localStorage.removeItem(LEGACY_DISMISSED_KEY);
     }
   }, [updateInfo?.availableVersion]);
@@ -116,9 +117,9 @@ export function UpdateProvider({ children }: { children: React.ReactNode }) {
     localStorage.removeItem(LEGACY_DISMISSED_KEY);
   }, []);
 
-  // 应用启动时自动检查更新
+  // Check for updates automatically at app startup
   useEffect(() => {
-    // 延迟1秒后检查，避免影响启动体验
+    // Check after a 1 second delay, to avoid affecting the startup experience
     const timer = setTimeout(() => {
       checkUpdate().catch(console.error);
     }, 1000);

@@ -1,10 +1,12 @@
-//! Codex rollout 文件的两种形态：`rollout-*.jsonl` 与压缩后的 `rollout-*.jsonl.zst`。
+//! The two forms of a Codex rollout file: `rollout-*.jsonl` and the compressed
+//! `rollout-*.jsonl.zst`.
 //!
-//! Codex 的 `[features] local_thread_store_compression`（以及不受该开关控制的
-//! app-server `rollout/compress`）会把 7 天没动过的 rollout 压成同名 `.jsonl.zst`
-//! （单帧 zstd、保留 mtime）并删掉原文件；在压缩过的会话上继续对话时，Codex
-//! 先解压回 `.jsonl` 再追加。会话管理、用量导入、历史分桶迁移都经这里读写，
-//! 两种形态对它们透明。
+//! Codex's `[features] local_thread_store_compression` (as well as app-server `rollout/compress`,
+//! which is not controlled by that switch) compresses rollouts untouched for 7 days into a
+//! `.jsonl.zst` of the same name (single-frame zstd, mtime preserved) and deletes the original;
+//! when a compressed session is continued, Codex first decompresses it back to `.jsonl` and then
+//! appends. Session management, usage import and history bucket migration all read and write
+//! through here, so both forms are transparent to them.
 
 use std::collections::HashSet;
 use std::fs::File;
@@ -17,14 +19,15 @@ use crate::error::AppError;
 const COMPRESSED_SUFFIX: &str = ".zst";
 const PLAIN_SUFFIX: &str = ".jsonl";
 const READER_CAPACITY: usize = 1 << 20;
-/// 与 Codex 压缩时用的级别无关，只用于 MultiClaude 原地改写压缩文件（历史分桶迁移）。
+/// Unrelated to the level Codex uses when compressing; only used when MultiClaude rewrites a
+/// compressed file in place (history bucket migration).
 const WRITE_LEVEL: i32 = 3;
 
 fn file_name(path: &Path) -> Option<&str> {
     path.file_name().and_then(|name| name.to_str())
 }
 
-/// 是否为压缩形态（`*.jsonl.zst`）。
+/// Whether this is the compressed form (`*.jsonl.zst`).
 pub fn is_compressed(path: &Path) -> bool {
     file_name(path).is_some_and(|name| {
         name.strip_suffix(COMPRESSED_SUFFIX)
@@ -32,12 +35,12 @@ pub fn is_compressed(path: &Path) -> bool {
     })
 }
 
-/// 是否为 rollout 文件（`*.jsonl` 或 `*.jsonl.zst`），只看扩展名。
+/// Whether this is a rollout file (`*.jsonl` or `*.jsonl.zst`), judged by extension only.
 pub fn is_rollout_file(path: &Path) -> bool {
     path.extension().and_then(|ext| ext.to_str()) == Some("jsonl") || is_compressed(path)
 }
 
-/// 去掉 `.zst` 后的普通形态路径；普通路径原样返回。
+/// The plain-form path with `.zst` removed; a plain path is returned unchanged.
 pub fn logical_path(path: &Path) -> PathBuf {
     match file_name(path)
         .filter(|_| is_compressed(path))
@@ -48,7 +51,7 @@ pub fn logical_path(path: &Path) -> PathBuf {
     }
 }
 
-/// 另一种形态的路径：`x.jsonl` ↔ `x.jsonl.zst`。不是 rollout 文件时返回 `None`。
+/// Path of the other form: `x.jsonl` ↔ `x.jsonl.zst`. Returns `None` if it is not a rollout file.
 pub fn sibling(path: &Path) -> Option<PathBuf> {
     if is_compressed(path) {
         return Some(logical_path(path));
@@ -60,12 +63,13 @@ pub fn sibling(path: &Path) -> Option<PathBuf> {
     Some(path.with_file_name(format!("{name}{COMPRESSED_SUFFIX}")))
 }
 
-/// 按行读取，压缩文件透明解压。
+/// Reads line by line; compressed files are decompressed transparently.
 pub fn open_reader(path: &Path) -> io::Result<Box<dyn BufRead + Send>> {
     reader_from_file(path, File::open(path)?)
 }
 
-/// 同 [`open_reader`]，用调用方已打开的文件（调用方还要从同一句柄取元数据时用）。
+/// Same as [`open_reader`], using a file already opened by the caller (for when the caller also
+/// needs metadata from the same handle).
 pub fn reader_from_file(path: &Path, file: File) -> io::Result<Box<dyn BufRead + Send>> {
     if is_compressed(path) {
         let decoder = zstd::stream::read::Decoder::new(file)?;
@@ -75,7 +79,7 @@ pub fn reader_from_file(path: &Path, file: File) -> io::Result<Box<dyn BufRead +
     }
 }
 
-/// 读出全文（UTF-8），压缩文件先解压。
+/// Reads the whole text (UTF-8), decompressing compressed files first.
 pub fn read_to_string(path: &Path) -> io::Result<String> {
     if !is_compressed(path) {
         return std::fs::read_to_string(path);
@@ -85,10 +89,12 @@ pub fn read_to_string(path: &Path) -> io::Result<String> {
     Ok(text)
 }
 
-/// 原子写回；压缩路径先编码成 zstd，保持文件原有形态。
+/// Atomic write-back; a compressed path is encoded to zstd first, keeping the file in its original
+/// form.
 ///
-/// 压缩形态还保留原 mtime：会话列表不解压结尾，压缩会话的最后活跃时间就是 mtime
-/// （Codex 压缩时也保留了它），改写元数据不该让老会话显示成刚刚活跃。
+/// The compressed form also keeps the original mtime: the session list does not decompress the
+/// tail, so the last-active time of a compressed session is its mtime (Codex preserved it when
+/// compressing too), and rewriting metadata should not make an old session show as just active.
 pub fn write_rollout(path: &Path, bytes: &[u8]) -> Result<(), AppError> {
     if !is_compressed(path) {
         return atomic_write(path, bytes);
@@ -109,7 +115,8 @@ pub fn write_rollout(path: &Path, bytes: &[u8]) -> Result<(), AppError> {
     Ok(())
 }
 
-/// 逻辑文件名（去掉 `.zst`）。`path` 可以是任意平台的路径字符串（游标里存的原样）。
+/// Logical file name (with `.zst` removed). `path` can be a path string from any platform (as
+/// stored in the cursor).
 pub fn logical_file_name(path: &str) -> &str {
     let name = path.rsplit(['/', '\\']).next().unwrap_or(path);
     match name.strip_suffix(COMPRESSED_SUFFIX) {
@@ -118,8 +125,9 @@ pub fn logical_file_name(path: &str) -> &str {
     }
 }
 
-/// 同一逻辑名的两种形态同时存在时（压缩或解压的瞬间）只留普通形态：
-/// 它是 Codex 正在写的那份，内容不少于压缩那份。保持原有顺序。
+/// When both forms of the same logical name exist at once (the moment of compressing or
+/// decompressing), keep only the plain one: it is the one Codex is writing, and its content is no
+/// less than the compressed one. Preserves the original order.
 pub fn dedupe_siblings(paths: Vec<PathBuf>) -> Vec<PathBuf> {
     let plain: HashSet<PathBuf> = paths
         .iter()

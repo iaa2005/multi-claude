@@ -110,7 +110,7 @@ const renderPanel = (
     </QueryClientProvider>,
   );
 
-/** 模拟编辑页发起、一直没完成的保存 */
+/** Simulate a save started from the edit page that never completed */
 function PendingEditorSave() {
   const save = useMutation({
     mutationKey: ["mcp", "upsert"],
@@ -169,7 +169,8 @@ describe("UnifiedMcpPanel", () => {
     };
     renderPanel();
     expect(rowNames()).toEqual(["alpha", "beta"]);
-    // 第二行显示命令 / 去掉协议的 URL，不显示请求头
+    // The second line shows the command / the URL without protocol, not the
+    // request headers
     expect(screen.getByText("uvx fetch-tool")).toBeInTheDocument();
     expect(screen.getByText("beta.example.com/mcp")).toBeInTheDocument();
     expect(screen.queryByText(/secret-token/)).not.toBeInTheDocument();
@@ -293,7 +294,8 @@ describe("UnifiedMcpPanel", () => {
           expect.objectContaining({ closeButton: true }),
         ),
       );
-      // 全部失败没有可撤销的，部分失败只撤销写成功的那些
+      // When all fail there is nothing to undo; on partial failure only the
+      // ones written successfully are undone
       expect(Boolean(expected.mock.calls[0][1].action)).toBe(
         level === "warning",
       );
@@ -474,7 +476,7 @@ describe("UnifiedMcpPanel", () => {
       expect.anything(),
     );
 
-    // 再来一次全部成功：通知条消失
+    // Do it again and all succeed: the notice bar disappears
     await userEvent.click(
       screen.getByRole("button", { name: "mcpPage.moreActions" }),
     );

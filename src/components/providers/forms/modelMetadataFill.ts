@@ -1,5 +1,7 @@
-// 从拉取列表选中模型后，把查到的已知参数换成各应用的字段格式补进这一行。
-// 统一规则：只补空着的字段，用户填过的值一律不动；布尔和模态只往「支持」方向补。
+// After a model is picked from the fetched list, convert the known parameters
+// found into each app's field format and fill them into the row.
+// Uniform rule: only fill empty fields and never touch values the user filled;
+// booleans and modalities only fill toward "supported".
 
 import type { KnownModelMetadata } from "@/lib/modelMetadata";
 import type { CodexCatalogModel, OpenClawModel, OpenCodeModel } from "@/types";
@@ -9,14 +11,14 @@ import {
   type PiThinkingLevelMap,
 } from "@/config/piThinkingProfiles";
 
-/** 补全前后是否不同：没补上任何字段时不提示用户。 */
+/** Whether it differs before and after filling: don't notify the user when no field was filled. */
 export const metadataFilledAnything = (before: unknown, after: unknown) =>
   JSON.stringify(before) !== JSON.stringify(after);
 
 const isBlank = (value: unknown) =>
   value === undefined || value === null || String(value).trim() === "";
 
-/** 只认文字和图片两种输入（Codex / OpenClaw / Pi 的模态字段只有这两种）。 */
+/** Only recognize text and image inputs (the modality fields of Codex / OpenClaw / Pi only have these two). */
 function textImageModalities(
   modalities: string[] | undefined,
 ): string[] | undefined {
@@ -34,7 +36,7 @@ export function fillCodexCatalogModel<T extends CodexCatalogModel>(
     next.contextWindow = String(metadata.contextWindow);
   }
   if (!row.reasoningLevels?.length && metadata.reasoningEfforts) {
-    // 按 Codex 的档位顺序排，丢掉它不认识的值。
+    // Order by Codex's tier order and drop values it doesn't recognize.
     const levels = knownLevels.filter((level) =>
       metadata.reasoningEfforts?.includes(level),
     );
@@ -69,7 +71,7 @@ export function fillOpenClawModel(
     metadata.inputModalities?.includes("image") &&
     !model.input.includes("image")
   ) {
-    // 新建的行默认只有 text，模型支持图片就补上。
+    // New rows default to text only; add image if the model supports it.
     next.input = [...model.input, "image"];
   }
   if (!model.cost && metadata.cost) {
@@ -106,8 +108,10 @@ export function fillOpenCodeModel(
       output: metadata.outputModalities ?? ["text"],
     };
   }
-  // OpenCode 只给 reasoning 为真的模型生成思考档位（ctrl+t）。只补 true：
-  // 写 false 会盖住 models.dev 同名条目，用户明确写的 false 也不动。
+  // OpenCode only generates thinking tiers (ctrl+t) for models whose reasoning
+  // is true. Only fill true:
+  // writing false would mask the models.dev entry of the same name, and a false
+  // the user wrote explicitly isn't touched either.
   if (model.reasoning === undefined && metadata.reasoning === true) {
     next.reasoning = true;
   }
@@ -117,10 +121,12 @@ export function fillOpenCodeModel(
 const PI_EFFORT_LEVELS = PI_THINKING_LEVELS.filter((level) => level !== "off");
 
 /**
- * 把 effort 档位转成 Pi 的 thinkingLevelMap，规则照搬 Pi 官方从 models.dev 生成
- * 内置模型目录的 `getEffortThinkingLevelMap`：列出的档位发同名值，没列出的写
- * `null` 隐藏；`off` 在列出 `none` 时发 `"none"`，否则同样隐藏。一个 Pi 档位都
- * 对不上时不生成。
+ * Convert effort tiers into Pi's thinkingLevelMap, copying the rules of
+ * `getEffortThinkingLevelMap`, which Pi officially uses to generate its
+ * built-in model catalog from models.dev: listed tiers send the same-named
+ * value, unlisted ones are written `null` to hide them; `off` sends `"none"`
+ * when `none` is listed, and is otherwise hidden too. Not generated when no Pi
+ * tier matches at all.
  */
 export function piThinkingLevelMapFromEfforts(
   efforts: readonly string[] | undefined,
@@ -149,8 +155,10 @@ export interface PiProviderProtocol {
 }
 
 /**
- * Pi 运行时对 Chat Completions 的思考行为探测（`detectCompat`）：按供应商 ID 和
- * 地址认出思考格式、是否发送 `reasoning_effort`，compat 里写明的值优先。
+ * Pi's runtime detection of thinking behavior for Chat Completions
+ * (`detectCompat`): recognizes the thinking format and whether to send
+ * `reasoning_effort` by provider ID and address, with values written in compat
+ * taking priority.
  */
 function piCompletionsThinking({
   baseUrl,
@@ -197,10 +205,11 @@ function piCompletionsThinking({
 }
 
 /**
- * Pi 会不会把档位原样作为 `reasoning_effort` 发给上游。Pi 官方只在这种协议下用
- * effort 档位生成映射（`supportsDirectReasoningEffort`）：Responses 总是；Chat
- * Completions 看 `piCompletionsThinking`。Anthropic 等协议还需要额外的 compat，
- * 不生成。
+ * Whether Pi sends the tier to the upstream as is as `reasoning_effort`. Pi
+ * officially generates the mapping from effort tiers only under such protocols
+ * (`supportsDirectReasoningEffort`): Responses always; Chat Completions depends
+ * on `piCompletionsThinking`. Protocols such as Anthropic also need extra
+ * compat, so nothing is generated.
  */
 export function piSendsReasoningEffort(protocol: PiProviderProtocol): boolean {
   if (protocol.api === "openai-responses") return true;
@@ -210,10 +219,13 @@ export function piSendsReasoningEffort(protocol: PiProviderProtocol): boolean {
 }
 
 /**
- * 预设映射能否用在这一行：协议必须相同，预设显式写的 compat 不能与用户已写的值
- * 冲突；Chat Completions 还要求补上缺的 compat 之后，Pi 探测出的思考格式和是否
- * 发送 `reasoning_effort` 与预设一致（预设可能依赖 Pi 按地址探测的默认值）。
- * 能用时返回映射和需要补进模型的 compat。
+ * Whether the preset mapping can be used for this row: the protocol must be the
+ * same, and the compat the preset writes explicitly must not conflict with
+ * values the user already wrote; Chat Completions additionally requires that
+ * after adding the missing compat, the thinking format and whether
+ * `reasoning_effort` is sent as detected by Pi match the preset (the preset may
+ * depend on defaults Pi detects by address).
+ * Returns the mapping and the compat to add to the model when usable.
  */
 export function piPresetThinkingFor(
   piThinking: KnownModelMetadata["piThinking"],

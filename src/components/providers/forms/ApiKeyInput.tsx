@@ -13,9 +13,9 @@ interface ApiKeyInputProps {
   required?: boolean;
   label?: string;
   id?: string;
-  /** 标签行右侧（「获取 API Key ↗」） */
+  /** Right side of the label row ("获取 API Key ↗" (Get API Key)) */
   labelAside?: React.ReactNode;
-  /** 输入框下方的说明文字 */
+  /** Explanation text below the input */
   hint?: React.ReactNode;
 }
 
@@ -55,8 +55,9 @@ const ApiKeyInput: React.FC<ApiKeyInputProps> = ({
           onChange={(e) => onChange(e.target.value)}
           placeholder={placeholder ?? t("apiKeyInput.placeholder")}
           disabled={disabled}
-          // 只标给读屏，不用原生 required：空 Key 由表单校验弹「仍要保存」确认，
-          // 原生校验会抢先拦下提交
+          // Marked only for screen readers, no native required: an empty Key
+          // makes form validation pop a "save anyway" confirmation, while
+          // native validation would intercept the submit first
           aria-required={required || undefined}
           autoComplete="off"
           className={cn(

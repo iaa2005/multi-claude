@@ -9,12 +9,13 @@ import { useReaderT } from "./i18n";
 import { PathChip } from "./PathChip";
 import { SessionImageLightbox } from "./SessionImageLightbox";
 
-/** 离视口多近开始取图（规则 13：进入视口附近才请求） */
+/** How close to the viewport to start fetching the image (rule 13: request only when near the viewport) */
 const PRELOAD_MARGIN = "200px";
 
 /**
- * 元素是否进入视口附近；进入后保持 true（图片取过就留着）。
- * 没有 IntersectionObserver 的环境直接视为可见。
+ * Whether the element is near the viewport; once entered it stays true (a
+ * fetched image is kept).
+ * Environments without IntersectionObserver are treated as visible.
  */
 const useNearViewport = () => {
   const ref = useRef<HTMLSpanElement | null>(null);
@@ -43,12 +44,12 @@ const useNearViewport = () => {
 export interface SessionImageProps {
   image: ImageRef;
   alt: string;
-  /** thumb：提问贴图缩略图（高 96）；result：工具结果截图（宽随容器、最高 320） */
+  /** thumb: prompt attachment thumbnail (height 96); result: tool result screenshot (width follows container, max 320) */
   variant?: "thumb" | "result";
   className?: string;
 }
 
-/** 会话图片：懒加载缩略图，点击开灯箱；失败时本地文件显示路径 chip */
+/** Session image: lazy-loaded thumbnail, click to open the lightbox; on failure local files show a path chip */
 export const SessionImage = memo(function SessionImage({
   image,
   alt,
@@ -139,7 +140,7 @@ export const SessionImage = memo(function SessionImage({
   );
 });
 
-/** 一组缩略图（提问贴图、结果截图共用） */
+/** A group of thumbnails (shared by prompt attachments and result screenshots) */
 export const SessionImageGrid = memo(function SessionImageGrid({
   images,
   variant = "thumb",

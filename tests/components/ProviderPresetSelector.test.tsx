@@ -95,7 +95,8 @@ const entries: PresetEntry[] = [
   },
 ];
 
-// 同一家的四个版本：套餐 × 地区成完整网格（文件顺序故意打乱；显示时按 planOrder 排）
+// Four versions of the same vendor: plan × region form a complete grid (file
+// order deliberately shuffled; ordered by planOrder for display)
 const kimiEntries: PresetEntry[] = [
   {
     id: "kimi-cn",
@@ -133,7 +134,7 @@ const kimiEntries: PresetEntry[] = [
 ];
 const familyEntries: PresetEntry[] = [...entries, ...kimiEntries];
 
-// 只在一个维度上变化的一家（智谱：国内 / 海外）
+// A vendor varying in only one dimension (Zhipu: domestic / overseas)
 const zhipuFamily: PresetEntry[] = [
   {
     id: "glm-cn",
@@ -151,7 +152,8 @@ const zhipuFamily: PresetEntry[] = [
   },
 ];
 
-// 两维都变但缺格子（腾讯在 Codex 里多一个只有国内的按量付费）
+// Both dimensions vary but cells are missing (Tencent has an extra
+// domestic-only pay-as-you-go in Codex)
 const tencentPartial: PresetEntry[] = [
   ["tp-cn", "tokenPlan", "cn"],
   ["tp-intl", "tokenPlan", "intl"],
@@ -203,7 +205,8 @@ describe("preset families", () => {
     const rows = groupPresetRows(familyEntries);
     expect(rows).toHaveLength(entries.length + 1);
     const kimi = rows.find((row) => row.family === "kimi");
-    // 先按套餐（planOrder），同一套餐里先国内后海外
+    // First by plan (planOrder), within the same plan domestic first then
+    // overseas
     expect(kimi?.versions.map((entry) => entry.id)).toEqual([
       "kimi-cn",
       "kimi-intl",
@@ -220,9 +223,9 @@ describe("preset families", () => {
       ]);
     expect(hits("kimi")).toEqual([["family:kimi", []]]);
     expect(hits("coding")).toEqual([["family:kimi", [2, 3]]]);
-    // 带点的词可以命中某个版本自己的完整域名
+    // Words with a dot can match a version's own full domain
     expect(hits("kimi.ai")).toEqual([["family:kimi", [1]]]);
-    // 别名算整家命中
+    // An alias counts as a whole-vendor hit
     expect(hits("moonshot")).toEqual([["family:kimi", []]]);
   });
 
@@ -259,7 +262,7 @@ describe("preset families", () => {
       "enterprisePro|cn",
       "enterprisePro|intl",
     ]);
-    // 没写 planOrder 的保持文件顺序
+    // Ones without planOrder keep file order
     expect(versionsOf("volcengine")).toEqual([
       "agentPlan",
       "codingPlan",
@@ -289,7 +292,8 @@ describe("preset families", () => {
       plans: ["tokenPlan", "enterpriseLite", "enterprisePro"],
       regions: ["cn", "intl"],
     });
-    // Codex 的腾讯多一个只有国内的混元：不成网格，用下拉
+    // Codex's Tencent has an extra domestic-only Hunyuan: not a grid, use a
+    // dropdown
     expect(layoutOf(codexProviderPresets, "tencent")).toEqual({
       kind: "list",
     });
@@ -301,7 +305,7 @@ describe("preset families", () => {
       kind: "single",
       dimension: "region",
     });
-    // 两维都没写：用域名区分
+    // Neither dimension written: tell apart by domain
     expect(layoutOf(claude, "sudocode")).toEqual({
       kind: "single",
       dimension: null,
@@ -362,7 +366,8 @@ function TwoSteps({
   const [step, setStep] = useState<"pick" | "form">("pick");
   const [host, setHost] = useState<HTMLDivElement | null>(null);
   const [selected, setSelected] = useState<string | null>("custom");
-  // 表单的替身：选预设时程序重填（清空 Key），用户可以手动输入
+  // Form stand-in: the program refills on preset selection (clearing the Key),
+  // and the user can type manually
   const [apiKey, setApiKey] = useState("");
   const state: PresetStepState = {
     appId: "claude",
@@ -398,7 +403,8 @@ function TwoSteps({
 
 describe("ProviderPresetSelector", () => {
   beforeAll(() => {
-    // Radix Select 打开时会滚动到选中项，jsdom 没有 scrollIntoView
+    // Radix Select scrolls to the selected item on open, and jsdom has no
+    // scrollIntoView
     Element.prototype.scrollIntoView ??= vi.fn();
   });
 
@@ -408,7 +414,9 @@ describe("ProviderPresetSelector", () => {
     render(<TwoSteps onPresetChange={onPresetChange} />);
 
     const host = await screen.findByTestId("host");
-    // 自定义配置固定第一行；其余按分类分段（账号登录 → 模型厂商 → 第三方平台 → 云服务商），段内按名称
+    // Custom config is fixed on the first row; the rest are sectioned by
+    // category (account login → model vendors → third-party platforms → cloud
+    // providers), by name within a section
     const rows = within(host)
       .getAllByRole("button")
       .filter((button) => !button.hasAttribute("aria-pressed"));
@@ -493,7 +501,7 @@ describe("ProviderPresetSelector", () => {
     await user.click(within(host).getByRole("button", { name: "Kimi" }));
     expect(onPresetChange).toHaveBeenLastCalledWith("kimi-cn");
 
-    // 完整网格：套餐一组、地区一组
+    // Complete grid: one group for plan, one for region
     const plans = () =>
       within(
         screen.getByRole("group", { name: "providerPreset.planLabel" }),
@@ -517,16 +525,16 @@ describe("ProviderPresetSelector", () => {
     expect(regions()[0]).toHaveAttribute("aria-pressed", "true");
 
     await user.click(regions()[1]);
-    // 没手动改过表单：直接切，不弹确认
+    // The form wasn't edited by hand: switch directly without a confirmation
     expect(
       screen.queryByText("providerPreset.switchVersionTitle"),
     ).not.toBeInTheDocument();
     expect(onPresetChange).toHaveBeenLastCalledWith("kimi-intl");
-    // 换版本留在第 2 步
+    // Changing version stays on step 2
     expect(screen.queryByTestId("host")).not.toBeInTheDocument();
     expect(regions()[1]).toHaveAttribute("aria-pressed", "true");
 
-    // 切套餐时地区保持海外
+    // Switching plan keeps the region overseas
     await user.click(plans()[1]);
     expect(onPresetChange).toHaveBeenLastCalledWith("kimi-coding-intl");
     expect(plans()[1]).toHaveAttribute("aria-pressed", "true");
@@ -630,7 +638,7 @@ describe("ProviderPresetSelector", () => {
     ).toBeInTheDocument();
     expect(onPresetChange).not.toHaveBeenCalled();
 
-    // 取消：不切，Key 还在
+    // Cancel: don't switch, the Key is still there
     await user.click(screen.getByRole("button", { name: "common.cancel" }));
     await waitFor(() =>
       expect(
@@ -641,7 +649,8 @@ describe("ProviderPresetSelector", () => {
     expect(plans()[0]).toHaveAttribute("aria-pressed", "true");
     expect(screen.getByLabelText("api-key")).toHaveValue("sk-typed");
 
-    // 确认：切过去、表单重填；重填之后再切不用确认
+    // Confirm: switch and refill the form; switching again after the refill
+    // needs no confirmation
     await user.click(plans()[1]);
     await user.click(
       await screen.findByRole("button", {
@@ -674,7 +683,7 @@ describe("ProviderPresetSelector", () => {
       }),
       "coding",
     );
-    // 命中两个编程订阅版本，选中第一个
+    // Two Coding Plan versions hit, the first is selected
     expect(
       within(host).getByText("providerPreset.matchedVersions"),
     ).toBeInTheDocument();

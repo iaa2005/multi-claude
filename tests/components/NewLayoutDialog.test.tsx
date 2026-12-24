@@ -62,7 +62,8 @@ describe("NewLayoutDialog", () => {
         screen.queryByText("newLayoutNotice.title"),
       ).not.toBeInTheDocument(),
     );
-    // 这个弹窗介绍的就是新版本，更新摘要一并记成已看，不会接着再弹一个
+    // This dialog introduces the new version itself; the update summary is
+    // marked as seen along with it, so another one doesn't pop up afterwards
     expect(mocks.save).toHaveBeenCalledWith(
       expect.objectContaining({
         newLayoutNoticeConfirmed: true,

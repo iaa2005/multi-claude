@@ -1,4 +1,4 @@
-//! 项目 Profile 管理命令
+//! Project Profile management commands
 
 use serde::Serialize;
 use tauri::{Emitter, Manager, State};
@@ -22,7 +22,8 @@ pub struct ProfileDto {
 
 impl From<Profile> for ProfileDto {
     fn from(profile: Profile) -> Self {
-        // 单条 payload 损坏不应拖垮整个列表：降级为默认值并记日志
+        // One corrupted payload should not take down the whole list: degrade to the default value
+        // and log it
         let payload = serde_json::from_str(&profile.payload).unwrap_or_else(|e| {
             log::warn!(
                 "解析 profile '{}' payload 失败，使用默认值: {e}",
@@ -40,7 +41,7 @@ impl From<Profile> for ProfileDto {
     }
 }
 
-/// 每个分组当前激活的项目 id（未使用项目时为 null）
+/// The currently active project id of each group (null when no project is used)
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct CurrentProfileIds {
@@ -56,12 +57,13 @@ pub struct ProfilesResponse {
     pub current_ids: CurrentProfileIds,
 }
 
-/// Profile 应用完成后的统一收尾：发事件 + 重建托盘菜单
+/// Common wrap-up after a Profile is applied: emit events + rebuild the tray menu
 ///
-/// 只对项目所属分组内的应用发 provider-switched。UI 与托盘两个入口必须
-/// 共用此函数，保证事件 payload 形状一致（前端 App.tsx 的
-/// provider-switched 监听依赖该形状）。`desktop_was_mapping` 是应用前
-/// Claude Desktop 是否在用模型映射卡，见 [`desktop_uses_mapping`]。
+/// Emit provider-switched only for apps in the group the project belongs to. Both the UI and tray
+/// entry points must share this function, to guarantee a consistent event payload shape (the
+/// provider-switched listener in the frontend App.tsx depends on that shape).
+/// `desktop_was_mapping` says whether Claude Desktop was using a model mapping card before
+/// applying, see [`desktop_uses_mapping`].
 pub fn emit_profile_apply_events(
     app: &tauri::AppHandle,
     state: &AppState,
@@ -112,7 +114,8 @@ pub fn emit_profile_apply_events(
     }
 }
 
-/// 应用项目前取一次：这个分组含 Claude Desktop 且它当前是模型映射卡。
+/// Taken once before applying a project: this group includes Claude Desktop and it is currently on
+/// a model mapping card.
 pub fn desktop_uses_mapping(state: &AppState, scope: ProfileScope) -> bool {
     scope.apps().contains(&AppType::ClaudeDesktop)
         && crate::claude_desktop_config::current_provider_uses_proxy(&state.db)
@@ -184,10 +187,11 @@ pub fn clear_current_profile(state: State<'_, AppState>, scope: String) -> Resul
         .map_err(|e| e.to_string())
 }
 
-/// 应用项目快照（只作用于发起页所属分组内的应用）。
+/// Apply a project snapshot (affects only apps in the group of the originating page).
 ///
-/// 注意：必须保持同步命令（跑在 Tauri 线程池）——`ProviderService::switch`
-/// 内部使用 block_on 获取切换锁，放进 async 命令会在运行时线程上 panic。
+/// Note: this must stay a synchronous command (running on the Tauri thread pool).
+/// `ProviderService::switch` uses block_on internally to acquire the switch lock, and putting it
+/// in an async command would panic on a runtime thread.
 #[tauri::command]
 pub fn apply_profile(
     app: tauri::AppHandle,

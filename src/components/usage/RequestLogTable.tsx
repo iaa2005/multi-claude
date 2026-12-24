@@ -29,15 +29,15 @@ import { getUsageProviderLabel, usageProviderTitle } from "./providerLabel";
 
 interface RequestLogTableProps {
   range: UsageRangeSelection;
-  /** 旧接口保留；时间范围由页面顶部的筛选统一控制 */
+  /** Old interface kept; the time range is controlled by the filter at the top of the page */
   rangeLabel?: string;
   appType?: string;
   providerName?: string;
   model?: string;
-  /** 状态码筛选（页签行右侧的下拉） */
+  /** Status code filter (dropdown on the right of the tab row) */
   statusCode?: number;
   refreshIntervalMs: number;
-  /** 点一行打开请求详情 */
+  /** Click a row to open the request details */
   onOpenDetail?: (requestId: string) => void;
 }
 
@@ -49,8 +49,9 @@ const isSameLocalDay = (a: Date, b: Date) =>
   a.getDate() === b.getDate();
 
 /**
- * 表格里的时间：今天（本地时区）只显示时刻「14:32:05」，
- * 别的日子显示「09-30 14:21」。完整时间放在悬停提示和详情抽屉里。
+ * Time in the table: today (local time zone) shows only the time "14:32:05",
+ * other days show "09-30 14:21". The full time is in the hover tip and the
+ * details drawer.
  */
 export function formatLogTime(createdAt: number, now = new Date()): string {
   const date = new Date(createdAt * 1000);
@@ -61,7 +62,7 @@ export function formatLogTime(createdAt: number, now = new Date()): string {
   return `${pad2(date.getMonth() + 1)}-${pad2(date.getDate())} ${clock}`;
 }
 
-/** 「2026-09-30 14:21:05」：悬停时看完整的本地时间。 */
+/** "2026-09-30 14:21:05": the full local time seen on hover. */
 export function formatLogFullTime(createdAt: number): string {
   const date = new Date(createdAt * 1000);
   return `${date.getFullYear()}-${pad2(date.getMonth() + 1)}-${pad2(
@@ -80,8 +81,10 @@ export function appDisplayName(appType: string): string {
 }
 
 /**
- * 请求日志「应用」列用的短名：图标已经区分了品牌（Claude Code / Desktop 靠角标），
- * 列里只留最短能认出的名字，把宽度让给供应商列。全名在悬停提示里。
+ * Short names for the "App" column of the request log: the icon already
+ * distinguishes the brand (Claude Code / Desktop by a corner badge), so the
+ * column keeps only the shortest recognizable name and gives the width to the
+ * provider column. The full name is in the hover tip.
  */
 const APP_SHORT_NAME: Record<AppId, string> = {
   claude: "Claude",
@@ -154,7 +157,8 @@ export function RequestLogTable({
 
   const language = i18n.resolvedLanguage || i18n.language || "en";
   const locale = getLocaleFromLanguage(language);
-  // 「今天」按本地时区判断；每次渲染（含自动刷新）取一次当前时间
+  // "Today" is judged in the local time zone; the current time is taken once
+  // per render (including auto refresh)
   const now = new Date();
 
   if (isLoading) {
@@ -170,14 +174,16 @@ export function RequestLogTable({
     const providerLabel = getUsageProviderLabel(log.providerName, t);
     const provider = providerLabel.shortLabel;
     const exactTps = formatOutputTokensPerSecond(log);
-    // 会话日志导入的请求没有首字计时，速度是按日志时间戳估的，前面带 ≈
+    // Requests imported from session logs have no first token timing; the speed
+    // is estimated from log timestamps and prefixed with ≈
     const estimatedTps =
       exactTps == null ? formatEstimatedTokensPerSecond(log) : null;
     const tps = exactTps ?? estimatedTps;
     const latency = parseFiniteNumber(log.latencyMs);
     const firstToken = parseFiniteNumber(log.firstTokenMs);
     const firstTokenText = formatFirstTokenSeconds(firstToken);
-    // 会话日志的耗时和首字都是按时间戳估的，带 ≈
+    // The duration and first token time of session logs are both estimated from
+    // timestamps, marked with ≈
     const isSession = isSessionLogRequest(log);
     const timing =
       latency != null && latency > 0
@@ -211,7 +217,7 @@ export function RequestLogTable({
         className={onOpenDetail ? usageTable.rowInteractive : usageTable.row}
         onClick={() => onOpenDetail?.(log.requestId)}
       >
-        {/* 时间、应用两列收紧到内容宽度（w-px），多出来的宽度留给后面的数值列 */}
+        {/* The time and app columns are tightened to content width (w-px), leaving the extra width to the numeric columns that follow */}
         <td className={cn(usageTable.td, "w-px")}>
           <button
             type="button"
@@ -255,9 +261,15 @@ export function RequestLogTable({
             <span className="sr-only">{appDisplayName(log.appType)}</span>
           </span>
         </td>
-        {/* 供应商、模型两列按比例取宽（max-w-0 让百分比宽度生效、内容截断）；
-            比例合计 32%：40% 时常见窗口下数值列就只剩内容宽度，左松右挤。模型名通常比供应商名长，
-            放不下的截断、悬停看全名 */}
+        {/*
+         * The provider and model columns take width proportionally (max-w-0
+         * makes the percentage width take effect and the content truncate); the
+         * proportions total 32%: at 40% the numeric columns are left with only
+         * their content width at common window sizes, loose on the left and
+         * cramped on the right. Model names are usually longer than provider
+         * names; what does not fit is truncated, and hovering shows the full
+         * name
+         */}
         <td className={cn(usageTable.td, "w-[14%] max-w-0")}>
           <span
             className="block truncate"
@@ -340,7 +352,7 @@ export function RequestLogTable({
   return (
     <div className="flex flex-col">
       <div className={usageTable.scroller}>
-        {/* 最小窗口（900）展开侧栏时表格区只有 644px：最小宽度超过它，最右的速度列就被挤到横向滚动里看不见 */}
+        {/* At the minimum window (900) with the sidebar expanded, the table area is only 644px: with a minimum width beyond it, the rightmost speed column gets pushed out of sight into horizontal scrolling */}
         <table
           className={cn(usageTable.table, "min-w-[620px]")}
           aria-label={t("usage.requestLogs")}

@@ -35,8 +35,8 @@ const TOOL_SEARCH_PROXY_NAME: &str = "tool_search";
 /// thinking should not be enabled (to avoid accidentally swallowing
 /// temperature/top_p), keeping normal sampling.
 pub(crate) fn effort_to_thinking_budget(effort: &str) -> Option<u64> {
-    // ultra 是 Codex 扩展档位，钳到 max 同档——落进 None 会让"选最深思考"
-    // 反而关掉 extended thinking。
+    // ultra is Codex's extended effort level, clamped to the same level as max -- letting it fall
+    // into None would make "choose the deepest thinking" turn extended thinking off instead.
     match effort.trim().to_ascii_lowercase().as_str() {
         "minimal" | "low" => Some(2048),
         "medium" => Some(8192),
@@ -380,9 +380,10 @@ pub fn responses_request_to_anthropic(
         result["stream"] = v.clone();
     }
 
-    // Reuse the Codex tool context so function, namespace, custom, tool_search, and
-    // dynamically loaded tools all receive stable flat names upstream.
-    // 压缩回合只要一段摘要，不带工具，与 Codex 本地压缩请求同形。
+    // Reuse the Codex tool context so function, namespace, custom, tool_search, and dynamically
+    // loaded tools all receive stable flat names upstream.
+    // A compaction turn only wants a summary and carries no tools, the same shape as Codex's
+    // local compaction request.
     let anth_tools: Vec<Value> = if tool_context.is_compaction_request() {
         Vec::new()
     } else {
@@ -655,8 +656,9 @@ fn convert_input_to_messages(
                     push_assistant_thinking_block(&mut messages, block);
                 }
             }
-            // Codex 远程压缩：触发条目换成压缩提示词，历史里的压缩条目换成摘要正文，
-            // 都作为用户文字（见 `codex_compaction`）。
+            // Codex remote compaction: the trigger item is replaced with the compaction prompt
+            // and compaction items in the history are replaced with the summary body, both as
+            // user text (see `codex_compaction`).
             Some("compaction_trigger") => {
                 push_block(
                     &mut messages,

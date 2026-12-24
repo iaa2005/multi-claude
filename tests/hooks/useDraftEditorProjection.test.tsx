@@ -89,7 +89,8 @@ describe("useDraftEditorProjection", () => {
 
     expect(apply).toHaveBeenCalledTimes(1);
     expect(apply).toHaveBeenCalledWith({ config: "B" });
-    // 底和投影成它的草稿一起交出去，保存时后端按草稿分开预设带的字段。
+    // The base and the draft projected from it are handed out together, and on
+    // save the backend separates the preset's fields by the draft.
     expect(onBase).toHaveBeenLastCalledWith({ config: "B" }, { config: "b" });
   });
 

@@ -1,5 +1,6 @@
-//! TOML 补丁器（Codex、Grok Build 的 `config.toml`），基于 `toml_edit`：注释、空行、
-//! 键的写法和表的位置都原样保留，只改补丁点名的键。
+//! TOML patcher (`config.toml` of Codex and Grok Build), based on `toml_edit`: comments, blank
+//! lines, the way keys are written and table positions are all kept as they are; only the keys
+//! named by the patch are changed.
 
 use std::collections::HashSet;
 use std::path::Path;
@@ -8,7 +9,7 @@ use toml_edit::{DocumentMut, Item, Table, TableLike, Value};
 
 use super::{decode_utf8, line_column, KeyPath, LivePatch, LiveWriteError};
 
-/// 按谓词清空的作用域：父表里所有命中谓词的键。
+/// Scope cleared by predicate: all keys in the parent table that match the predicate.
 #[derive(Clone)]
 pub struct TomlClearScope {
     pub parent: KeyPath,
@@ -17,15 +18,19 @@ pub struct TomlClearScope {
 
 #[derive(Clone, Default)]
 pub struct TomlPatch {
-    /// 先清空的关键字段。目标值里也有的键不删，留给 `set` 原位改值。
+    /// Key fields that are cleared first. Keys that also appear in the target values are not
+    /// removed, so `set` can change their values in place.
     pub clear: Vec<TomlClearScope>,
-    /// 按路径点名清掉的键或整张表（嵌在用户表里的模型名、上次写入的供应商表）。
+    /// Keys or whole tables cleared by naming their path (model names embedded in user tables, the
+    /// provider table written last time).
     pub remove: Vec<KeyPath>,
-    /// 目标值：已存在就原位替换（保留原来的位置和空白），不存在就追加。
+    /// Target values: replace in place if it exists (keeping its original position and
+    /// whitespace), otherwise append.
     pub set: Vec<(KeyPath, Item)>,
-    /// 缺失时才写入。
+    /// Written only when missing.
     pub seed: Vec<(KeyPath, Item)>,
-    /// 当前值等于其中之一才删除（不看空白和注释）。`set` 里有同一路径时跳过。
+    /// Removed only when the current value equals one of these (ignoring whitespace and comments).
+    /// Skipped when `set` has the same path.
     pub remove_if: Vec<(KeyPath, Vec<Value>)>,
 }
 
@@ -102,7 +107,8 @@ impl TomlPatch {
     }
 }
 
-/// 改一份已经解析好的 TOML 文档。实现了它的补丁可以直接交给引擎：解析、改、再输出。
+/// Modify an already parsed TOML document. A patch that implements this can be handed directly to
+/// the engine: parse, modify, output again.
 pub trait TomlDocPatch {
     fn apply_to(&self, path: &Path, doc: &mut DocumentMut) -> Result<(), LiveWriteError>;
 }
@@ -115,7 +121,8 @@ impl<T: TomlDocPatch> LivePatch for T {
     }
 }
 
-/// 在同一份文档上依次应用几个补丁（比如先应用编辑器里的改动，再换关键字段）。
+/// Apply several patches in order to the same document (for example, first apply the changes from
+/// the editor, then swap the key fields).
 pub struct TomlSteps<'a>(pub Vec<&'a dyn TomlDocPatch>);
 
 impl TomlDocPatch for TomlSteps<'_> {
@@ -130,7 +137,7 @@ impl TomlDocPatch for TomlPatch {
     }
 }
 
-/// 解析写前内容；文件不存在时是空文档。
+/// Parse the content as it was before the write; an empty document if the file does not exist.
 pub fn parse(path: &Path, pre: Option<&[u8]>) -> Result<DocumentMut, LiveWriteError> {
     let Some(bytes) = pre else {
         return Ok(DocumentMut::new());
@@ -147,19 +154,20 @@ pub fn parse(path: &Path, pre: Option<&[u8]>) -> Result<DocumentMut, LiveWriteEr
     })
 }
 
-/// 值的写法，不带两侧的空白和行尾注释。
+/// How the value is written, without surrounding whitespace and trailing comments.
 pub fn value_text(value: &Value) -> String {
     let mut value = value.clone();
     value.decor_mut().clear();
     value.to_string()
 }
 
-/// 值相同就算相同，不看两侧的空白和行尾注释。
+/// Equal values count as the same, ignoring surrounding whitespace and trailing comments.
 pub fn same_value(left: &Value, right: &Value) -> bool {
     value_text(left) == value_text(right)
 }
 
-/// 原位替换时沿用旧条目的空白、注释和表的位置，替换后这一行（这张表）不挪动。
+/// On in-place replacement, reuse the old entry's whitespace, comments and table position, so this
+/// line (this table) does not move after replacement.
 fn keep_layout(old: &Item, new: &mut Item) {
     match (old, new) {
         (Item::Value(old), Item::Value(new)) => *new.decor_mut() = old.decor().clone(),
@@ -179,7 +187,7 @@ fn split(key_path: &KeyPath) -> (&[String], &String) {
         .expect("patch paths must name a key, not the document root")
 }
 
-/// 路径上的这一段应该是表，却不是。
+/// This segment of the path should be a table but is not.
 pub fn shape_error(path: &Path, segments: &[String]) -> LiveWriteError {
     LiveWriteError::Shape {
         path: path.to_path_buf(),
@@ -188,7 +196,8 @@ pub fn shape_error(path: &Path, segments: &[String]) -> LiveWriteError {
     }
 }
 
-/// 沿路径找到表（标准表或内联表）；中途缺失返回 `None`，中途不是表报错。
+/// Find a table (standard or inline) along the path; returns `None` if something is missing on the
+/// way, and errors if something on the way is not a table.
 fn table_at_mut<'a>(
     path: &Path,
     root: &'a mut Table,
@@ -206,7 +215,8 @@ fn table_at_mut<'a>(
     Ok(Some(current))
 }
 
-/// 沿路径找到表，缺失的层级建成隐式标准表（不单独输出 `[a]` 表头）。
+/// Find a table along the path, creating missing levels as implicit standard tables (no separate
+/// `[a]` header is emitted).
 fn ensure_table_mut<'a>(
     path: &Path,
     root: &'a mut Table,

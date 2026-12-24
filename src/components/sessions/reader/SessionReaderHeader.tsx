@@ -60,7 +60,8 @@ import type { ReaderFilter } from "./turns";
 export const readerIconButton =
   "inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-control text-fg-2 transition-colors hover:bg-subtle hover:text-fg-1 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:pointer-events-none disabled:opacity-40";
 
-// ─── 页头：返回、标题、上一个 / 下一个、恢复、⋯ ───────────────────────────
+// ─── Header: back, title, previous / next, resume, ⋯
+// ───────────────────────────
 
 export interface SessionReaderHeaderProps {
   session: SessionMeta;
@@ -232,7 +233,9 @@ export const SessionReaderHeader = memo(function SessionReaderHeader({
       </div>
     );
   } else {
-    // 不能一键恢复：有命令就复制；没有命令按钮禁用，信息栏下面写原因
+    // When one-click resume isn't possible: copy the command if there is one;
+    // with no command the button is disabled and the reason is written below
+    // the info bar
     resume = (
       <Button
         variant="solid"
@@ -297,7 +300,8 @@ export const SessionReaderHeader = memo(function SessionReaderHeader({
           {rt("exportMarkdown")}
         </DropdownMenuItem>
         <DropdownMenuCheckboxItem
-          // 左边留出勾选标记的位置，避免和文字重叠
+          // Leave room on the left for the check mark, to avoid overlapping the
+          // text
           className={cn(sessionMenuItemClass, "ps-8")}
           checked={includeThinking}
           onCheckedChange={(value) => onIncludeThinkingChange(value === true)}
@@ -439,9 +443,10 @@ export const SessionReaderHeader = memo(function SessionReaderHeader({
   );
 });
 
-// ─── 信息栏 + 阅读工具 ────────────────────────────────────────────────────
+// ─── Info bar + reading tools
+// ────────────────────────────────────────────────────
 
-/** 「10月2日 15:25 → 17:33」+ 时长 */
+/** "10月2日 15:25 → 17:33" (Oct 2) + duration */
 const formatRange = (created?: number, last?: number) => {
   if (!created && !last) return { range: "", duration: null };
   if (!created || !last || created === last) {
@@ -467,7 +472,7 @@ export interface FindState {
 export interface SessionReaderToolbarProps {
   session: SessionMeta;
   failed: boolean;
-  /** 轮次索引（提问目录、次数统计） */
+  /** Turn index (question outline, count statistics) */
   turnIndex: TurnIndex[];
   messageCount: number;
   model?: string;
@@ -488,7 +493,7 @@ export interface SessionReaderToolbarProps {
   onCloseFind: () => void;
   onFindQueryChange: (query: string) => void;
   onStepFind: (delta: number) => void;
-  /** 导出为 Markdown 文件（和查找、显示选项放在同一行） */
+  /** Export as a Markdown file (on the same line as find and display options) */
   onExportMarkdown: () => void;
 }
 
@@ -499,8 +504,10 @@ const Sep = () => (
 );
 
 /**
- * 这个会话的总 Token 和 API 价花费，口径同用量统计（会话日志导入的用量）。
- * 没导入过（扫描关着、超过 30 天被汇总、应用没有用量来源）时不显示。
+ * Total tokens and API-price cost of this session, same definition as the usage
+ * statistics (usage imported from session logs). Not shown when nothing has
+ * been imported (scanning off, summarized after 30 days, the app has no usage
+ * source).
  */
 function SessionUsageSummary({ session }: { session: SessionMeta }) {
   const { i18n } = useTranslation();
@@ -575,7 +582,7 @@ export const SessionReaderToolbar = memo(function SessionReaderToolbar({
   return (
     <div className="flex shrink-0 flex-col border-b border-border py-1.5 pe-4 ps-6">
       <div className="flex min-h-8 flex-wrap items-center gap-x-2 gap-y-1">
-        {/* 各段整体换行，不再整行截断：路径标签留最小宽度，避免被挤到只剩图标、压住日期 */}
+        {/* Each segment wraps as a whole instead of truncating the whole line: the path label keeps a minimum width, to avoid being squeezed to just an icon and overlapping the date */}
         <div className="flex min-w-0 flex-1 basis-72 flex-wrap items-center gap-x-1.5 gap-y-0.5 text-caption tabular-nums text-fg-2">
           {session.projectDir ? (
             <PathChip
@@ -661,7 +668,7 @@ export const SessionReaderToolbar = memo(function SessionReaderToolbar({
                 <PanelRight className="h-4 w-4" strokeWidth={1.5} />
               </button>
             </HoverTip>
-            {/* 全部 / 对话 / 改动 三选一（原来两个互斥的开关），省出信息栏的宽度 */}
+            {/* A three-way choice of all / conversation / changes (originally two mutually exclusive switches), saving info bar width */}
             <SegmentedControl<ReaderFilter>
               size="sm"
               aria-label={rt("filterLabel")}
@@ -691,7 +698,8 @@ export const SessionReaderToolbar = memo(function SessionReaderToolbar({
                 className="w-[220px] rounded-panel p-1 shadow-v7-md"
               >
                 <DropdownMenuCheckboxItem
-                  // 左边留出勾选标记的位置，避免和文字重叠
+                  // Leave room on the left for the check mark, to avoid
+                  // overlapping the text
                   className={cn(sessionMenuItemClass, "ps-8")}
                   checked={expandAll}
                   onCheckedChange={(value) => onExpandAllChange(value === true)}
@@ -700,7 +708,8 @@ export const SessionReaderToolbar = memo(function SessionReaderToolbar({
                   {rt("expandAllTimelines")}
                 </DropdownMenuCheckboxItem>
                 <DropdownMenuCheckboxItem
-                  // 左边留出勾选标记的位置，避免和文字重叠
+                  // Leave room on the left for the check mark, to avoid
+                  // overlapping the text
                   className={cn(sessionMenuItemClass, "ps-8")}
                   checked={showInjected}
                   onCheckedChange={(value) =>

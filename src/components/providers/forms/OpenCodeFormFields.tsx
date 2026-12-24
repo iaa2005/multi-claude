@@ -169,7 +169,7 @@ function ModelOptionKeyInput({
 
 interface OpenCodeFormFieldsProps {
   allowBuiltinDefaults?: boolean;
-  /** 选中拉取到的模型时补参数所查的预设（MiniMax Code 传自己的）。 */
+  /** The preset consulted when filling parameters for a picked fetched model (MiniMax Code passes its own). */
   presetModelSources?: () => readonly PresetModelSource[];
   apiFormats?: ReadonlyArray<{ value: string; label: string }>;
   // NPM Package
@@ -273,7 +273,8 @@ export function OpenCodeFormFields({
           ...new Map(result.map((model) => [model.id, model])).values(),
         ];
         setFetchedModels(models);
-        // 拉到模型时直接打开选择弹窗，不再提示成功。
+        // Open the selection dialog directly when models are fetched, without a
+        // success notice.
         if (models.length === 0) {
           toast.info(t("providerForm.fetchModelsEmpty"));
         }
@@ -312,8 +313,9 @@ export function OpenCodeFormFields({
     });
   };
 
-  // 选中拉取到的模型时补上它已知的 limit 和模态（只补空着的）。
-  // 补全可能晚到，要用最新的列表和回调提交。
+  // When a fetched model is picked, fill in its known limit and modalities
+  // (only the empty ones).
+  // The fill may arrive late, so commit with the latest list and callback.
   const [modelsRef, commitModels] = useCommittableRef(models, onModelsChange);
   const fillModelMetadata = useModelMetadataFill({
     baseUrl,
@@ -350,7 +352,8 @@ export function OpenCodeFormFields({
         return kept;
       });
     }
-    // 弹窗里已经显示过这些参数，补完不再提示。
+    // These parameters were already shown in the dialog, so there is no notice
+    // after filling.
     for (const id of Object.keys(additions)) fillModelMetadataFor(id, true);
   };
 

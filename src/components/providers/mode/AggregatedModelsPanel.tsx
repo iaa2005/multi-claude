@@ -12,10 +12,14 @@ interface AggregatedModelsPanelProps {
 }
 
 /**
- * 聚合模式下发布给客户端的完整模型清单（v7 S4）：按名单顺序，每家一行，模型按显示名列出。
+ * The complete model list published to the client in aggregation mode (v7 S4):
+ * in member list order, one row per provider, with models listed by display
+ * name.
  *
- * 这里显示的就是 Claude Desktop `/v1/models` 拿到的那份——两边对不上时先看这里，再去查
- * Desktop 的模型选择器。Codex 的模型由目录条目描述，`models` 为空，只显示数量。
+ * What is shown here is exactly what Claude Desktop gets from `/v1/models`:
+ * when the two don't match, check here first, then Desktop's model selector.
+ * Codex's models are described by catalog entries, `models` is empty, and only
+ * the count is shown.
  */
 export function AggregatedModelsPanel({
   members,

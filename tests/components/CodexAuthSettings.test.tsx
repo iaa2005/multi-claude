@@ -36,7 +36,7 @@ vi.mock("@/lib/api", () => ({
 const LABEL = "settings.codexStackClassicSubagents";
 const FORCED_HINT = "settings.codexStackClassicSubagentsForcedV2";
 
-/** 挂载后把读取 config.toml / 会话占用的异步更新一并冲刷掉 */
+/** After mounting, also flush the async updates of reading config.toml / session occupancy */
 async function renderWith(classic: boolean, onChange = vi.fn()) {
   await act(async () => {
     render(
@@ -65,7 +65,7 @@ describe("CodexAuthSettings classic sub-agent toggle", () => {
     fireEvent.click(toggle);
 
     expect(onChange).toHaveBeenCalledWith({ codexStackClassicSubagents: true });
-    // 关着时不去读 config.toml
+    // Don't read config.toml while off
     expect(forcesMultiAgentV2Mock).not.toHaveBeenCalled();
   });
 

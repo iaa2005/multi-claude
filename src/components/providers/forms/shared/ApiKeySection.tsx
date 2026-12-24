@@ -15,7 +15,7 @@ interface ApiKeySectionProps {
     thirdParty: string;
   };
   disabled?: boolean;
-  /** 保存时会校验 Key 非空的表单才传；官方 / 云厂商 / 禁用时不标星 */
+  /** Only forms that validate a non-empty Key on save pass it; no asterisk for official / cloud vendor / disabled */
   required?: boolean;
   isPartner?: boolean;
   partnerPromotionKey?: string;
@@ -54,7 +54,8 @@ export function ApiKeySection({
     category !== "cloud_provider";
 
   const showLink = shouldShowLink && Boolean(websiteUrl);
-  // 推广语跟着「获取 API Key」走，按输入框说明文字的样式写在框下面（v7 不画推广框）
+  // The promo text goes with "Get API Key" and is written below the box in the
+  // style of input help text (v7 draws no promo box)
   const promotion =
     showLink && partnerPromotionKey
       ? t(`providerForm.partnerPromotion.${partnerPromotionKey}`, {

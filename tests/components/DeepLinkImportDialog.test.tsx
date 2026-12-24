@@ -11,7 +11,8 @@ import { server } from "../msw/server";
 import { peekPendingDeepLink, setPendingDeepLink } from "../msw/state";
 import { pngDataUri } from "../fixtures/customIcon";
 
-// jsdom 没有 canvas，重新编码这一步换成可控的假实现
+// jsdom has no canvas; swap the re-encoding step for a controllable fake
+// implementation
 const { normalizeIconDataUri } = vi.hoisted(() => ({
   normalizeIconDataUri: vi.fn<(dataUri: string) => Promise<string>>(),
 }));
@@ -20,7 +21,8 @@ vi.mock("@/utils/customIcon", async (importOriginal) => ({
   normalizeIconDataUri,
 }));
 
-// 模拟后端：先暂存链接，再发 deeplink-pending 通知前端来取
+// Simulate the backend: stash the link first, then send deeplink-pending to
+// tell the frontend to fetch it
 const deliverDeepLink = (request: Record<string, unknown>) => {
   setPendingDeepLink({ kind: "import", request });
   emitTauriEvent("deeplink-pending", null);
@@ -87,9 +89,11 @@ describe("DeepLinkImportDialog", () => {
   });
 
   it("shows usage credentials even when the deeplink carries no usageScript", async () => {
-    // 后端 build_provider_meta 在任一 usage 字段存在时即持久化（含 access_token
-    // 与 user_id）。若对话框只在 usageScript 存在时开门，这条链接会把凭据静默
-    // 写进供应商配置。撤销门槛 widening（恢复只按 usageScript 开门）本测试即失败。
+    // The backend build_provider_meta persists as soon as any usage field
+    // exists (including access_token and user_id). If the dialog only opened
+    // the gate when usageScript exists, this link would silently write
+    // credentials into the provider config. Undoing the gate widening
+    // (reverting to opening only by usageScript) makes this test fail.
     render(<DeepLinkImportDialog />, { wrapper: Wrapper });
 
     act(() => {
@@ -113,7 +117,8 @@ describe("DeepLinkImportDialog", () => {
     expect(screen.getByText("pat-************")).toBeInTheDocument();
     expect(screen.getByText("用量用户 ID")).toBeInTheDocument();
     expect(screen.getByText("user-12345")).toBeInTheDocument();
-    // 没有脚本就不应渲染脚本执行警告与脚本代码区
+    // Without a script, the script execution warning and script code area
+    // shouldn't be rendered
     expect(
       screen.queryByText(
         "这是一段 JavaScript 代码，启用后会在查询用量时执行。请确认来源可信后再导入。",
@@ -122,8 +127,10 @@ describe("DeepLinkImportDialog", () => {
     expect(screen.queryByText("脚本代码")).not.toBeInTheDocument();
   });
 
-  // 徽章要和后端 `usage_enabled.unwrap_or(!code.is_empty())` 一致：
-  // 链接写了 usageEnabled 就照办，没写时带脚本即启用
+  // The badge must match the backend's
+  // `usage_enabled.unwrap_or(!code.is_empty())`:
+  // if the link writes usageEnabled, follow it; if not, it is enabled when
+  // there is a script
   it.each([
     { usageEnabled: undefined, expected: "已启用" },
     { usageEnabled: true, expected: "已启用" },
@@ -153,7 +160,8 @@ describe("DeepLinkImportDialog", () => {
     },
   );
 
-  // 套餐地址、不带脚本：后端按套餐额度查询并默认启用，徽章与后端一致
+  // Plan address without a script: the backend queries the plan quota and
+  // enables it by default, and the badge matches the backend
   it.each([
     {
       app: "codex",
@@ -214,7 +222,9 @@ describe("DeepLinkImportDialog", () => {
   });
 
   it("shows a link that arrived before the dialog mounted (cold start)", async () => {
-    // 冷启动时链接早于前端监听到达，后端已暂存；组件挂载后必须主动取一次
+    // On cold start the link arrives before the frontend listens, and the
+    // backend has stashed it; the component must actively fetch once after
+    // mounting
     setPendingDeepLink({
       kind: "import",
       request: {
@@ -282,7 +292,8 @@ describe("DeepLinkImportDialog", () => {
   });
 
   describe("the activate-after-import switch", () => {
-    // 记下导入请求里的 enabled：开关的值必须覆盖链接里的 enabled
+    // Record enabled in the import request: the switch's value must override
+    // the enabled in the link
     const captureImport = () => {
       const sent: Array<Record<string, unknown>> = [];
       server.use(
@@ -406,7 +417,8 @@ describe("DeepLinkImportDialog", () => {
       expect(
         screen.getByText("deeplink.addToAppAfterImport"),
       ).toBeInTheDocument();
-      // 累加式应用没有「切换」，不提示改发请求
+      // Additive apps have no "switching", so don't prompt to send a request
+      // instead
       expect(
         screen.queryByText("deeplink.providerEnabledWarning"),
       ).not.toBeInTheDocument();
@@ -455,7 +467,8 @@ describe("DeepLinkImportDialog", () => {
       ...extra,
     });
 
-    // 记下下载请求和导入请求；download 决定后端返回什么
+    // Record the download request and the import request; download decides what
+    // the backend returns
     const mockBackend = (download: () => Promise<string | null>) => {
       const fetched: string[] = [];
       const sent: Array<Record<string, unknown>> = [];
@@ -525,7 +538,7 @@ describe("DeepLinkImportDialog", () => {
       render(<DeepLinkImportDialog />, { wrapper: Wrapper });
       act(() => deliverDeepLink(iconLink()));
 
-      // 首字母占位
+      // First-letter placeholder
       expect(await screen.findByText("IP")).toBeInTheDocument();
       await user.click(screen.getByRole("button", { name: "deeplink.import" }));
       await waitFor(() => expect(sent).toHaveLength(1));
@@ -545,7 +558,7 @@ describe("DeepLinkImportDialog", () => {
 
       await waitFor(() => expect(fetched).toHaveLength(1));
       await user.click(screen.getByRole("button", { name: "deeplink.import" }));
-      // 下载没完成之前不提交
+      // Don't submit before the download completes
       await new Promise((resolve) => setTimeout(resolve, 50));
       expect(sent).toHaveLength(0);
 
@@ -580,7 +593,8 @@ describe("DeepLinkImportDialog", () => {
       },
     };
 
-    // 让 peek 的响应停在半路：返回 hit（请求已到达）与 release（放行响应）
+    // Leave the peek response stopped halfway: return hit (the request has
+    // arrived) and release (let the response through)
     const holdPeek = () => {
       let release!: () => void;
       const gate = new Promise<void>((resolve) => (release = resolve));
@@ -604,7 +618,8 @@ describe("DeepLinkImportDialog", () => {
     });
 
     it("still shows the link when the language changes mid-read", async () => {
-      // 启动时按后端设置校正语言会换掉 t；effect 若随 t 重建，读到一半的链接就被丢下
+      // Correcting the language from backend settings at startup replaces t; if
+      // the effect were rebuilt with t, a half-read link would be dropped
       setPendingDeepLink(coldStartLink);
       const { hit, release } = holdPeek();
 
@@ -622,7 +637,8 @@ describe("DeepLinkImportDialog", () => {
     });
 
     it("keeps the link for the next mount when unmounted mid-read", async () => {
-      // 窗口销毁重建：旧实例读到了但没显示，链接必须留在后端给新实例
+      // Window destroyed and rebuilt: the old instance read it but didn't show
+      // it, so the link must stay in the backend for the new instance
       setPendingDeepLink(coldStartLink);
       const { hit, release } = holdPeek();
 
@@ -641,8 +657,10 @@ describe("DeepLinkImportDialog", () => {
     });
 
     it("does not let a late read of an older link replace a newer one", async () => {
-      // A 的读取响应迟到；期间 B 到达。若读取可以并发，B 先显示并被清除，
-      // A 随后返回把 B 盖掉，B 从界面消失、后端也取不回来了
+      // A's read response is late; B arrives meanwhile. If reads could be
+      // concurrent, B would be shown first and cleared, then A returns and
+      // overwrites B; B disappears from the UI and can't be fetched from the
+      // backend either
       const providerLink = (name: string) => ({
         ...coldStartLink,
         request: { ...coldStartLink.request, name },
@@ -670,7 +688,7 @@ describe("DeepLinkImportDialog", () => {
       act(() => {
         deliverDeepLink(providerLink("Newer Provider").request);
       });
-      // 给并发读取（如果有）留出完成的时间
+      // Leave time for a concurrent read (if any) to complete
       await new Promise((resolve) => setTimeout(resolve, 30));
       release();
 
@@ -682,7 +700,8 @@ describe("DeepLinkImportDialog", () => {
     });
 
     it("shows the newer link when it arrives while the older one is merging its config", async () => {
-      // 读取已返回 A，A 带 config 正在合并（异步），此时 B 到达：最终必须停在 B
+      // The read has returned A, A is being merged with config (async), and B
+      // arrives now: it must end up on B
       setPendingDeepLink({
         ...coldStartLink,
         request: {

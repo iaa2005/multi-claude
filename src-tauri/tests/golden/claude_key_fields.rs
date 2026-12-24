@@ -1,10 +1,12 @@
-//! ② Claude Code 关键字段的切换结果。
+//! ② Switching results of Claude Code's key fields.
 //!
-//! 关键字段回答「请求发到哪、凭什么鉴权、哪个模型名、哪种协议」，由供应商完全拥有：
-//! 切换后 live 里的关键字段必须恰好等于目标供应商行里的，上一家的一个都不能留。
-//! 旧代码靠整份覆盖做到这一点，重构版改成「清空关键字段再写入」，结果必须一样。
+//! Key fields answer "where requests are sent, what they authenticate with, which model name,
+//! which protocol" and are fully owned by the provider: after switching, the key fields in live
+//! must be exactly those in the target provider's row, and none of the previous provider's may
+//! remain. The old code achieved this by overwriting the whole file; the refactored version does
+//! "clear the key fields, then write", and the result must be the same.
 //!
-//! 关键字段的定义直接引用 `live::floor`，和切换用的是同一份。
+//! The definition of key fields references `live::floor` directly, the same one switching uses.
 
 use std::collections::BTreeMap;
 
@@ -16,7 +18,7 @@ use cc_switch_lib::{AppState, AppType, Provider, ProviderService};
 use crate::support::{create_test_state, reset_test_fs, test_mutex};
 use crate::util::{official, provider, read_home_json, seed_providers, write_home_file};
 
-/// 取出关键字段：`env.<KEY>` 与顶层键，按名字排序。
+/// Extract the key fields: `env.<KEY>` and top-level keys, sorted by name.
 fn floor_view(settings: &Value) -> BTreeMap<String, Value> {
     let mut view = BTreeMap::new();
     if let Some(env) = settings.get("env").and_then(Value::as_object) {
@@ -52,7 +54,7 @@ fn setup(providers: &[Provider], current: &str) -> AppState {
     state
 }
 
-/// 切到 `target`，断言 live 的关键字段恰好等于它行里的。
+/// Switch to `target` and assert that live's key fields are exactly those in its row.
 fn switch_and_check(state: &AppState, target: &str) {
     let row = state
         .db
@@ -102,7 +104,8 @@ fn third_party_to_third_party_replaces_every_key_field() {
     switch_and_check(&state, "a");
 }
 
-/// `/model` 写在 live 顶层的 `model` 属于切走前的那家，不能带给下一家。
+/// The top-level `model` that `/model` wrote into live belongs to the provider being switched away
+/// from and must not carry over to the next one.
 #[test]
 fn model_picked_in_client_does_not_follow_the_switch() {
     let _guard = test_mutex().lock().unwrap_or_else(|e| e.into_inner());
@@ -129,7 +132,7 @@ fn bedrock_to_official_leaves_no_provider_keys() {
                 "AWS_BEARER_TOKEN_BEDROCK": "bedrock-key",
                 "ANTHROPIC_MODEL": "us.anthropic.claude-sonnet-4-5-v1:0"
             },
-            // 旧版 Bedrock API Key 预设写在顶层的 Key。
+            // The top-level Key written by old Bedrock API Key presets.
             "apiKey": "legacy-bedrock-key"
         }),
         None,
@@ -143,8 +146,9 @@ fn bedrock_to_official_leaves_no_provider_keys() {
     let live = read_home_json(LIVE);
     assert!(floor_view(&live).is_empty(), "official live: {live:#}");
 
-    // 按计划改变：旧 Bedrock API Key 行顶层的 `apiKey` 投影成
-    // `env.AWS_BEARER_TOKEN_BEDROCK`（`env` 里已有就以它为准），不再写进 live 顶层。
+    // Changed as planned: the top-level `apiKey` of an old Bedrock API Key row is projected as
+    // `env.AWS_BEARER_TOKEN_BEDROCK` (if `env` already has it, that one wins), and is no longer
+    // written to live's top level.
     ProviderService::switch(&state, AppType::Claude, "bedrock").expect("switch back");
     let live = read_home_json(LIVE);
     assert_eq!(
@@ -154,8 +158,9 @@ fn bedrock_to_official_leaves_no_provider_keys() {
     assert!(live.get("apiKey").is_none(), "live: {live:#}");
 }
 
-/// 只在顶层 `apiKey` 里存着 Key 的存量 Bedrock 行：切过去后 Key 出现在 Claude Code
-/// 真正读取的 `AWS_BEARER_TOKEN_BEDROCK` 里，行本身不改写。
+/// An existing Bedrock row that stores the Key only in the top-level `apiKey`: after switching to
+/// it, the Key appears in `AWS_BEARER_TOKEN_BEDROCK`, which Claude Code actually reads, and the
+/// row itself is not rewritten.
 #[test]
 fn legacy_bedrock_api_key_row_is_projected_to_the_bearer_env() {
     let _guard = test_mutex().lock().unwrap_or_else(|e| e.into_inner());
@@ -244,8 +249,10 @@ fn official_roundtrip_through_third_party() {
     assert!(floor_view(&read_home_json(LIVE)).is_empty());
 }
 
-/// 两家都勾选通用配置时，片段只共享非关键字段，关键字段照样逐家替换；
-/// live 里与供应商无关的功能开关（同在 `CLAUDE_CODE_USE_` 前缀下）来回切换后值不变。
+/// When both providers have the common configuration checked, the snippet shares only non-key
+/// fields, and key fields are still replaced per provider; feature switches in live unrelated to
+/// providers (also under the `CLAUDE_CODE_USE_` prefix) keep their values after switching back and
+/// forth.
 #[test]
 fn common_config_opt_in_keeps_key_fields_per_provider() {
     let _guard = test_mutex().lock().unwrap_or_else(|e| e.into_inner());
@@ -269,9 +276,10 @@ fn common_config_opt_in_keeps_key_fields_per_provider() {
     assert_eq!(live["includeCoAuthoredBy"], json!(false));
 }
 
-/// 两家都勾选通用配置时，协议选择器、`AWS_*` 和顶层 `model` 不进共享片段，不会跟着切换
-/// 带给下一家。旧版曾经会：从 Bedrock 切到官方后，官方的 live 里仍有
-/// `CLAUDE_CODE_USE_BEDROCK=1`，Claude Code 继续走 Bedrock。
+/// When both providers have the common configuration checked, protocol selectors, `AWS_*` and the
+/// top-level `model` don't go into the shared snippet and aren't carried over to the next provider
+/// by switching. Old versions did: after switching from Bedrock to official, the official live
+/// still had `CLAUDE_CODE_USE_BEDROCK=1`, and Claude Code kept using Bedrock.
 #[test]
 fn common_config_opt_in_does_not_carry_key_fields_to_the_next_provider() {
     let _guard = test_mutex().lock().unwrap_or_else(|e| e.into_inner());

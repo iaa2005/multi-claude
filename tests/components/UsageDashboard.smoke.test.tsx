@@ -5,7 +5,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { UsageDashboard } from "@/components/usage/UsageDashboard";
 
 /**
- * 不 mock 子组件，把整页（指标、趋势图、四个页签）真渲染一遍，接口用假数据。
+ * Render the whole page (metrics, trend chart, four tabs) for real without
+ * mocking child components, with fake data for the APIs.
  */
 
 const usageApiMock = vi.hoisted(() => ({
@@ -24,7 +25,8 @@ const usageApiMock = vi.hoisted(() => ({
   rebuildCodexUsage: vi.fn(),
 }));
 
-// t 要稳定：真实的 i18next 也只在切语言时换 t，组件里有依赖 t 的 effect
+// t must be stable: real i18next also only replaces t on language change, and
+// components have effects depending on t
 const i18nMock = vi.hoisted(() => ({
   t: (key: string, options?: unknown) =>
     options && typeof options === "object" && "count" in options
@@ -210,14 +212,14 @@ describe("UsageDashboard (smoke)", () => {
       </QueryClientProvider>,
     );
 
-    // 指标卡
+    // Metric cards
     expect(await screen.findByText("$42.10")).toBeInTheDocument();
     expect(screen.getByText("18.2M")).toBeInTheDocument();
-    // 「全部」时由各应用的 token 重新算：16.6M ÷ (1M + 0.2M + 16.6M)
+    // For "All", recomputed from each app's tokens: 16.6M ÷ (1M + 0.2M + 16.6M)
     expect(screen.getByText("93.3%")).toBeInTheDocument();
     expect(screen.getByText("usage.trend.title")).toBeInTheDocument();
 
-    // 更多指标
+    // More metrics
     await user.click(
       screen.getByRole("button", { name: "usage.metrics.more" }),
     );
@@ -226,7 +228,7 @@ describe("UsageDashboard (smoke)", () => {
     ).toHaveAttribute("aria-expanded", "true");
     expect(screen.getByText("usage.cacheWrite")).toBeInTheDocument();
 
-    // 供应商：汇总速度 92000 / 1000 s = 92 tok/s
+    // Provider: aggregate speed 92000 / 1000 s = 92 tok/s
     await user.click(screen.getByRole("tab", { name: "usage.tabs.providers" }));
     const providerRow = (await screen.findByText("DeepSeek")).closest("tr")!;
     expect(within(providerRow).getByText("92")).toBeInTheDocument();

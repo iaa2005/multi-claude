@@ -1,47 +1,54 @@
-//! ② Codex 直连切换的红线。
+//! (2) Red lines for Codex direct switching.
 //!
-//! 这些红线先在整份写入的旧实现上写成，Codex 改成只替换关键字段之后照样通过：这里只锁
-//! 结果，不锁机制，断言写成「Codex 0.149 能加载」「官方登录不会被带到第三方地址」「被拒的
-//! 切换没有副作用」这类性质，不断言表叫什么 id、归一化走的哪条分支。
+//! These red lines were first written against the old whole-file-write implementation and still
+//! pass after Codex was changed to replace only key fields: they lock down results, not
+//! mechanisms. The assertions are written as properties such as "Codex 0.149 can load it", "the
+//! official login is never carried to a third-party address" and "a rejected switch has no side
+//! effects", and do not assert what a table's id is or which branch normalization took.
 //!
-//! 红线索引（CX 编号；「已有」指 `tests/provider_service.rs` 等处已有的黑盒测试，
-//! 「crate 内」指经公开服务入口、但依赖 crate 内测试钩子而留在 src 里的测试）：
+//! Red line index (CX number; "existing" refers to black-box tests already in
+//! `tests/provider_service.rs` and elsewhere, "in crate" refers to tests that go through public
+//! service entry points but depend on in-crate test hooks and so stay in src):
 //!
-//! | CX | 红线 | 锁在哪 |
+//! | CX | Red line | Where it is locked |
 //! |---|---|---|
-//! | 01 | 第三方 Key 只落在活跃路由表里：不进 auth.json，不在顶层 | 本文件 |
-//! | 02 | 清除登录一律删 auth.json，永不写 `{}`（Codex 把 `{}` 当无 token 的 ChatGPT 模式，启动即报错） | 本文件；已有 `..._default_removes_auth_json_when_preservation_off` |
-//! | 03 | 保留登录开关打开时，第三方切换不动 auth.json 的字节 | 本文件 |
-//! | 04 | 路由表已声明自己的鉴权（env_key / auth / Authorization 头）时不注入 Key | 本文件 |
-//! | 05 | `requires_openai_auth = true` 不妨碍注入 Key（否则 Codex 回退读官方 OAuth 发给第三方） | 本文件 |
-//! | 06 | 带 Key 但没有落点、或无 Key 却会回退官方登录的配置，拒绝切换 | 本文件；已有 `..._rejects_keyless_official_auth_fallback`、`..._rejects_empty_third_party_config` |
-//! | 07 | 被拒的切换没有副作用：live 字节与 mtime、当前供应商、被拒卡的行都不变 | 本文件 |
-//! | 08 | 只有 model / MCP、没有路由的卡在保留开关打开时放行（有意保留的边界） | 已有 `provider_service_switch_codex_updates_live_and_config` |
-//! | 09 | 旧形态 `openai_base_url` 改道不进 live：Key 进非保留的路由表，顶层不留 `openai_base_url` | 本文件；已有三条 `..._normalizes_legacy_reroute_config` |
-//! | 10 | 归一化不覆盖用户自己的同名表 | 本文件 |
-//! | 11 | inline 写法的 `model_providers = { … }`：Key 落进 inline 表 | 本文件 |
-//! | 12 | 保留 id 大小写精确：`OpenAI`、`oss` 是合法自定义 id；不产出 `[model_providers.openai]` 这类保留表 | 本文件 |
-//! | 13 | 存量的保留表（`[model_providers.openai]` 等）不进 live，带 Key 时路由落到非保留表 | 本文件 |
-//! | 14 | 直连时 `requires_openai_auth`：开关关→活跃带 Key 表为 false；开关开且已登录→true；无 Key 的头鉴权表从不为 true | 本文件 |
-//! | 15 | 代理注入型 OAuth 卡（xai_oauth 等）直连不会带出官方登录 | 本文件 |
-//! | 16 | 官方卡：带登录材料整份写 auth.json；无材料只写 config、不动现有登录 | 已有 `..._official_accounts_write_auth_json`、`..._supports_official_login_provider_without_auth_write` |
-//! | 17 | 切到无材料官方卡时删掉第三方残留的 auth.json，真实登录不删；重选当前卡不删 | 已有 `..._official_clears_stale_third_party_auth`、`provider_service_reswitch_current_official_keeps_live_auth` |
-//! | 18 | 元数据（last_refresh、account_id）不算登录（#6277） | crate 内：`codex_config.rs` 的 `credential_login_material_only_counts_real_credentials` |
-//! | 19 | 托管账号切走：先采纳 CLI 轮换过的 refresh token，按 marker 精确删；代际无法排序时拒绝 | crate 内：`services/provider/mod.rs` 的托管账号测试 |
-//! | 20 | 进入代理不写 auth.json；第三方路由契约用字面值 `PROXY_MANAGED` | 已有 `codex_official_to_deepseek_then_takeover_...` |
-//! | 21 | 代理下官方路由不写占位凭据，客户端带自己的真实登录 | crate 内：`mode::controller` 的 `codex_routes_between_official_and_third_party_contracts` |
-//! | 22 | 退出代理不覆盖用户此刻的登录状态（期间登出就保持登出，重新登录就保留新登录） | 本文件 |
-//! | 23 | `model_catalog_json` 是关键字段：卡里自带的指针随卡写入；否则有生成的目录写 `cc-switch-model-catalog.json`，没有就删；live 里手写的值不保留 | 本文件 |
-//! | 24 | `web_search = "disabled"` 只删 CC Switch 写的哨兵值，用户的其他值保留 | 本文件 |
-//! | 25 | auth.json 删不掉时切换照常成功，返回 `codex_auth_cleanup_failed` 警告 | 本文件 |
+//! | 01 | Third-party keys land only in the active route table: not in auth.json, not at top level | this file |
+//! | 02 | Clearing a login always deletes auth.json and never writes `{}` (Codex treats `{}` as ChatGPT mode without a token and errors on startup) | this file; existing `..._default_removes_auth_json_when_preservation_off` |
+//! | 03 | With the preserve-login switch on, switching third parties doesn't touch the bytes of auth.json | this file |
+//! | 04 | Don't inject a key when the route table already declares its own auth (env_key / auth / Authorization header) | this file |
+//! | 05 | `requires_openai_auth = true` doesn't prevent key injection (otherwise Codex falls back to reading the official OAuth and sends it to the third party) | this file |
+//! | 06 | Refuse to switch to a config that carries a key with nowhere to put it, or has no key yet would fall back to the official login | this file; existing `..._rejects_keyless_official_auth_fallback`, `..._rejects_empty_third_party_config` |
+//! | 07 | A rejected switch has no side effects: live bytes and mtime, the current provider and the rejected card's row are all unchanged | this file |
+//! | 08 | A card with only model / MCP and no route is allowed when the preserve switch is on (a deliberately kept boundary) | existing `provider_service_switch_codex_updates_live_and_config` |
+//! | 09 | The old `openai_base_url` reroute shape doesn't go into live: the key goes into a non-reserved route table and no `openai_base_url` stays at top level | this file; three existing `..._normalizes_legacy_reroute_config` |
+//! | 10 | Normalization doesn't overwrite the user's own table of the same name | this file |
+//! | 11 | The inline `model_providers = { … }` form: the key lands in the inline table | this file |
+//! | 12 | Reserved ids are case-exact: `OpenAI` and `oss` are legal custom ids; no reserved tables such as `[model_providers.openai]` are produced | this file |
+//! | 13 | Existing reserved tables (`[model_providers.openai]` etc.) don't go into live; with a key, the route lands in a non-reserved table | this file |
+//! | 14 | `requires_openai_auth` in direct mode: switch off → false in the active keyed table; switch on and logged in → true; never true in a keyless header-auth table | this file |
+//! | 15 | Proxy-injected OAuth cards (xai_oauth etc.) don't bring out the official login in direct mode | this file |
+//! | 16 | Official card: with login material, write auth.json as a whole; without it, only write config and leave the existing login | existing `..._official_accounts_write_auth_json`, `..._supports_official_login_provider_without_auth_write` |
+//! | 17 | When switching to an official card without material, delete the auth.json left by a third party but not a real login; reselecting the current card deletes nothing | existing `..._official_clears_stale_third_party_auth`, `provider_service_reswitch_current_official_keeps_live_auth` |
+//! | 18 | Metadata (last_refresh, account_id) doesn't count as a login (#6277) | in crate: `credential_login_material_only_counts_real_credentials` in `codex_config.rs` |
+//! | 19 | Switching away from a managed account: first adopt the refresh token rotated by the CLI, then delete precisely by marker; refuse when generations can't be ordered | in crate: managed account tests in `services/provider/mod.rs` |
+//! | 20 | Entering the proxy doesn't write auth.json; the third-party route contract uses the literal `PROXY_MANAGED` | existing `codex_official_to_deepseek_then_takeover_...` |
+//! | 21 | The official route under the proxy writes no placeholder credentials; the client brings its own real login | in crate: `codex_routes_between_official_and_third_party_contracts` of `mode::controller` |
+//! | 22 | Exiting the proxy doesn't overwrite the user's current login state (logged out in between stays logged out; logged in again keeps the new login) | this file |
+//! | 23 | `model_catalog_json` is a key field: a pointer that comes with the card is written with the card; otherwise write `cc-switch-model-catalog.json` if a catalog was generated and delete it if not; a hand-written value in live is not kept | this file |
+//! | 24 | `web_search = "disabled"`: only delete the sentinel value written by CC Switch; keep the user's other values | this file |
+//! | 25 | When auth.json can't be deleted the switch still succeeds, returning a `codex_auth_cleanup_failed` warning | this file |
 //!
-//! 只替换关键字段之后新增的性质锁在 crate 内 `mode::controller` 的 `codex_*` 测试里：其余
-//! 字节不动、独有字段只删上一家的值、切回官方留下休眠表、生效的 profile 覆盖选路时拒绝
-//! 写入、只清能证明是 CC Switch 写的旧表、保留登录关闭时删掉的登录切回官方时还回来、
-//! 切换中途 CLI 刷新了登录就停下、契约相同时不碰客户端文件、编辑器的全局改动。
+//! Properties added after replacing only key fields are locked in the `codex_*` tests of the
+//! in-crate `mode::controller`: all other bytes are untouched, exclusive fields only delete the
+//! previous provider's values, switching back to official leaves a dormant table, writing is
+//! refused when the active profile overrides route selection, only old tables provably written by
+//! CC Switch are cleared, a login deleted with preserve-login off is returned when switching back
+//! to official, stop if the CLI refreshes the login mid-switch, client files are untouched when
+//! the contract is identical, and the editor's global changes.
 //!
-//! 已删除、不再锁的机制：统一会话桶的注入与剥离、回填（token 提回 auth、剥 MCP、保留
-//! modelCatalog）、给用户表补 name / wire_api、接管的备份与恢复。
+//! Mechanisms removed and no longer locked: injection and stripping of the unified session bucket,
+//! backfill (moving the token back into auth, stripping MCP, keeping modelCatalog), adding name /
+//! wire_api to user tables, takeover backup and restore.
 
 use std::path::PathBuf;
 use std::time::SystemTime;
@@ -89,7 +96,8 @@ fn relay_config(id: &str, base_url: &str) -> String {
     )
 }
 
-/// 当前是官方卡（跟随 live 登录），live 里有一份 ChatGPT 登录；再加上要切过去的卡。
+/// Currently the official card (following the live login), with a ChatGPT login in live; plus the
+/// card to switch to.
 fn setup(targets: Vec<Provider>, logged_in: bool) -> AppState {
     let state = create_test_state().expect("create test state");
     let mut providers = vec![official(
@@ -125,7 +133,7 @@ fn table<'a>(value: &'a toml::Value, what: &str) -> &'a Table {
         .unwrap_or_else(|| panic!("{what} is not a table"))
 }
 
-/// 活跃路由表：`model_provider` 指向的 `[model_providers.<id>]`。
+/// Active route table: the `[model_providers.<id>]` that `model_provider` points to.
 fn route(doc: &Table) -> Option<(&str, &Table)> {
     let id = doc.get("model_provider")?.as_str()?;
     let providers = table(doc.get("model_providers")?, "model_providers");
@@ -136,7 +144,8 @@ fn flag(table: &Table, key: &str) -> Option<bool> {
     table.get(key).and_then(toml::Value::as_bool)
 }
 
-/// Codex 0.149 加载时会逐张校验 provider 表，这些组合会让整份配置被拒。
+/// Codex 0.149 validates provider tables one by one on load; these combinations get the whole
+/// config rejected.
 fn assert_loadable(doc: &Table) {
     let Some(providers) = doc.get("model_providers") else {
         return;
@@ -161,7 +170,8 @@ fn assert_loadable(doc: &Table) {
     }
 }
 
-/// Key 落在活跃路由表里，路由指向 `base_url`；顶层没有 token，也没有改道内置 openai 的地址。
+/// The key lands in the active route table and the route points at `base_url`; there is no token
+/// at top level and no address rerouting the built-in openai.
 fn assert_key_in_route(doc: &Table, base_url: &str, key: &str) {
     let (id, route) = route(doc).unwrap_or_else(|| panic!("no active route table:\n{doc:#?}"));
     assert!(!RESERVED_IDS.contains(&id), "route uses reserved id {id}");
@@ -186,7 +196,7 @@ fn switch(state: &AppState, id: &str) -> Result<Vec<String>, AppError> {
     ProviderService::switch(state, AppType::Codex, id).map(|result| result.warnings)
 }
 
-/// 文件内容与 mtime；文件不存在时为 None。
+/// File content and mtime; None when the file doesn't exist.
 type FileState = Option<(Vec<u8>, SystemTime)>;
 
 #[derive(Debug, PartialEq)]
@@ -336,10 +346,10 @@ fn requires_openai_auth_true_still_gets_the_key() {
 fn refused_switches_have_no_side_effects() {
     let _guard = test_mutex().lock().unwrap_or_else(|e| e.into_inner());
     let cases: [(&str, bool, Option<&str>, &str); 5] = [
-        // 带 Key 但配置为空：Key 没有地方放。
+        // Carries a key but the config is empty: there is nowhere to put the key.
         ("empty-config-with-key", false, Some("sk-x"), ""),
         ("empty-config-with-key", true, Some("sk-x"), ""),
-        // 无 Key，顶层 openai_base_url 会把官方登录改道发到第三方。
+        // No key; a top-level openai_base_url would reroute the official login to a third party.
         (
             "keyless-reroute",
             false,
@@ -352,7 +362,8 @@ fn refused_switches_have_no_side_effects() {
             None,
             "model = \"gpt-5\"\nopenai_base_url = \"https://relay.example/v1\"\n",
         ),
-        // 无 Key，requires_openai_auth = true 会让 Codex 用官方登录访问第三方。
+        // No key; requires_openai_auth = true would make Codex access a third party with the
+        // official login.
         (
             "keyless-requires",
             true,
@@ -440,7 +451,7 @@ fn normalization_never_overwrites_a_user_table() {
         )],
         false,
     );
-    // 用户的表同时在 live 里（重构后切换以 live 为底）。
+    // The user's table is also in live (after the refactor, switching is based on live).
     write_home_file(".codex/config.toml", user_table);
 
     switch(&state, "legacy").expect("switch to legacy reroute card");
@@ -536,7 +547,8 @@ fn requires_openai_auth_follows_login_preservation() {
         "model_provider = \"header\"\n\n[model_providers.header]\nname = \"Header\"\nbase_url = \"https://header.example/v1\"\nwire_api = \"responses\"\nhttp_headers = { Authorization = \"Bearer h\" }\n",
     );
 
-    // 开关关：登录被删，活跃带 Key 的表不能再要求官方登录（否则 TUI 卡在登录屏）。
+    // Switch off: the login is deleted, and the active keyed table must no longer require the
+    // official login (otherwise the TUI is stuck on the login screen).
     reset_test_fs();
     set_login_preservation(false);
     let state = setup(
@@ -564,7 +576,8 @@ fn requires_openai_auth_follows_login_preservation() {
         Some(true)
     );
 
-    // 开关开且已登录：带 Key 的表要显示账号状态、让 Codex 继续刷新 token。
+    // Switch on and logged in: the keyed table must show account status and let Codex keep
+    // refreshing the token.
     reset_test_fs();
     set_login_preservation(true);
     let state = setup(
@@ -592,7 +605,8 @@ fn requires_openai_auth_follows_login_preservation() {
     );
 }
 
-/// CX-15：结果可以是拒绝，也可以是放行，但放行时路由表绝不要求官方登录。
+/// CX-15: the outcome may be rejection or acceptance, but when accepted the route table must never
+/// require the official login.
 #[test]
 fn proxy_injected_oauth_cards_never_carry_the_official_login() {
     let _guard = test_mutex().lock().unwrap_or_else(|e| e.into_inner());
@@ -770,7 +784,7 @@ fn auth_cleanup_failure_is_a_warning() {
         )],
         false,
     );
-    // auth.json 是个目录：删除必然失败。
+    // auth.json is a directory: deletion is bound to fail.
     std::fs::create_dir_all(get_codex_auth_path()).expect("make auth.json a directory");
 
     let warnings = switch(&state, "relay").expect("the switch itself succeeds");
@@ -800,8 +814,9 @@ async fn use_ephemeral_proxy_port(state: &AppState) {
 
 const NEW_LOGIN: &str = r#"{"auth_mode":"chatgpt","OPENAI_API_KEY":null,"tokens":{"id_token":"id-2","access_token":"access-2","refresh_token":"refresh-2","account_id":"account-2"},"last_refresh":"2026-09-20T00:00:00Z"}"#;
 
-/// 当前是 `current` 时进入代理，用户在 Codex 里改成 `after_login`（`None` 为登出），
-/// 退出代理后 auth.json 应当仍是用户此刻的状态。
+/// The current one is `current` when entering the proxy, and the user changes it to `after_login`
+/// in Codex (`None` means logged out); after exiting the proxy, auth.json should still be the
+/// user's current state.
 async fn check_proxy_exit_keeps_login(current: &str, after_login: Option<&str>) {
     reset_test_fs();
     set_login_preservation(true);
@@ -821,7 +836,9 @@ async fn check_proxy_exit_keeps_login(current: &str, after_login: Option<&str>) 
         .await
         .expect("enter proxy");
     if current == "codex-official" {
-        // 进入代理不回填官方卡（直连切走时的回填是另一回事，随 Codex 只写关键字段那一步去掉）。
+        // Entering the proxy doesn't backfill the official card (backfill when switching away in
+        // direct mode is a separate matter, removed in the step where Codex writes only key
+        // fields).
         let official = state
             .db
             .get_provider_by_id(current, AppType::Codex.as_str())
@@ -852,7 +869,8 @@ async fn check_proxy_exit_keeps_login(current: &str, after_login: Option<&str>) 
     );
 }
 
-/// CX-22：进入代理后用户在 Codex 里登出或换了账号，退出代理时保持用户此刻的状态。
+/// CX-22: the user logs out or switches accounts in Codex after entering the proxy, and exiting
+/// the proxy keeps the user's current state.
 #[tokio::test(flavor = "current_thread")]
 #[allow(
     clippy::await_holding_lock,
@@ -865,8 +883,9 @@ async fn exiting_proxy_keeps_the_login_the_user_has_now() {
     check_proxy_exit_keeps_login("relay", Some(NEW_LOGIN)).await;
 }
 
-/// CX-22：当前是第三方卡、保留登录开关打开时，代理期间登出，退出代理后仍是登出状态（退出
-/// 代理按直连供应商写回，不回放进入时的快照）。
+/// CX-22: with a third-party card current and the preserve-login switch on, logging out during the
+/// proxy stays logged out after exiting (exiting writes back the direct provider and doesn't
+/// replay the snapshot from entry).
 #[tokio::test(flavor = "current_thread")]
 #[allow(
     clippy::await_holding_lock,

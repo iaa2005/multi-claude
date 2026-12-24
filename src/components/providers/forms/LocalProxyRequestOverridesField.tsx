@@ -12,7 +12,7 @@ interface LocalProxyRequestOverridesFieldProps {
   bodyJson: string;
   onHeadersJsonChange: (value: string) => void;
   onBodyJsonChange: (value: string) => void;
-  /** 字段名后「?」里的说明；「只在路由、聚合模式下生效」由调用方在分组开头说一次。 */
+  /** The note in the "?" after the field name; "only takes effect in routing and aggregation modes" is said once by the caller at the start of the group. */
   help: string;
 }
 

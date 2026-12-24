@@ -20,26 +20,29 @@ import type { Settings } from "@/types";
 
 import { releaseUrl } from "@/config/project";
 
-/** 任一应用的数据库里已经有供应商（找到一家就停） */
+/** Any app's database already has providers (stop once one is found) */
 async function hasAnyProvider(): Promise<boolean> {
   for (const app of APP_IDS) {
     try {
       const providers = await providersApi.getAll(app);
       if (Object.keys(providers).length > 0) return true;
     } catch {
-      // 某个应用读失败不影响其他应用
+      // A read failure of one app doesn't affect the others
     }
   }
   return false;
 }
 
 /**
- * 「界面改版了」弹窗这次会不会出现：true 会，false 不会，undefined 还在查供应商。
- * - 必须已经确认过首次启动的欢迎弹窗。全新安装时后端会先导入当前配置、再预置官方
- *   供应商，单看「有没有供应商」分不出新老用户；新用户点欢迎弹窗的「我知道了」时
- *   会把这个字段一起写成 true，以后也不会再看到这里。
- * - 数据库里已经有供应商（任一应用）。
- * 更新摘要弹窗也读它，排在这个弹窗后面。
+ * Whether the "界面改版了" (The interface has been redesigned) dialog will appear
+ * this time: true yes, false no, undefined still checking providers.
+ * - The first-launch welcome dialog must already have been confirmed. On a
+ *   fresh install the backend first imports the current config and then seeds
+ *   the official providers, so "are there providers" alone can't tell new users
+ *   from old; when a new user clicks "我知道了" (Got it) on the welcome dialog,
+ *   this field is written true along with it, and they won't see this again.
+ * - The database already has providers (any app).
+ * The update summary dialog also reads it and queues after this dialog.
  */
 export function useNewLayoutNoticePending(
   settings: Settings | undefined,
@@ -60,14 +63,16 @@ export function useNewLayoutNoticePending(
 }
 
 /**
- * 「界面改版了」一次性弹窗：只给升级上来的老用户看，确认后写 newLayoutNoticeConfirmed。
- * 弹窗盖在页面上，不占布局，晚一点出来也不会推动内容区。
+ * One-time "界面改版了" (The interface has been redesigned) dialog: shown only to
+ * old users who upgraded, writing newLayoutNoticeConfirmed after confirmation.
+ * The dialog covers the page and takes no layout space, so appearing a bit late
+ * doesn't push the content area.
  */
 export function NewLayoutDialog() {
   const { t } = useTranslation();
   const queryClient = useQueryClient();
   const { data: settings } = useSettingsQuery();
-  // 点了就先关，不等保存回来
+  // Close on click first, without waiting for the save to return
   const [closed, setClosed] = useState(false);
   const pending = useNewLayoutNoticePending(settings);
 
@@ -78,9 +83,12 @@ export function NewLayoutDialog() {
     if (!settings) return;
     try {
       const { webdavSync: _, ...rest } = settings;
-      // 更新摘要一并记成已看，不再接着弹第二个。看到这里的是从 3.x 升上来的用户，
-      // 之前没有记录，摘要本来也只会显示当前这一版；那几条是相对上一个 4.x 预览版
-      // 的改动，对他们不如这个弹窗和「查看更新说明」（正式版页面是 4.0 完整说明）有用。
+      // Also mark the update summary as seen, so a second dialog doesn't
+      // follow. Users who see this upgraded from 3.x, had no record before, and
+      // the summary would only show the current version anyway; its few items
+      // are changes relative to the previous 4.x preview and are less useful to
+      // them than this dialog and "查看更新说明" (View release notes) (the stable
+      // release page has the full 4.0 notes).
       const version = await getVersion().catch(() => undefined);
       await settingsApi.save({
         ...rest,

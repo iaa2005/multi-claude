@@ -1,68 +1,72 @@
-//! Proxy Session - 请求会话管理
+//! Proxy Session - request session management
 //!
-//! 为每个代理请求创建会话上下文，在整个请求生命周期中跟踪状态和元数据。
+//! Creates a session context for each proxy request to track state and metadata over the whole
+//! request lifecycle.
 //!
-//! ## Session ID 提取
+//! ## Session ID extraction
 //!
-//! 支持从客户端请求中提取 Session ID，用于关联同一对话的多个请求：
-//! - Claude: 从 `metadata.user_id` (格式: `user_xxx_session_yyy`) 或 `metadata.session_id` 提取
-//! - Codex: 从 headers 中的 `session_id` / `x-session-id` 或 `metadata.session_id` 提取
-//! - Grok Build: 从 headers 中的 `x-grok-conv-id` / `x-grok-session-id` 提取
-//! - 其他: 生成新的 UUID
+//! Extracting the Session ID from client requests is supported, to correlate multiple requests of
+//! the same conversation:
+//! - Claude: extracted from `metadata.user_id` (format: `user_xxx_session_yyy`) or
+//!   `metadata.session_id`
+//! - Codex: extracted from `session_id` / `x-session-id` in the headers, or `metadata.session_id`
+//! - Grok Build: extracted from `x-grok-conv-id` / `x-grok-session-id` in the headers
+//! - Others: a new UUID is generated
 
 use axum::http::HeaderMap;
 use uuid::Uuid;
 
 // ============================================================================
-// Session ID 提取器
+// Session ID extractor
 // ============================================================================
 
-/// Session ID 来源
+/// Session ID source
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SessionIdSource {
-    /// 从 metadata.user_id 提取 (Claude)
+    /// Extracted from metadata.user_id (Claude)
     MetadataUserId,
-    /// 从 metadata.session_id 提取
+    /// Extracted from metadata.session_id
     MetadataSessionId,
-    /// 从 headers 提取
+    /// Extracted from headers
     Header,
-    /// 新生成
+    /// Newly generated
     Generated,
 }
 
-/// Session ID 提取结果
+/// Session ID extraction result
 #[derive(Debug, Clone)]
 pub struct SessionIdResult {
-    /// 提取或生成的 Session ID
+    /// The extracted or generated Session ID
     pub session_id: String,
-    /// Session ID 来源
+    /// Session ID source
     pub source: SessionIdSource,
-    /// 是否为客户端提供的 ID（非新生成）
+    /// Whether the ID was provided by the client (not newly generated)
     pub client_provided: bool,
 }
 
-/// 从请求中提取或生成 Session ID
+/// Extract or generate a Session ID from the request
 ///
-/// 轻量化实现，仅提取 session_id 用于日志记录，不做复杂的 Session 管理。
+/// Lightweight implementation: only extracts session_id for logging, without complex Session
+/// management.
 ///
-/// ## 提取优先级
+/// ## Extraction priority
 ///
-/// ### Claude 请求
-/// 1. `metadata.user_id` (格式: `user_xxx_session_yyy`) → 提取 `yyy` 部分
-/// 2. `metadata.session_id` → 直接使用
-/// 3. 生成新 UUID
+/// ### Claude requests
+/// 1. `metadata.user_id` (format: `user_xxx_session_yyy`) → extract the `yyy` part
+/// 2. `metadata.session_id` → use directly
+/// 3. Generate a new UUID
 ///
-/// ### Codex 请求
-/// 1. Headers: `session_id` 或 `x-session-id`
+/// ### Codex requests
+/// 1. Headers: `session_id` or `x-session-id`
 /// 2. `metadata.session_id`
-/// 3. 生成新 UUID
+/// 3. Generate a new UUID
 ///
-/// ### Grok Build 请求
-/// 1. Headers: `x-grok-conv-id` 或 `x-grok-session-id`
+/// ### Grok Build requests
+/// 1. Headers: `x-grok-conv-id` or `x-grok-session-id`
 /// 2. `metadata.session_id`
-/// 3. 生成新 UUID
+/// 3. Generate a new UUID
 ///
-/// ## 示例
+/// ## Example
 ///
 /// ```ignore
 /// let result = extract_session_id(&headers, &body, "claude");
@@ -79,8 +83,8 @@ pub fn extract_session_id(
         }
     }
 
-    // Responses 请求特殊处理。Grok Build 使用与 Codex 相同的客户端协议，
-    // 但保留独立前缀，避免统计和缓存键跨应用碰撞。
+    // Special handling for Responses requests. Grok Build uses the same client protocol as Codex,
+    // but keeps a separate prefix to avoid cross-app collisions in statistics and cache keys.
     if matches!(client_format, "codex" | "openai" | "grokbuild") {
         let prefix = if client_format == "grokbuild" {
             "grokbuild"
@@ -92,16 +96,16 @@ pub fn extract_session_id(
         }
     }
 
-    // Claude 请求：从 metadata 提取
+    // Claude requests: extract from metadata
     if let Some(result) = extract_from_metadata(body) {
         return result;
     }
 
-    // 兜底：生成新 Session ID
+    // Fallback: generate a new Session ID
     generate_new_session_id()
 }
 
-/// 提取 Claude Session ID
+/// Extract the Claude Session ID
 fn extract_claude_session(
     headers: &HeaderMap,
     body: &serde_json::Value,
@@ -123,16 +127,17 @@ fn extract_claude_session(
     extract_from_metadata(body)
 }
 
-/// 提取 Responses 客户端的 Session ID
+/// Extract the Session ID of Responses clients
 fn extract_responses_session(
     headers: &HeaderMap,
     body: &serde_json::Value,
     prefix: &str,
 ) -> Option<SessionIdResult> {
-    // 1. 从 headers 提取
+    // 1. Extract from headers
     let header_names: &[&str] = if prefix == "grokbuild" {
-        // Conversation ID 跨多轮请求保持稳定；session ID 作为客户端缺少
-        // conversation ID 时的回退。x-grok-req-id 是逐请求 ID，不能用于聚合。
+        // The Conversation ID stays stable across multiple turns of requests; the session ID is
+        // the fallback when the client lacks a conversation ID. x-grok-req-id is a per-request ID
+        // and cannot be used for aggregation.
         &["x-grok-conv-id", "x-grok-session-id"]
     } else {
         &["session_id", "x-session-id"]
@@ -141,7 +146,7 @@ fn extract_responses_session(
         if let Some(value) = headers.get(*header_name) {
             if let Ok(session_id) = value.to_str() {
                 let session_id = session_id.trim();
-                // Responses 客户端的 Session ID 通常较长（UUID 格式）
+                // The Session ID of Responses clients is usually long (UUID format)
                 if session_id.len() > 20 {
                     return Some(SessionIdResult {
                         session_id: format!("{prefix}_{session_id}"),
@@ -153,7 +158,7 @@ fn extract_responses_session(
         }
     }
 
-    // 2. 从 body.metadata.session_id 提取
+    // 2. Extract from body.metadata.session_id
     if let Some(session_id) = body
         .get("metadata")
         .and_then(|m| m.get("session_id"))
@@ -169,18 +174,19 @@ fn extract_responses_session(
         }
     }
 
-    // previous_response_id 是 Responses 协议里的响应游标，不是稳定会话身份。
-    // Chat/Responses 桥接时该值通常来自上游每轮返回的随机 response id；
-    // 若把它当 prompt_cache_key 或 Codex session header，会导致每轮请求换缓存 key。
+    // previous_response_id is a response cursor in the Responses protocol, not a stable session
+    // identity. When bridging Chat/Responses, this value usually comes from the random response
+    // id the upstream returns every turn; using it as prompt_cache_key or the Codex session
+    // header would make each request turn change the cache key.
 
     None
 }
 
-/// 从 metadata 提取 Session ID (Claude)
+/// Extract the Session ID from metadata (Claude)
 fn extract_from_metadata(body: &serde_json::Value) -> Option<SessionIdResult> {
     let metadata = body.get("metadata")?;
 
-    // 1. 从 metadata.user_id 提取（格式: user_xxx_session_yyy）
+    // 1. Extract from metadata.user_id (format: user_xxx_session_yyy)
     if let Some(user_id) = metadata.get("user_id").and_then(|v| v.as_str()) {
         if let Some(session_id) = parse_session_from_user_id(user_id) {
             return Some(SessionIdResult {
@@ -191,7 +197,7 @@ fn extract_from_metadata(body: &serde_json::Value) -> Option<SessionIdResult> {
         }
     }
 
-    // 2. 直接从 metadata.session_id 提取
+    // 2. Extract directly from metadata.session_id
     if let Some(session_id) = metadata.get("session_id").and_then(|v| v.as_str()) {
         if !session_id.is_empty() {
             return Some(SessionIdResult {
@@ -205,13 +211,13 @@ fn extract_from_metadata(body: &serde_json::Value) -> Option<SessionIdResult> {
     None
 }
 
-/// 从 user_id 解析 session_id
+/// Parse session_id from user_id
 ///
-/// 格式: `user_identifier_session_actual_session_id`
+/// Format: `user_identifier_session_actual_session_id`
 pub(super) fn parse_session_from_user_id(user_id: &str) -> Option<String> {
-    // 查找 "_session_" 分隔符
+    // Look for the "_session_" separator
     if let Some(pos) = user_id.find("_session_") {
-        let session_id = &user_id[pos + 9..]; // "_session_" 长度为 9
+        let session_id = &user_id[pos + 9..]; // "_session_" has length 9
         if !session_id.is_empty() {
             return Some(session_id.to_string());
         }
@@ -219,7 +225,7 @@ pub(super) fn parse_session_from_user_id(user_id: &str) -> Option<String> {
     None
 }
 
-/// 生成新的 Session ID
+/// Generate a new Session ID
 fn generate_new_session_id() -> SessionIdResult {
     SessionIdResult {
         session_id: Uuid::new_v4().to_string(),
@@ -233,7 +239,7 @@ mod tests {
     use super::*;
     use serde_json::json;
 
-    // ========== Session ID 提取测试 ==========
+    // ========== Session ID extraction tests ==========
 
     #[test]
     fn test_extract_session_from_claude_metadata_user_id() {
@@ -447,12 +453,12 @@ mod tests {
             parse_session_from_user_id("my_app_session_xyz789"),
             Some("xyz789".to_string())
         );
-        // 注意: "_session_" 是分隔符，所以下面的字符串会匹配
+        // Note: "_session_" is the separator, so the string below matches
         assert_eq!(
             parse_session_from_user_id("no_session_marker"),
             Some("marker".to_string())
         );
-        // 没有 "_session_" 分隔符的情况
+        // Case without the "_session_" separator
         assert_eq!(parse_session_from_user_id("user_john_abc123"), None);
         assert_eq!(parse_session_from_user_id("_session_"), None);
     }

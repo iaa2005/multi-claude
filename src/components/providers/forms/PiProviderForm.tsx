@@ -299,7 +299,7 @@ function modelDraft(
   };
 }
 
-/** 这一行实际使用的协议：模型级的 `api`、`baseUrl`、`compat` 覆盖供应商级。 */
+/** The protocol this row actually uses: model-level `api`, `baseUrl` and `compat` override the provider level. */
 function piModelProtocol(
   model: PiModelDraft,
   provider: PiProviderProtocol,
@@ -314,11 +314,15 @@ function piModelProtocol(
 }
 
 /**
- * 选中拉取到的模型后补上已知参数：数字只补空的，推理和图片输入只往「支持」补。
- * `thinkingLevelMap` 只在模型还没有映射且支持推理时补：同地址 Pi 预设核对过的
- * 映射优先，但只在协议相同、且预设依赖的 compat 不与用户已写的值冲突时采用，
- * 缺的 compat 一并补进模型；否则仅当 Pi 会把档位原样作为 `reasoning_effort` 发出
- * 时，按 Pi 官方规则从 effort 档位生成。
+ * After picking a fetched model, fill in the known parameters: numbers only
+ * fill blanks, reasoning and image input only fill toward "supported".
+ * `thinkingLevelMap` is filled only when the model has no mapping yet and
+ * supports reasoning: a mapping verified by a same-address Pi preset takes
+ * priority, but is only adopted when the protocol is the same and the compat
+ * the preset depends on doesn't conflict with values the user already wrote,
+ * with the missing compat added to the model; otherwise it is generated from
+ * the effort tiers by Pi's official rules only when Pi would send the tier as
+ * is as `reasoning_effort`.
  */
 function fillPiModelDraft(
   model: PiModelDraft,
@@ -956,11 +960,13 @@ export function PiProviderForm({
     prefetch: fetchedModels.length > 0,
   });
 
-  // 选中拉取到的模型：改 ID，再补上它已知的窗口、输出上限、推理、图片输入和思考档位。
+  // Pick a fetched model: change the ID, then fill in its known window, output
+  // limit, reasoning, image input and thinking tiers.
   const selectFetchedModelId = (key: string, id: string) => {
     const row = modelsRef.current.find((model) => model.key === key);
     changeModelId(key, id);
-    // 模型单独指向别的地址时，按它实际请求的地址查参数。
+    // When a model points to another address on its own, look up parameters by
+    // the address it actually requests.
     const rowBaseUrl = row && piModelProtocol(row, protocolRef.current).baseUrl;
     fillModelMetadata(
       id,

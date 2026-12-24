@@ -1,11 +1,12 @@
-//! 请求处理器
+//! Request handlers
 //!
-//! 处理各种API端点的HTTP请求
+//! Handle HTTP requests for the various API endpoints
 //!
-//! 重构后的结构：
-//! - 通用逻辑提取到 `handler_context` 和 `response_processor` 模块
-//! - 各 handler 只保留独特的业务逻辑
-//! - Claude 的格式转换逻辑保留在此文件（用于 OpenRouter 旧接口回退）
+//! Structure after the refactor:
+//! - Common logic extracted into the `handler_context` and `response_processor` modules
+//! - Each handler keeps only its unique business logic
+//! - Claude's format conversion logic stays in this file (for the fallback to OpenRouter's old
+//!   interface)
 
 use super::{
     content_encoding::{decompress_body, get_content_encoding, is_supported_content_encoding},
@@ -55,10 +56,10 @@ use http_body_util::BodyExt;
 use serde_json::{json, Value};
 
 // ============================================================================
-// 健康检查和状态查询（简单端点）
+// Health check and status queries (simple endpoints)
 // ============================================================================
 
-/// 健康检查
+/// Health check
 pub async fn health_check() -> (StatusCode, Json<Value>) {
     (
         StatusCode::OK,
@@ -69,7 +70,7 @@ pub async fn health_check() -> (StatusCode, Json<Value>) {
     )
 }
 
-/// 获取服务状态
+/// Get the service status
 pub async fn get_status(State(state): State<ProxyState>) -> Result<Json<ProxyStatus>, ProxyError> {
     let status = state.status.read().await.clone();
     Ok(Json(status))
@@ -77,17 +78,17 @@ pub async fn get_status(State(state): State<ProxyState>) -> Result<Json<ProxySta
 
 /// GET /v1/models — Codex model list (reachability check)
 ///
-/// Codex CLI probes this endpoint at startup and deserializes the response as a
-/// catalog with a top-level `models` field.  Return the cc-switch–managed model
-/// catalog file directly so the format always matches what the current version
-/// of Codex expects.
+/// Codex CLI probes this endpoint at startup and deserializes the response as a catalog with a
+/// top-level `models` field.  Return the cc-switch–managed model catalog file directly so the
+/// format always matches what the current version of Codex expects.
 ///
-/// Only serves the catalog when the live config.toml still references the
-/// cc-switch–owned `model_catalog_json`, using the same path ownership rules as
+/// Only serves the catalog when the live config.toml still references the cc-switch–owned
+/// `model_catalog_json`, using the same path ownership rules as
 /// Codex live-setting import.
 ///
-/// Claude Code 的模型发现（`CLAUDE_CODE_ENABLE_GATEWAY_MODEL_DISCOVERY`）也打到这里：
-/// 按 [`is_claude_model_discovery`] 认出来，返回 Anthropic 形状的 Stack 模型列表。
+/// Claude Code's model discovery (`CLAUDE_CODE_ENABLE_GATEWAY_MODEL_DISCOVERY`) also hits this: it
+/// is recognized by [`is_claude_model_discovery`] and gets the Stack model list in Anthropic
+/// shape.
 pub async fn handle_models(
     State(state): State<ProxyState>,
     uri: axum::http::Uri,
@@ -126,11 +127,12 @@ pub async fn handle_models(
 }
 
 // ============================================================================
-// Stack 模型
+// Stack models
 // ============================================================================
 
-/// Claude Code 的模型发现请求：`GET /v1/models?limit=1000`，经 Anthropic SDK 发出，带
-/// `anthropic-version`。Codex 取目录时两者都没有（它带的是 `client_version`）。
+/// Claude Code's model discovery request: `GET /v1/models?limit=1000`, sent through the Anthropic
+/// SDK with `anthropic-version`. Codex has neither when fetching the catalog (it sends
+/// `client_version`).
 fn is_claude_model_discovery(uri: &axum::http::Uri, headers: &axum::http::HeaderMap) -> bool {
     if headers.contains_key("anthropic-version") {
         return true;
@@ -144,8 +146,9 @@ fn is_claude_model_discovery(uri: &axum::http::Uri, headers: &axum::http::Header
     has("limit") && !has("client_version")
 }
 
-/// Claude Code 的 Stack 模型列表（Anthropic 形状）。只读数据库和 `live-state.json`，不做网络
-/// 请求：客户端只等 3 秒。不在代理模式、名单为空时返回空列表。
+/// Claude Code's Stack model list (Anthropic shape). Only reads the database and
+/// `live-state.json`, no network requests: the client waits only 3 seconds. Returns an empty list
+/// when not in proxy mode or the member list is empty.
 fn claude_model_discovery(state: &ProxyState) -> Value {
     let models = crate::mode::stack::claude_published_now(&state.db).unwrap_or_else(|error| {
         log::warn!("[Claude] 读取 Stack 模型失败，返回空列表: {error}");
@@ -168,14 +171,17 @@ fn claude_model_discovery(state: &ProxyState) -> Value {
     })
 }
 
-/// Stack 模型（`mode::stack`）：请求带保留前缀的模型 id 时，查出 Stack 里的那一家，把请求体的
-/// `model` 换成上游名。解不出来（成员已移除、供应商已删除、key 没登记）就按客户端的协议
-/// 直接返回错误，不回落到默认路由。
+/// Stack models (`mode::stack`): when the request carries a model id with the reserved prefix,
+/// find that provider in the Stack and replace the request body's `model` with the upstream name.
+/// If it can't be resolved (member removed, provider deleted, key not registered), return an error
+/// directly in the client's protocol instead of falling back to the default route.
 ///
-/// 只对 Claude Code 和 Codex 生效：同一个 handler 也服务 Claude Desktop、Grok Build，
-/// 它们的模型名不解码。普通模型名不读任何状态，路由请求的路径不变。
+/// Only applies to Claude Code and Codex: the same handler also serves Claude Desktop and Grok
+/// Build, whose model names are not decoded. Ordinary model names read no state, and the routed
+/// request path is unchanged.
 ///
-/// `Err` 是在进入路由之前就拒绝的请求，直接返回给客户端（装箱：`Response` 太大）。
+/// `Err` is a request rejected before entering routing, returned directly to the client (boxed:
+/// `Response` is too large).
 fn resolve_stack_target(
     state: &ProxyState,
     app_type: &AppType,
@@ -214,7 +220,8 @@ fn resolve_stack_target(
     }
 }
 
-/// Stack 模型解不出来时的错误体：Claude 用 Anthropic 的错误信封，Codex 用 OpenAI 的。
+/// Error body when a Stack model can't be resolved: Claude gets Anthropic's error envelope, Codex
+/// gets OpenAI's.
 fn stack_miss_body(app_type: &AppType, message: &str) -> Value {
     match app_type {
         AppType::Claude => json!({
@@ -233,14 +240,16 @@ fn stack_miss_body(app_type: &AppType, message: &str) -> Value {
 }
 
 // ============================================================================
-// Claude API 处理器（包含格式转换逻辑）
+// Claude API handlers (including format conversion logic)
 // ============================================================================
 
-/// 处理 /v1/messages 请求（Claude API）
+/// Handle /v1/messages requests (Claude API)
 ///
-/// Claude 处理器包含独特的格式转换逻辑：
-/// - 过去用于 OpenRouter 的 OpenAI Chat Completions 兼容接口（Anthropic ↔ OpenAI 转换）
-/// - 现在 OpenRouter 已推出 Claude Code 兼容接口，默认不再启用该转换（逻辑保留以备回退）
+/// The Claude handler contains unique format conversion logic:
+/// - It used to be for OpenRouter's OpenAI Chat Completions compatible interface (Anthropic ↔
+///   OpenAI conversion)
+/// - OpenRouter now offers a Claude Code compatible interface, so the conversion is no longer
+///   enabled by default (the logic is kept as a fallback)
 pub async fn handle_messages(
     State(state): State<ProxyState>,
     request: axum::extract::Request,
@@ -269,8 +278,9 @@ pub async fn handle_claude_desktop_models(
     headers: axum::http::HeaderMap,
 ) -> Result<Json<Value>, ProxyError> {
     validate_claude_desktop_gateway_auth(&state, &headers)?;
-    // 聚合（Stack）模式：把所有成员的模型一起发布。Claude Desktop 只连到我们这一个
-    // gateway，所以它那边看到的是一个 provider 下的完整清单，增删成员不用重启。
+    // Aggregation (Stack) mode: publish all members' models together. Claude Desktop connects
+    // only to our one gateway, so on its side it sees one complete list under a single provider,
+    // and adding or removing members needs no restart.
     if crate::mode::stack::stack_mode_now(&AppType::ClaudeDesktop) {
         let models =
             crate::mode::stack::published_now(&state.db, AppType::ClaudeDesktop)
@@ -279,7 +289,7 @@ pub async fn handle_claude_desktop_models(
             &models,
         )));
     }
-    // 路由（单供应商）模式：保持原行为。
+    // Routing (single provider) mode: keep the original behavior.
     let providers = state
         .provider_router
         .select_providers("claude-desktop")
@@ -523,7 +533,7 @@ async fn handle_messages_for_app(
         .and_then(|s| s.as_bool())
         .unwrap_or(false);
 
-    // 转发请求
+    // Forward the request
     let forwarder = ctx.create_forwarder(&state);
     let mut result = match forwarder
         .forward_with_retry(
@@ -557,7 +567,7 @@ async fn handle_messages_for_app(
         .to_string();
     let response = result.response;
 
-    // 检查是否需要格式转换（OpenRouter 等中转服务）
+    // Check whether format conversion is needed (relay services such as OpenRouter)
     let adapter = get_adapter(&app_type).ok_or_else(|| {
         ProxyError::ConfigError(format!(
             "{} does not support proxy routing",
@@ -566,7 +576,7 @@ async fn handle_messages_for_app(
     })?;
     let needs_transform = adapter.needs_transform(&ctx.provider);
 
-    // Claude 特有：格式转换处理
+    // Claude-specific: format conversion handling
     if needs_transform {
         return handle_claude_transform(
             response,
@@ -580,7 +590,7 @@ async fn handle_messages_for_app(
         .await;
     }
 
-    // 通用响应处理（透传模式）
+    // Common response handling (pass-through mode)
     process_response(
         response,
         &ctx,
@@ -650,9 +660,9 @@ fn validate_claude_desktop_gateway_auth(
     Ok(())
 }
 
-/// Claude 格式转换处理（独有逻辑）
+/// Claude format conversion handling (unique logic)
 ///
-/// 支持 OpenAI Chat Completions 和 Responses API 两种格式的转换
+/// Supports conversion for both the OpenAI Chat Completions and Responses API formats
 struct ClaudeUsageLog {
     model: String,
     request_model: String,
@@ -753,11 +763,13 @@ async fn handle_claude_transform(
         .as_ref()
         .and_then(|meta| meta.provider_type.as_deref())
         == Some("codex_oauth");
-    // Codex OAuth 会把 openai_responses 响应强制升级为 SSE，即使客户端发的是 stream:false。
-    // should_use_claude_transform_streaming 默认会把这个组合路由到流式转换器——虽然能避免
-    // JSON parse 报 422，但会让非流客户端收到 text/event-stream，违反 Anthropic 非流语义。
-    // 这里为这个特定组合打开 override：把上游 SSE 聚合成 Anthropic JSON 回给客户端，其它
-    // 场景（任意上游 is_sse、非 Codex OAuth 等）仍沿用原有流式兜底。
+    // Codex OAuth forcibly upgrades openai_responses responses to SSE, even when the client sent
+    // stream:false. By default should_use_claude_transform_streaming routes this combination to
+    // the streaming converter: that avoids a 422 from failed JSON parsing, but a non-streaming
+    // client would receive text/event-stream, violating Anthropic's non-streaming semantics. Here
+    // an override is turned on for this specific combination: aggregate the upstream SSE into
+    // Anthropic JSON for the client; other scenarios (any upstream with is_sse, non Codex OAuth,
+    // etc.) still use the existing streaming fallback.
     let aggregate_codex_oauth_responses_sse =
         !is_stream && is_codex_oauth && api_format == "openai_responses";
     let use_streaming = if aggregate_codex_oauth_responses_sse {
@@ -778,7 +790,7 @@ async fn handle_claude_transform(
         transform_responses::anthropic_web_search_max_uses(original_body);
 
     if use_streaming {
-        // 根据 api_format 选择流式转换器
+        // Choose the streaming converter according to api_format
         let stream = response.bytes_stream();
         let sse_stream: Box<
             dyn futures::Stream<Item = Result<Bytes, std::io::Error>> + Send + Unpin,
@@ -806,13 +818,16 @@ async fn handle_claude_transform(
             Box::new(Box::pin(create_anthropic_sse_stream(stream)))
         };
 
-        // 创建使用量收集器；关闭 usage logging 时不要再解析转换后的 SSE。
+        // Create the usage collector; when usage logging is off, don't parse the converted SSE
+        // again.
         let usage_collector = if usage_logging_enabled(state) {
             let state = state.clone();
             let provider_id = ctx.provider.id.clone();
             let request_model = ctx.request_model.clone();
-            // 上游/转换层未回显模型时，优先用映射后的出站模型兜底（路由接管真值），
-            // 其次才是客户端请求别名。空字符串视为缺失（转换器对无回显上游会合成 ""）。
+            // When the upstream / conversion layer doesn't echo the model, fall back first to the
+            // mapped outbound model (the ground truth of route takeover), and only then to the
+            // alias the client requested. An empty string counts as missing (the converter
+            // synthesizes "" for upstreams with no echo).
             let fallback_model = ctx
                 .outbound_model
                 .clone()
@@ -820,8 +835,8 @@ async fn handle_claude_transform(
             let status_code = status.as_u16();
             let start_time = ctx.start_time;
             let session_id = ctx.session_id.clone();
-            // 用 ctx 的 app_type：Claude Desktop 网关也走此转换路径，硬编码
-            // "claude" 会把 claude-desktop 的行错记到 claude 名下
+            // Use ctx's app_type: the Claude Desktop gateway also goes through this conversion
+            // path, and hardcoding "claude" would wrongly record claude-desktop rows under claude
             let app_type_str = ctx.app_type_str;
 
             Some(SseUsageCollector::new(
@@ -867,7 +882,7 @@ async fn handle_claude_transform(
             None
         };
 
-        // 获取流式超时配置
+        // Get the streaming timeout config
         let timeout_config = ctx.streaming_timeout_config();
 
         let logged_stream = create_logged_passthrough_stream(
@@ -892,7 +907,7 @@ async fn handle_claude_transform(
         return Ok((headers, body).into_response());
     }
 
-    // 非流式响应转换 (OpenAI/Responses → Anthropic)
+    // Non-streaming response conversion (OpenAI/Responses → Anthropic)
     let body_timeout =
         if ctx.app_config.auto_failover_enabled && ctx.app_config.non_streaming_timeout > 0 {
             std::time::Duration::from_secs(ctx.app_config.non_streaming_timeout as u64)
@@ -929,10 +944,12 @@ async fn handle_claude_transform(
             } else {
                 match serde_json::from_slice(&body_bytes) {
                     Ok(value) => value,
-                    // 兜底嗅探（#2234）：部分网关对 stream:false 强制返回 SSE 体，却把
-                    // Content-Type 标成 application/json 等，is_sse() 的 header 检查失效。
-                    // 此时按 SSE 聚合成单个 JSON 再走既有非流转换器，客户端仍收到
-                    // Anthropic JSON，非流语义不变。gemini_native 暂无聚合器，落诊断错误。
+                    // Fallback sniffing (#2234): some gateways force an SSE body for stream:false
+                    // but label the Content-Type as application/json or the like, so the header
+                    // check of is_sse() fails. In that case aggregate the SSE into a single JSON
+                    // and go through the existing non-streaming converter, so the client still
+                    // receives Anthropic JSON and the non-streaming semantics are unchanged.
+                    // gemini_native has no aggregator yet and records a diagnostic error.
                     Err(_) if body_looks_like_sse(&body_str) && api_format != "gemini_native" => {
                         log::warn!(
                             "[Claude] 上游对非流请求返回未标记的 SSE 体（api_format={api_format}），按 SSE 聚合兜底"
@@ -942,9 +959,11 @@ async fn handle_claude_transform(
                         } else {
                             chat_sse_to_response_value(&body_str)
                         };
-                        // 聚合也失败时：服务端日志只记录长度，并给客户端错误附带同款
-                        // 现场诊断（content-type/body 分类），否则命中嗅探臂的用户只拿到
-                        // 裸聚合错误、丢失非嗅探臂已有的诊断增强（C7）
+                        // When aggregation fails too: the server log records only the length, and
+                        // the error to the client carries the same on-site diagnostics
+                        // (content-type/body classification), otherwise users who hit the
+                        // sniffing arm only get the bare aggregation error and lose the
+                        // diagnostic enhancement the non-sniffing arm already has (C7)
                         aggregated.map_err(|e| {
                             log::error!(
                                 "[Claude] SSE 聚合兜底失败: {e}, body_bytes={}",
@@ -985,7 +1004,7 @@ async fn handle_claude_transform(
         })
     });
 
-    // 根据 api_format 选择非流式转换器
+    // Choose the non-streaming converter according to api_format
     let transform_result = match (direct_anthropic_response, upstream_response) {
         (Some(response), _) => Ok(response),
         (None, Some(response)) if api_format == "openai_responses" => {
@@ -1026,16 +1045,18 @@ async fn handle_claude_transform(
         }
     };
 
-    // 记录使用量
-    // 全 0 usage 不落账（对齐 Codex 流式收集器的 skip）：SSE 聚合兜底救回的流
-    // 在上游缺 stream_options.include_usage 时没有 usage，写入只会产生无意义空行
+    // Record usage
+    // An all-zero usage is not recorded (matching the skip in the Codex streaming collector): a
+    // stream rescued by the SSE aggregation fallback has no usage when the upstream lacks
+    // stream_options.include_usage, and writing it would only produce meaningless empty rows
     spawn_claude_usage_log(state, ctx, &anthropic_response, status.as_u16(), false);
 
-    // 构建响应
+    // Build the response
     let mut builder = axum::response::Response::builder().status(status);
     strip_entity_headers_for_rebuilt_body(&mut response_headers);
     strip_hop_by_hop_response_headers(&mut response_headers);
-    // Builder::header 是 append 语义；不先 remove 会和上游 Content-Type 双发。
+    // Builder::header has append semantics; without removing first, it would send Content-Type
+    // twice alongside the upstream one.
     response_headers.remove(axum::http::header::CONTENT_TYPE);
 
     for (key, value) in response_headers.iter() {
@@ -1066,10 +1087,11 @@ fn endpoint_with_query(uri: &axum::http::Uri, endpoint: &str) -> String {
     }
 }
 
-/// Codex 客户端（尤其 Desktop 登录态）可能对请求体启用 zstd 压缩，使得后续
-/// `serde_json::from_slice` 直接解析失败。这里在解析前解压，并剥掉已失真的实体头
-/// （content-encoding / content-length / transfer-encoding）——转发层会基于解压后的
-/// 明文 JSON 重新生成正确的头。
+/// Codex clients (especially Desktop when logged in) may apply zstd compression to the request
+/// body, making the later `serde_json::from_slice` fail to parse outright. Decompress here before
+/// parsing, and strip the now inaccurate entity headers (content-encoding / content-length /
+/// transfer-encoding): the forwarding layer regenerates correct headers from the decompressed
+/// plaintext JSON.
 fn decode_codex_request_body(
     headers: &mut axum::http::HeaderMap,
     body_bytes: Bytes,
@@ -1087,8 +1109,9 @@ fn decode_codex_request_body(
     log::debug!("[Codex] 解压请求体: content-encoding={encoding}");
     let decompressed = match decompress_body(&encoding, &body_bytes) {
         Ok(Some(decompressed)) => decompressed,
-        // is_supported_content_encoding 已确保编码受支持，正常不会返回 None；
-        // 防御性兜底：宁可报错，也不能把压缩字节当 JSON 透传下去。
+        // is_supported_content_encoding already ensures the encoding is supported, so None should
+        // not normally be returned; defensive fallback: better to error than to pass compressed
+        // bytes through as JSON.
         Ok(None) => {
             return Err(ProxyError::InvalidRequest(format!(
                 "Unsupported request content-encoding: {encoding}"
@@ -1110,10 +1133,10 @@ fn decode_codex_request_body(
 }
 
 // ============================================================================
-// Codex API 处理器
+// Codex API handlers
 // ============================================================================
 
-/// 处理 /v1/chat/completions 请求（OpenAI Chat Completions API - Codex CLI）
+/// Handle /v1/chat/completions requests (OpenAI Chat Completions API - Codex CLI)
 pub async fn handle_chat_completions(
     State(state): State<ProxyState>,
     request: axum::extract::Request,
@@ -1192,9 +1215,10 @@ pub async fn handle_chat_completions(
     .await
 }
 
-/// Responses 的 WebSocket 握手（GET 升级请求）：本地代理只讲 HTTP/SSE，回 426。Codex 内置
-/// 的 openai 默认先连 WebSocket，握手拿到 426 就在本会话里改走 HTTP，其它失败要把重试
-/// 用完才回退。
+/// The Responses WebSocket handshake (GET upgrade request): the local proxy only speaks HTTP/SSE
+/// and replies 426. Codex's built-in openai connects over WebSocket first by default; on getting
+/// 426 in the handshake it switches to HTTP for this session, while other failures only fall back
+/// after retries are exhausted.
 pub async fn handle_responses_websocket() -> (StatusCode, Json<Value>) {
     (
         StatusCode::UPGRADE_REQUIRED,
@@ -1208,7 +1232,7 @@ pub async fn handle_responses_websocket() -> (StatusCode, Json<Value>) {
     )
 }
 
-/// 处理 /v1/responses 请求（OpenAI Responses API - Codex CLI 透传）
+/// Handle /v1/responses requests (OpenAI Responses API - Codex CLI pass-through)
 pub async fn handle_responses(
     State(state): State<ProxyState>,
     request: axum::extract::Request,
@@ -1331,9 +1355,10 @@ async fn handle_responses_for_app(
         .await;
     }
 
-    // 原生 Responses 第三方的压缩回合：上游只会回普通消息，补上 Codex 要的那个
-    // compaction 条目（请求侧已在 forwarder 改成摘要回合，见 `codex_compaction`）。
-    // 压缩回合不带工具，没有要还原的函数名，所以排在 xAI 改写之前。
+    // Compaction turn of a third party with native Responses: the upstream only returns ordinary
+    // messages, so add the compaction item Codex expects (on the request side the forwarder has
+    // already turned it into a summary turn, see `codex_compaction`). A compaction turn carries
+    // no tools and has no function names to restore, so it is placed before the xAI rewrite.
     if compaction_request
         && matches!(app_type, AppType::Codex)
         && !super::providers::is_codex_official_provider(&ctx.provider)
@@ -1378,9 +1403,11 @@ async fn handle_responses_for_app(
     .await
 }
 
-/// 在上游 SSE 里补发或改写事件的流式响应：响应体和上游的不一样长了，除了逐跳头还要去掉
-/// Content-Length 等实体头，否则客户端读到上游声明的长度就停，补上的事件一个都收不到。
-/// （SSE 路径请求上游时强制 `accept-encoding: identity`，去掉 Content-Encoding 也安全。）
+/// A streaming response that adds or rewrites events in the upstream SSE: the response body no
+/// longer has the upstream's length, so besides hop-by-hop headers, entity headers such as
+/// Content-Length must also be removed, otherwise the client stops at the length the upstream
+/// declared and receives none of the added events. (The SSE path forces `accept-encoding:
+/// identity` when requesting upstream, so removing Content-Encoding is safe too.)
 fn rewritten_sse_response_builder(
     status: StatusCode,
     upstream_headers: &axum::http::HeaderMap,
@@ -1402,7 +1429,8 @@ async fn handle_codex_native_compaction_response(
     connection_guard: Option<ActiveConnectionGuard>,
 ) -> Result<axum::response::Response, ProxyError> {
     let status = response.status();
-    // 错误体和非流式响应照常透传：Codex 的压缩请求总是流式，错误交给它按原样重试。
+    // Error bodies and non-streaming responses are passed through as usual: Codex's compaction
+    // request is always streaming, and errors are left for it to retry as is.
     if !status.is_success() || !response.is_sse() {
         return process_response(
             response,
@@ -1437,7 +1465,7 @@ async fn handle_codex_native_compaction_response(
         })
 }
 
-/// 处理 /v1/responses/compact 请求（OpenAI Responses Compact API - Codex CLI 透传）
+/// Handle /v1/responses/compact requests (OpenAI Responses Compact API - Codex CLI pass-through)
 pub async fn handle_responses_compact(
     State(state): State<ProxyState>,
     request: axum::extract::Request,
@@ -1582,7 +1610,8 @@ async fn handle_responses_compact_for_app(
     let body_bytes = decode_codex_request_body(&mut headers, body_bytes)?;
     let mut body: Value = serde_json::from_slice(&body_bytes)
         .map_err(|e| ProxyError::Internal(format!("Failed to parse request body: {e}")))?;
-    // 压缩请求也带着客户端选中的模型：不解码的话，会带着前缀落到默认路由。
+    // Compaction requests also carry the model the client selected: without decoding, they would
+    // land on the default route still carrying the prefix.
     let stack = match resolve_stack_target(&state, &app_type, &mut body) {
         Ok(stack) => stack,
         Err(rejected) => return Ok(*rejected),
@@ -1693,8 +1722,9 @@ async fn handle_responses_compact_for_app(
     .await
 }
 
-/// 原生 Responses 透传到官方以外的上游：流式响应补齐迟到的函数调用
-/// 参数（`responses_late_arguments`）。错误体、非流式响应走通用透传，用量按同一套配置统计。
+/// Native Responses pass-through to non-official upstreams: streaming responses fill in late
+/// function call arguments (`responses_late_arguments`). Error bodies and non-streaming responses
+/// take the common pass-through, and usage is counted with the same config.
 async fn handle_codex_late_arguments_repair(
     response: super::hyper_client::ProxyResponse,
     ctx: &RequestContext,
@@ -1898,9 +1928,10 @@ async fn handle_codex_chat_to_responses_transform(
     let status = response.status();
 
     if !status.is_success() {
-        // 上游 Chat 错误体形状与 Responses 不一致（如 MiniMax 的 base_resp、自定义 detail 字段）；
-        // 直接透传会让 Codex 客户端无法识别错误码。这里统一转换为 Responses 风格
-        // `{"error": {message, type, code, param}}`，保留原始 HTTP 状态码。
+        // The upstream Chat error body shape differs from Responses (such as MiniMax's base_resp
+        // or a custom detail field); passing it through directly would leave the Codex client
+        // unable to recognize the error code. Convert uniformly here to the Responses style
+        // `{"error": {message, type, code, param}}`, keeping the original HTTP status code.
         return handle_codex_chat_error_response(response, ctx, status).await;
     }
 
@@ -1913,7 +1944,8 @@ async fn handle_codex_chat_to_responses_transform(
             let state = state.clone();
             let provider_id = ctx.provider.id.clone();
             let request_model = ctx.request_model.clone();
-            // 接管/模型覆写场景的归因兜底：出站真值优先于客户端请求别名
+            // Attribution fallback for takeover / model override scenarios: the outbound ground
+            // truth takes precedence over the client's requested alias
             let fallback_model = ctx
                 .outbound_model
                 .clone()
@@ -1928,11 +1960,14 @@ async fn handle_codex_chat_to_responses_transform(
                 move |events, first_token_ms| {
                     let usage =
                         TokenUsage::from_codex_stream_events_auto(&events).unwrap_or_default();
-                    // 上游遵守 OpenAI 语义省略 usage 时，Chat→Responses 转换器会合成一个
-                    // 全 0 的 response.completed，from_codex_response 对 input/output 字段
-                    // 存在（哪怕=0）即返回 Some。缺 nonzero 闸门会让全 0 usage 也被写入：
-                    // message_id=None → dedup_request_id 退化为随机 UUID，无法去重，每笔
-                    // 请求插入一条无意义空行、虚增请求数。对齐 Claude transform handler 的 skip。
+                    // When the upstream follows OpenAI semantics and omits usage, the
+                    // Chat→Responses converter synthesizes an all-zero response.completed, and
+                    // from_codex_response returns Some as long as the input/output fields exist
+                    // (even if =0). Without the nonzero gate, all-zero usage would be written
+                    // too: message_id=None → dedup_request_id degrades to a random UUID that
+                    // can't be deduplicated, so every request inserts a meaningless empty row and
+                    // inflates the request count. Matches the skip in the Claude transform
+                    // handler.
                     if !usage.has_billable_tokens() {
                         log::debug!("[Codex] 流式响应 usage 全 0 或缺失，跳过消费记录");
                         return;
@@ -2007,11 +2042,13 @@ async fn handle_codex_chat_to_responses_transform(
     let body_str = String::from_utf8_lossy(&body_bytes);
     let chat_response: Value = match serde_json::from_slice(&body_bytes) {
         Ok(value) => value,
-        // 与 Claude 侧 handle_claude_transform 对称的兜底嗅探（#2234）：
-        // 上游对 stream:false 返回未标记 Content-Type 的 SSE 体时按 SSE 聚合。
+        // Fallback sniffing symmetric to handle_claude_transform on the Claude side (#2234): when
+        // the upstream returns an SSE body without a marked Content-Type for stream:false,
+        // aggregate it as SSE.
         Err(_) if body_looks_like_sse(&body_str) => {
             log::warn!("[Codex] 上游对非流请求返回未标记的 SSE 体，按 Chat SSE 聚合兜底");
-            // 聚合也失败时：服务端日志只记录长度，并给客户端错误附带现场诊断（C7）
+            // When aggregation fails too: the server log records only the length, and the error
+            // to the client carries the on-site diagnostics (C7)
             chat_sse_to_response_value(&body_str).map_err(|e| {
                 log::error!(
                     "[Codex] SSE 聚合兜底失败: {e}, body_bytes={}",
@@ -2046,10 +2083,11 @@ async fn handle_codex_chat_to_responses_transform(
         .record_response(&responses_response)
         .await;
 
-    // 上游非流式 Chat 省略 usage 时，chat_usage_to_responses_usage 会合成全 0 usage
-    // (transform_codex_chat.rs:1581)，from_codex_response 对 input/output 字段存在(哪怕=0)
-    // 即返回 Some。用 has_billable_tokens 闸门跳过全 0，避免空行虚增请求数——与流式分支
-    // 及 Claude transform handler 的 skip 行为对齐。
+    // When the upstream non-streaming Chat omits usage, chat_usage_to_responses_usage synthesizes
+    // all-zero usage (transform_codex_chat.rs:1581), and from_codex_response returns Some as long
+    // as the input/output fields exist (even if =0). Use the has_billable_tokens gate to skip all
+    // zeros, to avoid empty rows inflating the request count. Matches the skip behavior of the
+    // streaming branch and the Claude transform handler.
     if let Some(usage) = TokenUsage::from_codex_response_auto(&responses_response)
         .filter(TokenUsage::has_billable_tokens)
     {
@@ -2093,7 +2131,8 @@ async fn handle_codex_chat_to_responses_transform(
 
     strip_entity_headers_for_rebuilt_body(&mut response_headers);
     strip_hop_by_hop_response_headers(&mut response_headers);
-    // Builder::header 是 append 语义；不先 remove 会和上游 Content-Type 双发。
+    // Builder::header has append semantics; without removing first, it would send Content-Type
+    // twice alongside the upstream one.
     response_headers.remove(axum::http::header::CONTENT_TYPE);
 
     let mut builder = axum::response::Response::builder().status(status);
@@ -2368,12 +2407,13 @@ fn build_codex_anthropic_sse_response(
     Ok((headers, body).into_response())
 }
 
-/// 把上游 Chat Completions 的错误响应转换为 Responses API 错误形状。
+/// Convert an upstream Chat Completions error response into the Responses API error shape.
 ///
-/// 与正常响应分支配套：正常响应已经被改写成 Responses 形式，错误响应若仍保留
-/// Chat 错误体（如 MiniMax 的 `{"base_resp": {"status_code": 2013}}`），Codex
-/// 客户端的错误处理就无法对齐字段。这里读取上游 body、规整成
-/// `{"error": {message, type, code, param}}` 并保留原始 HTTP 状态码。
+/// Goes with the normal response branch: normal responses have been rewritten into Responses form,
+/// and if error responses kept the Chat error body (such as MiniMax's `{"base_resp":
+/// {"status_code": 2013}}`), the Codex client's error handling couldn't match up the fields. Here
+/// read the upstream body, normalize it to `{"error": {message, type, code, param}}` and keep the
+/// original HTTP status code.
 async fn handle_codex_chat_error_response(
     response: super::hyper_client::ProxyResponse,
     ctx: &RequestContext,
@@ -2388,8 +2428,9 @@ async fn handle_codex_chat_error_response(
     let (mut response_headers, _status, body_bytes) =
         read_decoded_body(response, ctx.tag, body_timeout).await?;
 
-    // 非 JSON 上游错误体（Cloudflare HTML、纯文本 "Unauthorized" 等）若丢成 None，
-    // 客户端就看不到原始诊断信息；包成 Value::String 走转换函数的字符串分支。
+    // If a non-JSON upstream error body (Cloudflare HTML, plain text "Unauthorized", etc.) were
+    // dropped to None, the client couldn't see the original diagnostic info; wrap it as
+    // Value::String to take the string branch of the conversion function.
     let parsed_value: Value = match serde_json::from_slice::<Value>(&body_bytes) {
         Ok(value) => value,
         Err(_) => {
@@ -2416,7 +2457,8 @@ async fn handle_codex_chat_error_response(
 
     strip_entity_headers_for_rebuilt_body(&mut response_headers);
     strip_hop_by_hop_response_headers(&mut response_headers);
-    // Builder::header 是 append 语义；不先 remove 会和上游 Content-Type 双发。
+    // Builder::header has append semantics; without removing first, it would send Content-Type
+    // twice alongside the upstream one.
     response_headers.remove(axum::http::header::CONTENT_TYPE);
 
     let mut builder = axum::response::Response::builder().status(status);
@@ -2439,15 +2481,18 @@ async fn handle_codex_chat_error_response(
     })
 }
 
-/// 把转发层（非上游响应）的失败构造成富化的 Codex 错误响应。
+/// Build an enriched Codex error response for failures of the forwarding layer (not an upstream
+/// response).
 ///
-/// 与 `handle_codex_chat_error_response`（处理上游真实错误响应、复制上游头）不同，
-/// 这里没有上游响应可参照，只产出一个 `application/json` 错误体。状态码走
-/// `map_proxy_error_to_status`，该函数已与 `ProxyError::into_response` 对齐。
+/// Unlike `handle_codex_chat_error_response` (which handles a real upstream error response and
+/// copies upstream headers), there is no upstream response to refer to here, so only an
+/// `application/json` error body is produced. The status code goes through
+/// `map_proxy_error_to_status`, which already matches `ProxyError::into_response`.
 ///
-/// 注意：`endpoint` 经 `endpoint_with_query` 可能携带 query（如 `?beta=true`）并被
-/// 原样写入错误体。当前 Codex 端点不在 query 里放凭证，故安全；若将来复用到
-/// query 携带密钥的端点（如 Gemini 的 `?key=`），需先脱敏再回显。
+/// Note: `endpoint`, via `endpoint_with_query`, may carry a query (such as `?beta=true`) and is
+/// written into the error body as is. Current Codex endpoints put no credentials in the query, so
+/// this is safe; if reused later for endpoints that carry keys in the query (such as Gemini's
+/// `?key=`), redact before echoing.
 fn build_codex_proxy_error_response(
     ctx: &RequestContext,
     endpoint: &str,
@@ -2511,10 +2556,12 @@ fn codex_proxy_error_json(
     };
 
     let message = if upstream_status == Some(413) {
-        // 413 来自上游渠道商的网关（典型是 nginx 的 client_max_body_size），不是 CC
-        // Switch 本地代理的限制（本地 DefaultBodyLimit 已放到 200MB）。上游响应体往往是
-        // 一整段 nginx HTML，对用户毫无价值，这里替换成明确指向上游 + 可操作的指引，
-        // 避免「以为是 MultiClaude 封装了 nginx / 是本地代理的锅」这种反复出现的误解。
+        // 413 comes from the upstream reseller's gateway (typically nginx's
+        // client_max_body_size), not from a limit of the CC Switch local proxy (the local
+        // DefaultBodyLimit is already raised to 200MB). The upstream response body is often a
+        // whole chunk of nginx HTML that is useless to the user, so replace it here with guidance
+        // that clearly points upstream + is actionable, avoiding the recurring misunderstanding
+        // of "I thought MultiClaude wraps nginx / it's the local proxy's fault".
         format!(
             concat!(
                 "Upstream provider rejected the request with HTTP 413 (Payload Too Large). ",
@@ -2577,7 +2624,7 @@ fn codex_proxy_error_json(
         "model".to_string(),
         Value::String(request_model.to_string()),
     );
-    // 仅用于 Codex 本地路由；不要复用到 query 可能携带凭证的端点。
+    // Only for Codex local routing; do not reuse for endpoints whose query may carry credentials.
     error_obj.insert("endpoint".to_string(), Value::String(endpoint.to_string()));
     if let Some(status) = upstream_status {
         error_obj.insert(
@@ -2630,10 +2677,10 @@ fn compact_error_message(message: &str, max_chars: usize) -> String {
 }
 
 // ============================================================================
-// Gemini API 处理器
+// Gemini API handlers
 // ============================================================================
 
-/// 处理 Gemini API 请求（透传，包括查询参数）
+/// Handle Gemini API requests (pass-through, including query parameters)
 pub async fn handle_gemini(
     State(state): State<ProxyState>,
     uri: axum::http::Uri,
@@ -2648,8 +2695,8 @@ pub async fn handle_gemini(
         .await
         .map_err(|e| ProxyError::Internal(format!("Failed to read request body: {e}")))?
         .to_bytes();
-    // GET 类只读端点（/v1beta/models、/v1beta/models/<model> 等）没有请求体，
-    // 不能强制 parse 为 JSON —— 否则空 body 会被拒绝。
+    // Read-only GET endpoints (/v1beta/models, /v1beta/models/<model>, etc.) have no request body
+    // and must not be forced to parse as JSON, otherwise an empty body would be rejected.
     let body: Value = if body_bytes.is_empty() {
         Value::Null
     } else {
@@ -2657,7 +2704,7 @@ pub async fn handle_gemini(
             .map_err(|e| ProxyError::Internal(format!("Failed to parse request body: {e}")))?
     };
 
-    // Gemini 的模型名称在 URI 中
+    // Gemini's model name is in the URI
     let mut ctx = RequestContext::new(
         &state,
         &body,
@@ -2670,7 +2717,7 @@ pub async fn handle_gemini(
     .await?
     .with_model_from_uri(&uri);
 
-    // 提取完整的路径和查询参数
+    // Extract the full path and query parameters
     let endpoint = uri
         .path_and_query()
         .map(|pq| pq.as_str())
@@ -2775,22 +2822,26 @@ async fn responses_sse_stream_to_anthropic_message(
     transform_codex_anthropic::anthropic_sse_to_message_value(&body)
 }
 
-/// 把 OpenAI Responses SSE 流聚合成一个完整的 Responses JSON 对象，供下游转成 Anthropic
-/// 非流响应。仅在 Codex OAuth 把 `stream:false` 强制升级为 SSE 的场景下调用。
+/// Aggregate an OpenAI Responses SSE stream into one complete Responses JSON object, for
+/// downstream conversion into an Anthropic non-streaming response. Only called in the scenario
+/// where Codex OAuth forcibly upgrades `stream:false` to SSE.
 ///
-/// 复用 `proxy::sse` 的 `take_sse_block`/`strip_sse_field`：`take_sse_block` 同时支持
-/// `\n\n` 与 `\r\n\r\n` 两种分隔符，`strip_sse_field` 兼容带/不带空格的字段写法。
+/// Reuses `take_sse_block`/`strip_sse_field` from `proxy::sse`: `take_sse_block` supports both the
+/// `\n\n` and `\r\n\r\n` delimiters, and `strip_sse_field` accepts field forms with and without a
+/// space.
 fn responses_sse_to_response_value(body: &str) -> Result<Value, ProxyError> {
     let mut buffer = body.trim_start_matches('\u{feff}').to_string();
     let mut completed_response: Option<Value> = None;
     let mut output_items = Vec::new();
 
-    // strict=false 用于残余尾块：截断的半截 JSON 忽略而非报错，避免破坏
-    // 已聚合好的完整响应（codex_oauth 聚合路径也复用本函数）
+    // strict=false is for the residual tail block: truncated half JSON is ignored rather than
+    // reported as an error, to avoid breaking an already aggregated complete response (the
+    // codex_oauth aggregation path reuses this function too)
     let mut process_block = |block: &str, strict: bool| -> Result<(), ProxyError> {
-        // 残余尾块（strict=false）在已拿到 completed 后整体跳过——codex_oauth 聚合
-        // 路径也复用本函数，已完成后再执行残余里的完整 response.failed/杂事件会把
-        // 成功响应翻成 422（C8）。
+        // The residual tail block (strict=false) is skipped entirely once completed has been
+        // obtained: the codex_oauth aggregation path reuses this function too, and executing a
+        // complete response.failed or stray events in the residue after completion would turn a
+        // successful response into a 422 (C8).
         if !strict && completed_response.is_some() {
             return Ok(());
         }
@@ -2849,9 +2900,10 @@ fn responses_sse_to_response_value(body: &str) -> Result<Value, ProxyError> {
     while let Some(block) = take_sse_block(&mut buffer) {
         process_block(&block, true)?;
     }
-    // 最后一个事件后可能没有空行分隔（错标 SSE 兜底/非规范上游常见）：
-    // 残余 buffer 当最后一块处理，否则尾部的 response.completed 会被丢掉。
-    // 已完成时的跳过判定在闭包内（C8）。
+    // There may be no blank line delimiter after the last event (common with mislabeled SSE
+    // fallback / non-conforming upstreams): the residual buffer is processed as the last block,
+    // otherwise the trailing response.completed would be dropped. The skip check when already
+    // completed is inside the closure (C8).
     process_block(&buffer, false)?;
 
     let mut response = completed_response.ok_or_else(|| {
@@ -2871,11 +2923,11 @@ fn responses_sse_to_response_value(body: &str) -> Result<Value, ProxyError> {
     Ok(response)
 }
 
-/// 判断响应体是否"看起来像" SSE 文本（#2234 兜底嗅探）。
+/// Decide whether a response body "looks like" SSE text (#2234 fallback sniffing).
 ///
-/// 仅在 JSON 解析已失败后调用：合法 JSON 不可能以这些前缀开头，误判面为零。
-/// 覆盖 SSE 规范的全部四种字段行；包含 ":" 是因为 OpenRouter 等会在流前发
-/// `: PROCESSING` 注释行。
+/// Only called after JSON parsing has failed: valid JSON cannot start with these prefixes, so
+/// there is zero false positive surface. Covers all four field line types of the SSE spec; ":" is
+/// included because OpenRouter and others send `: PROCESSING` comment lines before the stream.
 fn body_looks_like_sse(body: &str) -> bool {
     let trimmed = body.trim_start_matches('\u{feff}').trim_start();
     ["data:", "event:", "id:", "retry:", ":"]
@@ -2883,8 +2935,9 @@ fn body_looks_like_sse(body: &str) -> bool {
         .any(|prefix| trimmed.starts_with(prefix))
 }
 
-/// 构造带现场诊断的上游解析错误：只附结构化分类与元数据，
-/// 避免响应正文经错误链间接进入持久化日志。
+/// Build an upstream parse error with on-site diagnostics: attach only structured classification
+/// and metadata, to keep the response body from indirectly reaching persistent logs through the
+/// error chain.
 fn upstream_body_parse_error(
     prefix: &str,
     err: &serde_json::Error,
@@ -2897,9 +2950,10 @@ fn upstream_body_parse_error(
     ))
 }
 
-/// SSE 聚合兜底失败时，给聚合器内部错误附加同款现场诊断，
-/// 使命中 #2234 嗅探臂的客户端也拿到根因线索，
-/// 而非仅 "No chat completion choices in upstream SSE" 这类无 header/body 的裸消息。
+/// When the SSE aggregation fallback fails, attach the same on-site diagnostics to the
+/// aggregator's internal error, so clients that hit the #2234 sniffing arm also get root cause
+/// clues, rather than just a bare message like "No chat completion choices in upstream SSE" with
+/// no header/body.
 fn aggregate_fallback_error(
     err: ProxyError,
     headers: &axum::http::HeaderMap,
@@ -2912,7 +2966,8 @@ fn aggregate_fallback_error(
     ProxyError::TransformError(format!("{base} {}", body_diagnostics_suffix(headers, body)))
 }
 
-/// 将正文归入有限类别，保留 HTML/SSE/乱码等关键线索而不记录正文。
+/// Sort the body into a limited set of categories, keeping key clues such as HTML/SSE/garbled text
+/// without recording the body.
 fn classify_body_for_diagnostics(body: &str) -> &'static str {
     let trimmed = body.trim_start_matches('\u{feff}').trim_start();
     if trimmed.is_empty() {
@@ -2922,7 +2977,8 @@ fn classify_body_for_diagnostics(body: &str) -> &'static str {
         return "sse";
     }
 
-    // 分类只检查前 4 KiB，避免为了诊断再次线性扫描异常返回的超大正文。
+    // Classification only checks the first 4 KiB, to avoid linearly scanning an abnormally huge
+    // returned body again just for diagnostics.
     let sample = trimmed.chars().take(4096).collect::<String>();
     let prefix = sample
         .chars()
@@ -2948,7 +3004,8 @@ fn classify_body_for_diagnostics(body: &str) -> &'static str {
     "text"
 }
 
-/// 现场诊断后缀：content-type、content-encoding、body 长度与安全分类，不含正文。
+/// On-site diagnostic suffix: content-type, content-encoding, body length and safe classification,
+/// without the body.
 fn body_diagnostics_suffix(headers: &axum::http::HeaderMap, body: &str) -> String {
     let header_str = |name: &str| {
         headers
@@ -2965,9 +3022,11 @@ fn body_diagnostics_suffix(headers: &axum::http::HeaderMap, body: &str) -> Strin
     )
 }
 
-/// 从 SSE chunk 的 error 字段提取可报告的错误消息。占位形状（空对象、空消息、
-/// false、空字符串等，常见于 OpenAI 兼容网关每 chunk 附带的 error 字段）返回
-/// None——不应据此判定整条流失败（否则会把成功流误杀成 422，C12/C2234 目标人群）。
+/// Extract a reportable error message from the error field of an SSE chunk. Placeholder shapes
+/// (empty object, empty message, false, empty string, etc., common as the error field that
+/// OpenAI-compatible gateways attach to every chunk) return None: they must not be used to declare
+/// the whole stream failed (otherwise successful streams are wrongly killed as 422, the target
+/// group of C12/C2234).
 fn error_event_message(error: &Value) -> Option<String> {
     if let Some(msg) = error.get("message").and_then(|m| m.as_str()) {
         return (!msg.is_empty()).then(|| msg.to_string());
@@ -2978,9 +3037,10 @@ fn error_event_message(error: &Value) -> Option<String> {
     None
 }
 
-/// 解析单个 SSE 块的 event 名与 data 负载（多行 data 按规范以 \n 连接）。
-/// 行首允许前导空白后再匹配字段名——与 body_looks_like_sse 的 trim 宽容度对齐，
-/// 否则缩进的 `  data:` 行被嗅探接受却在此静默丢失（C4）。返回 None 表示无 data 行。
+/// Parse the event name and data payload of a single SSE block (multiple data lines are joined
+/// with \n per the spec). Leading whitespace is allowed before matching the field name, matching
+/// the trim tolerance of body_looks_like_sse, otherwise an indented `  data:` line is accepted by
+/// the sniffer yet silently lost here (C4). Returning None means there is no data line.
 fn sse_block_parts(block: &str) -> Option<(String, String)> {
     let mut event_name = String::new();
     let mut data_lines: Vec<&str> = Vec::new();
@@ -2995,20 +3055,21 @@ fn sse_block_parts(block: &str) -> Option<(String, String)> {
     (!data_lines.is_empty()).then(|| (event_name, data_lines.join("\n")))
 }
 
-/// 把 Chat Completions 流式 SSE 聚合为单个 chat.completion JSON（#2234 兜底）。
+/// Aggregate Chat Completions streaming SSE into a single chat.completion JSON (#2234 fallback).
 ///
-/// 专供非流式分支使用：上游对 stream:false 返回了 SSE 体但 Content-Type 没标
-/// text/event-stream，header 检查（is_sse）失效。聚合后喂给既有非流转换器
-/// （Claude 侧 openai_to_anthropic、Codex 侧 chat_completion_to_response_with_context），
-/// 客户端拿到的仍是合法 JSON，非流语义不变。
-/// 增量合并语义与 providers/streaming.rs 对齐：tool_calls 按 delta.index 定位，
-/// id/name 出现即覆盖、arguments 字符串拼接；reasoning 各形态（reasoning_content /
-/// reasoning / reasoning_details）经 codex_chat_common 公共提取器并入同一累加器；
-/// finish_reason 首个非 null 即锁定（kimi-k2.6 会在 tool_use 后再发带
-/// finish_reason 的尾块，见 streaming.rs）。
+/// Dedicated to the non-streaming branch: the upstream returned an SSE body for stream:false but
+/// didn't mark Content-Type as text/event-stream, so the header check (is_sse) fails. After
+/// aggregation, feed it to the existing non-streaming converters (openai_to_anthropic on the
+/// Claude side, chat_completion_to_response_with_context on the Codex side); the client still gets
+/// valid JSON and the non-streaming semantics are unchanged. The incremental merge semantics match
+/// providers/streaming.rs: tool_calls are located by delta.index, id/name overwrite whenever they
+/// appear, arguments strings are concatenated; the various reasoning forms (reasoning_content /
+/// reasoning / reasoning_details) are merged into the same accumulator through the common
+/// extractor in codex_chat_common; finish_reason is locked at the first non-null value (kimi-k2.6
+/// sends a tail block with finish_reason again after tool_use, see streaming.rs).
 fn chat_sse_to_response_value(body: &str) -> Result<Value, ProxyError> {
-    // 剥 BOM：嗅探器接受 BOM 开头，但 strip_sse_field 按行首精确匹配，
-    // 不剥会让首个 data 行静默丢失
+    // Strip the BOM: the sniffer accepts a leading BOM, but strip_sse_field matches exactly at
+    // line start, so without stripping the first data line would be silently lost
     let mut buffer = body.trim_start_matches('\u{feff}').to_string();
 
     let mut id = Value::Null;
@@ -3016,9 +3077,10 @@ fn chat_sse_to_response_value(body: &str) -> Result<Value, ProxyError> {
     let mut model = Value::Null;
     let mut content = String::new();
     let mut reasoning_content = String::new();
-    // tool_calls 以 BTreeMap 按 index 聚合：上游可控的 index（u64）不会 densify
-    // 数组——旧的 `while len() <= index { push }` 写法遇到 index=4e9 会 OOM 整个
-    // 进程（C1）。BTreeMap 既免去无界分配，又天然保持 index 有序输出。
+    // tool_calls are aggregated by index in a BTreeMap: the upstream-controlled index (u64) does
+    // not densify an array. The old `while len() <= index { push }` form would OOM the whole
+    // process on index=4e9 (C1). BTreeMap both avoids unbounded allocation and naturally keeps
+    // output ordered by index.
     let mut tool_calls: std::collections::BTreeMap<usize, Value> =
         std::collections::BTreeMap::new();
     let mut finish_reason = Value::Null;
@@ -3026,9 +3088,10 @@ fn chat_sse_to_response_value(body: &str) -> Result<Value, ProxyError> {
     let mut saw_choice = false;
     let mut saw_done = false;
 
-    // strict=false 用于残余尾块：截断的半截 JSON 忽略而非报错，与
-    // responses_sse_to_response_value 的残余处理对称（C2），否则一个被掐断的
-    // 尾块会把已聚合完整的响应误杀成 422。
+    // strict=false is for the residual tail block: truncated half JSON is ignored rather than
+    // reported, symmetric to the residue handling of responses_sse_to_response_value (C2),
+    // otherwise a cut-off tail block would wrongly kill an already complete aggregated response
+    // as 422.
     let mut process_event =
         |event_name: &str, data_str: &str, strict: bool| -> Result<(), ProxyError> {
             let trimmed = data_str.trim();
@@ -3049,9 +3112,10 @@ fn chat_sse_to_response_value(body: &str) -> Result<Value, ProxyError> {
                 }
             };
 
-            // `event: error` 事件：错误由事件名标记，data 体未必有 error 键（直接是
-            // 错误对象）。即便此前已聚合完整 choice 也要据此判失败，否则会把网关的
-            // 配额/限流错误伪装成成功（C18）。
+            // `event: error` events: the error is marked by the event name, and the data body
+            // doesn't necessarily have an error key (it is the error object itself). Even if
+            // complete choices have already been aggregated, it must still be judged a failure,
+            // otherwise the gateway's quota / rate limit errors are disguised as success (C18).
             if event_name.eq_ignore_ascii_case("error") {
                 let message = chunk
                     .get("error")
@@ -3060,9 +3124,10 @@ fn chat_sse_to_response_value(body: &str) -> Result<Value, ProxyError> {
                     .unwrap_or_else(|| "upstream error event in SSE stream".to_string());
                 return Err(ProxyError::TransformError(message));
             }
-            // 网关把错误作为普通 data chunk 下发（{"error":{...}}）：仅在 error 含
-            // 可报告消息时判失败。空对象 / 空消息 / null / false 等占位形状（部分
-            // OpenAI 兼容网关每 chunk 都带）不能据此误杀成功流（C12）。
+            // The gateway delivers the error as an ordinary data chunk ({"error":{...}}): judge
+            // it failed only when error contains a reportable message. Placeholder shapes such as
+            // empty object / empty message / null / false (some OpenAI-compatible gateways attach
+            // one to every chunk) must not be used to wrongly kill a successful stream (C12).
             if let Some(message) = chunk
                 .get("error")
                 .filter(|e| !e.is_null())
@@ -3071,8 +3136,9 @@ fn chat_sse_to_response_value(body: &str) -> Result<Value, ProxyError> {
                 return Err(ProxyError::TransformError(message));
             }
 
-            // 首个"有意义"的值锁定 envelope。Azure 的 content-filter 前置块带
-            // ""/0 占位（streaming.rs 有同款空串守卫），不能让占位值冻结字段
+            // The first "meaningful" value locks the envelope. Azure's content-filter preamble
+            // block carries ""/0 placeholders (streaming.rs has the same empty string guard), and
+            // placeholder values must not freeze the field
             for (slot, key) in [
                 (&mut id, "id"),
                 (&mut created, "created"),
@@ -3084,12 +3150,13 @@ fn chat_sse_to_response_value(body: &str) -> Result<Value, ProxyError> {
                     }
                 }
             }
-            // OpenAI 语义：usage 只在最终 chunk 非 null
+            // OpenAI semantics: usage is non-null only in the final chunk
             if let Some(u) = chunk.get("usage").filter(|u| !u.is_null()) {
                 usage = u.clone();
             }
 
-            // 代理上下文只存在单选择（n=1），仅聚合 index==0 的 choice
+            // In the proxy context there is only a single choice (n=1), so only the choice with
+            // index==0 is aggregated
             let Some(choice) = chunk
                 .get("choices")
                 .and_then(|c| c.as_array())
@@ -3101,22 +3168,26 @@ fn chat_sse_to_response_value(body: &str) -> Result<Value, ProxyError> {
                 return Ok(());
             };
 
-            // "见过响应"的证据必须是 choice payload：metadata/usage-only chunk +
-            // [DONE] 的流（全程无 choice）若也算数，会绕过下方两道守卫、
-            // 包装出空内容假成功
+            // The evidence of "having seen a response" must be a choice payload: if a stream with
+            // a metadata/usage-only chunk + [DONE] (no choice at all) counted too, it would
+            // bypass both guards below and wrap up an empty fake success
             saw_choice = true;
 
-            // finish_reason 首个非 null 即锁定（对齐 streaming.rs 的 first-wins：
-            // 多 finish_reason 上游的尾块 "stop" 不能覆盖先到的 "tool_calls"）
+            // finish_reason is locked at the first non-null value (matching first-wins in
+            // streaming.rs: the tail block "stop" from upstreams with multiple finish_reasons
+            // must not overwrite an earlier "tool_calls")
             if finish_reason.is_null() {
                 if let Some(fr) = choice.get("finish_reason").filter(|v| !v.is_null()) {
                     finish_reason = fr.clone();
                 }
             }
-            // payload 选择：正常增量走 delta；但假流式中转会把完整 chat.completion
-            // 包成单事件（message 而非 delta），有的还附带空 delta:{}。delta 为空对象
-            // 且存在 message 时改用 message 快照（覆盖此前累计的增量，防混合形态双计），
-            // 否则内容被静默丢弃、完成性守卫又被其 finish_reason 击穿 → 空内容假成功（C3）。
+            // payload selection: normal increments use delta; but fake-streaming relays wrap a
+            // complete chat.completion into a single event (message rather than delta), some also
+            // attaching an empty delta:{}. When delta is an empty object and message exists, use
+            // the message snapshot instead (overwriting the increments accumulated before, to
+            // prevent double counting in mixed forms), otherwise the content is silently dropped,
+            // and the completeness guard is then pierced by its finish_reason → empty fake
+            // success (C3).
             let delta_nonempty = choice
                 .get("delta")
                 .and_then(|d| d.as_object())
@@ -3126,7 +3197,7 @@ fn chat_sse_to_response_value(body: &str) -> Result<Value, ProxyError> {
             } else if let Some(message) = choice.get("message") {
                 (message, true)
             } else if let Some(delta) = choice.get("delta") {
-                // 空 delta 且无 message：正常的纯 finish_reason 收尾块
+                // Empty delta and no message: a normal pure finish_reason closing block
                 (delta, false)
             } else {
                 return Ok(());
@@ -3149,14 +3220,17 @@ fn chat_sse_to_response_value(body: &str) -> Result<Value, ProxyError> {
                 }
                 _ => {}
             }
-            // refusal：OpenAI 官方拒绝形态（delta.refusal / message.refusal 字符串）。
-            // 两个下游转换器都把 refusal 当可见内容，漏读会让拒绝响应变空消息假成功（C15）。
+            // refusal: OpenAI's official refusal form (delta.refusal / message.refusal string).
+            // Both downstream converters treat refusal as visible content, and missing it would
+            // turn a refusal response into an empty-message fake success (C15).
             if let Some(refusal) = payload.get("refusal").and_then(|r| r.as_str()) {
                 content.push_str(refusal);
             }
-            // reasoning 字段穷举提取直接复用 codex_chat_common（reasoning_content >
-            // reasoning 字符串/对象 > reasoning_details），避免第三份手写实现漏档：
-            // MiMo/OpenRouter 等只发 reasoning_details 的 provider 否则会丢思考内容
+            // Exhaustive extraction of the reasoning fields reuses codex_chat_common directly
+            // (reasoning_content > reasoning string/object > reasoning_details), to avoid a third
+            // hand-written implementation missing a form: providers that only send
+            // reasoning_details, such as MiMo/OpenRouter, would otherwise lose the thinking
+            // content
             if let Some(text) = extract_reasoning_field_text(payload) {
                 reasoning_content.push_str(&text);
             }
@@ -3165,9 +3239,10 @@ fn chat_sse_to_response_value(body: &str) -> Result<Value, ProxyError> {
                     merge_tool_call_delta(&mut tool_calls, tc, pos);
                 }
             } else if let Some(fc) = payload.get("function_call").filter(|v| !v.is_null()) {
-                // legacy function_call（2023 弃用但仍有中转回传）→ 当单个 tool_call。
-                // 两个下游转换器都支持 function_call，漏读会让 finish_reason
-                // "function_call"→stop_reason "tool_use" 却零工具块、卡死 agent 循环（C17）。
+                // legacy function_call (deprecated in 2023, but some relays still return it) →
+                // treat as a single tool_call. Both downstream converters support function_call,
+                // and missing it would leave finish_reason "function_call"→stop_reason "tool_use"
+                // with zero tool blocks, stalling the agent loop (C17).
                 let synthetic = json!({
                     "index": 0,
                     "id": fc.get("id").and_then(|v| v.as_str()).unwrap_or(""),
@@ -3184,8 +3259,9 @@ fn chat_sse_to_response_value(body: &str) -> Result<Value, ProxyError> {
             process_event(&event, &data, true)?;
         }
     }
-    // 最后一个事件后可能没有空行分隔（半截流/非规范上游）：残余 buffer 当最后一块
-    // 处理，strict=false 容忍被掐断的尾块（C2）。
+    // There may be no blank line delimiter after the last event (half stream / non-conforming
+    // upstream): the residual buffer is processed as the last block, with strict=false tolerating
+    // a cut-off tail block (C2).
     if let Some((event, data)) = sse_block_parts(&buffer) {
         process_event(&event, &data, false)?;
     }
@@ -3195,19 +3271,20 @@ fn chat_sse_to_response_value(body: &str) -> Result<Value, ProxyError> {
             "No chat completion choices in upstream SSE".to_string(),
         ));
     }
-    // 完成性守卫：close-delimited 响应的中途截断在字节层不可检测，缺少
-    // finish_reason 与 [DONE] 两个完成证据时按截断处理，避免把半截内容
-    // 包装成"看起来成功"的响应静默返回（比 422 更难诊断的失败形态）。
+    // Completeness guard: mid-stream truncation of a close-delimited response can't be detected
+    // at the byte level, so when both completion proofs, finish_reason and [DONE], are missing,
+    // treat it as truncated, to avoid wrapping half content into a "looks successful" response
+    // and silently returning it (a failure form harder to diagnose than 422).
     if finish_reason.is_null() && !saw_done {
         return Err(ProxyError::TransformError(
             "Upstream SSE stream appears truncated (no finish_reason or [DONE] marker)".to_string(),
         ));
     }
 
-    // tool_calls 终结化：全空壳（index 空洞或未收到任何字段）直接丢弃（避免幽灵
-    // tool_use）；缺 id/name 的按原始 index 回填合成值（对齐 streaming.rs 的
-    // tool_call_{idx}/unknown_tool）——空 id 会破坏 Claude 的 tool_use_id ↔
-    // tool_result 回程
+    // tool_calls finalization: completely empty shells (index holes or no field ever received)
+    // are discarded outright (to avoid phantom tool_use); those missing id/name are backfilled
+    // with synthesized values by their original index (matching tool_call_{idx}/unknown_tool in
+    // streaming.rs). An empty id would break Claude's tool_use_id ↔ tool_result round trip
     let tool_calls: Vec<Value> = tool_calls
         .into_iter()
         .filter(|(_, tc)| {
@@ -3240,8 +3317,9 @@ fn chat_sse_to_response_value(body: &str) -> Result<Value, ProxyError> {
         message.insert("tool_calls".to_string(), Value::Array(tool_calls));
     }
 
-    // 上游未回传有效 id 时合成 UUID：留 null/"" 会让下游 dedup_request_id 退化为
-    // 常量 "session:" 全局碰撞，INSERT OR REPLACE 静默覆盖前序 usage 行、少计成本（C9）。
+    // Synthesize a UUID when the upstream returns no valid id: leaving null/"" would degrade
+    // downstream dedup_request_id into the constant "session:" that collides globally, and INSERT
+    // OR REPLACE would silently overwrite earlier usage rows and undercount cost (C9).
     let id = if envelope_value_meaningful(&id) {
         id
     } else {
@@ -3265,8 +3343,9 @@ fn chat_sse_to_response_value(body: &str) -> Result<Value, ProxyError> {
     Ok(response)
 }
 
-/// envelope 字段是否"有意义"：过滤 null、空串与数值 0（含浮点 0.0——Azure
-/// content-filter 前置块的占位值），避免占位值抢先冻结 id/model/created。
+/// Whether an envelope field is "meaningful": filter out null, empty strings and the number 0
+/// (including float 0.0, the placeholder value of Azure's content-filter preamble block), so
+/// placeholder values don't freeze id/model/created first.
 fn envelope_value_meaningful(v: &Value) -> bool {
     match v {
         Value::Null => false,
@@ -3276,9 +3355,10 @@ fn envelope_value_meaningful(v: &Value) -> bool {
     }
 }
 
-/// 合并单条 tool_calls 增量到按 index 聚合的 BTreeMap：OpenAI 流式把 id/name 放
-/// 首个增量、arguments 分片下发，按 delta.index 定位目标；缺 index 时退到所在数组
-/// 中的位置（message 形态的完整 tool_calls 常不带 index，按 0 会互相覆盖）。
+/// Merge one tool_calls increment into the BTreeMap aggregated by index: OpenAI streaming puts
+/// id/name in the first increment and sends arguments in fragments, locating the target by
+/// delta.index; when index is missing, fall back to the position in the containing array (complete
+/// tool_calls in message form often have no index, and using 0 would overwrite each other).
 fn merge_tool_call_delta(
     tool_calls: &mut std::collections::BTreeMap<usize, Value>,
     delta: &Value,
@@ -3311,9 +3391,10 @@ fn merge_tool_call_delta(
         {
             target["function"]["name"] = json!(name);
         }
-        // arguments：string 直接拼接；object/array 序列化后拼接——非流 message
-        // 快照常把 arguments 作对象回传（OpenAI 兼容偏差），只认 string 会丢参数
-        // 致工具空输入执行（C16）
+        // arguments: a string is concatenated directly; an object/array is serialized and then
+        // concatenated. Non-streaming message snapshots often return arguments as an object (an
+        // OpenAI compatibility deviation), and accepting only strings would lose the arguments
+        // and cause the tool to run with empty input (C16)
         match func.get("arguments") {
             Some(Value::String(args)) => {
                 if let Some(existing) = target["function"]["arguments"].as_str() {
@@ -3332,7 +3413,7 @@ fn merge_tool_call_delta(
 }
 
 // ============================================================================
-// 使用量记录（保留用于 Claude 转换逻辑）
+// Usage recording (kept for the Claude conversion logic)
 // ============================================================================
 
 async fn log_forward_error(
@@ -3347,8 +3428,8 @@ async fn log_forward_error(
     let error_message = get_error_message(error);
     let request_id = uuid::Uuid::new_v4().to_string();
 
-    // #7818：错误行的写入同样要拿 Database 的阻塞锁并做磁盘 IO，
-    // 移到阻塞线程池执行，避免卡住 tokio worker。
+    // #7818: writing error rows also takes the blocking Database lock and does disk IO, so move
+    // it to the blocking thread pool to avoid stalling tokio workers.
     let db = state.db.clone();
     let provider_id = ctx.provider.id.clone();
     let app_type = ctx.app_type_str.to_string();
@@ -3378,10 +3459,11 @@ async fn log_forward_error(
     }
 }
 
-/// 记录请求使用量
+/// Record request usage
 ///
-/// `outbound_model` 是「按请求计价」模式的锚点：实际发往上游的模型
-/// （路由接管映射后的真值，无映射时等于 request_model）。
+/// `outbound_model` is the anchor for the "per-request pricing" mode: the model actually sent
+/// upstream (the ground truth after route takeover mapping; equal to request_model when there is
+/// no mapping).
 #[allow(clippy::too_many_arguments)]
 async fn log_usage(
     state: &ProxyState,
@@ -3406,9 +3488,9 @@ async fn log_usage(
     let dedup_scope = super::usage::parser::dedup_scope_for_app(app_type, provider_id);
     let request_id = usage.dedup_request_id(dedup_scope);
 
-    // #7818：使用量写入要拿 Database 的单把 std::sync::Mutex<Connection> 并做
-    // 磁盘 IO，同步执行会卡住 tokio worker，移到阻塞线程池执行。计费模式
-    // 读取走同一把锁，一并移入。
+    // #7818: writing usage takes the Database's single std::sync::Mutex<Connection> and does disk
+    // IO; running it synchronously would stall tokio workers, so move it to the blocking thread
+    // pool. Reading the billing mode goes through the same lock, so it moves in too.
     let db = state.db.clone();
     let provider_id = provider_id.to_string();
     let app_type = app_type.to_string();
@@ -3417,8 +3499,8 @@ async fn log_usage(
     let outbound_model = outbound_model.to_string();
     let write = tokio::task::spawn_blocking(move || {
         let logger = UsageLogger::new(&db);
-        // 计费模式读取的 DAO 是伪 async（无真实挂起点、直接取阻塞锁），
-        // 在阻塞线程上 block_on 不会停转运行时
+        // The DAO for reading the billing mode is pseudo-async (no real suspension point, takes
+        // the blocking lock directly), so block_on on a blocking thread won't stall the runtime
         let pricing_model_source = tokio::runtime::Handle::current()
             .block_on(logger.resolve_pricing_model_source(&app_type));
         let pricing_model = if pricing_model_source == PRICING_SOURCE_REQUEST {
@@ -3482,8 +3564,9 @@ mod tests {
         Arc,
     };
 
-    /// 补发了压缩条目的 SSE 比上游声明的长：留着上游的 Content-Length，客户端读到那个
-    /// 长度就停，补上的 compaction 条目和 response.completed 都收不到。
+    /// SSE with an added compaction item is longer than the upstream declared: keeping the
+    /// upstream's Content-Length, the client would stop at that length and receive neither the
+    /// added compaction item nor response.completed.
     #[test]
     fn rewritten_sse_responses_drop_stale_entity_headers() {
         use axum::http::{header, HeaderMap, HeaderValue, StatusCode};
@@ -3511,16 +3594,16 @@ mod tests {
     fn body_looks_like_sse_detects_unlabeled_sse_prefixes() {
         assert!(body_looks_like_sse("data: {\"id\":\"1\"}\n\n"));
         assert!(body_looks_like_sse("event: message\ndata: {}\n\n"));
-        // SSE 规范的另两种字段行也可能打头
+        // The other two SSE spec field lines may also come first
         assert!(body_looks_like_sse("id: 1\ndata: {}\n\n"));
         assert!(body_looks_like_sse("retry: 3000\ndata: {}\n\n"));
-        // OpenRouter 会在流前发注释行
+        // OpenRouter sends comment lines before the stream
         assert!(body_looks_like_sse(
             ": OPENROUTER PROCESSING\n\ndata: {}\n\n"
         ));
-        // BOM + 前导空白
+        // BOM + leading whitespace
         assert!(body_looks_like_sse("\u{feff}\n  data: {}\n\n"));
-        // HTML 拦截页与普通文本不应误判为 SSE
+        // HTML block pages and plain text should not be misjudged as SSE
         assert!(!body_looks_like_sse("<html><body>blocked</body></html>"));
         assert!(!body_looks_like_sse("Bad Gateway"));
         assert!(!body_looks_like_sse(""));
@@ -3584,7 +3667,7 @@ mod tests {
 
     #[test]
     fn chat_sse_to_response_value_collects_reasoning_alias() {
-        // OpenRouter/Kimi 用 reasoning（字符串），部分网关用对象形态
+        // OpenRouter/Kimi use reasoning (string), some gateways use an object form
         let sse = "data: {\"id\":\"c1\",\"model\":\"kimi-k2.6\",\"choices\":[{\"index\":0,\"delta\":{\"reasoning\":\"think\"},\"finish_reason\":null}]}\n\n\
 data: {\"id\":\"c1\",\"choices\":[{\"index\":0,\"delta\":{\"reasoning\":{\"content\":\"ing\"},\"content\":\"ok\"},\"finish_reason\":\"stop\"}]}\n\n";
 
@@ -3599,8 +3682,8 @@ data: {\"id\":\"c1\",\"choices\":[{\"index\":0,\"delta\":{\"reasoning\":{\"conte
 
     #[test]
     fn chat_sse_to_response_value_collects_reasoning_details() {
-        // MiMo/OpenRouter 等只发 reasoning_details（数组形态）的 provider，
-        // 经公共提取器兜底，不能丢思考内容
+        // Providers that only send reasoning_details (array form), such as MiMo/OpenRouter, are
+        // covered by the common extractor, and the thinking content must not be lost
         let sse = "data: {\"id\":\"c1\",\"model\":\"mimo\",\"choices\":[{\"index\":0,\"delta\":{\"reasoning_details\":[{\"type\":\"reasoning.text\",\"text\":\"think\"}]},\"finish_reason\":null}]}\n\n\
 data: {\"id\":\"c1\",\"choices\":[{\"index\":0,\"delta\":{\"reasoning_details\":[{\"type\":\"reasoning.text\",\"text\":\"ing\"}],\"content\":\"ok\"},\"finish_reason\":\"stop\"}]}\n\n";
 
@@ -3615,7 +3698,8 @@ data: {\"id\":\"c1\",\"choices\":[{\"index\":0,\"delta\":{\"reasoning_details\":
 
     #[test]
     fn responses_sse_to_response_value_handles_missing_trailing_blank_line() {
-        // 错标 SSE 兜底/非规范上游：最后的 response.completed 后没有空行分隔
+        // Mislabeled SSE fallback / non-conforming upstream: there is no blank line delimiter
+        // after the last response.completed
         let sse = "event: response.completed\n\
 data: {\"type\":\"response.completed\",\"response\":{\"id\":\"resp_tail\",\"status\":\"completed\",\"model\":\"gpt-5.4\",\"output\":[],\"usage\":{\"input_tokens\":3,\"output_tokens\":1}}}\n";
 
@@ -3626,7 +3710,8 @@ data: {\"type\":\"response.completed\",\"response\":{\"id\":\"resp_tail\",\"stat
 
     #[test]
     fn responses_sse_to_response_value_ignores_truncated_trailing_block() {
-        // 截断的残余尾块不能破坏已聚合好的完整响应（codex_oauth 路径复用本函数）
+        // A truncated residual tail block must not break an already aggregated complete response
+        // (the codex_oauth path reuses this function)
         let sse = "event: response.completed\n\
 data: {\"type\":\"response.completed\",\"response\":{\"id\":\"resp_ok\",\"status\":\"completed\",\"model\":\"gpt-5.4\",\"output\":[],\"usage\":{\"input_tokens\":3,\"output_tokens\":1}}}\n\
 \n\
@@ -3640,7 +3725,8 @@ data: {\"type\":\"resp";
 
     #[test]
     fn chat_sse_to_response_value_skips_azure_placeholder_envelope() {
-        // Azure content-filter 前置块带 ""/0 占位，不能冻结 envelope 字段
+        // Azure's content-filter preamble block carries ""/0 placeholders, which must not freeze
+        // the envelope fields
         let sse = "data: {\"id\":\"\",\"model\":\"\",\"created\":0,\"object\":\"\",\"choices\":[],\"prompt_filter_results\":[]}\n\n\
 data: {\"id\":\"chatcmpl-real\",\"model\":\"gpt-5.4\",\"created\":42,\"choices\":[{\"index\":0,\"delta\":{\"content\":\"hi\"},\"finish_reason\":\"stop\"}]}\n\n";
 
@@ -3653,7 +3739,8 @@ data: {\"id\":\"chatcmpl-real\",\"model\":\"gpt-5.4\",\"created\":42,\"choices\"
 
     #[test]
     fn chat_sse_to_response_value_tolerates_null_error_field() {
-        // one-api 系网关每个 chunk 都带 "error": null，不能误判为上游错误
+        // one-api style gateways attach "error": null to every chunk, which must not be misjudged
+        // as an upstream error
         let sse = "data: {\"id\":\"c1\",\"model\":\"m\",\"error\":null,\"choices\":[{\"index\":0,\"delta\":{\"content\":\"hi\"},\"finish_reason\":\"stop\"}]}\n\n";
 
         let response = chat_sse_to_response_value(sse).unwrap();
@@ -3663,8 +3750,9 @@ data: {\"id\":\"chatcmpl-real\",\"model\":\"gpt-5.4\",\"created\":42,\"choices\"
 
     #[test]
     fn chat_sse_to_response_value_first_finish_reason_wins() {
-        // kimi-k2.6 等会在 tool_use 后再发带 finish_reason 的尾块，
-        // 尾块 "stop" 不能覆盖先到的 "tool_calls"（对齐 streaming.rs first-wins）
+        // kimi-k2.6 and others send a tail block with finish_reason again after tool_use; the
+        // tail "stop" must not overwrite the earlier "tool_calls" (matching first-wins in
+        // streaming.rs)
         let sse = "data: {\"id\":\"c1\",\"model\":\"m\",\"choices\":[{\"index\":0,\"delta\":{\"tool_calls\":[{\"index\":0,\"id\":\"call_1\",\"function\":{\"name\":\"f\",\"arguments\":\"{}\"}}]},\"finish_reason\":\"tool_calls\"}]}\n\n\
 data: {\"id\":\"c1\",\"choices\":[{\"index\":0,\"delta\":{},\"finish_reason\":\"stop\"}]}\n\n";
 
@@ -3675,7 +3763,8 @@ data: {\"id\":\"c1\",\"choices\":[{\"index\":0,\"delta\":{},\"finish_reason\":\"
 
     #[test]
     fn chat_sse_to_response_value_unwraps_message_shaped_fake_stream() {
-        // 假流式中转把完整 chat.completion 包成单个 SSE 事件（message 而非 delta）
+        // A fake-streaming relay wraps the complete chat.completion into a single SSE event
+        // (message rather than delta)
         let sse = "data: {\"id\":\"c1\",\"object\":\"chat.completion\",\"model\":\"m\",\"choices\":[{\"index\":0,\"message\":{\"role\":\"assistant\",\"content\":\"full answer\"},\"finish_reason\":\"stop\"}]}\n\n\
 data: [DONE]\n\n";
 
@@ -3687,7 +3776,8 @@ data: [DONE]\n\n";
 
     #[test]
     fn chat_sse_to_response_value_message_snapshot_overrides_deltas() {
-        // 混合形态：先发增量再发完整 message 快照时，快照覆盖增量（防双计）
+        // Mixed form: increments first, then a complete message snapshot; the snapshot overwrites
+        // the increments (to prevent double counting)
         let sse = "data: {\"id\":\"c1\",\"model\":\"m\",\"choices\":[{\"index\":0,\"delta\":{\"content\":\"par\"},\"finish_reason\":null}]}\n\n\
 data: {\"id\":\"c1\",\"choices\":[{\"index\":0,\"message\":{\"role\":\"assistant\",\"content\":\"full\"},\"finish_reason\":\"stop\"}]}\n\n";
 
@@ -3698,7 +3788,8 @@ data: {\"id\":\"c1\",\"choices\":[{\"index\":0,\"message\":{\"role\":\"assistant
 
     #[test]
     fn chat_sse_to_response_value_backfills_sparse_tool_call_ids() {
-        // index 空洞的空壳被丢弃；缺 id 的按原始 index 回填 tool_call_{idx}
+        // Empty shells from index holes are discarded; those missing id are backfilled as
+        // tool_call_{idx} by their original index
         let sse = "data: {\"id\":\"c1\",\"model\":\"m\",\"choices\":[{\"index\":0,\"delta\":{\"tool_calls\":[{\"index\":1,\"function\":{\"name\":\"f2\",\"arguments\":\"{}\"}}]},\"finish_reason\":\"tool_calls\"}]}\n\n";
 
         let response = chat_sse_to_response_value(sse).unwrap();
@@ -3713,7 +3804,8 @@ data: {\"id\":\"c1\",\"choices\":[{\"index\":0,\"message\":{\"role\":\"assistant
 
     #[test]
     fn chat_sse_to_response_value_strips_bom_before_parsing() {
-        // 嗅探器接受 BOM，块解析也必须剥掉它，否则首个 data 行静默丢失
+        // The sniffer accepts a BOM, so block parsing must strip it too, otherwise the first data
+        // line is silently lost
         let sse = "\u{feff}data: {\"id\":\"c1\",\"model\":\"m\",\"choices\":[{\"index\":0,\"delta\":{\"content\":\"hi\"},\"finish_reason\":\"stop\"}]}\n\n";
 
         let response = chat_sse_to_response_value(sse).unwrap();
@@ -3771,7 +3863,7 @@ data: {\"id\":\"c1\",\"choices\":[{\"index\":0,\"delta\":{\"reasoning_content\":
 
     #[test]
     fn chat_sse_to_response_value_handles_missing_trailing_blank_line() {
-        // 非规范上游/半截流：最后一个事件后没有空行分隔
+        // Non-conforming upstream / half stream: no blank line delimiter after the last event
         let sse = "data: {\"id\":\"c1\",\"model\":\"m\",\"choices\":[{\"index\":0,\"delta\":{\"content\":\"hi\"},\"finish_reason\":\"stop\"}]}\n";
 
         let response = chat_sse_to_response_value(sse).unwrap();
@@ -3781,7 +3873,7 @@ data: {\"id\":\"c1\",\"choices\":[{\"index\":0,\"delta\":{\"reasoning_content\":
 
     #[test]
     fn chat_sse_to_response_value_handles_crlf_delimiters() {
-        // 真实 HTTP SSE 按规范使用 \r\n\r\n 分隔事件
+        // Real HTTP SSE delimits events with \r\n\r\n per the spec
         let sse = "data: {\"id\":\"c1\",\"model\":\"m\",\"choices\":[{\"index\":0,\"delta\":{\"content\":\"hi\"},\"finish_reason\":null}]}\r\n\
 \r\n\
 data: {\"id\":\"c1\",\"choices\":[{\"index\":0,\"delta\":{},\"finish_reason\":\"stop\"}]}\r\n\
@@ -3808,8 +3900,9 @@ data: [DONE]\r\n\
 
     #[test]
     fn chat_sse_to_response_value_rejects_truncated_stream() {
-        // 只有内容增量、无 finish_reason 也无 [DONE]：close-delimited 截断不可
-        // 在字节层检测，必须按截断报错而非静默返回半截内容
+        // Only content increments, with neither finish_reason nor [DONE]: close-delimited
+        // truncation can't be detected at the byte level, so it must be reported as truncation
+        // rather than silently returning half content
         let sse = "data: {\"id\":\"c1\",\"model\":\"m\",\"choices\":[{\"index\":0,\"delta\":{\"content\":\"par\"},\"finish_reason\":null}]}\n\n";
 
         let err = chat_sse_to_response_value(sse).unwrap_err();
@@ -3821,7 +3914,8 @@ data: [DONE]\r\n\
 
     #[test]
     fn chat_sse_to_response_value_accepts_done_marker_without_finish_reason() {
-        // 非规范上游可能不发 finish_reason 但正常收尾 [DONE]：视为完成
+        // A non-conforming upstream may not send finish_reason but ends normally with [DONE]:
+        // treat it as complete
         let sse = "data: {\"id\":\"c1\",\"model\":\"m\",\"choices\":[{\"index\":0,\"delta\":{\"content\":\"hi\"},\"finish_reason\":null}]}\n\n\
 data: [DONE]\n\n";
 
@@ -3847,8 +3941,8 @@ data: [DONE]\n\n";
 
     #[test]
     fn chat_sse_to_response_value_rejects_choiceless_stream_despite_done() {
-        // metadata/usage-only chunk + [DONE]、全程无 choice payload：
-        // 不能凭 [DONE] 包装成空内容假成功（saw_choice 必须以 choice 为证据）
+        // metadata/usage-only chunk + [DONE] with no choice payload at all: [DONE] alone must not
+        // wrap up an empty fake success (saw_choice must use a choice as evidence)
         let sse = "data: {\"id\":\"c1\",\"model\":\"m\",\"choices\":[],\"usage\":{\"prompt_tokens\":1,\"completion_tokens\":0,\"total_tokens\":1}}\n\n\
 data: [DONE]\n\n";
 
@@ -3863,8 +3957,9 @@ data: [DONE]\n\n";
 
     #[test]
     fn chat_sse_to_response_value_huge_tool_call_index_does_not_oom() {
-        // C1：上游可控的巨大 index 不得 densify 数组（旧实现会 OOM 整个进程）；
-        // BTreeMap 只占一个槽，且原始 index 用于回填合成 id
+        // C1: a huge upstream-controlled index must not densify an array (the old implementation
+        // would OOM the whole process); the BTreeMap takes only one slot, and the original index
+        // is used to backfill the synthesized id
         let sse = "data: {\"id\":\"c1\",\"model\":\"m\",\"choices\":[{\"index\":0,\"delta\":{\"tool_calls\":[{\"index\":4000000000,\"function\":{\"name\":\"f\",\"arguments\":\"{}\"}}]},\"finish_reason\":\"tool_calls\"}]}\n\n";
 
         let response = chat_sse_to_response_value(sse).unwrap();
@@ -3878,8 +3973,9 @@ data: [DONE]\n\n";
 
     #[test]
     fn chat_sse_to_response_value_empty_delta_falls_back_to_message_snapshot() {
-        // C3：同一 choice 同时带空 delta:{} 与完整 message 快照——不能因 delta 键
-        // 存在就短路到空 delta、丢掉 message 内容（finish_reason 还会击穿守卫）
+        // C3: the same choice carries both an empty delta:{} and a complete message snapshot. The
+        // presence of the delta key must not short-circuit to the empty delta and lose the
+        // message content (finish_reason would also pierce the guard)
         let sse = "data: {\"id\":\"c1\",\"model\":\"m\",\"choices\":[{\"index\":0,\"delta\":{},\"message\":{\"role\":\"assistant\",\"content\":\"full answer\"},\"finish_reason\":\"stop\"}]}\n\n\
 data: [DONE]\n\n";
 
@@ -3890,8 +3986,9 @@ data: [DONE]\n\n";
 
     #[test]
     fn chat_sse_to_response_value_empty_delta_scaffold_does_not_wipe_real_content() {
-        // C3 反向陷阱：每个 chunk 都带真内容 delta + 空 message 壳时，不能让空
-        // message 触发 clear 抹掉累计内容（delta 非空则优先 delta，不走快照覆盖）
+        // The reverse C3 trap: when every chunk carries a real content delta + an empty message
+        // shell, the empty message must not trigger a clear that erases the accumulated content
+        // (when delta is non-empty it takes precedence, without the snapshot overwrite)
         let sse = "data: {\"id\":\"c1\",\"model\":\"m\",\"choices\":[{\"index\":0,\"delta\":{\"content\":\"hi\"},\"message\":{},\"finish_reason\":null}]}\n\n\
 data: {\"id\":\"c1\",\"choices\":[{\"index\":0,\"delta\":{\"content\":\" there\"},\"message\":{},\"finish_reason\":\"stop\"}]}\n\n";
 
@@ -3901,7 +3998,8 @@ data: {\"id\":\"c1\",\"choices\":[{\"index\":0,\"delta\":{\"content\":\" there\"
 
     #[test]
     fn chat_sse_to_response_value_object_form_tool_arguments_preserved() {
-        // C16：message 快照里 arguments 作对象回传时序列化保留，不能丢成空输入
+        // C16: arguments returned as an object in the message snapshot are serialized and kept,
+        // not dropped into empty input
         let sse = "data: {\"id\":\"c1\",\"model\":\"m\",\"choices\":[{\"index\":0,\"message\":{\"role\":\"assistant\",\"tool_calls\":[{\"id\":\"call_1\",\"type\":\"function\",\"function\":{\"name\":\"get_weather\",\"arguments\":{\"city\":\"SF\"}}}]},\"finish_reason\":\"tool_calls\"}]}\n\n";
 
         let response = chat_sse_to_response_value(sse).unwrap();
@@ -3914,7 +4012,8 @@ data: {\"id\":\"c1\",\"choices\":[{\"index\":0,\"delta\":{\"content\":\" there\"
 
     #[test]
     fn chat_sse_to_response_value_collects_refusal() {
-        // C15：delta.refusal 字符串并入可见内容，避免拒绝响应变空消息假成功
+        // C15: the delta.refusal string is merged into visible content, so a refusal response
+        // doesn't become an empty-message fake success
         let sse = "data: {\"id\":\"c1\",\"model\":\"m\",\"choices\":[{\"index\":0,\"delta\":{\"refusal\":\"I can't help with that.\"},\"finish_reason\":\"stop\"}]}\n\n";
 
         let response = chat_sse_to_response_value(sse).unwrap();
@@ -3926,8 +4025,8 @@ data: {\"id\":\"c1\",\"choices\":[{\"index\":0,\"delta\":{\"content\":\" there\"
 
     #[test]
     fn chat_sse_to_response_value_maps_legacy_function_call() {
-        // C17：legacy function_call → 单个 tool_call，避免 finish_reason
-        // function_call 映射成 tool_use 却零工具块卡死 agent
+        // C17: legacy function_call → a single tool_call, to avoid finish_reason function_call
+        // mapping to tool_use with zero tool blocks and stalling the agent
         let sse = "data: {\"id\":\"c1\",\"model\":\"m\",\"choices\":[{\"index\":0,\"message\":{\"role\":\"assistant\",\"content\":null,\"function_call\":{\"name\":\"get_weather\",\"arguments\":\"{\\\"city\\\":\\\"SF\\\"}\"}},\"finish_reason\":\"function_call\"}]}\n\n";
 
         let response = chat_sse_to_response_value(sse).unwrap();
@@ -3938,8 +4037,8 @@ data: {\"id\":\"c1\",\"choices\":[{\"index\":0,\"delta\":{\"content\":\" there\"
 
     #[test]
     fn chat_sse_to_response_value_event_error_fails_even_after_complete_choice() {
-        // C18：event:error（data 无 error 键）即便跟在完整 choice 后也判失败，
-        // 不能伪装成成功
+        // C18: event:error (data has no error key) is judged a failure even after complete
+        // choices, and must not be disguised as success
         let sse = "data: {\"id\":\"c1\",\"model\":\"m\",\"choices\":[{\"index\":0,\"delta\":{\"content\":\"partial\"},\"finish_reason\":\"stop\"}]}\n\n\
 event: error\n\
 data: {\"message\":\"insufficient_user_quota\",\"code\":429}\n\n";
@@ -3955,7 +4054,8 @@ data: {\"message\":\"insufficient_user_quota\",\"code\":429}\n\n";
 
     #[test]
     fn chat_sse_to_response_value_tolerates_empty_error_placeholder() {
-        // C12：error 为空对象 / 空消息等占位形状不得误杀成功流
+        // C12: placeholder shapes such as an empty error object / empty message must not wrongly
+        // kill a successful stream
         let sse = "data: {\"id\":\"c1\",\"model\":\"m\",\"error\":{},\"choices\":[{\"index\":0,\"delta\":{\"content\":\"hi\"},\"finish_reason\":\"stop\"}]}\n\n";
 
         let response = chat_sse_to_response_value(sse).unwrap();
@@ -3964,7 +4064,8 @@ data: {\"message\":\"insufficient_user_quota\",\"code\":429}\n\n";
 
     #[test]
     fn chat_sse_to_response_value_tolerates_truncated_residual_after_complete() {
-        // C2：完整 finish_reason 块后尾块被掐断（半截 JSON），不能误杀已完整的聚合
+        // C2: a tail block cut off (half JSON) after a complete finish_reason block must not
+        // wrongly kill the already complete aggregation
         let sse = "data: {\"id\":\"c1\",\"model\":\"m\",\"choices\":[{\"index\":0,\"delta\":{\"content\":\"hi\"},\"finish_reason\":\"stop\"}]}\n\n\
 data: {\"usage\":{\"prompt_to";
 
@@ -3974,7 +4075,8 @@ data: {\"usage\":{\"prompt_to";
 
     #[test]
     fn chat_sse_to_response_value_float_zero_does_not_freeze_envelope() {
-        // C14：浮点 0.0 占位的 created 不得冻结 envelope，真值应能覆盖
+        // C14: a float 0.0 placeholder created must not freeze the envelope; the true value
+        // should be able to override it
         let sse = "data: {\"id\":\"\",\"model\":\"\",\"created\":0.0,\"choices\":[]}\n\n\
 data: {\"id\":\"chatcmpl-real\",\"model\":\"m\",\"created\":42,\"choices\":[{\"index\":0,\"delta\":{\"content\":\"hi\"},\"finish_reason\":\"stop\"}]}\n\n";
 
@@ -3985,7 +4087,8 @@ data: {\"id\":\"chatcmpl-real\",\"model\":\"m\",\"created\":42,\"choices\":[{\"i
 
     #[test]
     fn chat_sse_to_response_value_synthesizes_id_when_absent() {
-        // C9：上游无 id 时合成非空唯一 id，避免下游 dedup 退化成常量碰撞覆盖
+        // C9: when the upstream has no id, synthesize a non-empty unique id, to avoid downstream
+        // dedup degrading into a constant that collides and overwrites
         let sse = "data: {\"model\":\"m\",\"choices\":[{\"index\":0,\"delta\":{\"content\":\"hi\"},\"finish_reason\":\"stop\"}]}\n\n";
 
         let r1 = chat_sse_to_response_value(sse).unwrap();
@@ -3998,7 +4101,8 @@ data: {\"id\":\"chatcmpl-real\",\"model\":\"m\",\"created\":42,\"choices\":[{\"i
 
     #[test]
     fn chat_sse_to_response_value_accepts_indented_data_lines() {
-        // C4：行首缩进的 data 行（嗅探器宽容接受）也应能被聚合，不静默丢失
+        // C4: data lines indented at line start (tolerantly accepted by the sniffer) should also
+        // be aggregated, not silently lost
         let sse = "  data: {\"id\":\"c1\",\"model\":\"m\",\"choices\":[{\"index\":0,\"delta\":{\"content\":\"hi\"},\"finish_reason\":\"stop\"}]}\n\n";
 
         let response = chat_sse_to_response_value(sse).unwrap();
@@ -4007,8 +4111,9 @@ data: {\"id\":\"chatcmpl-real\",\"model\":\"m\",\"created\":42,\"choices\":[{\"i
 
     #[test]
     fn responses_sse_completed_then_trailing_failed_keeps_success() {
-        // C8：已拿到 response.completed 后，残余里的完整 response.failed 不得翻车
-        // （codex_oauth 聚合路径复用本函数，此前该尾块被忽略=成功）
+        // C8: once response.completed has been obtained, a complete response.failed in the
+        // residue must not spoil it (the codex_oauth aggregation path reuses this function;
+        // previously this tail block was ignored = success)
         let sse = "event: response.completed\n\
 data: {\"type\":\"response.completed\",\"response\":{\"id\":\"resp_ok\",\"status\":\"completed\",\"model\":\"gpt-5.4\",\"output\":[]}}\n\n\
 event: response.failed\n\
@@ -4020,7 +4125,8 @@ data: {\"type\":\"response.failed\",\"response\":{\"error\":{\"message\":\"boom\
 
     #[test]
     fn aggregated_chat_sse_round_trips_through_openai_to_anthropic() {
-        // 全链路：错标 Content-Type 的 SSE 体 → 聚合 → 既有非流转换器 → Anthropic JSON
+        // End to end: SSE body with a mislabeled Content-Type → aggregation → existing
+        // non-streaming converter → Anthropic JSON
         let sse = "data: {\"id\":\"chatcmpl-9\",\"created\":1,\"model\":\"gpt-5.4\",\"choices\":[{\"index\":0,\"delta\":{\"role\":\"assistant\",\"content\":\"Hi\"},\"finish_reason\":null}]}\n\n\
 data: {\"id\":\"chatcmpl-9\",\"choices\":[{\"index\":0,\"delta\":{},\"finish_reason\":\"stop\"}],\"usage\":{\"prompt_tokens\":4,\"completion_tokens\":1,\"total_tokens\":5}}\n\n\
 data: [DONE]\n\n";
@@ -4141,8 +4247,9 @@ data: {"type":"response.completed","response":{"id":"resp_1","status":"completed
 
     #[test]
     fn responses_sse_to_response_value_handles_crlf_delimiters() {
-        // 真实 HTTP SSE 按规范使用 \r\n\r\n 分隔事件；take_sse_block 必须同时处理两种分隔符，
-        // 否则此路径在任何标准上游（含 Codex OAuth HTTPS 后端）下都会 TransformError。
+        // Real HTTP SSE delimits events with \r\n\r\n per the spec; take_sse_block must handle
+        // both delimiters, otherwise this path would TransformError on any standard upstream
+        // (including the Codex OAuth HTTPS backend).
         let sse = "event: response.output_item.done\r\n\
 data: {\"type\":\"response.output_item.done\",\"item\":{\"type\":\"message\",\"role\":\"assistant\",\"content\":[{\"type\":\"output_text\",\"text\":\"hi\"}]}}\r\n\
 \r\n\
@@ -4213,8 +4320,9 @@ data: {\"type\":\"response.output_item.done\",\"item\":{\"type\":\"message\"}}\n
 
     #[test]
     fn codex_proxy_413_points_to_upstream_not_local_proxy() {
-        // 模拟上游渠道商 nginx 因 client_max_body_size 返回的 413 HTML 页面
-        // （见 issue #666：长上下文 / 大图 / 大日志撞上游体积上限）
+        // Simulate the 413 HTML page returned by an upstream reseller's nginx due to
+        // client_max_body_size (see issue #666: long context / large images / large logs hitting
+        // the upstream size limit)
         let error = ProxyError::UpstreamError {
             status: 413,
             body: Some(
@@ -4227,16 +4335,16 @@ data: {\"type\":\"response.output_item.done\",\"item\":{\"type\":\"message\"}}\n
         let body = codex_proxy_error_json("HCAI", "gpt-5.5", "/responses", &error);
 
         let message = body["error"]["message"].as_str().unwrap();
-        // 不再误导成「本地代理失败」
+        // No longer misleadingly presented as "local proxy failed"
         assert!(!message.contains("MultiClaude local proxy failed"));
-        // 明确指向上游 + 体积超限 + 可操作指引
+        // Clearly point to the upstream + size limit exceeded + actionable guidance
         assert!(message.contains("413"));
         assert!(message.to_lowercase().contains("upstream"));
         assert!(message.contains("/compact"));
-        // 关键：不把整段 nginx HTML 回显给用户
+        // Key point: don't echo the whole nginx HTML back to the user
         assert!(!message.contains("<html>"));
         assert!(!message.contains("nginx/1.29.6"));
-        // 结构化字段仍然保留，便于程序化消费 / UI 呈现
+        // The structured fields are still kept, for programmatic consumption / UI rendering
         assert_eq!(body["error"]["upstream_status"], 413);
         assert_eq!(body["error"]["provider"], "HCAI");
         assert_eq!(body["error"]["model"], "gpt-5.5");
@@ -4246,8 +4354,9 @@ data: {\"type\":\"response.output_item.done\",\"item\":{\"type\":\"message\"}}\n
 
 #[cfg(test)]
 mod stack_tests {
-    //! Stack 模型的入口：解不出来的带前缀 id 按客户端协议报错，不回落到默认路由；
-    //! `/v1/models` 按请求方返回各自的形状。
+    //! Entry point for Stack models: a prefixed id that can't be resolved errors in the client's
+    //! protocol, without falling back to the default route; `/v1/models` returns each requester's
+    //! own shape.
     use super::*;
     use crate::database::Database;
     use std::sync::Arc;
@@ -4275,7 +4384,8 @@ mod stack_tests {
 
     #[tokio::test]
     async fn unresolvable_stacked_ids_are_rejected_in_the_clients_protocol() {
-        // 名单为空、没有任何供应商：回落到默认路由的话会报「没有供应商」，而不是 400。
+        // Empty member list and no providers at all: falling back to the default route would
+        // report "no provider" instead of 400.
         let state = proxy_state();
 
         let response = handle_messages(
@@ -4319,7 +4429,8 @@ mod stack_tests {
             assert_eq!(body["error"]["code"], "model_not_found");
         }
 
-        // 普通模型名照旧走代理路由（这里没有供应商，所以是路由那边的错误）。
+        // Ordinary model names still go through proxy routing (there is no provider here, so the
+        // error comes from routing).
         let routed = handle_messages(
             State(state.clone()),
             post("/v1/messages", "claude-sonnet-5"),
@@ -4337,7 +4448,8 @@ mod stack_tests {
     #[tokio::test]
     async fn stacked_requests_go_to_one_provider_without_failover_timeouts() {
         let state = proxy_state();
-        // 应用开了故障转移、配了很短的超时，队列里还有别家。
+        // The app has failover on with a very short timeout, and there are other providers in the
+        // queue.
         let mut config = state.db.get_proxy_config_for_app("claude").await.unwrap();
         config.auto_failover_enabled = true;
         config.max_retries = 3;

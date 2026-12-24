@@ -283,7 +283,8 @@ pub async fn open_app_config_folder(handle: AppHandle) -> Result<bool, String> {
     Ok(true)
 }
 
-/// 在文件管理器中定位应用诊断日志 cc-switch.log；文件还没生成时打开日志目录
+/// Reveals the app diagnostic log cc-switch.log in the file manager; opens the log directory when
+/// the file has not been generated yet
 #[tauri::command]
 pub async fn reveal_app_log_file() -> Result<bool, String> {
     let log_dir = crate::panic_hook::get_log_dir();
@@ -358,8 +359,10 @@ pub async fn set_common_config_snippet(
 
     let value = if is_cleared { None } else { Some(snippet) };
 
-    // Claude Code、Codex、Gemini CLI 的片段已冻结：只存库，留给旧版、Lite、CLI 读；新版
-    // 既不按它迁移存量行，也不再用它重写 live（共享设置直接在供应商编辑器底部改）。
+    // The snippets for Claude Code, Codex and Gemini CLI are frozen: only saved to the database,
+    // kept for old versions, Lite and CLI to read; the new version neither migrates existing rows
+    // by them nor rewrites live with them (shared settings are edited directly at the bottom of
+    // the provider editor).
     state
         .db
         .set_config_snippet(&app_type, value)

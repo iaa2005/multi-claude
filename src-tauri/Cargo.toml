@@ -73,7 +73,7 @@ url = "2.5"
 auto-launch = "0.5"
 once_cell = "1.21.3"
 base64 = "0.22"
-# 校验自定义供应商图标；tauri 经 image 已依赖同一版本，不增加编译量
+# Validates custom provider icons; tauri already depends on the same version through image, so it adds no build time
 png = "0.18"
 rusqlite = { version = "0.31", features = ["bundled", "backup", "hooks"] }
 indexmap = { version = "2", features = ["serde"] }
@@ -114,12 +114,13 @@ objc2-app-kit = { version = "0.2", features = ["NSColor"] }
 
 # Optimize release binary size to help reduce AppImage footprint
 [profile.release]
-# 主 crate 体量大，codegen-units = 1 时 LLVM 只能单线程跑，发布编译的大头都在它身上。
-# 16 让主 crate 编译快约 64%，代价是二进制体积增加约 17%（10-05 本机基准）。
+# The main crate is large: with codegen-units = 1 LLVM runs on a single thread, and that is where
+# most of the release build time goes. 16 compiles the main crate about 64% faster at the cost of a
+# binary about 17% larger (local benchmark, 10-05).
 codegen-units = 16
 lto = "thin"
 opt-level = "s"
-# 使用 unwind 以便 panic hook 能捕获 backtrace（abort 会直接终止无法捕获）
+# Use unwind so the panic hook can capture a backtrace (abort terminates before it can)
 panic = "unwind"
 strip = "symbols"
 

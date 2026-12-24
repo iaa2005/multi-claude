@@ -44,13 +44,13 @@ interface PiPromptPanelProps {
   onNavigationBlockedChange?: (blocked: boolean) => void;
 }
 
-/** 去掉路径最后一段（AGENTS.md），留下目录，末尾带分隔符。 */
+/** Strip the last path segment (AGENTS.md), leaving the directory with a trailing separator. */
 function parentDir(path: string): string {
   const index = Math.max(path.lastIndexOf("/"), path.lastIndexOf("\\"));
   return index >= 0 ? path.slice(0, index + 1) : path;
 }
 
-/** Pi 的提示词页（PromptsPi.dc.html）：提示库 | 系统提示 | 模板 三段。 */
+/** Pi's prompt page (PromptsPi.dc.html): three sections Prompt library | System prompt | Templates. */
 const PiPromptPanel: React.FC<PiPromptPanelProps> = ({
   open,
   apps,
@@ -88,13 +88,18 @@ const PiPromptPanel: React.FC<PiPromptPanelProps> = ({
   const writePending = Boolean(togglingId) || busy;
   const interactionBlocked =
     loading || writePending || isFormOpen || dialogOpen;
-  // 系统提示 / 模板编辑页自己的保存，按 mutation key 单独看
+  // The system prompt / template edit page's own save is checked separately by
+  // mutation key
   const nativeSaving =
     useIsMutating({ mutationKey: PI_PROMPT_SAVE_MUTATION_KEY }) > 0;
-  // 编辑页只盖住内容区，不锁导航：离开页面就关掉它（同供应商编辑页）；保存进行中仍锁
+  // The edit page covers only the content area and does not lock navigation: it
+  // closes when leaving the page (same as the provider edit page); still locked
+  // while saving
   const navigationBlocked = writePending || dialogOpen || nativeSaving;
-  // 外观上的禁用晚 300ms 才出现：点一下启用这类很快的写入不让整列按钮闪一下变灰。
-  // 拦截仍看 interactionBlocked；表单、对话框打开时照常立即禁用。
+  // The visual disabling appears only 300ms later: quick writes such as a
+  // single enable click do not flash the whole column of buttons gray. Blocking
+  // still looks at interactionBlocked; when forms or dialogs are open they
+  // disable immediately as usual.
   const controlsDisabled =
     useDelayedFlag(loading || writePending) || isFormOpen || dialogOpen;
 
@@ -140,7 +145,7 @@ const PiPromptPanel: React.FC<PiPromptPanelProps> = ({
     void reload();
   };
 
-  /** 包一层：写的过程中锁住页面，写完刷新别处的缓存。 */
+  /** A wrapper: lock the page during writing, and refresh other caches after writing. */
   const runWrite = async (write: () => Promise<void>) => {
     if (busy) return;
     setBusy(true);
@@ -265,8 +270,9 @@ const PiPromptPanel: React.FC<PiPromptPanelProps> = ({
     if (interactionBlocked) return;
     void runWrite(async () => {
       await importFromFile();
-      // 不给「撤销」：导入的那条和 AGENTS.md 一字不差，Pi 按内容相等判定它就是
-      // 启用中的，delete_pi_prompt 一定拒绝（无法删除已启用的提示词）
+      // No "撤销" (Undo): the imported entry is identical to AGENTS.md word for
+      // word, Pi judges by content equality that it is the enabled one, and
+      // delete_pi_prompt is bound to refuse (cannot delete an enabled prompt)
       showPromptToast(t, { title: t("prompts.toast.importedPi") });
     });
   };

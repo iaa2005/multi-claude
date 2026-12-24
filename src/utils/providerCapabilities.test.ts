@@ -11,7 +11,8 @@ function mkProvider(overrides: Partial<Provider> = {}): Provider {
   return { id: "p1", name: "Test", settingsConfig: {}, ...overrides };
 }
 
-// wire_api 取自 config.toml；chat_completions 需转换（需路由），responses 直连。
+// wire_api is taken from config.toml; chat_completions needs conversion (needs
+// routing), responses connects directly.
 const codexConfig = (wireApi: "chat_completions" | "responses") =>
   `model_provider = "custom"\n\n[model_providers.custom]\nname = "X"\nbase_url = "https://x.example/v1"\nwire_api = "${wireApi}"\n`;
 

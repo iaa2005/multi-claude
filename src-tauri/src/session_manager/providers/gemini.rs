@@ -62,8 +62,9 @@ pub fn scan_sessions() -> Vec<SessionMeta> {
     sessions
 }
 
-/// 会话文件：旧版 `.json`，或新版 Gemini CLI 写的 `.jsonl`。旧文件被 resume 迁移后
-/// 会留下同名 `.json`，此时只认 `.jsonl`，避免同一会话列两次。
+/// Session file: the old `.json`, or `.jsonl` written by newer Gemini CLI. After an old file is
+/// migrated by resume, a `.json` of the same name remains; in that case only the `.jsonl` is
+/// accepted, to avoid listing the same session twice.
 pub(crate) fn is_session_file(path: &Path) -> bool {
     match path.extension().and_then(|e| e.to_str()) {
         Some("jsonl") => true,
@@ -72,14 +73,17 @@ pub(crate) fn is_session_file(path: &Path) -> bool {
     }
 }
 
-/// 把会话文件还原成旧版单个 JSON 对象的形状 `{sessionId, ..., messages: [...]}`。
+/// Restore a session file into the shape of the old single JSON object `{sessionId, ..., messages:
+/// [...]}`.
 ///
-/// 旧版 `.json` 整个文件就是这个对象，原样返回。新版 `.jsonl` 按 Gemini CLI 的
-/// `loadConversationRecord` 回放：带 `sessionId` 的行是元数据；带 `id` 的行是消息，
-/// 同 id 后写覆盖先写（位置不变）；`{"$set": {...}}` 合并元数据，带 `messages` 时整体
-/// 替换消息；`{"$rewindTo": id}` 删掉该条及之后的消息，找不到 id 时清空。
+/// For an old `.json` the whole file is this object, returned as is. A new `.jsonl` is replayed
+/// like Gemini CLI's `loadConversationRecord`: a line with `sessionId` is metadata; a line with
+/// `id` is a message, and a later write with the same id overwrites the earlier one (position
+/// unchanged); `{"$set": {...}}` merges metadata and replaces the messages as a whole when it has
+/// `messages`; `{"$rewindTo": id}` deletes that message and all after it, clearing everything when
+/// the id is not found.
 pub(crate) fn parse_session_document(data: &str) -> Option<Value> {
-    // 只有元数据一行的 `.jsonl` 也能整体解析成对象，补上空的 messages
+    // A `.jsonl` with only one metadata line also parses as a whole object; add an empty messages
     if let Ok(Value::Object(mut map)) = serde_json::from_str::<Value>(data) {
         map.entry("messages")
             .or_insert_with(|| Value::Array(Vec::new()));
@@ -121,8 +125,8 @@ pub(crate) fn parse_session_document(data: &str) -> Option<Value> {
     Some(Value::Object(metadata))
 }
 
-/// JSONL 回放中的消息表：同 id 原位覆盖、保持首次出现的顺序（同上游的 JS `Map`），
-/// 按 id 建索引，整体回放是线性的。
+/// Message table during JSONL replay: the same id is overwritten in place, keeping the order of
+/// first appearance (like the upstream JS `Map`), indexed by id so the whole replay is linear.
 #[derive(Default)]
 struct MessageLog {
     messages: Vec<Value>,
@@ -130,7 +134,7 @@ struct MessageLog {
 }
 
 impl MessageLog {
-    /// 没有字符串 `id` 的不是消息，忽略
+    /// Anything without a string `id` is not a message, ignore it
     fn upsert(&mut self, msg: Value) {
         let Some(id) = msg.get("id").and_then(Value::as_str).map(str::to_string) else {
             return;
@@ -144,14 +148,14 @@ impl MessageLog {
         }
     }
 
-    /// 删掉该条及之后的消息；找不到 id 时清空
+    /// Delete that message and all after it; clear everything when the id is not found
     fn rewind_to(&mut self, id: &str) {
         let len = self.index.get(id).copied().unwrap_or(0);
         self.messages.truncate(len);
         self.index.retain(|_, i| *i < len);
     }
 
-    /// `$set.messages` 检查点：整体替换
+    /// `$set.messages` checkpoint: replace as a whole
     fn reset(&mut self, list: Vec<Value>) {
         self.messages.clear();
         self.index.clear();
@@ -161,13 +165,13 @@ impl MessageLog {
     }
 }
 
-/// Gemini CLI 注入或非提问的用户文本（同上游 `isIgnoredUserContent`）
+/// User text injected by Gemini CLI or not a question (same as upstream `isIgnoredUserContent`)
 fn is_ignored_user_text(text: &str) -> bool {
     let t = text.trim();
     t.is_empty() || t.starts_with('/') || t.starts_with('?') || is_injected_user_text(t)
 }
 
-/// CLI 注入的上下文（环境信息、hook 输出），不是用户的提问
+/// Context injected by the CLI (environment info, hook output), not the user's question
 fn is_injected_user_text(text: &str) -> bool {
     let t = text.trim_start();
     t.starts_with("<session_context>") || t.starts_with("<hook_context>")
@@ -186,7 +190,8 @@ pub fn load_messages(path: &Path) -> Result<Vec<SessionMessage>, String> {
         .and_then(Value::as_array)
         .ok_or_else(|| "No messages array found".to_string())?;
 
-    // 全文引用指向会话文件本身：rel_path 相对 provider 根（`~/.gemini/tmp`），即 `<hash>/chats/<file>`
+    // The full text reference points to the session file itself: rel_path is relative to the
+    // provider root (`~/.gemini/tmp`), i.e. `<hash>/chats/<file>`
     let rel_path = relative_to_tmp_root(path);
     let file_ref = |pointer: String| -> Option<ContentRef> {
         Some(ContentRef::File {
@@ -232,7 +237,7 @@ pub fn load_messages(path: &Path) -> Result<Vec<SessionMessage>, String> {
                     ts,
                     vec![SessionBlock::event(event_kind, Some(text), None)],
                 );
-                // info（登录、刷新等提示）默认折叠
+                // info (login, refresh and similar notices) is collapsed by default
                 message.injected = kind == "info";
                 message
             }
@@ -249,15 +254,16 @@ pub fn load_messages(path: &Path) -> Result<Vec<SessionMessage>, String> {
     Ok(result)
 }
 
-/// 多条 `thoughts[{subject, description}]` 合并后的思考：`summary` 为各 subject 以 ` · ` 连接，
-/// `text` 为 `**subject**\n\ndescription` 以空行连接。
+/// Thinking merged from multiple `thoughts[{subject, description}]`: `summary` is the subjects
+/// joined with ` · `, and `text` is `**subject**\n\ndescription` entries joined by blank lines.
 pub(crate) struct MergedThoughts {
     pub summary: String,
     pub text: String,
 }
 
-/// 合并 Gemini 的 `thoughts` 数组；不是对象数组、或没有任何非空 subject/description 时返回 `None`。
-/// 解析器生成预览与按引用取全文共用这一份格式。
+/// Merge Gemini's `thoughts` array; returns `None` when it is not an array of objects or has no
+/// non-empty subject/description. The parser's preview generation and the fetch of the full text
+/// by reference share this one format.
 pub(crate) fn format_thoughts(value: &Value) -> Option<MergedThoughts> {
     let items = value.as_array()?;
     let mut thoughts = Vec::new();
@@ -292,7 +298,8 @@ pub(crate) fn format_thoughts(value: &Value) -> Option<MergedThoughts> {
     Some(MergedThoughts { summary, text })
 }
 
-/// 会话文件相对 `tmp/` 的路径：取末尾三段 `<hash>/chats/<file>`（不足三段时取已有部分）。
+/// Path of the session file relative to `tmp/`: take the last three segments `<hash>/chats/<file>`
+/// (whatever exists when there are fewer than three).
 fn relative_to_tmp_root(path: &Path) -> String {
     let parts: Vec<String> = path
         .components()
@@ -303,7 +310,7 @@ fn relative_to_tmp_root(path: &Path) -> String {
     parts.into_iter().rev().collect::<Vec<_>>().join("/")
 }
 
-/// Gemini content 可能是字符串，也可能是 `[{text}]` 数组。
+/// Gemini content may be a string or a `[{text}]` array.
 fn content_text(content: Option<&Value>) -> String {
     match content {
         Some(Value::String(s)) => s.to_string(),
@@ -316,7 +323,8 @@ fn content_text(content: Option<&Value>) -> String {
     }
 }
 
-/// `type=gemini` 消息：思考（多条合并为一块）→ 正文 → 工具调用与结果（按生成顺序）。
+/// `type=gemini` message: thinking (multiple merged into one block) → body → tool calls and
+/// results (in generation order).
 fn gemini_blocks(
     msg: &Value,
     base: &str,
@@ -325,8 +333,8 @@ fn gemini_blocks(
     let mut blocks = Vec::new();
 
     if let Some(thoughts) = msg.get("thoughts").and_then(format_thoughts) {
-        // 合并后的正文与取回的全文同一口径：引用指向整个数组，由 `content::resolve_content_ref`
-        // 按 `format_thoughts` 格式化
+        // The merged body and the fetched full text use the same rule: the reference points to
+        // the whole array, and `content::resolve_content_ref` formats it with `format_thoughts`
         blocks.push(thinking_block(
             &thoughts.text,
             (!thoughts.summary.is_empty()).then_some(thoughts.summary),
@@ -362,7 +370,7 @@ fn gemini_blocks(
         });
 
         let (output, pointer) = tool_output(call, &call_base);
-        // resultDisplay 是 FileDiff 时用真实 diff 覆盖参数估算
+        // When resultDisplay is a FileDiff, override the argument estimate with the real diff
         if let Some(diff_text) = call
             .pointer("/resultDisplay/fileDiff")
             .and_then(Value::as_str)
@@ -403,8 +411,9 @@ fn gemini_blocks(
     blocks
 }
 
-/// 工具输出文本与其 JSON Pointer（能精确指到字符串时才给）。
-/// 优先 `resultDisplay`（字符串或 FileDiff），否则 `result[].functionResponse.response.output|error`。
+/// Tool output text and its JSON Pointer (given only when it can point exactly to a string).
+/// Prefer `resultDisplay` (string or FileDiff), otherwise
+/// `result[].functionResponse.response.output|error`.
 fn tool_output(call: &Value, call_base: &str) -> (String, Option<String>) {
     match call.get("resultDisplay") {
         Some(Value::String(text)) if !text.is_empty() => {
@@ -449,7 +458,7 @@ fn tool_output(call: &Value, call_base: &str) -> (String, Option<String>) {
     }
 }
 
-/// `tokens{input, output, cached, thoughts, tool, total}` + `model` → meta（0 视为缺省）。
+/// `tokens{input, output, cached, thoughts, tool, total}` + `model` → meta (0 treated as absent).
 fn gemini_meta(msg: &Value) -> Option<MessageMeta> {
     let tokens = msg.get("tokens");
     let count = |key: &str| {
@@ -488,7 +497,8 @@ pub fn delete_session(_root: &Path, path: &Path, session_id: &str) -> Result<boo
         ));
     }
 
-    // resume 迁移后残留的旧版 `.json` 先删：失败就整体失败，否则 `.jsonl` 没了它会重新出现在列表里
+    // Delete the old `.json` left over after resume migration first: if it fails, fail as a
+    // whole, otherwise it would reappear in the list once the `.jsonl` is gone
     if path.extension().and_then(|e| e.to_str()) == Some("jsonl") {
         let legacy = path.with_extension("json");
         if legacy.is_file() {
@@ -519,7 +529,8 @@ fn parse_session(path: &Path) -> Option<SessionMeta> {
     let created_at = value.get("startTime").and_then(parse_timestamp_to_ms);
     let last_active_at = value.get("lastUpdated").and_then(parse_timestamp_to_ms);
 
-    // 标题取第一条真正的提问，跳过 CLI 注入的上下文和斜杠命令
+    // The title takes the first real question, skipping context injected by the CLI and slash
+    // commands
     let title = value
         .get("messages")
         .and_then(Value::as_array)
@@ -584,7 +595,7 @@ mod tests {
         std::fs::write(path, data).expect("write jsonl");
     }
 
-    /// #7861：新版 Gemini CLI 写 `.jsonl`，按记录回放成消息列表
+    /// #7861: newer Gemini CLI writes `.jsonl`, replayed into a message list record by record
     #[test]
     fn jsonl_session_replays_updates_set_and_rewind() {
         let temp = tempdir().expect("tempdir");
@@ -605,7 +616,7 @@ mod tests {
                                    "lastUpdated": "2026-10-04T10:00:00Z"}),
                 user("u1", "first question"),
                 gemini("g1", "draft"),
-                // 同 id 再写一次：原位替换
+                // Writing the same id again: replace in place
                 gemini("g1", "answer one"),
                 user("u2", "dropped"),
                 gemini("g2", "dropped too"),
@@ -637,7 +648,7 @@ mod tests {
             parse_timestamp_to_ms(&Value::from("2026-10-04T11:00:00Z"))
         );
 
-        // `$set.messages` 是检查点：整体替换消息
+        // `$set.messages` is a checkpoint: replace the messages as a whole
         let doc = parse_session_document(
             &[
                 serde_json::json!({"sessionId": "s", "projectHash": "h"}),
@@ -653,8 +664,9 @@ mod tests {
         assert_eq!(doc["messages"][0]["id"], "b");
     }
 
-    /// 新会话的首个 `$set.messages` 检查点以 CLI 注入的 `<session_context>` 开头：
-    /// 标题跳过它和斜杠命令，详情里标成注入内容
+    /// The first `$set.messages` checkpoint of a new session starts with the CLI-injected
+    /// `<session_context>`: the title skips it and slash commands, and the details mark it as
+    /// injected content
     #[test]
     fn jsonl_session_context_is_skipped_for_title_and_marked_injected() {
         let temp = tempdir().expect("tempdir");
@@ -735,7 +747,7 @@ mod tests {
         .expect("write");
 
         let msgs = load_messages(&path).expect("load");
-        // info / error 现在作为 system 事件保留（info 标记为注入内容）
+        // info / error are now kept as system events (info marked as injected content)
         assert_eq!(msgs.len(), 4);
         assert_eq!(msgs[0].role, "user");
         assert_eq!(msgs[0].content, "hello");
@@ -889,7 +901,7 @@ mod tests {
         assert_eq!(meta.input_tokens, Some(10342));
         assert_eq!(meta.cache_read_tokens, None);
         assert_eq!(meta.reasoning_tokens, Some(236));
-        // 思考不进入 content
+        // Thinking does not go into content
         assert!(a
             .content
             .starts_with("Done.\n\n[Tool: run_shell_command] npm run build"));

@@ -2,10 +2,13 @@ import { useSyncExternalStore } from "react";
 import type { HermesMemoryKind } from "@/types";
 
 /**
- * Hermes 记忆页的草稿。保存按钮在页头（App 里渲染），编辑区在面板里，两边不在同一棵
- * 子树下，所以草稿放在这个小 store 里共享：
- * - draft：编辑区里的内容；saved：最近一次读到或保存成功的内容。两者不同 = 有未保存修改。
- * - 两份记忆各自一份草稿，切页签不丢；离开记忆页（面板卸载）时清空，回来重新读文件。
+ * Drafts of the Hermes memory page. The save button is in the header (rendered
+ * in App) and the editing area is in the panel; the two are not in the same
+ * subtree, so drafts are shared in this small store:
+ * - draft: content in the editing area; saved: content last read or saved
+ *   successfully. Different = unsaved changes.
+ * - One draft per memory, not lost when switching tabs; cleared when leaving
+ *   the memory page (panel unmounts), and the files are reread on return.
  */
 export interface HermesMemoryDraftState {
   active: HermesMemoryKind;
@@ -42,7 +45,7 @@ export const hermesMemoryDrafts = {
   setActive(kind: HermesMemoryKind) {
     if (state.active !== kind) update({ active: kind });
   },
-  /** 第一次读到文件内容时填进草稿；之后的重新读取不覆盖正在编辑的内容。 */
+  /** Fill into the draft the first time the file content is read; later rereads do not overwrite content being edited. */
   hydrate(kind: HermesMemoryKind, content: string) {
     if (state.saved[kind] !== undefined) return;
     update({
@@ -53,7 +56,7 @@ export const hermesMemoryDrafts = {
   edit(kind: HermesMemoryKind, content: string) {
     update({ draft: { ...state.draft, [kind]: content } });
   },
-  /** 保存成功：以保存出去的内容为准（保存途中又改过的话，仍算有未保存修改）。 */
+  /** Save succeeded: the saved-out content is authoritative (if edited again during saving, it still counts as having unsaved changes). */
   markSaved(kind: HermesMemoryKind, content: string) {
     update({ saved: { ...state.saved, [kind]: content } });
   },

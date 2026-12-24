@@ -39,7 +39,7 @@ export interface AccountQuotaRow {
   line: QuotaLine;
 }
 
-/** 额度列要画的东西：成功按档画条；查询失败写「额度没查到」+ 原因；null 表示不显示 */
+/** What the quota column draws: on success a bar per tier; on query failure "额度没查到" (quota not retrieved) + reason; null means show nothing */
 export type AccountQuotaState =
   | { kind: "rows"; rows: AccountQuotaRow[] }
   | { kind: "failed"; reason: string }
@@ -47,7 +47,7 @@ export type AccountQuotaState =
   | null;
 
 interface AccountQuotaColumnProps {
-  /** 账号名，拼进刷新按钮的无障碍名字 */
+  /** Account name, composed into the refresh button's accessible name */
   login: string;
   state: AccountQuotaState;
   queriedAt?: number | null;
@@ -56,9 +56,11 @@ interface AccountQuotaColumnProps {
 }
 
 /**
- * 授权中心账号行右侧的额度（v7 Auth 画板）：212 宽的额度条（条和数字按设置写剩余或已用，
- * 平时 --chart-1；不到 20% 换 warning，用完换 danger）+ 84 宽的「x 分钟前 ↻」。
- * 打开页面时查一次，不轮询；↻ 手动重查。
+ * Quota on the right of an account row in the Auth center (v7 Auth artboard): a
+ * 212-wide quota bar (the bar and numbers show remaining or used per settings,
+ * normally --chart-1; below 20% switch to warning, switch to danger when used
+ * up) + an 84-wide "x 分钟前 ↻" (x minutes ago ↻). Queried once when the page
+ * opens, no polling; ↻ rechecks manually.
  */
 export function AccountQuotaColumn({
   login,
@@ -74,7 +76,8 @@ export function AccountQuotaColumn({
   );
   const agoId = useId();
   if (!state) return null;
-  // 有一档带重置时间，每行数值后面都留出倒计时那一格（各行对齐），整列加宽
+  // If one tier has a reset time, leave the countdown slot after the value in
+  // every row (aligning the rows) and widen the whole column
   const showReset =
     state.kind === "rows" &&
     state.rows.some(({ line }) => countdownStr(line.resetsAt, now));
@@ -178,7 +181,7 @@ export function AccountQuotaColumn({
 
 const ROW_CLASS = "flex h-[18px] items-center gap-2 text-caption";
 
-/** 一行额度：档名 + 额度条（或一句说明）+ 剩余 */
+/** One row of quota: tier name + quota bar (or one line of explanation) + remaining */
 function QuotaRowCells({
   label,
   line,
@@ -186,7 +189,7 @@ function QuotaRowCells({
 }: {
   label: string;
   line: QuotaLine;
-  /** 跟在说明文字后面的小图标（可点开的行用） */
+  /** Small icon following the explanation text (used for clickable rows) */
   trailing?: ReactNode;
 }) {
   const width = barPercent(line);
@@ -219,7 +222,7 @@ function QuotaRowCells({
           />
         </span>
       )}
-      {/* 旁边已有额度条，正常时数值不上色 */}
+      {/* There is already a quota bar next to it, so values aren't colored when normal */}
       <span className="w-14 shrink-0 whitespace-nowrap text-end tabular-nums text-fg-1">
         <TonedText
           text={value}
@@ -231,7 +234,7 @@ function QuotaRowCells({
   );
 }
 
-/** SubscriptionQuota（ChatGPT / xAI 账号的订阅额度）→ 额度列状态 */
+/** SubscriptionQuota (subscription quota of ChatGPT / xAI accounts) → quota column state */
 export function subscriptionQuotaState(
   t: TFunction,
   quota: SubscriptionQuota | undefined,
@@ -240,7 +243,8 @@ export function subscriptionQuotaState(
   display: QuotaDisplay = "left",
 ): AccountQuotaState {
   if (!quota) return loading ? { kind: "loading" } : null;
-  // 没有凭据 / 凭据解析失败：和供应商卡片一样不显示
+  // No credentials / credential parsing failed: show nothing, same as the
+  // provider card
   if (
     quota.credentialStatus === "not_found" ||
     quota.credentialStatus === "parse_error"
@@ -257,7 +261,7 @@ export function subscriptionQuotaState(
   return rows.length > 0 ? { kind: "rows", rows } : null;
 }
 
-/** GitHub Copilot 账号的高级请求额度（copilot_get_usage_for_account） */
+/** Premium request quota of a GitHub Copilot account (copilot_get_usage_for_account) */
 export function CopilotAccountQuota({
   accountId,
   login,
@@ -308,7 +312,7 @@ export function CopilotAccountQuota({
   );
 }
 
-/** xAI 账号的订阅额度（get_xai_oauth_quota(accountId)） */
+/** Subscription quota of an xAI account (get_xai_oauth_quota(accountId)) */
 export function XaiAccountQuota({
   accountId,
   login,

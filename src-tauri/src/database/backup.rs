@@ -1,6 +1,6 @@
-//! 数据库备份和恢复
+//! Database backup and restore
 //!
-//! 提供 SQL 导出/导入和二进制快照备份功能。
+//! Provides SQL export/import and binary snapshot backups.
 
 use super::{lock_conn, Database};
 use crate::config::get_app_config_dir;
@@ -32,34 +32,42 @@ fn lock_backup_file_operations() -> Result<BackupFileOperationGuard, AppError> {
         .map_err(|e| AppError::Database(format!("Backup file operation lock failed: {e}")))
 }
 
-/// `dump_sql` 会写出的 PRAGMA。其余 PRAGMA 一律拒绝——`temp_store_directory`
-/// 能把临时文件重定向到任意目录，`writable_schema` 能绕过 schema 完整性检查。
+/// The PRAGMAs that `dump_sql` writes out. All other PRAGMAs are rejected: `temp_store_directory`
+/// can redirect temporary files to an arbitrary directory, and `writable_schema` can bypass schema
+/// integrity checks.
 const IMPORT_ALLOWED_PRAGMAS: &[&str] = &["foreign_keys", "user_version"];
 
-/// 执行外部 SQL 期间的 authorizer：拒绝一切能**离开临时数据库文件**的动作。
+/// Authorizer in effect while external SQL runs: rejects every action that can **leave the
+/// temporary database file**.
 ///
-/// 头部校验（`validate_cc_switch_sql_export`）只比较一个注释前缀，任何人都能在
-/// 合法前缀后面接着写别的语句。`ATTACH DATABASE '/path/x.db'` 的副作用发生在
-/// 暂存库的 schema 校验之前，导入即使最终失败，文件也已经被创建；而 `settings`
-/// 表不在 `SYNC_SKIP_TABLES` / `SYNC_PRESERVE_TABLES` 之列，WebDAV/S3 同步会走
-/// 同一条 `import_sql_string_inner`，所以这条路径的输入不可信。
+/// The header check (`validate_cc_switch_sql_export`) only compares a comment prefix, so anyone
+/// can append other statements after a valid prefix. The side effect of `ATTACH DATABASE
+/// '/path/x.db'` happens before the schema validation of the staging database, so even if the
+/// import ultimately fails, the file has already been created; and the `settings` table is not in
+/// `SYNC_SKIP_TABLES` / `SYNC_PRESERVE_TABLES`, and WebDAV/S3 sync goes through the same
+/// `import_sql_string_inner`, so the input on this path is untrusted.
 ///
-/// 为什么是 authorizer 而不是「扫描 ATTACH 关键字」：字符串扫描会被 `/*x*/ATTACH`、
-/// 大小写、换行绕过，还漏掉 `VACUUM INTO`。authorizer 在 prepare 阶段按**解析结果**
-/// 回调，绕不过语法层。
+/// Why an authorizer instead of "scanning for the ATTACH keyword": string scanning can be bypassed
+/// with `/*x*/ATTACH`, letter case and newlines, and it also misses `VACUUM INTO`. The authorizer
+/// is called back at the prepare stage with the **parse result**, which cannot be bypassed at the
+/// syntax level.
 ///
-/// 为什么是「拒绝越界动作」而不是「只放行 dump_sql 的语句」：这段 SQL 跑在
-/// `NamedTempFile` 建的一次性库上，而那个库的全部内容本来就由这份 SQL 决定。
-/// 因此 `DELETE` / `DROP` / `UPDATE` 给不了攻击者任何新东西——**唯一有意义的边界
-/// 是那个临时文件本身**。按 dump_sql 的产物做严格白名单只会带来误伤风险（用户
-/// 库里出现一种没预料到的对象就恢复不了备份），却不多挡任何攻击。
+/// Why "reject out-of-bounds actions" instead of "only allow the statements from dump_sql": this
+/// SQL runs on a throwaway database created by `NamedTempFile`, and the entire contents of that
+/// database are determined by this SQL anyway. So `DELETE` / `DROP` / `UPDATE` give an attacker
+/// nothing new - **the only meaningful boundary is the temporary file itself**. A strict allowlist
+/// based on the output of dump_sql would only add a risk of false positives (an unanticipated kind
+/// of object in the user's database would make the backup unrestorable) without blocking any
+/// additional attack.
 ///
-/// 越界动作是实测出来的，不是推断的：
-/// - `ATTACH DATABASE 'x'`、`VACUUM INTO 'x'`、裸 `VACUUM` **三者都**报
-///   `AuthAction::Attach`，所以拒 `Attach` 一条即可覆盖
-/// - 文件后端的虚拟表模块（`csvfile`、`zipfile` 等）能读写任意路径 → 拒 vtable
-/// - `Unknown` 是 rusqlite 对未识别动作码的兜底 → 未知即拒，将来 SQLite 新增的
-///   跨文件语句会默认落进这里，不依赖有人记得回来补名单
+/// The out-of-bounds actions were measured, not inferred:
+/// - `ATTACH DATABASE 'x'`, `VACUUM INTO 'x'` and bare `VACUUM` **all three** report
+///   `AuthAction::Attach`, so rejecting `Attach` alone covers them
+/// - Virtual table modules backed by files (`csvfile`, `zipfile`, etc.) can read and write
+///   arbitrary paths -> reject vtable
+/// - `Unknown` is rusqlite's fallback for unrecognized action codes -> reject unknown actions;
+///   cross-file statements that SQLite adds in the future land here by default, without relying on
+///   someone remembering to come back and extend the list
 fn import_authorizer(context: rusqlite::hooks::AuthContext<'_>) -> rusqlite::hooks::Authorization {
     use rusqlite::hooks::{AuthAction, Authorization};
 
@@ -74,7 +82,8 @@ fn import_authorizer(context: rusqlite::hooks::AuthContext<'_>) -> rusqlite::hoo
     };
 
     if escapes_temp_db {
-        // SQLite 只会回一句 "not authorized"，不记日志就无从知道是哪条语句被拦。
+        // SQLite only replies with "not authorized"; without logging there is no way to know
+        // which statement was blocked.
         log::warn!("SQL 导入拒绝了越界语句: {:?}", context.action);
         Authorization::Deny
     } else {
@@ -114,7 +123,7 @@ pub struct BackupEntry {
 }
 
 impl Database {
-    /// 导出为 SQLite 兼容的 SQL 文本（内存字符串，完整导出）
+    /// Export as SQLite-compatible SQL text (in-memory string, full export)
     pub fn export_sql_string(&self) -> Result<String, AppError> {
         let snapshot = self.snapshot_to_memory()?;
         Self::dump_sql(&snapshot, &[])
@@ -126,7 +135,7 @@ impl Database {
         Self::dump_sql(&snapshot, SYNC_SKIP_TABLES)
     }
 
-    /// 导出为 SQLite 兼容的 SQL 文本
+    /// Export as SQLite-compatible SQL text
     pub fn export_sql(&self, target_path: &Path) -> Result<(), AppError> {
         let dump = self.export_sql_string()?;
 
@@ -137,7 +146,8 @@ impl Database {
         crate::config::atomic_write(target_path, dump.as_bytes())
     }
 
-    /// 从 SQL 文件导入，返回生成的备份 ID（若无备份则为空字符串）
+    /// Import from an SQL file and return the ID of the generated backup (empty string if there is
+    /// no backup)
     pub fn import_sql(&self, source_path: &Path) -> Result<String, AppError> {
         if !source_path.exists() {
             return Err(AppError::InvalidInput(format!(
@@ -151,7 +161,8 @@ impl Database {
         self.import_sql_string(sql_content)
     }
 
-    /// 从 SQL 字符串导入，返回生成的备份 ID（若无备份则为空字符串）
+    /// Import from an SQL string and return the ID of the generated backup (empty string if there
+    /// is no backup)
     pub fn import_sql_string(&self, sql_raw: &str) -> Result<String, AppError> {
         self.import_sql_string_inner(sql_raw, &[])
     }
@@ -182,7 +193,8 @@ impl Database {
         let sql_content = sql_raw.trim_start_matches('\u{feff}');
         Self::validate_cc_switch_sql_export(sql_content)?;
 
-        // 在临时数据库执行导入，确保失败不会污染主库
+        // Run the import in a temporary database so that a failure does not pollute the main
+        // database
         let temp_file = NamedTempFile::new().map_err(|e| AppError::IoContext {
             context: "创建临时数据库文件失败".to_string(),
             source: e,
@@ -197,9 +209,10 @@ impl Database {
             .execute("PRAGMA auto_vacuum = INCREMENTAL;", [])
             .map_err(|e| AppError::Database(format!("设置暂存库 auto_vacuum 失败: {e}")))?;
 
-        // authorizer 只覆盖外部 SQL，执行完立刻摘掉：紧随其后的
-        // `create_tables_on_conn` / `apply_schema_migrations_on_conn` 是本程序自己的
-        // schema 维护语句，不属于需要设防的输入，没必要让它们也过一遍守卫。
+        // The authorizer only covers external SQL and is removed as soon as that has run: the
+        // `create_tables_on_conn` / `apply_schema_migrations_on_conn` that follow are this
+        // program's own schema maintenance statements, not input that needs guarding, so there is
+        // no need to run them through the guard too.
         temp_conn.authorizer(Some(import_authorizer));
         let batch_result = temp_conn.execute_batch(sql_content);
         temp_conn.authorizer(
@@ -219,10 +232,11 @@ impl Database {
         // can create missing tables and accidentally make a truncated file look valid.
         Self::validate_imported_schema(&temp_conn)?;
 
-        // 补齐缺失表/索引并执行迁移
+        // Add missing tables/indexes and run migrations
         Self::create_tables_on_conn(&temp_conn)?;
         Self::apply_schema_migrations_on_conn(&temp_conn)?;
-        // 导入和同步不经过保存时的校验：坏的自定义图标在这里清掉，不带进主库
+        // Import and sync do not go through the validation done on save: bad custom icons are
+        // cleared here and are not carried into the main database
         crate::services::provider::icon::strip_invalid_custom_icons(&temp_conn)?;
         on_staging_ready()?;
 
@@ -250,7 +264,7 @@ impl Database {
         Ok(backup_id)
     }
 
-    /// 创建内存快照以避免长时间持有数据库锁
+    /// Create an in-memory snapshot to avoid holding the database lock for a long time
     pub(crate) fn snapshot_to_memory(&self) -> Result<Connection, AppError> {
         let conn = lock_conn!(self.conn);
         let mut snapshot =
@@ -298,10 +312,11 @@ impl Database {
         target_conn: &Connection,
         tables: &[&str],
     ) -> Result<(), AppError> {
-        // 整批复原放进一个事务：旧实现每行一条隐式自动提交的 INSERT，
-        // 目标是磁盘上的暂存库，等于每行一次 fsync——2.6 万行实测 119 秒。
-        // 合并成单事务后只剩最后一次提交；中途失败整体回滚，
-        // 也不会留下“半张表”的中间状态。
+        // Restore the whole batch in one transaction: the old implementation issued one
+        // implicitly autocommitted INSERT per row, and since the target is a staging database on
+        // disk, that meant one fsync per row - 26,000 rows measured at 119 seconds. Merged into a
+        // single transaction, only the final commit remains; a failure partway rolls back
+        // everything and leaves no "half a table" intermediate state.
         let tx = target_conn
             .unchecked_transaction()
             .map_err(|e| AppError::Database(format!("开启恢复事务失败: {e}")))?;
@@ -333,7 +348,8 @@ impl Database {
             let insert_sql =
                 format!("INSERT INTO {quoted_table} ({quoted_columns}) VALUES ({placeholders})");
 
-            // INSERT 语句每表只 prepare 一次，不再逐行重复解析。
+            // The INSERT statement is prepared only once per table instead of being re-parsed for
+            // every row.
             let mut insert_stmt = tx
                 .prepare(&insert_sql)
                 .map_err(|e| AppError::Database(format!("准备表 {table} 插入语句失败: {e}")))?;
@@ -474,7 +490,8 @@ impl Database {
         Ok(())
     }
 
-    /// 生成一致性快照备份，返回备份文件路径（不存在主库时返回 None）
+    /// Create a consistent snapshot backup and return the backup file path (returns None when the
+    /// main database does not exist)
     pub(crate) fn backup_database_file(&self) -> Result<Option<PathBuf>, AppError> {
         let backup_file_guard = lock_backup_file_operations()?;
         self.backup_database_file_locked(&backup_file_guard)
@@ -600,7 +617,7 @@ impl Database {
         }
     }
 
-    /// 清理旧的数据库备份，保留最新的 N 个
+    /// Clean up old database backups, keeping the newest N
     fn cleanup_db_backups(dir: &Path, protected_paths: &[&Path]) -> Result<(), AppError> {
         let retain = crate::settings::effective_backup_retain_count();
         let entries = match fs::read_dir(dir) {
@@ -705,7 +722,7 @@ impl Database {
         Ok(())
     }
 
-    /// 导出数据库为 SQL 文本
+    /// Export the database as SQL text
     fn dump_sql(conn: &Connection, skip_tables: &[&str]) -> Result<String, AppError> {
         let mut output = String::new();
         let timestamp = Utc::now().format("%Y-%m-%d %H:%M:%S").to_string();
@@ -720,7 +737,7 @@ impl Database {
         output.push_str(&format!("PRAGMA user_version={user_version};\n"));
         output.push_str("BEGIN TRANSACTION;\n");
 
-        // 导出 schema
+        // Export the schema
         let mut stmt = conn
             .prepare(
                 "SELECT type, name, tbl_name, sql
@@ -740,7 +757,7 @@ impl Database {
             let name: String = row.get(1).map_err(|e| AppError::Database(e.to_string()))?;
             let sql: String = row.get(3).map_err(|e| AppError::Database(e.to_string()))?;
 
-            // 跳过 SQLite 内部对象（如 sqlite_sequence）
+            // Skip SQLite internal objects (such as sqlite_sequence)
             if name.starts_with("sqlite_") {
                 continue;
             }
@@ -757,7 +774,7 @@ impl Database {
             }
         }
 
-        // 导出数据
+        // Export the data
         for table in tables {
             if skip_tables.iter().any(|t| *t == table) {
                 continue;
@@ -767,11 +784,13 @@ impl Database {
                 continue;
             }
 
-            // 每行一条 INSERT 是导入慢的根源：恢复侧要为每条语句单独
-            // 解析/准备/收尾，2 万行实测 21 秒（内存库上一样慢，说明是
-            // 纯 CPU 而非 I/O）。合并成多行 VALUES 后同样数据 <100ms。
-            // SQLite 从 3.7.11（2012）起支持多行 VALUES，且导入侧是通用
-            // execute_batch，新旧两种格式都能读——向后兼容无忧。
+            // One INSERT per row is the root cause of slow imports: the restore side has to
+            // parse/prepare/finalize every statement separately, measured at 21 seconds for
+            // 20,000 rows (just as slow on an in-memory database, which shows it is pure CPU
+            // rather than I/O). After merging into multi-row VALUES the same data takes <100ms.
+            // SQLite has supported multi-row VALUES since 3.7.11 (2012), and the import side is a
+            // generic execute_batch that can read both the old and the new format - backward
+            // compatibility is not a concern.
             let quoted_table = Self::quote_identifier(&table);
             let quoted_columns = columns
                 .iter()
@@ -891,7 +910,7 @@ impl Database {
         format!("\"{}\"", identifier.replace('"', "\"\""))
     }
 
-    /// 获取表的列名列表
+    /// Get the list of column names of a table
     fn get_table_columns(conn: &Connection, table: &str) -> Result<Vec<String>, AppError> {
         let quoted_table = Self::quote_identifier(table);
         let mut stmt = conn
@@ -908,7 +927,7 @@ impl Database {
         Ok(columns)
     }
 
-    /// 格式化 SQL 值
+    /// Format an SQL value
     fn format_sql_value(value: ValueRef<'_>) -> Result<String, AppError> {
         match value {
             ValueRef::Null => Ok("NULL".to_string()),
@@ -1256,8 +1275,9 @@ mod tests {
     #[serial]
     fn import_rejects_cross_file_statements_and_leaves_no_file_behind() -> Result<(), AppError> {
         let test_home = TestHomeGuard::new();
-        // `VACUUM INTO` 是关键字扫描方案最容易漏的一条：它不含 "ATTACH" 字样，
-        // 却和 ATTACH 一样落到 `AuthAction::Attach`（实测），因此同一条规则挡住两者。
+        // `VACUUM INTO` is the one a keyword-scanning approach is most likely to miss: it does
+        // not contain the word "ATTACH", yet like ATTACH it falls under `AuthAction::Attach`
+        // (measured), so the same rule blocks both.
         let cases: [(&str, &str); 2] = [
             ("attach", "ATTACH DATABASE '{path}' AS evil;"),
             ("vacuum-into", "VACUUM INTO '{path}';"),
@@ -1268,8 +1288,9 @@ mod tests {
                 .path()
                 .join(format!("cc-switch-authorizer-{label}.sqlite"));
 
-            // 合法的导出头 + 越界语句。头部校验只比前缀，这份输入过得了它，
-            // 真正拦下来的必须是 authorizer。
+            // A valid export header + an out-of-bounds statement. The header check only compares
+            // the prefix, so this input gets past it; what actually has to stop it is the
+            // authorizer.
             let malicious = format!(
                 "{}\n{}\n",
                 super::CC_SWITCH_SQL_EXPORT_HEADER,
@@ -1284,8 +1305,9 @@ mod tests {
                 error.to_string().to_ascii_lowercase().contains("authoriz"),
                 "{label} 必须由 authorizer 拒绝，实际错误: {error}"
             );
-            // 光报错不够：文件创建发生在 prepare 之后、暂存库 schema 校验之前，
-            // 守卫若失效，即便导入整体失败，文件也已经躺在磁盘上了。
+            // Returning an error is not enough: the file is created after prepare and before the
+            // schema validation of the staging database, so if the guard fails, the file is
+            // already sitting on disk even though the import as a whole fails.
             assert!(
                 !target.exists(),
                 "被拒绝的 {label} 不得在磁盘上留下文件: {}",
@@ -1299,8 +1321,9 @@ mod tests {
     #[serial]
     fn import_still_accepts_a_genuine_export() -> Result<(), AppError> {
         let _test_home = TestHomeGuard::new();
-        // 白名单收得紧，必须有一条回归防线证明它没误伤自家导出格式——
-        // 这条测试红了就说明 dump_sql 写出了白名单没覆盖的语句。
+        // With a tight allowlist there must be a regression guard proving it does not wrongly
+        // affect our own export format: if this test turns red, dump_sql has written a statement
+        // that the allowlist does not cover.
         let source = Database::memory()?;
         {
             let conn = crate::database::lock_conn!(source.conn);
@@ -1329,7 +1352,8 @@ mod tests {
     #[serial]
     fn import_clears_custom_icons_that_fail_validation() -> Result<(), AppError> {
         let _test_home = TestHomeGuard::new();
-        // 保存时会拒绝的图标，可以直接写进别人给的 SQL 备份或云端快照：导入时要清掉
+        // Icons that would be rejected on save can be written directly into an SQL backup or
+        // cloud snapshot supplied by someone else: they must be cleared on import
         let too_long = format!(
             "{}{}",
             crate::services::provider::icon::CUSTOM_ICON_PREFIX,
@@ -1695,9 +1719,10 @@ mod tests {
     #[serial]
     fn dump_sql_batches_rows_into_multi_row_inserts() -> Result<(), AppError> {
         let _test_home = TestHomeGuard::new();
-        // 每行一条 INSERT 是导入慢的根源（恢复侧逐条解析，2 万行实测 21s）。
-        // 这条测试钉死批量格式：450 行必须合并成 ceil(450/200) = 3 条语句。
-        // 一旦退回到逐行导出，这里立刻变红。
+        // One INSERT per row is the root cause of slow imports (the restore side parses them one
+        // by one, measured at 21s for 20,000 rows). This test pins down the batched format: 450
+        // rows must be merged into ceil(450/200) = 3 statements. As soon as the export regresses
+        // to row by row, this turns red immediately.
         let db = Database::memory()?;
         {
             let conn = crate::database::lock_conn!(db.conn);
@@ -2115,8 +2140,9 @@ mod tests {
     #[serial]
     fn multi_row_dump_round_trips_special_values() -> Result<(), AppError> {
         let _test_home = TestHomeGuard::new();
-        // 多行 VALUES 的转义面比单行宽：单引号、换行、英文逗号（列分隔符）、
-        // 中文、emoji、BLOB、NULL——任何一个处理错都会让整批语法崩掉或数据变形。
+        // Multi-row VALUES has a wider escaping surface than a single row: single quotes,
+        // newlines, ASCII commas (the column separator), Chinese characters, emoji, BLOB, NULL -
+        // mishandling any one of them breaks the syntax of the whole batch or corrupts the data.
         let source = Database::memory()?;
         {
             let conn = crate::database::lock_conn!(source.conn);
@@ -3155,10 +3181,11 @@ mod tests {
         Ok(())
     }
 
-    /// 性能基准（不是回归测试）：用接近重度代理用户的行数测量
-    /// 导出 / 本地文件导入 / 同步导入三条路径的耗时与产物大小。
+    /// Performance benchmark (not a regression test): measures the time and output size of the
+    /// three paths, export / local file import / sync import, with a row count close to that of a
+    /// heavy proxy user.
     ///
-    /// 手动运行：`cargo test --lib perf_backup -- --ignored --nocapture`
+    /// Run manually: `cargo test --lib perf_backup -- --ignored --nocapture`
     #[test]
     #[ignore = "perf harness, run explicitly"]
     #[serial]
@@ -3206,8 +3233,8 @@ mod tests {
                 )?;
             }
             for i in 0..rollup_rows {
-                // (date, app_type, provider_id, model, request_model, pricing_model)
-                // 上有 UNIQUE 约束，日期必须逐行唯一。
+                // There is a UNIQUE constraint on (date, app_type, provider_id, model,
+                // request_model, pricing_model), so the date must be unique for every row.
                 let date = format!(
                     "{:04}-{:02}-{:02}",
                     2025 + i / 336,
@@ -3262,7 +3289,8 @@ mod tests {
         let sync_sql = source.export_sql_string_for_sync()?;
         println!("sync payload: {} bytes", sync_sql.len());
 
-        // 同步导入的耗时大头在“保留本机日志表”——本机库必须带同样规模的日志行。
+        // Most of the time in a sync import goes into "preserving the local log tables": the
+        // local database must hold log rows at the same scale.
         let local = Database::memory()?;
         populate(&local, LOG_ROWS, STREAM_ROWS, ROLLUP_ROWS)?;
         let t = Instant::now();
@@ -3290,9 +3318,9 @@ mod tests {
         Ok(())
     }
 
-    /// 分阶段拆解 import_sql_string 的耗时，定位慢在哪一步。
+    /// Break down the time of import_sql_string by stage to locate which step is slow.
     ///
-    /// 手动运行：`cargo test --lib perf_import_phases -- --ignored --nocapture`
+    /// Run manually: `cargo test --lib perf_import_phases -- --ignored --nocapture`
     #[test]
     #[ignore = "perf diagnostic, run explicitly"]
     fn perf_import_phases() -> Result<(), AppError> {
@@ -3352,7 +3380,8 @@ mod tests {
         }
         println!("phase backup-to-main: {:?}", t.elapsed());
 
-        // 对照组：同样的语句但临时库关掉 journal / synchronous。
+        // Control group: the same statements, but with journal / synchronous turned off on the
+        // temporary database.
         let temp_file2 = NamedTempFile::new().expect("temp file 2");
         let temp_conn2 = Connection::open(temp_file2.path()).expect("open temp conn 2");
         temp_conn2
@@ -3367,7 +3396,8 @@ mod tests {
             t.elapsed()
         );
 
-        // 对照组 B：同一份脚本跑在内存库上，区分“纯 CPU/解析”还是“文件 I/O”。
+        // Control group B: the same script run on an in-memory database, to tell "pure
+        // CPU/parsing" apart from "file I/O".
         let mem_conn = Connection::open_in_memory().expect("open mem conn");
         let t = Instant::now();
         mem_conn
@@ -3375,8 +3405,8 @@ mod tests {
             .expect("execute_batch mem should succeed");
         println!("phase execute_batch (in-memory): {:?}", t.elapsed());
 
-        // 对照组 C：同样的数据改成多行 VALUES（每 200 行一条 INSERT），
-        // 验证“每行一条语句”的解析开销占比。
+        // Control group C: the same data rewritten as multi-row VALUES (one INSERT per 200 rows),
+        // to verify the share of parsing overhead due to "one statement per row".
         let mut batched = String::from("PRAGMA foreign_keys=OFF;\nBEGIN TRANSACTION;\n");
         batched.push_str(
             "CREATE TABLE bench_logs (

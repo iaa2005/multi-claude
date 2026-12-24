@@ -20,9 +20,11 @@ type UsageCacheUpdatedPayload =
     };
 
 /**
- * 后端 `UsageCache` 写入后会 emit `usage-cache-updated`，本 hook 把 payload 同步到
- * React Query 缓存，让托盘触发的刷新（不经前端）也能立刻反映到主界面，避免
- * React Query 与 Rust 侧两份缓存各自为战。
+ * The backend emits `usage-cache-updated` after writing `UsageCache`; this hook
+ * syncs the payload into the React Query cache, so that refreshes triggered
+ * from the tray (not going through the frontend) also show up in the main UI
+ * immediately, avoiding the two caches of React Query and the Rust side each
+ * going their own way.
  */
 export function useUsageCacheBridge() {
   const queryClient = useQueryClient();

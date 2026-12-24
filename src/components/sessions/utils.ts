@@ -5,7 +5,7 @@ import type { SessionMeta } from "@/types";
 
 export const UNKNOWN_PROJECT_DIR_KEY = "__unknown_project_dir__";
 
-/** 会话来源：9 个应用（Claude Desktop 没有自己的会话记录，用 Claude Code 的）。 */
+/** Session sources: 9 apps (Claude Desktop has no session records of its own and uses Claude Code's). */
 export const SESSION_APP_IDS = [
   "claude",
   "codex",
@@ -23,7 +23,7 @@ export type SessionAppId = (typeof SESSION_APP_IDS)[number];
 export const isSessionAppId = (value: string): value is SessionAppId =>
   (SESSION_APP_IDS as readonly string[]).includes(value);
 
-/** 「会话记录在哪里」对话框：各来源的默认位置（改过配置目录的按改过的读）。 */
+/** "会话记录在哪里" (Where are the session records) dialog: the default location of each source (read from the changed directory if the config directory was changed). */
 export const SESSION_SOURCE_PATHS: Record<SessionAppId, string[]> = {
   claude: ["~/.claude/projects"],
   codex: ["~/.codex/sessions", "~/.codex/archived_sessions"],
@@ -36,7 +36,7 @@ export const SESSION_SOURCE_PATHS: Record<SessionAppId, string[]> = {
   mcode: ["~/.minimax"],
 };
 
-/** MiniMax Code 的会话只能在 MiniMax Code 里删（后端也会拒绝）。 */
+/** MiniMax Code sessions can only be deleted within MiniMax Code (the backend also refuses). */
 export const canDeleteSession = (session: SessionMeta) =>
   Boolean(session.sourcePath) && session.providerId !== "mcode";
 
@@ -64,7 +64,7 @@ export const getSessionTime = (session: SessionMeta) =>
 export const sortSessionsByTime = (sessions: SessionMeta[]) =>
   [...sessions].sort((a, b) => getSessionTime(b) - getSessionTime(a));
 
-/** Codex / Grok Build 把归档的会话放在 archived_sessions 目录下。 */
+/** Codex / Grok Build put archived sessions in the archived_sessions directory. */
 export const isArchivedSession = (session: SessionMeta) =>
   (session.providerId === "codex" || session.providerId === "grokbuild") &&
   /[\\/]archived_sessions[\\/]/.test(session.sourcePath ?? "");
@@ -78,14 +78,14 @@ export const getBaseName = (value?: string | null) => {
   return parts[parts.length - 1] || trimmed;
 };
 
-/** 家目录写成 ~，路径短一些。 */
+/** Write the home directory as ~ to shorten the path. */
 export const shortenHomePath = (value: string) =>
   value
     .replace(/^\/Users\/[^/]+(?=\/|$)/, "~")
     .replace(/^\/home\/[^/]+(?=\/|$)/, "~")
     .replace(/^[A-Za-z]:\\Users\\[^\\]+(?=\\|$)/, "~");
 
-/** 「10月1日 08:12」这类短格式，跟随系统语言。 */
+/** Short format like "10月1日 08:12" (Oct 1), following the system language. */
 export const formatShortDateTime = (value?: number) => {
   if (!value) return "";
   return new Date(value).toLocaleString(undefined, {
@@ -96,7 +96,7 @@ export const formatShortDateTime = (value?: number) => {
   });
 };
 
-/** 阅读页里单条消息的时间：月日 + 时分，不是今年的再带上年份（如「10月1日 16:29」） */
+/** Time of a single message in the reader page: month/day + hour:minute, with the year added if not this year (such as "10月1日 16:29", Oct 1) */
 export const formatMessageTime = (value?: number) => {
   if (!value) return "";
   const date = new Date(value);
@@ -148,7 +148,7 @@ export const formatSessionTitle = (session: SessionMeta) => {
   );
 };
 
-/** 第二行的「最后：…」：summary 和标题相同时不写。 */
+/** "最后：…" (Last: …) on the second line: omitted when summary is the same as the title. */
 export const getSessionLastText = (session: SessionMeta) => {
   const summary = session.summary?.trim();
   if (!summary) return "";
@@ -157,8 +157,9 @@ export const getSessionLastText = (session: SessionMeta) => {
 };
 
 /**
- * 按项目目录分组（选了「全部应用」时跨应用合并）。组按组内最近一条排序，未知目录排最后；
- * 组内保持传入顺序。
+ * Group by project directory (merged across apps when "全部应用" (All apps) is
+ * selected). Groups are sorted by the latest entry in the group, with the
+ * unknown directory last; within a group the input order is kept.
  */
 export const groupSessionsByProject = (
   sessions: SessionMeta[],
@@ -199,7 +200,7 @@ const startOfDay = (value: number) => {
   return date.getTime();
 };
 
-/** 本周从周一算起。 */
+/** The current week is counted from Monday. */
 export const getSessionTimeBucket = (
   value: number,
   now = Date.now(),
@@ -209,12 +210,12 @@ export const getSessionTimeBucket = (
   if (day >= today) return "today";
   const yesterday = startOfDay(today - 12 * 3600000);
   if (day >= yesterday) return "yesterday";
-  const weekday = (new Date(today).getDay() + 6) % 7; // 周一 = 0
+  const weekday = (new Date(today).getDay() + 6) % 7; // Monday = 0
   const weekStart = startOfDay(today - weekday * 86400000 + 12 * 3600000);
   return day >= weekStart ? "thisWeek" : "earlier";
 };
 
-/** 按时间平铺：今天 / 昨天 / 本周 / 更早（传入的会话已按时间倒序）。 */
+/** Flat by time: today / yesterday / this week / earlier (the input sessions are already sorted by time descending). */
 export const groupSessionsByTime = (
   sessions: SessionMeta[],
   now = Date.now(),
@@ -237,7 +238,7 @@ export const groupSessionsByTime = (
     .map((bucket) => ({ bucket, sessions: buckets.get(bucket)! }));
 };
 
-/** 恢复命令前面加上进入项目目录（POSIX shell）。 */
+/** Prefix the resume command with entering the project directory (POSIX shell). */
 export const buildCdResumeCommand = (projectDir: string, command: string) =>
   `cd '${projectDir.replace(/'/g, `'\\''`)}' && ${command}`;
 

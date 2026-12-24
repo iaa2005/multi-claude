@@ -52,11 +52,13 @@ pub fn scan_sessions() -> Vec<SessionMeta> {
         .collect()
 }
 
-/// `chat_history.jsonl`：`type ∈ {system, user, assistant, tool}`。
+/// `chat_history.jsonl`: `type ∈ {system, user, assistant, tool}`.
 ///
-/// 会话的 sourcePath 是同目录的 `summary.json`；大内容的 Jsonl 引用指向 chat_history.jsonl
-/// 的行（`content::resolve_content_ref` 对 grokbuild 固定改读该文件）。`tool` 记录的配对字段与
-/// assistant 的 `tool_calls` 都是按 OpenAI 形状推断（待核实），缺失时 `callId` 为空串。
+/// The session's sourcePath is `summary.json` in the same directory; Jsonl references for large
+/// content point to lines of chat_history.jsonl (`content::resolve_content_ref` always reads that
+/// file instead for grokbuild). The pairing field of `tool` records and the assistant's
+/// `tool_calls` are both inferred from the OpenAI shape (to be verified); when missing, `callId`
+/// is an empty string.
 pub fn load_messages(path: &Path) -> Result<Vec<SessionMessage>, String> {
     let session_dir = path
         .parent()
@@ -111,7 +113,7 @@ pub fn load_messages(path: &Path) -> Result<Vec<SessionMessage>, String> {
         if message.is_empty() {
             return Ok(());
         }
-        // system prompt 属于注入内容，默认隐藏
+        // system prompt is injected content, hidden by default
         message.injected = role == "system";
         messages.push(message);
         Ok(())

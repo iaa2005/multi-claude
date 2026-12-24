@@ -83,8 +83,8 @@ export function useHermesMemoryLimits(enabled: boolean) {
 }
 
 /**
- * Hermes 的配置目录（设置里可改，也认 HERMES_HOME），记忆页用来显示
- * memories/MEMORY.md 的真实路径。
+ * Hermes config directory (changeable in settings, HERMES_HOME is honored too),
+ * used by the memory page to show the real path of memories/MEMORY.md.
  */
 export function useHermesConfigDir(enabled: boolean) {
   return useQuery({

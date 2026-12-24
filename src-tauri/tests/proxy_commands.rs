@@ -6,7 +6,7 @@ use cc_switch_lib::{
 mod support;
 use support::{create_test_state, ensure_test_home, reset_test_fs, test_mutex};
 
-// 测试使用 Mutex 进行串行化，跨 await 持锁是预期行为
+// Tests are serialized with a Mutex; holding the lock across await is expected behavior
 #[allow(clippy::await_holding_lock)]
 #[tokio::test]
 async fn pricing_model_source_commands_round_trip() {
@@ -32,7 +32,7 @@ async fn pricing_model_source_commands_round_trip() {
     let err = set_pricing_model_source_test_hook(&state, "claude", "invalid")
         .await
         .expect_err("invalid pricing model source should error");
-    // 错误已改为 Localized 类型（支持 i18n）
+    // Errors have been changed to the Localized type (with i18n support)
     match err {
         AppError::Localized { key, .. } => {
             assert_eq!(key, "error.invalidPricingMode");

@@ -2,14 +2,14 @@ import type { ProviderCategory } from "@/types";
 import type { PresetFamilyFields } from "./presetFamilies";
 
 /**
- * Gemini 预设供应商的视觉主题配置
+ * Visual theme configuration of Gemini preset providers
  */
 export interface GeminiPresetTheme {
-  /** 图标类型：'gemini' | 'generic' */
+  /** Icon type: 'gemini' | 'generic' */
   icon?: "gemini" | "generic";
-  /** 背景色（选中状态），支持 hex 颜色 */
+  /** Background color (selected state), hex colors supported */
   backgroundColor?: string;
-  /** 文字色（选中状态），支持 hex 颜色 */
+  /** Text color (selected state), hex colors supported */
   textColor?: string;
 }
 
@@ -24,13 +24,13 @@ export interface GeminiProviderPreset extends PresetFamilyFields {
   description?: string;
   category?: ProviderCategory;
   isPartner?: boolean;
-  primePartner?: boolean; // 旧版的置顶合作伙伴标记；v7 起界面不再读取，新预设不写
+  primePartner?: boolean; // The old pinned partner marker; no longer read by the UI since v7, not written in new presets
   partnerPromotionKey?: string;
   endpointCandidates?: string[];
   theme?: GeminiPresetTheme;
-  // 图标配置
-  icon?: string; // 图标名称
-  iconColor?: string; // 图标颜色
+  // Icon configuration
+  icon?: string; // Icon name
+  iconColor?: string; // Icon color
 }
 
 export const geminiProviderPresets: GeminiProviderPreset[] = [
@@ -52,7 +52,9 @@ export const geminiProviderPresets: GeminiProviderPreset[] = [
     icon: "gemini",
     iconColor: "#4285F4",
   },
-  // ===== 赞助商预设：文件顺序与 README 赞助商表对齐（仅维护约定；应用内一律按显示名排序，不置顶）=====
+  // ===== Sponsor presets: file order matches the README sponsor table (a
+  // maintenance convention only; in the app everything is sorted by display
+  // name, nothing is pinned) =====
   {
     name: "PackyCode",
     websiteUrl: "https://www.packyapi.ai",
@@ -468,7 +470,8 @@ export const geminiProviderPresets: GeminiProviderPreset[] = [
     endpointCandidates: ["https://apicdn.xycai.us", "https://apicdn.xyc.ai"],
     icon: "xycai",
   },
-  // ===== 非赞助商预设：应用内展示按显示名排序，此处文件顺序不影响展示 =====
+  // ===== Non-sponsor presets: the app sorts by display name, so file order
+  // here does not affect display =====
   {
     name: "Tu-zi",
     nameKey: "providerForm.presets.tuzi",

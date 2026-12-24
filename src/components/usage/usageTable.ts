@@ -1,10 +1,12 @@
 /**
- * 用量统计里几张表（请求日志、供应商、模型、定价）共用的样式：
- * 列头 12px --text-2，行高 36，分隔线 --border；表格区自己横向滚动，页面不溢出。
- * 所有列（含数字列）一律左对齐，列头和内容同一规则。
+ * Styles shared by the tables in usage statistics (request log, providers,
+ * models, pricing): column header 12px --text-2, row height 36, divider
+ * --border; the table area scrolls horizontally by itself and the page does not
+ * overflow. All columns (including numeric ones) are left-aligned, with the
+ * same rule for headers and content.
  */
 export const usageTable = {
-  /** 外层：窄窗口时表格在这里横向滚动 */
+  /** Outer layer: the table scrolls horizontally here in narrow windows */
   scroller: "w-full overflow-x-auto",
   table: "w-full border-collapse text-body tabular-nums",
   headRow: "h-9 border-b border-border text-caption text-fg-2",

@@ -1,10 +1,14 @@
 /**
- * 新增对话框：Codex、Gemini CLI、Grok Build 的表单把预设或模板投影到当前配置文件上显示，
- * 投影结果就是保存时三方比较的底。锁定一条不变式：每次重置显示内容之后，编辑框里的内容
- * 和最后上报的底一致。对不上时，底里有、显示里没有的全局设置会在保存时被当成删除写进
- * 配置文件。
+ * Add dialog: the Codex, Gemini CLI and Grok Build forms project the preset or
+ * template onto the current config file for display, and the projection result
+ * is the base of the three-way comparison on save. Locks one invariant: after
+ * every reset of the displayed content, the content of the editor matches the
+ * last reported base. When they don't match, global settings that are in the
+ * base but not in the display are written into the config file as deletions on
+ * save.
  *
- * MSW 替身：投影在原内容上加一份「配置文件里已有的全局设置」，模拟真实的 live。
+ * MSW stand-in: the projection adds "global settings already in the config
+ * file" to the original content, simulating a real live.
  */
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { QueryClientProvider } from "@tanstack/react-query";
@@ -122,7 +126,7 @@ function editorTexts(): string[] {
     .map((node) => (node as HTMLTextAreaElement).value);
 }
 
-/** 等到最后一次上报的底不为空，并且和上一次检查时不同。 */
+/** Wait until the last reported base is non-empty and differs from the one at the previous check. */
 async function nextBase(bases: Base[], seen: number): Promise<Base> {
   await waitFor(() => {
     expect(bases.length).toBeGreaterThan(seen);

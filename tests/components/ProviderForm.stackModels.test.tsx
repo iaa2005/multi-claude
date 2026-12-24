@@ -11,7 +11,8 @@ import { createTestQueryClient } from "../utils/testQueryClient";
 
 const settingsState = vi.hoisted(() => ({ enableStackMode: true }));
 
-// 聚合版式只看应用当前是不是聚合模式（和应用页同一份 get_app_mode 数据）
+// The aggregation layout only depends on whether the app is currently in
+// aggregation mode (the same get_app_mode data as the app page)
 vi.mock("@/lib/query/proxy", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@/lib/query/proxy")>();
   return {
@@ -101,7 +102,7 @@ function renderForm(
   );
 }
 
-/** Codex 模型列表每一行的「实际请求模型」，按显示顺序。 */
+/** The "actual request model" of each row of the Codex model list, in display order. */
 function codexRowModels() {
   return screen
     .getAllByPlaceholderText("例如: deepseek-v4-flash")
@@ -127,7 +128,8 @@ describe("ProviderForm Stack layout (Claude Code)", () => {
     expect(screen.getByDisplayValue("m-a")).toBeInTheDocument();
     expect(screen.getByDisplayValue("m-s")).toBeInTheDocument();
     expect(screen.getByDisplayValue("Model S")).toBeInTheDocument();
-    // 没有 ★：第一行是默认模型，写在「模型列表」后面的「?」里。
+    // No ★: the first row is the default model, written in the "?" after "Model
+    // list".
     expect(screen.getByRole("button", { name: "模型列表" })).toBeInTheDocument();
     expect(screen.queryByText("providerForm.modelMappingLabel")).toBeNull();
     expect(screen.queryByText("默认兜底模型")).toBeNull();
@@ -198,7 +200,8 @@ describe("ProviderForm Stack layout (Claude Code)", () => {
     const onSubmit = vi.fn();
     renderForm("claude", onSubmit);
 
-    // 从最后一行删起：第一行一直没变，删光了也不碰 ANTHROPIC_MODEL。
+    // Delete from the last row: the first row never changes, and
+    // ANTHROPIC_MODEL isn't touched even when everything is deleted.
     for (const button of screen
       .getAllByRole("button", { name: "common.delete" })
       .reverse()) {
@@ -239,7 +242,7 @@ describe("ProviderForm Stack layout (Claude Code)", () => {
 
     expect(screen.getByText("模型列表")).toBeInTheDocument();
     expect(screen.queryByText("默认兜底模型")).toBeNull();
-    // 没显示的模型映射原样保存
+    // Model mappings not shown are saved as is
     const { settings } = await save(onSubmit);
     expect(settings.env.ANTHROPIC_DEFAULT_SONNET_MODEL).toBe("m-s[1M]");
     expect(settings.env.ANTHROPIC_MODEL).toBe("m-a");
@@ -281,7 +284,8 @@ describe("ProviderForm Stack layout (Codex)", () => {
     expect(
       screen.getByText("未配置模型：聚合模式下只发布下面的默认模型。"),
     ).toBeInTheDocument();
-    // 列表为空时聚合发布的就是 config.toml 的 model，框要看得见。
+    // When the list is empty, what aggregation publishes is the model of
+    // config.toml, so the box must be visible.
     expect(document.getElementById("codexDefaultModel")).not.toBeNull();
     expect(screen.queryByTestId("codex-config-editor")).toBeNull();
   });
@@ -296,7 +300,8 @@ describe("ProviderForm Stack layout (Codex)", () => {
     });
 
     expect(screen.getByRole("button", { name: "模型列表" })).toBeInTheDocument();
-    // 有列表时第一行就是默认模型，不再单独显示默认模型框。
+    // With a list the first row is the default model, and the default model box
+    // is no longer shown separately.
     expect(document.getElementById("codexDefaultModel")).toBeNull();
     fireEvent.change(screen.getByDisplayValue("m-1"), {
       target: { value: "m-9" },
@@ -365,7 +370,7 @@ describe("ProviderForm Stack layout (Codex)", () => {
       ],
     });
 
-    // 默认的 m-1 加载时已挪到第一行。
+    // The default m-1 was already moved to the first row at load.
     expect(codexRowModels()).toEqual(["m-1", "m-2", "m-3"]);
     fireEvent.click(screen.getAllByRole("button", { name: "删除" })[0]);
     expect(codexRowModels()).toEqual(["m-2", "m-3"]);
@@ -377,7 +382,8 @@ describe("ProviderForm Stack layout (Codex)", () => {
   it("没开 Stack 设置时仍是完整表单", () => {
     settingsState.enableStackMode = false;
     renderForm("codex", vi.fn());
-    // 完整表单也有模型列表，但说明是直连版的。
+    // The full form also has a model list, but with the direct version of the
+    // explanation.
     expect(screen.queryByText(/选中后请求直达这家/)).toBeNull();
     expect(document.getElementById("codexDefaultModel")).not.toBeNull();
     expect(screen.getByTestId("codex-config-editor")).toBeInTheDocument();

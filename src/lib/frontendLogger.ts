@@ -15,10 +15,14 @@ const QUOTED_NAMED_SECRET_PATTERN =
   /((?:api[_-]?key|access[_-]?token|refresh[_-]?token|token|authorization|auth|password|passwd|pwd|secret|cookie)\s*["']?\s*[:=]\s*)(["'])(.*?)\2/gi;
 const NAMED_SECRET_PATTERN =
   /((?:api[_-]?key|access[_-]?token|refresh[_-]?token|token|authorization|auth|password|passwd|pwd|secret|cookie)\s*["']?\s*[:=]\s*["']?)([^\s"',}]+)/gi;
-// 敏感键的值是数组/对象(`"tokens":[...]`、`"auth":{...}`)时，标量正则够不着里面的元素。
-// 文本层是所有入口(Error/string/对象/嵌套/前缀+JSON)最终汇聚的唯一出口，故在这里
-// 兜底：命中敏感键名后把紧跟的 `[..]`/`{..}` 整体替换。`\b` 防止匹配到 monkey 之类的后缀，
-// `(?:\\?["'])?` 同时兼容裸引号与转义引号(双重编码 JSON 里的 `\"tokens\"`)。
+// When the value of a sensitive key is an array/object (`"tokens":[...]`,
+// `"auth":{...}`), the scalar regex cannot reach the elements inside. The text
+// layer is the only exit where all entries
+// (Error/string/object/nested/prefix+JSON) finally converge, so do a fallback
+// here: after matching a sensitive key name, replace the following
+// `[..]`/`{..}` as a whole. `\b` prevents matching suffixes like monkey, and
+// `(?:\\?["'])?` handles both bare quotes and escaped quotes (`\"tokens\"` in
+// double-encoded JSON).
 const NAMED_SECRET_CONTAINER_PATTERN =
   /((?:\\?["'])?\b(?:api[_-]?key|access[_-]?key|secret[_-]?key|private[_-]?key|client[_-]?secret|auth[_-]?token|access[_-]?token|refresh[_-]?token|id[_-]?token|session[_-]?token|session[_-]?id|authorization|credential|password|passwd|bearer|cookie|secret|token|auth|pwd|key)s?(?:\\?["'])?\s*[:=]\s*)(\[[^\]]*\]|\{[^{}]*\})/gi;
 const SENSITIVE_HEADER_LINE_PATTERN =
@@ -67,9 +71,12 @@ function looksLikeSecretValue(value: string): boolean {
   );
 }
 
-// 结构化对象里，命中这些属性名即认定其整个值(标量/数组/对象)为敏感并整体隐藏。
-// 存单数形式，查表前去掉尾部 s，让复数(tokens/apiKeys/credentials)自动覆盖，
-// 不必逐个枚举——正则文本层只能匹配 `"name":"value"` 标量，抓不到数组/嵌套。
+// In structured objects, hitting these property names means the whole value
+// (scalar/array/object) is deemed sensitive and hidden entirely. Store the
+// singular form and strip a trailing s before lookup, so plurals
+// (tokens/apiKeys/credentials) are covered automatically without enumerating
+// each: the regex text layer can only match `"name":"value"` scalars, not
+// arrays/nesting.
 const SENSITIVE_KEY_NAMES = new Set([
   "key",
   "apikey",
@@ -115,8 +122,10 @@ function normalizeForSerialization(
   budget.remaining -= 1;
 
   if (typeof value === "string") {
-    // 值一级脱敏：对“看起来像密钥”的不透明串整体隐藏。命名字段(apiKey/token/...)
-    // 由上层 isSensitiveKey 按属性名整体隐藏；文本里的裸密钥再由 redactFrontendLogText 兜底。
+    // Value-level redaction: hide opaque strings that "look like keys"
+    // entirely. Named fields (apiKey/token/...) are hidden entirely by property
+    // name by the upper isSensitiveKey; bare keys in text are caught by
+    // redactFrontendLogText.
     if (looksLikeSecretValue(value)) {
       return "[REDACTED]";
     }
@@ -180,7 +189,9 @@ function normalizeForSerialization(
           continue;
         }
         if (isSensitiveKey(key)) {
-          // 敏感属性名 → 整个值(含数组/对象)一律隐藏，不递归、不猜形状。
+          // Sensitive property name → the whole value (including
+          // arrays/objects) is always hidden, without recursion or guessing the
+          // shape.
           output[key] = "[REDACTED]";
           continue;
         }
@@ -217,17 +228,22 @@ function serializeStructured(value: unknown): string | null {
   }
 }
 
-// 结构化数据可能以“字符串形态的 JSON”混进来(Promise.reject(JSON.stringify(...))、
-// throw new Error(JSON.stringify(...)))。不还原结构就只剩文本正则，够不着数组/嵌套字段。
-// 命中 JSON 结构则 parse 后走属性级脱敏；非 JSON 返回 null 交调用方按普通文本处理。
+// Structured data may sneak in as "JSON in string form"
+// (Promise.reject(JSON.stringify(...)), throw new Error(JSON.stringify(...))).
+// Without restoring the structure only the text regex is left, which cannot
+// reach arrays/nested fields. If it hits a JSON structure, parse and apply
+// property-level redaction; for non-JSON return null and let the caller treat
+// it as ordinary text.
 function redactStructuredString(text: string): string | null {
   const trimmed = text.trim();
   if (!(trimmed.startsWith("{") || trimmed.startsWith("["))) {
     return null;
   }
   if (text.length > MAX_RAW_LOG_INPUT_LENGTH) {
-    // 合法的超大 JSON 一旦截断必成非法 JSON，会退回够不着数组字段的文本正则并泄漏；
-    // 也不冒险 parse 多 MiB 输入阻塞 UI。检出 JSON-like 且超限即整体丢弃。
+    // A legal oversized JSON becomes invalid once truncated, falls back to the
+    // text regex that cannot reach array fields, and leaks; nor do we risk
+    // parsing multi-MiB input and blocking the UI. When JSON-like content is
+    // detected over the limit, discard it entirely.
     return "[oversized structured error omitted]";
   }
   let parsed: unknown;
@@ -236,18 +252,24 @@ function redactStructuredString(text: string): string | null {
   } catch {
     return null;
   }
-  // 标量 JSON(如 "42")无字段可脱，交给文本层。
+  // Scalar JSON (such as "42") has no fields to redact; leave it to the text
+  // layer.
   if (parsed === null || typeof parsed !== "object") {
     return null;
   }
   return serializeStructured(parsed) ?? "[Unserializable structured error]";
 }
 
-// 把 Error 渲染成“脱敏 message + 原生调用栈”，与浏览器引擎的 stack 格式无关：
-//  - V8/Chromium(Windows WebView2)：stack 首行内嵌 message → 全局字面量替换成脱敏版；
-//  - WebKit/JSC(macOS/Linux WKWebView)、SpiderMonkey：stack 是纯栈帧、不含 message → 补脱敏头。
-// 不识别 `    at ` / `@` 等引擎特有格式(枚举不完，正是它把 WebKit 栈整段丢了)，只按
-// “message 是否出现在 stack 里”分流，从而各平台都保留原生调用栈，且绝不残留未脱敏 message。
+// Render an Error as "redacted message + native call stack", independent of the
+// stack format of the browser engine:
+//  - V8/Chromium (Windows WebView2): the first line of stack embeds the message
+//    → replace it globally with the redacted version;
+//  - WebKit/JSC (macOS/Linux WKWebView), SpiderMonkey: stack is pure frames
+//    without the message → add a redacted header.
+// Do not recognize engine-specific formats such as `    at ` / `@` (they cannot
+// all be enumerated, and doing so is exactly what dropped whole WebKit stacks);
+// only branch on "whether the message appears in the stack", so every platform
+// keeps the native call stack and an unredacted message never remains.
 function renderRedactedError(error: Error, structuredMessage: string): string {
   const head = `${error.name}: ${structuredMessage}`;
   const stack = error.stack;
@@ -255,18 +277,22 @@ function renderRedactedError(error: Error, structuredMessage: string): string {
     return head;
   }
   if (error.message && stack.includes(error.message)) {
-    // V8：message 内嵌在 stack —— 全局字面量替换(split/join 换掉所有出现)，栈帧原样保留。
+    // V8: message embedded in stack: global literal replacement (split/join
+    // replaces all occurrences), stack frames kept as is.
     return stack.split(error.message).join(structuredMessage);
   }
-  // WebKit/Firefox：stack 不含 message —— 纯栈帧前补一个脱敏 message 头。
+  // WebKit/Firefox: stack does not contain message: prepend a redacted message
+  // header to the pure stack frames.
   return `${head}\n${stack}`;
 }
 
 function describeError(error: unknown): string {
   if (error instanceof Error) {
-    // throw new Error(JSON.stringify(payload)) 很常见：凭据会藏进 message，而 V8 的
-    // stack 首行就是原始 message。先对 message 按 JSON 结构化脱敏，命中则渲染成
-    // “脱敏 message + 原生栈”，避免 stack 把未脱敏的 message 直接吐出去。
+    // throw new Error(JSON.stringify(payload)) is common: credentials hide in
+    // message, and the first line of V8's stack is the raw message. First do
+    // structured JSON redaction on the message; if it hits, render as "redacted
+    // message + native stack", preventing the stack from spitting out the
+    // unredacted message.
     const structuredMessage = redactStructuredString(error.message);
     if (structuredMessage !== null) {
       return truncateForProcessing(
@@ -301,7 +327,8 @@ export function reportFrontendError(
   error: unknown,
   details?: string,
 ): void {
-  // 先限制每段原始输入，再执行全局正则，避免异常携带多 MiB 文本时阻塞 UI。
+  // Limit each raw input segment first, then run global regexes, to avoid
+  // blocking the UI when an exception carries multi-MiB text.
   const raw = truncateForProcessing(
     [
       `[frontend] ${truncateForProcessing(context, MAX_RAW_LOG_INPUT_LENGTH)}`,
@@ -320,12 +347,13 @@ export function reportFrontendError(
       ? `${redacted.slice(0, MAX_LOG_MESSAGE_LENGTH)}\n[truncated]`
       : redacted;
 
-  // Web 开发/测试环境没有 Tauri invoke，日志上报失败不应再触发
-  // console.error 或未处理 Promise，否则会形成错误循环。
+  // Web dev/test environments have no Tauri invoke; a failed log report should
+  // not trigger console.error or an unhandled Promise again, otherwise it forms
+  // an error loop.
   void writeErrorLog(message, { file: "frontend" }).catch(() => undefined);
 }
 
-/** 用户动作（确认框里的选择等）写一行 INFO，和后端的切换日志对得上。 */
+/** Write one INFO line for user actions (choices in confirmation dialogs, etc.), matching the backend switch log. */
 export function logFrontendInfo(message: string): void {
   const redacted = redactFrontendLogText(
     truncateForProcessing(`[frontend] ${message}`, MAX_LOG_MESSAGE_LENGTH),

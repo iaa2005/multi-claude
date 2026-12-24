@@ -1,6 +1,7 @@
-//! 供应商路由器模块
+//! Provider router module
 //!
-//! 负责选择和管理代理目标供应商，实现智能故障转移
+//! Responsible for selecting and managing proxy target providers, implementing intelligent
+//! failover
 
 use crate::app_config::AppType;
 use crate::database::Database;
@@ -20,16 +21,16 @@ pub(crate) fn provider_supports_failover(app_type: &str, provider: &Provider) ->
         || !crate::proxy::providers::is_codex_official_provider(provider)
 }
 
-/// 供应商路由器
+/// Provider router
 pub struct ProviderRouter {
-    /// 数据库连接
+    /// Database connection
     db: Arc<Database>,
-    /// 熔断器管理器 - key 格式: "app_type:provider_id"
+    /// Circuit breaker manager - key format: "app_type:provider_id"
     circuit_breakers: Arc<RwLock<HashMap<String, Arc<CircuitBreaker>>>>,
 }
 
 impl ProviderRouter {
-    /// 创建新的供应商路由器
+    /// Create a new provider router
     pub fn new(db: Arc<Database>) -> Self {
         Self {
             db,
@@ -37,13 +38,13 @@ impl ProviderRouter {
         }
     }
 
-    /// 选择可用的供应商（支持故障转移）
+    /// Select the available providers (with failover support)
     ///
-    /// 返回按优先级排序的可用供应商列表：
-    /// - 故障转移关闭时：仅返回当前供应商
-    /// - 故障转移开启时：仅使用故障转移队列，按队列顺序依次尝试（P1 → P2 → ...）
+    /// Returns the list of available providers sorted by priority:
+    /// - Failover off: only the current provider
+    /// - Failover on: only the failover queue, tried in queue order (P1 → P2 → ...)
     pub async fn select_providers(&self, app_type: &str) -> Result<Vec<Provider>, AppError> {
-        // 代理模式下路由到代理路由那家，和直连指针无关。
+        // In proxy mode, route to the proxy route's provider, independent of the direct pointer.
         let current_provider = AppType::from_str(app_type).ok().and_then(|app_enum| {
             crate::mode::current::provider_in_use(&self.db, &app_enum)
                 .ok()
@@ -53,9 +54,10 @@ impl ProviderRouter {
             .await
     }
 
-    /// 同 [`Self::select_providers`]，正在用的那家由调用方给出：处理请求时上下文已经读过
-    /// 一次（要读 `live-state.json` 和这一行），不用每个请求再读一遍，两处用的也一定是
-    /// 同一家。
+    /// Same as [`Self::select_providers`], with the provider in use given by the caller: the
+    /// context has already read it once while handling the request (it needs to read
+    /// `live-state.json` and this row), so it doesn't need reading again for each request, and
+    /// both places are guaranteed to use the same one.
     pub async fn select_providers_with_current(
         &self,
         app_type: &str,
@@ -65,7 +67,8 @@ impl ProviderRouter {
         let mut total_providers = 0usize;
         let mut circuit_open_count = 0usize;
 
-        // 检查该应用的自动故障转移开关是否开启（从 proxy_config 表读取）
+        // Check whether the app's automatic failover switch is on (read from the proxy_config
+        // table)
         let auto_failover_enabled = match self.db.get_proxy_config_for_app(app_type).await {
             Ok(config) => config.auto_failover_enabled,
             Err(e) => {
@@ -85,10 +88,11 @@ impl ProviderRouter {
             total_providers = 1;
             result.push(current_provider.expect("checked above"));
         } else if auto_failover_enabled {
-            // 故障转移开启：仅按队列顺序依次尝试（P1 → P2 → ...）
+            // Failover on: try only in queue order (P1 → P2 → ...)
             let all_providers = self.db.get_all_providers(app_type)?;
 
-            // 使用 DAO 返回的排序结果，确保和前端展示一致
+            // Use the sort result returned by the DAO, to stay consistent with what the frontend
+            // shows
             let ordered_ids: Vec<String> = self
                 .db
                 .get_failover_queue(app_type)?
@@ -115,7 +119,7 @@ impl ProviderRouter {
                 }
             }
         } else {
-            // 故障转移关闭：仅使用当前供应商，跳过熔断器检查
+            // Failover off: use only the current provider, skipping the circuit breaker check
             if let Some(current) = current_provider {
                 total_providers = 1;
                 result.push(current);
@@ -135,21 +139,21 @@ impl ProviderRouter {
         Ok(result)
     }
 
-    /// 请求执行前获取熔断器“放行许可”
+    /// Get a circuit breaker "permit" before executing the request
     ///
-    /// - Closed：直接放行
-    /// - Open：超时到达后切到 HalfOpen 并放行一次探测
-    /// - HalfOpen：按限流规则放行探测
+    /// - Closed: allow directly
+    /// - Open: after the timeout, switch to HalfOpen and let one probe through
+    /// - HalfOpen: let probes through according to the rate limit rule
     ///
-    /// 注意：调用方必须在请求结束后通过 `record_result()` 释放 HalfOpen 名额，
-    /// 否则会导致该 Provider 长时间无法进入探测状态。
+    /// Note: the caller must release the HalfOpen slot through `record_result()` after the request
+    /// ends, otherwise the Provider can't enter the probing state for a long time.
     pub async fn allow_provider_request(&self, provider_id: &str, app_type: &str) -> AllowResult {
         let circuit_key = format!("{app_type}:{provider_id}");
         let breaker = self.get_or_create_circuit_breaker(&circuit_key).await;
         breaker.allow_request().await
     }
 
-    /// 记录供应商请求结果
+    /// Record the provider request result
     pub async fn record_result(
         &self,
         provider_id: &str,
@@ -158,13 +162,13 @@ impl ProviderRouter {
         success: bool,
         error_msg: Option<String>,
     ) -> Result<(), AppError> {
-        // 1. 按应用独立获取熔断器配置
+        // 1. Get the circuit breaker config independently per app
         let failure_threshold = match self.db.get_proxy_config_for_app(app_type).await {
             Ok(app_config) => app_config.circuit_failure_threshold,
-            Err(_) => 5, // 默认值
+            Err(_) => 5, // Default value
         };
 
-        // 2. 更新熔断器状态
+        // 2. Update the circuit breaker state
         let circuit_key = format!("{app_type}:{provider_id}");
         let breaker = self.get_or_create_circuit_breaker(&circuit_key).await;
 
@@ -174,7 +178,7 @@ impl ProviderRouter {
             breaker.record_failure(used_half_open_permit).await;
         }
 
-        // 3. 更新数据库健康状态（使用配置的阈值）
+        // 3. Update the database health status (using the configured threshold)
         self.db
             .update_provider_health_with_threshold(
                 provider_id,
@@ -188,7 +192,7 @@ impl ProviderRouter {
         Ok(())
     }
 
-    /// 重置熔断器（手动恢复）
+    /// Reset the circuit breaker (manual recovery)
     pub async fn reset_circuit_breaker(&self, circuit_key: &str) {
         let breakers = self.circuit_breakers.read().await;
         if let Some(breaker) = breakers.get(circuit_key) {
@@ -196,16 +200,17 @@ impl ProviderRouter {
         }
     }
 
-    /// 重置指定供应商的熔断器
+    /// Reset the circuit breaker of the given provider
     pub async fn reset_provider_breaker(&self, provider_id: &str, app_type: &str) {
         let circuit_key = format!("{app_type}:{provider_id}");
         self.reset_circuit_breaker(&circuit_key).await;
     }
 
-    /// 仅释放 HalfOpen permit，不影响健康统计（neutral 接口）
+    /// Only release the HalfOpen permit, without affecting health statistics (neutral interface)
     ///
-    /// 用于整流器等场景：请求结果不应计入 Provider 健康度，
-    /// 但仍需释放占用的探测名额，避免 HalfOpen 状态卡死
+    /// Used in scenarios such as the rectifier: the request result should not count towards the
+    /// Provider's health, but the occupied probe slot still needs releasing, to avoid the HalfOpen
+    /// state getting stuck
     pub async fn release_permit_neutral(
         &self,
         provider_id: &str,
@@ -220,7 +225,7 @@ impl ProviderRouter {
         breaker.release_half_open_permit();
     }
 
-    /// 更新所有熔断器的配置（热更新）
+    /// Update the config of all circuit breakers (hot update)
     pub async fn update_all_configs(&self, config: CircuitBreakerConfig) {
         let breakers = self.circuit_breakers.read().await;
         for breaker in breakers.values() {
@@ -228,7 +233,7 @@ impl ProviderRouter {
         }
     }
 
-    /// 更新指定应用已创建熔断器的配置（热更新）
+    /// Update the config of the already created circuit breakers of the given app (hot update)
     pub async fn update_app_configs(&self, app_type: &str, config: CircuitBreakerConfig) {
         let prefix = format!("{app_type}:");
         let breakers = self.circuit_breakers.read().await;
@@ -239,7 +244,7 @@ impl ProviderRouter {
         }
     }
 
-    /// 获取熔断器状态
+    /// Get the circuit breaker state
     #[allow(dead_code)]
     pub async fn get_circuit_breaker_stats(
         &self,
@@ -256,9 +261,9 @@ impl ProviderRouter {
         }
     }
 
-    /// 获取或创建熔断器
+    /// Get or create a circuit breaker
     async fn get_or_create_circuit_breaker(&self, key: &str) -> Arc<CircuitBreaker> {
-        // 先尝试读锁获取
+        // First try to get it with a read lock
         {
             let breakers = self.circuit_breakers.read().await;
             if let Some(breaker) = breakers.get(key) {
@@ -266,18 +271,18 @@ impl ProviderRouter {
             }
         }
 
-        // 如果不存在，获取写锁创建
+        // If it doesn't exist, take the write lock and create it
         let mut breakers = self.circuit_breakers.write().await;
 
-        // 双重检查，防止竞争条件
+        // Double check, to prevent a race condition
         if let Some(breaker) = breakers.get(key) {
             return breaker.clone();
         }
 
-        // 从 key 中提取 app_type (格式: "app_type:provider_id")
+        // Extract app_type from the key (format: "app_type:provider_id")
         let app_type = key.split(':').next().unwrap_or("claude");
 
-        // 按应用独立读取熔断器配置
+        // Read the circuit breaker config independently per app
         let config = match self.db.get_proxy_config_for_app(app_type).await {
             Ok(app_config) => crate::proxy::circuit_breaker::CircuitBreakerConfig {
                 failure_threshold: app_config.circuit_failure_threshold,
@@ -414,7 +419,7 @@ mod tests {
         let _home = TempHome::new();
         let db = Arc::new(Database::memory().unwrap());
 
-        // 设置 sort_index 来控制顺序：b=1, a=2
+        // Set sort_index to control the order: b=1, a=2
         let mut provider_a =
             Provider::with_id("a".to_string(), "Provider A".to_string(), json!({}), None);
         provider_a.sort_index = Some(2);
@@ -429,7 +434,7 @@ mod tests {
         db.add_to_failover_queue("claude", "b").unwrap();
         db.add_to_failover_queue("claude", "a").unwrap();
 
-        // 启用自动故障转移（使用新的 proxy_config API）
+        // Enable automatic failover (using the new proxy_config API)
         let mut config = db.get_proxy_config_for_app("claude").await.unwrap();
         config.auto_failover_enabled = true;
         db.update_proxy_config_for_app(config).await.unwrap();
@@ -438,7 +443,7 @@ mod tests {
         let providers = router.select_providers("claude").await.unwrap();
 
         assert_eq!(providers.len(), 2);
-        // 故障转移开启时：仅按队列顺序选择（忽略当前供应商）
+        // When failover is on: select only by queue order (ignoring the current provider)
         assert_eq!(providers[0].id, "b");
         assert_eq!(providers[1].id, "a");
     }
@@ -459,7 +464,8 @@ mod tests {
         db.save_provider("claude", &provider_b).unwrap();
         db.set_current_provider("claude", "a").unwrap();
 
-        // 只把 b 加入故障转移队列（模拟“当前供应商不在队列里”的常见配置）
+        // Add only b to the failover queue (simulating the common config where "the current
+        // provider is not in the queue")
         db.add_to_failover_queue("claude", "b").unwrap();
 
         let mut config = db.get_proxy_config_for_app("claude").await.unwrap();
@@ -569,7 +575,7 @@ mod tests {
         db.add_to_failover_queue("claude", "a").unwrap();
         db.add_to_failover_queue("claude", "b").unwrap();
 
-        // 启用自动故障转移（使用新的 proxy_config API）
+        // Enable automatic failover (using the new proxy_config API)
         let mut config = db.get_proxy_config_for_app("claude").await.unwrap();
         config.auto_failover_enabled = true;
         db.update_proxy_config_for_app(config).await.unwrap();
@@ -593,7 +599,8 @@ mod tests {
         let _home = TempHome::new();
         let db = Arc::new(Database::memory().unwrap());
 
-        // 配置熔断器：1 次失败即熔断，0 秒超时立即进入 HalfOpen
+        // Configure the circuit breaker: trips after 1 failure, and with a 0 second timeout
+        // immediately enters HalfOpen
         db.update_circuit_breaker_config(&CircuitBreakerConfig {
             failure_threshold: 1,
             timeout_seconds: 0,
@@ -607,34 +614,34 @@ mod tests {
         db.save_provider("claude", &provider_a).unwrap();
         db.add_to_failover_queue("claude", "a").unwrap();
 
-        // 启用自动故障转移
+        // Enable automatic failover
         let mut config = db.get_proxy_config_for_app("claude").await.unwrap();
         config.auto_failover_enabled = true;
         db.update_proxy_config_for_app(config).await.unwrap();
 
         let router = ProviderRouter::new(db.clone());
 
-        // 触发熔断：1 次失败
+        // Trip the breaker: 1 failure
         router
             .record_result("a", "claude", false, false, Some("fail".to_string()))
             .await
             .unwrap();
 
-        // 第一次请求：获取 HalfOpen 探测名额
+        // First request: get the HalfOpen probe slot
         let first = router.allow_provider_request("a", "claude").await;
         assert!(first.allowed);
         assert!(first.used_half_open_permit);
 
-        // 第二次请求应被拒绝（名额已被占用）
+        // The second request should be rejected (the slot is taken)
         let second = router.allow_provider_request("a", "claude").await;
         assert!(!second.allowed);
 
-        // 使用 release_permit_neutral 释放名额（不影响健康统计）
+        // Release the slot with release_permit_neutral (doesn't affect health statistics)
         router
             .release_permit_neutral("a", "claude", first.used_half_open_permit)
             .await;
 
-        // 第三次请求应被允许（名额已释放）
+        // The third request should be allowed (the slot was released)
         let third = router.allow_provider_request("a", "claude").await;
         assert!(third.allowed);
         assert!(third.used_half_open_permit);

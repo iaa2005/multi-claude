@@ -55,7 +55,7 @@ describe("agentStyles", () => {
       Object.keys(style.verbs).forEach((kind) =>
         expect(TOOL_KINDS).toContain(kind),
       );
-      // tree 风格必须有引出符
+      // The tree style must have a leader symbol
       if (style.resultFrame === "tree") {
         expect(style.resultConnector).not.toBe("");
       }
@@ -87,11 +87,11 @@ describe("agentStyles", () => {
     expect(gemini.resultFrame).toBe("box");
     expect(opencode).toMatchObject({ titleFormat: "icon", showStepCost: true });
     expect(pi.resultFrame).toBe("none");
-    // 只有 OpenCode 显示每步费用（D13）
+    // Only OpenCode shows the cost per step (D13)
     STYLE_IDS.filter((id) => id !== "opencode").forEach((id) =>
       expect(AGENT_READER_STYLES[id].showStepCost).toBe(false),
     );
-    // generic 的动词全部是 i18n key，覆盖所有工具类别
+    // The generic verbs are all i18n keys, covering all tool categories
     expect(Object.keys(generic.verbs).sort()).toEqual([...TOOL_KINDS].sort());
     Object.values(generic.verbs).forEach((verb) =>
       expect(verb.startsWith(READER_VERB_I18N_PREFIX)).toBe(true),

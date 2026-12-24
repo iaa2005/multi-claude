@@ -28,52 +28,54 @@ interface SubscriptionQuotaFooterProps {
 interface SubscriptionQuotaViewProps {
   quota: SubscriptionQuota | undefined;
   loading: boolean;
-  /** 原样传 refetch：额度列靠它返回的结果判断点击重查的成败 */
+  /** Pass refetch as is: the quota column relies on the result it returns to judge whether a click to re-query succeeded */
   refetch: () => unknown;
-  /** 用于 `subscription.expiredHint` 的 {tool} 插值；解耦了 hook 的 appId */
+  /** Used for the {tool} interpolation of `subscription.expiredHint`; decoupled from the hook's appId */
   appIdForExpiredHint: string;
   inline?: boolean;
-  /** 按档写剩余还是已用；由外层按设置传入，这里不读设置（见 useQuotaDisplay） */
+  /** Write remaining or used per tier; passed in by the outer layer according to settings, not read here (see useQuotaDisplay) */
   display?: QuotaDisplay;
 }
 
-/** 已知 tier 名称的显示映射（官方订阅 + Token Plan 共用） */
+/** Display mapping of known tier names (shared by official subscriptions + Token Plan) */
 export const TIER_I18N_KEYS: Record<string, string> = {
   five_hour: "subscription.fiveHour",
   seven_day: "subscription.sevenDay",
   seven_day_fable: "subscription.sevenDayFable",
   seven_day_opus: "subscription.sevenDayOpus",
   seven_day_sonnet: "subscription.sevenDaySonnet",
-  // Codex 免费方案的次要窗口是 30 天（付费方案为 7 天）
+  // The secondary window of the Codex free plan is 30 days (7 days for paid
+  // plans)
   "30_day": "subscription.thirtyDay",
-  // Gemini 模型分类
+  // Gemini model categories
   gemini_pro: "subscription.geminiPro",
   gemini_flash: "subscription.geminiFlash",
   gemini_flash_lite: "subscription.geminiFlashLite",
-  // Token Plan（five_hour 已在上方官方映射中）
+  // Token Plan (five_hour is already in the official mapping above)
   weekly_limit: "subscription.sevenDay",
-  // 火山方舟 Agent Plan / Coding Plan 的月窗口
+  // Monthly window of Volcengine Ark Agent Plan / Coding Plan
   monthly: "subscription.monthly",
-  // Grok credit 额度的兜底窗口（重置距离可识别时归入 weekly_limit/monthly）
+  // Fallback window for Grok credit quota (classified as weekly_limit/monthly
+  // when the reset distance is recognizable)
   credits: "subscription.credits",
   // GitHub Copilot
   premium: "subscription.copilotPremium",
 };
 
-/** 卡片上不显示的档（展开时仍列出） */
+/** Tiers not shown on the card (still listed when expanded) */
 const HIDDEN_INLINE_TIERS = new Set(["seven_day_sonnet"]);
 
 export function tierLabel(t: TFunction, name: string): string {
   return TIER_I18N_KEYS[name] ? t(TIER_I18N_KEYS[name]) : name;
 }
 
-/** 卡片合并行里的短档名（`subscription.short.*`，英日用缩写） */
+/** Short tier names in the card's combined line (`subscription.short.*`, abbreviations for English and Japanese) */
 export function tierShortLabel(t: TFunction, name: string): string {
   const key = TIER_I18N_KEYS[name];
   return key ? t(key.replace("subscription.", "subscription.short.")) : name;
 }
 
-/** 已知档位 → 额度行 */
+/** Known tiers → quota rows */
 export function tierLines(
   t: TFunction,
   tiers: QuotaTier[],
@@ -98,9 +100,15 @@ export function tierLines(
 }
 
 /**
- * 一份查询成功的订阅额度要画的行：各档，再加存下的重置次数和 Credits 余额（只有 ChatGPT 订阅有）。
- * Credits 要等额度用完才扣，卡片上平时不占位置（点开重置次数能看到），有一档用完才露出来，并排在重置次数前面：
- * 卡片合并行放不下时按剩余挑段，两者都没有比例、谁在前留谁（见 pickLines）
+ * The rows to draw for a successfully queried subscription quota: each tier,
+ * plus the stored reset count and Credits balance (only ChatGPT subscriptions
+ * have them).
+ * Credits are only deducted after the quota is used up, so normally they take
+ * no space on the card (visible by opening the reset count); they appear once
+ * some tier is used up, ordered before the reset count:
+ * when the card's combined line can't fit, segments are picked by remaining,
+ * and neither of these two has a ratio, so whichever comes first is kept (see
+ * pickLines)
  */
 export function quotaRows(
   t: TFunction,
@@ -112,10 +120,12 @@ export function quotaRows(
   }: { inline?: boolean; display?: QuotaDisplay } = {},
 ): { label: string; line: QuotaLine }[] {
   const rows = tierLines(t, quota.tiers || [], { inline, display });
-  // 一档都没有时额度整块不显示，重置次数、余额也不单独出来
+  // When there is no tier at all the whole quota block is hidden, and the reset
+  // count and balance don't appear on their own either
   if (rows.length === 0) return rows;
   const balance = creditsLine(t, quota.creditsBalance, { locale });
-  // 卡片上点开重置次数时附带余额（展开时余额自己有一行，不重复）
+  // Opening the reset count on the card also shows the balance (when expanded
+  // the balance has its own row, so it isn't repeated)
   const resets = resetCreditsLine(t, quota.resetCredits, {
     locale,
     footer: inline && balance ? [creditsBreakdownItem(t, balance)] : undefined,
@@ -137,7 +147,7 @@ export function quotaRows(
   ];
 }
 
-/** 额度没查到的原因：登录过期 / 令牌待刷新写固定文案，其余写后端给的错误 */
+/** Reason the quota couldn't be obtained: login expired / token pending refresh get fixed text, the rest show the error given by the backend */
 export function quotaFailureReason(
   t: TFunction,
   quota: SubscriptionQuota,
@@ -152,12 +162,15 @@ export function quotaFailureReason(
 }
 
 /**
- * 纯展示组件：渲染 SubscriptionQuota 的状态（not_found / parse_error 不显示；
- * 登录过期 / 令牌待刷新 / 查询失败写「额度没查到」+ 原因；成功按档写剩余或已用），支持卡片（inline）和展开两种布局。
+ * Pure display component: renders the states of SubscriptionQuota (not_found /
+ * parse_error not shown; login expired / token pending refresh / query failure
+ * write "额度没查到" (quota not obtained) + reason; success writes remaining or used
+ * per tier), supporting both card (inline) and expanded layouts.
  *
- * 数据源由调用方 hook 注入，方便不同的额度后端复用同一套渲染逻辑：
- * - `SubscriptionQuotaFooter`（CLI 凭据路径，by appId）
- * - `CodexOauthQuotaFooter`（cc-switch 自管 OAuth 路径，by ChatGPT account）
+ * The data source is injected by the caller's hook, so different quota backends
+ * can reuse the same rendering logic:
+ * - `SubscriptionQuotaFooter` (CLI credential path, by appId)
+ * - `CodexOauthQuotaFooter` (cc-switch managed OAuth path, by ChatGPT account)
  */
 export const SubscriptionQuotaView: React.FC<SubscriptionQuotaViewProps> = ({
   quota,
@@ -169,12 +182,13 @@ export const SubscriptionQuotaView: React.FC<SubscriptionQuotaViewProps> = ({
 }) => {
   const { t, i18n } = useTranslation();
 
-  // 无凭据 / 凭据解析错误 → 不显示（静默）
+  // No credentials / credential parse error → not shown (silent)
   if (!quota || quota.credentialStatus === "not_found") return null;
   if (quota.credentialStatus === "parse_error") return null;
 
   if (!quota.success) {
-    // 登录过期和令牌待刷新都是运行一次 CLI 就能解决，展开时给同一条提示
+    // Login expired and token pending refresh can both be solved by running the
+    // CLI once, so give the same hint when expanded
     const expired =
       quota.credentialStatus === "expired" ||
       quota.credentialStatus === "refresh_pending";
@@ -261,8 +275,8 @@ export const SubscriptionQuotaView: React.FC<SubscriptionQuotaViewProps> = ({
 };
 
 /**
- * CLI 凭据路径下的薄 wrapper：通过 useSubscriptionQuota(appId) 自取数据
- * 后转发到 SubscriptionQuotaView。
+ * Thin wrapper for the CLI credential path: fetches its own data via
+ * useSubscriptionQuota(appId) and forwards it to SubscriptionQuotaView.
  */
 const SubscriptionQuotaFooter: React.FC<SubscriptionQuotaFooterProps> = ({
   appId,
@@ -289,7 +303,8 @@ const SubscriptionQuotaFooter: React.FC<SubscriptionQuotaFooterProps> = ({
       quota={quota}
       loading={loading}
       refetch={refetch}
-      // expiredHint 里的 {tool} 是 CLI 命令名：Grok 的命令是 `grok` 而非 appId
+      // {tool} in expiredHint is the CLI command name: Grok's command is `grok`
+      // rather than the appId
       appIdForExpiredHint={appId === "grokbuild" ? "grok" : appId}
       inline={inline}
       display={display}

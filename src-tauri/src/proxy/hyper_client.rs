@@ -72,8 +72,10 @@ fn global_hyper_client() -> &'static HyperClient {
     })
 }
 
-/// 响应体读取上限（128 MiB）。正常非流式补全响应只有几十到几百 KiB；超过则视为
-/// 上游异常或恶意 payload，直接拒绝，避免代理进程被超大响应体/压缩炸弹耗尽内存。
+/// Response body read limit (128 MiB). A normal non-streaming completion response is only tens to
+/// hundreds of KiB; anything beyond is treated as an abnormal upstream or a malicious payload and
+/// rejected outright, so a huge response body / compression bomb can't exhaust the proxy process's
+/// memory.
 pub(crate) const MAX_RESPONSE_BODY_BYTES: usize = 128 * 1024 * 1024;
 
 /// Unified response wrapper that can hold either a hyper or reqwest response.
@@ -161,22 +163,26 @@ impl ProxyResponse {
             .unwrap_or(false)
     }
 
-    /// Consume the response and collect the full body into `Bytes`, aborting the
-    /// read as soon as the accumulated body exceeds `max_bytes`.
+    /// Consume the response and collect the full body into `Bytes`, aborting the read as soon as
+    /// the accumulated body exceeds `max_bytes`.
     ///
-    /// 所有变体都在累积过程中逐块检查、超限即断开（drop stream 中止上游连接），
-    /// 而不是先收满再比较——否则超大明文 body 仍会完整进入内存，限制形同虚设。
+    /// All variants check chunk by chunk while accumulating and disconnect on exceeding the limit
+    /// (dropping the stream aborts the upstream connection), instead of receiving everything first
+    /// and then comparing: otherwise a huge plaintext body would still be fully loaded into memory
+    /// and the limit would be meaningless.
     pub async fn bytes_with_limit(self, max_bytes: usize) -> Result<Bytes, ProxyError> {
         match self {
             Self::Buffered { body, .. } => {
-                // 调用方已把 body 完整缓冲，无法中途截停，只能事后比较
+                // The caller has already buffered the body completely, so it can't be stopped
+                // midway and can only be compared afterwards
                 if body.len() > max_bytes {
                     return Err(ProxyError::ResponseBodyTooLarge(body.len()));
                 }
                 Ok(body)
             }
             response => {
-                // Hyper / Reqwest / Streamed 统一走逐块流式累积，超预算立即报错
+                // Hyper / Reqwest / Streamed all go through chunk-by-chunk streaming
+                // accumulation, erroring as soon as the budget is exceeded
                 let mut stream = response.bytes_stream();
                 let mut body = bytes::BytesMut::new();
                 while let Some(chunk) = stream.next().await {
@@ -821,8 +827,9 @@ mod tests {
         assert!(matches!(result, Err(ProxyError::ResponseBodyTooLarge(_))));
     }
 
-    /// 启动一个最小 HTTP/1.1 服务器：响应 `Content-Length: body_len` 的全零 body，
-    /// 分块写出并统计实际写成功的字节数（客户端断开后写入失败即停）。
+    /// Start a minimal HTTP/1.1 server: respond with an all-zero body of `Content-Length:
+    /// body_len`, written in chunks, counting the bytes actually written successfully (stop when a
+    /// write fails after the client disconnects).
     async fn spawn_fixed_body_server(
         body_len: usize,
     ) -> (u16, std::sync::Arc<std::sync::atomic::AtomicUsize>) {
@@ -839,7 +846,7 @@ mod tests {
             let Ok((mut socket, _)) = listener.accept().await else {
                 return;
             };
-            // 读完请求头（内容不重要）
+            // Read the whole request headers (content doesn't matter)
             let mut buf = [0u8; 4096];
             let mut filled = 0;
             loop {
@@ -875,8 +882,9 @@ mod tests {
         (port, written_report)
     }
 
-    /// 客户端断开到服务器写入失败之间有时延（loopback 缓冲区会再吞一部分），
-    /// 稍等再读计数。只要客户端真的中途截停，服务器绝不可能写出大半个 body。
+    /// There is a delay between the client disconnecting and the server's write failing (the
+    /// loopback buffer swallows some more), so wait a bit before reading the count. As long as the
+    /// client really stops midway, the server can never write most of the body.
     async fn assert_server_aborted_early(
         written: std::sync::Arc<std::sync::atomic::AtomicUsize>,
         body_len: usize,
@@ -896,7 +904,7 @@ mod tests {
         const LIMIT: usize = 64 * 1024;
         let (port, written) = spawn_fixed_body_server(BODY_LEN).await;
 
-        // 构造真实的 hyper::Response<Incoming>：手工建立 http1 客户端连接
+        // Build a real hyper::Response<Incoming>: manually establish an http1 client connection
         let stream = tokio::net::TcpStream::connect(("127.0.0.1", port))
             .await
             .unwrap();
@@ -915,7 +923,8 @@ mod tests {
         let result = ProxyResponse::Hyper(response).bytes_with_limit(LIMIT).await;
         assert!(matches!(result, Err(ProxyError::ResponseBodyTooLarge(_))));
 
-        // 关键断言：若退回"先 collect 收满再比较"，服务器会把 16 MiB 全部写完
+        // Key assertion: if it regressed to "collect everything first and then compare", the
+        // server would write all 16 MiB
         assert_server_aborted_early(written, BODY_LEN).await;
     }
 

@@ -6,10 +6,10 @@ use crate::error::AppError;
 use crate::mcp;
 use crate::store::AppState;
 
-/// MCP 相关业务逻辑（v3.7.0 统一结构）
+/// MCP business logic (unified structure since v3.7.0)
 pub struct McpService;
 
-/// 「重新同步到各应用」里单个应用的结果
+/// Result for a single app in "重新同步到各应用" (resync to all apps)
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct McpAppSyncOutcome {
@@ -20,14 +20,15 @@ pub struct McpAppSyncOutcome {
 }
 
 impl McpService {
-    /// 获取所有 MCP 服务器（统一结构）
+    /// Get all MCP servers (unified structure)
     pub fn get_all_servers(state: &AppState) -> Result<IndexMap<String, McpServer>, AppError> {
         state.db.get_all_mcp_servers()
     }
 
-    /// 添加或更新 MCP 服务器
+    /// Add or update an MCP server
     pub fn upsert_server(state: &AppState, server: McpServer) -> Result<(), AppError> {
-        // 读取旧状态：用于处理“编辑时取消勾选某个应用”的场景（需要从对应 live 配置中移除）
+        // Read the old state: used to handle the case of "unchecking an app while editing" (it
+        // has to be removed from the corresponding live config)
         let prev_apps = state
             .db
             .get_all_mcp_servers()?
@@ -35,7 +36,8 @@ impl McpService {
             .map(|s| s.apps.clone())
             .unwrap_or_default();
 
-        // MCode / Pi 的文件和数据库一起提交：任一步失败都恢复原样
+        // MCode / Pi files and the database are committed together: if any step fails, everything
+        // is restored
         let save_with_pi = || {
             if server.apps.pi || prev_apps.pi {
                 mcp::pi::sync_and_commit(
@@ -57,7 +59,8 @@ impl McpService {
             save_with_pi()?;
         }
 
-        // 处理禁用：若旧版本启用但新版本取消，则需要从该应用的 live 配置移除
+        // Handle disabling: if the old version had it enabled and the new one unchecks it, remove
+        // it from that app's live config
         if prev_apps.claude && !server.apps.claude {
             Self::remove_server_from_app(state, &server.id, &AppType::Claude)?;
         }
@@ -77,13 +80,13 @@ impl McpService {
             Self::remove_server_from_app(state, &server.id, &AppType::Hermes)?;
         }
 
-        // 同步到各个启用的应用
+        // Sync to each enabled app
         Self::sync_server_to_apps(state, &server)?;
 
         Ok(())
     }
 
-    /// 删除 MCP 服务器
+    /// Delete an MCP server
     pub fn delete_server(state: &AppState, id: &str) -> Result<bool, AppError> {
         let server = state.db.get_all_mcp_servers()?.shift_remove(id);
 
@@ -103,13 +106,14 @@ impl McpService {
                 delete_with_pi()?;
             }
             if !server.apps.pi {
-                // 取消勾选只在 Pi 里禁用、条目还留着：服务器删了就一并清掉（尽力而为）
+                // Unchecking only disables it in Pi and keeps the entry: once the server is
+                // deleted, clean that up too (best effort)
                 if let Err(err) = mcp::pi::remove_disabled_if_managed(id, &server.server) {
                     log::warn!("清理 Pi 中已禁用的 MCP 条目 '{id}' 失败: {err}");
                 }
             }
 
-            // 从所有应用的 live 配置中移除
+            // Remove from the live config of all apps
             Self::remove_server_from_all_apps(state, id, &server)?;
             Ok(true)
         } else {
@@ -117,7 +121,7 @@ impl McpService {
         }
     }
 
-    /// 切换指定应用的启用状态
+    /// Toggle the enabled state for the given app
     pub fn toggle_app(
         state: &AppState,
         server_id: &str,
@@ -148,7 +152,7 @@ impl McpService {
             .db
             .update_mcp_server_app_enabled(server_id, &app, enabled)?
         {
-            // 同步到对应应用
+            // Sync to the corresponding app
             if enabled {
                 Self::sync_server_to_app(state, &server, &app)?;
             } else {
@@ -159,7 +163,7 @@ impl McpService {
         Ok(())
     }
 
-    /// 将 MCP 服务器同步到所有启用的应用
+    /// Sync an MCP server to all enabled apps
     fn sync_server_to_apps(_state: &AppState, server: &McpServer) -> Result<(), AppError> {
         for app in server.apps.enabled_apps() {
             if matches!(app, AppType::Mcode | AppType::Pi) {
@@ -171,7 +175,7 @@ impl McpService {
         Ok(())
     }
 
-    /// 将 MCP 服务器同步到指定应用
+    /// Sync an MCP server to the given app
     fn sync_server_to_app(
         _state: &AppState,
         server: &McpServer,
@@ -223,13 +227,13 @@ impl McpService {
         Ok(())
     }
 
-    /// 从所有曾启用过该服务器的应用中移除
+    /// Remove from all apps that have ever had this server enabled
     fn remove_server_from_all_apps(
         state: &AppState,
         id: &str,
         server: &McpServer,
     ) -> Result<(), AppError> {
-        // 从所有曾启用的应用中移除
+        // Remove from all apps where it was ever enabled
         for app in server.apps.enabled_apps() {
             if matches!(app, AppType::Mcode | AppType::Pi) {
                 continue; // Already removed before deleting the managed record.
@@ -264,12 +268,12 @@ impl McpService {
         Ok(())
     }
 
-    /// 手动同步所有启用的 MCP 服务器到对应的应用。
+    /// Manually sync all enabled MCP servers to their apps.
     ///
-    /// Best-effort：单个应用投影失败（如 ~/.claude.json 坏 JSON）不阻断
-    /// 其余应用——各应用的 live 文件互相独立，一处损坏没有理由让其他
-    /// 应用的 MCP 状态陈旧。全部跑完后若有失败，聚合成一个错误上报，
-    /// 保留调用方的可见性。
+    /// Best-effort: a projection failure for one app (such as bad JSON in ~/.claude.json) doesn't
+    /// block the other apps. The live files of the apps are independent, and damage in one is no
+    /// reason to leave the MCP state of the others stale. If anything failed after running
+    /// everything, aggregate it into one error so the caller keeps visibility.
     pub fn sync_all_enabled(state: &AppState) -> Result<(), AppError> {
         let servers = Self::get_all_servers(state)?;
 
@@ -291,23 +295,24 @@ impl McpService {
         }
     }
 
-    /// 只把启用状态投影到单个应用。某个应用的 live 被整体重写后用它做
-    /// 定向重投影，避免把无关应用的失败面（如 ~/.claude.json 坏 JSON）
-    /// 牵连进目标应用的关键路径。
+    /// Project the enabled state to a single app only. Used for a targeted re-projection after an
+    /// app's live config has been rewritten as a whole, to avoid dragging the failure surface of
+    /// unrelated apps (such as bad JSON in ~/.claude.json) into the critical path of the target
+    /// app.
     pub fn sync_enabled_for_app(state: &AppState, app: &AppType) -> Result<(), AppError> {
         let servers = Self::get_all_servers(state)?;
         Self::project_servers_to_app(state, &servers, app)
     }
 
-    /// 由 MultiClaude 管理 MCP 的应用（Claude Desktop、OpenClaw 不支持）
+    /// Apps whose MCP is managed by MultiClaude (Claude Desktop and OpenClaw don't support it)
     pub fn live_sync_apps() -> Vec<AppType> {
         AppType::all()
             .filter(|app| !matches!(app, AppType::OpenClaw | AppType::ClaudeDesktop))
             .collect()
     }
 
-    /// 解析「重新同步」的目标应用：缺省或空列表＝全部受管应用；
-    /// 不认识或不支持 MCP 的应用直接报错，不静默跳过。
+    /// Resolve the target apps of "resync": omitted or an empty list = all managed apps; an
+    /// unknown app or one that doesn't support MCP is an error rather than silently skipped.
     pub fn resync_targets(apps: Option<&[String]>) -> Result<Vec<AppType>, AppError> {
         let managed = Self::live_sync_apps();
         let Some(apps) = apps.filter(|apps| !apps.is_empty()) else {
@@ -329,8 +334,9 @@ impl McpService {
         Ok(targets)
     }
 
-    /// 把数据库里的启用状态重新投影到一个应用的 live 配置，结果按应用报告。
-    /// 调用方负责先拿这个应用的切换锁。
+    /// Re-project the enabled state in the database into one app's live config, reporting the
+    /// result per app.
+    /// The caller is responsible for taking this app's switch lock first.
     pub fn resync_app(state: &AppState, app: &AppType) -> McpAppSyncOutcome {
         match Self::sync_enabled_for_app(state, app) {
             Ok(()) => McpAppSyncOutcome {
@@ -358,9 +364,11 @@ impl McpService {
             return Ok(());
         }
 
-        // 逐条容错：一条写不进去（规范不是对象、这个应用不认的类型）不该让排在
-        // 它后面的服务器全都停在旧状态。全部跑完后聚合上报，调用方照旧能看到
-        // 失败。错误相同的条目归并成一项：live 文件本身损坏时每一条都报同一句。
+        // Tolerate errors entry by entry: one that can't be written (spec is not an object, a
+        // type this app doesn't recognize) shouldn't leave all the servers after it stuck in the
+        // old state. Aggregate and report after running everything, so the caller still sees the
+        // failures. Entries with the same error are merged into one item: when the live file
+        // itself is damaged, every entry reports the same sentence.
         let mut failures: IndexMap<String, Vec<&str>> = IndexMap::new();
         for server in servers.values() {
             let result = if server.apps.is_enabled_for(app) {
@@ -396,10 +404,10 @@ impl McpService {
     }
 
     // ========================================================================
-    // 兼容层：支持旧的 v3.6.x 命令（已废弃，将在 v4.0 移除）
+    // Compatibility layer: supports the old v3.6.x commands (deprecated, to be removed in v4.0)
     // ========================================================================
 
-    /// [已废弃] 获取指定应用的 MCP 服务器（兼容旧 API）
+    /// [Deprecated] Get the MCP servers of the given app (old API compatibility)
     #[deprecated(since = "3.7.0", note = "Use get_all_servers instead")]
     pub fn get_servers(
         state: &AppState,
@@ -417,7 +425,8 @@ impl McpService {
         Ok(result)
     }
 
-    /// [已废弃] 设置 MCP 服务器在指定应用的启用状态（兼容旧 API）
+    /// [Deprecated] Set the enabled state of an MCP server in the given app (old API
+    /// compatibility)
     #[deprecated(since = "3.7.0", note = "Use toggle_app instead")]
     pub fn set_enabled(
         state: &AppState,
@@ -429,7 +438,7 @@ impl McpService {
         Ok(true)
     }
 
-    /// [已废弃] 同步启用的 MCP 到指定应用（兼容旧 API）
+    /// [Deprecated] Sync enabled MCP servers to the given app (old API compatibility)
     #[deprecated(since = "3.7.0", note = "Use sync_all_enabled instead")]
     pub fn sync_enabled(state: &AppState, app: AppType) -> Result<(), AppError> {
         let servers = Self::get_all_servers(state)?;
@@ -443,28 +452,29 @@ impl McpService {
         Ok(())
     }
 
-    /// 从 Claude 导入 MCP（v3.7.0 已更新为统一结构）
+    /// Import MCP from Claude (updated to the unified structure in v3.7.0)
     pub fn import_from_claude(state: &AppState) -> Result<usize, AppError> {
-        // 创建临时 MultiAppConfig 用于导入
+        // Create a temporary MultiAppConfig for the import
         let mut temp_config = crate::app_config::MultiAppConfig::default();
 
-        // 调用原有的导入逻辑（从 mcp.rs）
+        // Call the original import logic (from mcp.rs)
         let count = crate::mcp::import_from_claude(&mut temp_config)?;
 
         let mut new_count = 0;
 
-        // 如果有导入的服务器，保存到数据库
+        // If any servers were imported, save them to the database
         if count > 0 {
             if let Some(servers) = &temp_config.mcp.servers {
                 let mut existing = state.db.get_all_mcp_servers()?;
                 for server in servers.values() {
-                    // 已存在：仅启用 Claude，不覆盖其他字段（与导入模块语义保持一致）
+                    // Already exists: only enable Claude, without overwriting other fields
+                    // (consistent with the import module's semantics)
                     let to_save = if let Some(existing_server) = existing.get(&server.id) {
                         let mut merged = existing_server.clone();
                         merged.apps.claude = true;
                         merged
                     } else {
-                        // 真正的新服务器
+                        // A genuinely new server
                         new_count += 1;
                         server.clone()
                     };
@@ -472,8 +482,9 @@ impl McpService {
                     state.db.save_mcp_server(&to_save)?;
                     existing.insert(to_save.id.clone(), to_save.clone());
 
-                    // 导入是读取已有配置，不应反向写回任何应用的 live 配置。
-                    // 显式编辑、启用/禁用或手动同步时再执行写回。
+                    // Import reads existing config and should not write back into any app's live
+                    // config.
+                    // Write back only on explicit editing, enabling / disabling or manual sync.
                 }
             }
         }
@@ -481,28 +492,29 @@ impl McpService {
         Ok(new_count)
     }
 
-    /// 从 Codex 导入 MCP（v3.7.0 已更新为统一结构）
+    /// Import MCP from Codex (updated to the unified structure in v3.7.0)
     pub fn import_from_codex(state: &AppState) -> Result<usize, AppError> {
-        // 创建临时 MultiAppConfig 用于导入
+        // Create a temporary MultiAppConfig for the import
         let mut temp_config = crate::app_config::MultiAppConfig::default();
 
-        // 调用原有的导入逻辑（从 mcp.rs）
+        // Call the original import logic (from mcp.rs)
         let count = crate::mcp::import_from_codex(&mut temp_config)?;
 
         let mut new_count = 0;
 
-        // 如果有导入的服务器，保存到数据库
+        // If any servers were imported, save them to the database
         if count > 0 {
             if let Some(servers) = &temp_config.mcp.servers {
                 let mut existing = state.db.get_all_mcp_servers()?;
                 for server in servers.values() {
-                    // 已存在：仅启用 Codex，不覆盖其他字段（与导入模块语义保持一致）
+                    // Already exists: only enable Codex, without overwriting other fields
+                    // (consistent with the import module's semantics)
                     let to_save = if let Some(existing_server) = existing.get(&server.id) {
                         let mut merged = existing_server.clone();
                         merged.apps.codex = true;
                         merged
                     } else {
-                        // 真正的新服务器
+                        // A genuinely new server
                         new_count += 1;
                         server.clone()
                     };
@@ -510,8 +522,9 @@ impl McpService {
                     state.db.save_mcp_server(&to_save)?;
                     existing.insert(to_save.id.clone(), to_save.clone());
 
-                    // 导入是读取已有配置，不应反向写回任何应用的 live 配置。
-                    // 显式编辑、启用/禁用或手动同步时再执行写回。
+                    // Import reads existing config and should not write back into any app's live
+                    // config.
+                    // Write back only on explicit editing, enabling / disabling or manual sync.
                 }
             }
         }
@@ -519,28 +532,29 @@ impl McpService {
         Ok(new_count)
     }
 
-    /// 从 Gemini 导入 MCP（v3.7.0 已更新为统一结构）
+    /// Import MCP from Gemini (updated to the unified structure in v3.7.0)
     pub fn import_from_gemini(state: &AppState) -> Result<usize, AppError> {
-        // 创建临时 MultiAppConfig 用于导入
+        // Create a temporary MultiAppConfig for the import
         let mut temp_config = crate::app_config::MultiAppConfig::default();
 
-        // 调用原有的导入逻辑（从 mcp.rs）
+        // Call the original import logic (from mcp.rs)
         let count = crate::mcp::import_from_gemini(&mut temp_config)?;
 
         let mut new_count = 0;
 
-        // 如果有导入的服务器，保存到数据库
+        // If any servers were imported, save them to the database
         if count > 0 {
             if let Some(servers) = &temp_config.mcp.servers {
                 let mut existing = state.db.get_all_mcp_servers()?;
                 for server in servers.values() {
-                    // 已存在：仅启用 Gemini，不覆盖其他字段（与导入模块语义保持一致）
+                    // Already exists: only enable Gemini, without overwriting other fields
+                    // (consistent with the import module's semantics)
                     let to_save = if let Some(existing_server) = existing.get(&server.id) {
                         let mut merged = existing_server.clone();
                         merged.apps.gemini = true;
                         merged
                     } else {
-                        // 真正的新服务器
+                        // A genuinely new server
                         new_count += 1;
                         server.clone()
                     };
@@ -548,8 +562,9 @@ impl McpService {
                     state.db.save_mcp_server(&to_save)?;
                     existing.insert(to_save.id.clone(), to_save.clone());
 
-                    // 导入是读取已有配置，不应反向写回任何应用的 live 配置。
-                    // 显式编辑、启用/禁用或手动同步时再执行写回。
+                    // Import reads existing config and should not write back into any app's live
+                    // config.
+                    // Write back only on explicit editing, enabling / disabling or manual sync.
                 }
             }
         }
@@ -557,7 +572,7 @@ impl McpService {
         Ok(new_count)
     }
 
-    /// 从 Grok Build 的 `[mcp_servers]` 导入 MCP。
+    /// Import MCP from Grok Build's `[mcp_servers]`.
     pub fn import_from_grokbuild(state: &AppState) -> Result<usize, AppError> {
         let mut temp_config = crate::app_config::MultiAppConfig::default();
         let count = crate::mcp::import_from_grokbuild(&mut temp_config)?;
@@ -583,28 +598,29 @@ impl McpService {
         Ok(new_count)
     }
 
-    /// 从 OpenCode 导入 MCP（v3.9.2+ 新增）
+    /// Import MCP from OpenCode (added in v3.9.2+)
     pub fn import_from_opencode(state: &AppState) -> Result<usize, AppError> {
-        // 创建临时 MultiAppConfig 用于导入
+        // Create a temporary MultiAppConfig for the import
         let mut temp_config = crate::app_config::MultiAppConfig::default();
 
-        // 调用原有的导入逻辑（从 mcp/opencode.rs）
+        // Call the original import logic (from mcp/opencode.rs)
         let count = crate::mcp::import_from_opencode(&mut temp_config)?;
 
         let mut new_count = 0;
 
-        // 如果有导入的服务器，保存到数据库
+        // If any servers were imported, save them to the database
         if count > 0 {
             if let Some(servers) = &temp_config.mcp.servers {
                 let mut existing = state.db.get_all_mcp_servers()?;
                 for server in servers.values() {
-                    // 已存在：仅启用 OpenCode，不覆盖其他字段（与导入模块语义保持一致）
+                    // Already exists: only enable OpenCode, without overwriting other fields
+                    // (consistent with the import module's semantics)
                     let to_save = if let Some(existing_server) = existing.get(&server.id) {
                         let mut merged = existing_server.clone();
                         merged.apps.opencode = true;
                         merged
                     } else {
-                        // 真正的新服务器
+                        // A genuinely new server
                         new_count += 1;
                         server.clone()
                     };
@@ -612,8 +628,9 @@ impl McpService {
                     state.db.save_mcp_server(&to_save)?;
                     existing.insert(to_save.id.clone(), to_save.clone());
 
-                    // 导入是读取已有配置，不应反向写回任何应用的 live 配置。
-                    // 显式编辑、启用/禁用或手动同步时再执行写回。
+                    // Import reads existing config and should not write back into any app's live
+                    // config.
+                    // Write back only on explicit editing, enabling / disabling or manual sync.
                 }
             }
         }
@@ -621,28 +638,29 @@ impl McpService {
         Ok(new_count)
     }
 
-    /// 从 Hermes 导入 MCP
+    /// Import MCP from Hermes
     pub fn import_from_hermes(state: &AppState) -> Result<usize, AppError> {
-        // 创建临时 MultiAppConfig 用于导入
+        // Create a temporary MultiAppConfig for the import
         let mut temp_config = crate::app_config::MultiAppConfig::default();
 
-        // 调用导入逻辑（从 mcp/hermes.rs）
+        // Call the import logic (from mcp/hermes.rs)
         let count = crate::mcp::import_from_hermes(&mut temp_config)?;
 
         let mut new_count = 0;
 
-        // 如果有导入的服务器，保存到数据库
+        // If any servers were imported, save them to the database
         if count > 0 {
             if let Some(servers) = &temp_config.mcp.servers {
                 let mut existing = state.db.get_all_mcp_servers()?;
                 for server in servers.values() {
-                    // 已存在：仅启用 Hermes，不覆盖其他字段（与导入模块语义保持一致）
+                    // Already exists: only enable Hermes, without overwriting other fields
+                    // (consistent with the import module's semantics)
                     let to_save = if let Some(existing_server) = existing.get(&server.id) {
                         let mut merged = existing_server.clone();
                         merged.apps.hermes = true;
                         merged
                     } else {
-                        // 真正的新服务器
+                        // A genuinely new server
                         new_count += 1;
                         server.clone()
                     };
@@ -650,8 +668,9 @@ impl McpService {
                     state.db.save_mcp_server(&to_save)?;
                     existing.insert(to_save.id.clone(), to_save.clone());
 
-                    // 导入是读取已有配置，不应反向写回任何应用的 live 配置。
-                    // 显式编辑、启用/禁用或手动同步时再执行写回。
+                    // Import reads existing config and should not write back into any app's live
+                    // config.
+                    // Write back only on explicit editing, enabling / disabling or manual sync.
                 }
             }
         }
@@ -659,12 +678,13 @@ impl McpService {
         Ok(new_count)
     }
 
-    /// 从所有支持 MCP 的应用导入服务器，返回新导入的数量。
+    /// Import servers from all apps that support MCP, returning the number newly imported.
     ///
-    /// Best-effort：单个应用导入失败（如坏 config.toml）不阻断其余应用；
-    /// 全部跑完后若有失败，聚合成一个错误上报——历史实现逐应用
-    /// `unwrap_or(0)` 吞错，坏文件只会表现为"导入成功 0 个"，用户
-    /// 无从得知哪个应用出了问题。
+    /// Best-effort: a failed import for one app (such as a bad config.toml) doesn't block the
+    /// others; if anything failed after running everything, aggregate it into one error. The
+    /// historical implementation swallowed errors per app with `unwrap_or(0)`, so a bad file only
+    /// showed up as "0 imported successfully" and users had no way of knowing which app had the
+    /// problem.
     pub fn import_from_all_apps(state: &AppState) -> Result<usize, AppError> {
         let mut total = 0;
         let mut failures: Vec<String> = Vec::new();

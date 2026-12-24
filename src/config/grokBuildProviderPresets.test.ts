@@ -39,8 +39,10 @@ describe("grokBuildProviderPresets", () => {
       "Novita AI",
       "Nvidia",
       "AtlasCloud",
-      // 上游已有 grok-4.5（2026-08 起），但订阅制网关是否收录待产品决策，
-      // 目前按刻意排除锁定（理由不再是"上游无 Grok"）。
+      // The upstream already has grok-4.5 (since 2026-08), but whether to
+      // include subscription-based gateways awaits a product decision;
+      // currently locked as deliberately excluded (the reason is no longer "the
+      // upstream has no Grok").
       "OpenCode Go",
     ];
     for (const name of excluded) {
@@ -49,7 +51,8 @@ describe("grokBuildProviderPresets", () => {
   });
 
   it("uses a Grok default model on every preset", () => {
-    // 只要求是 Grok 系列（可带 x-ai/ 这类厂商前缀），版本号随各家上架情况而定
+    // Only requires a Grok-series model (vendor prefixes such as x-ai/
+    // allowed); the version number depends on what each provider has listed
     for (const preset of grokBuildProviderPresets) {
       const model = extractCodexModelName(preset.config);
       expect(model, preset.name).toMatch(/^(?:[\w.-]+\/)?grok-[\w.-]+$/);

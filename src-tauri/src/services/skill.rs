@@ -1,9 +1,9 @@
-//! Skills 服务层
+//! Skills service layer
 //!
-//! v3.10.0+ 统一管理架构：
-//! - SSOT（单一事实源）：`~/.multiclaude/skills/`
-//! - 安装时下载到 SSOT，按需同步到各应用目录
-//! - 数据库存储安装记录和启用状态
+//! v3.10.0+ unified management architecture:
+//! - SSOT (single source of truth): `~/.multiclaude/skills/`
+//! - Downloaded into the SSOT on install, and synced to each app's directory as needed
+//! - The database stores install records and enabled states
 
 use anyhow::{anyhow, Context, Result};
 use chrono::{DateTime, Utc};
@@ -46,113 +46,113 @@ pub(crate) fn skill_state_write_guard() -> RwLockWriteGuard<'static, ()> {
     })
 }
 
-// ========== 数据结构 ==========
+// ========== Data structures ==========
 
-/// Skill 同步方式
+/// Skill sync method
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
 #[serde(rename_all = "lowercase")]
 pub enum SyncMethod {
-    /// 自动选择：优先 symlink，失败时回退到 copy
+    /// Automatic choice: prefer symlink, fall back to copy on failure
     #[default]
     Auto,
-    /// 符号链接（推荐，节省磁盘空间）
+    /// Symbolic link (recommended, saves disk space)
     Symlink,
-    /// 文件复制（兼容模式）
+    /// File copy (compatibility mode)
     Copy,
 }
 
-/// Skill 存储位置（SSOT 目录选择）
+/// Skill storage location (choice of SSOT directory)
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
 #[serde(rename_all = "snake_case")]
 pub enum SkillStorageLocation {
-    /// MultiClaude 管理目录 (~/.multiclaude/skills/)
+    /// MultiClaude managed directory (~/.multiclaude/skills/)
     #[default]
     CcSwitch,
-    /// Agent Skills 统一标准目录 (~/.agents/skills/)
+    /// Agent Skills unified standard directory (~/.agents/skills/)
     Unified,
 }
 
-/// 可发现的技能（来自仓库）
+/// Discoverable skill (from a repository)
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct DiscoverableSkill {
-    /// 唯一标识: "owner/name:directory"
+    /// Unique identifier: "owner/name:directory"
     pub key: String,
-    /// 显示名称 (从 SKILL.md 解析)
+    /// Display name (parsed from SKILL.md)
     pub name: String,
-    /// 技能描述
+    /// Skill description
     pub description: String,
-    /// 目录名称 (安装路径的最后一段)
+    /// Directory name (the last segment of the install path)
     pub directory: String,
     /// GitHub README URL
     #[serde(rename = "readmeUrl")]
     pub readme_url: Option<String>,
-    /// 仓库所有者
+    /// Repository owner
     #[serde(rename = "repoOwner")]
     pub repo_owner: String,
-    /// 仓库名称
+    /// Repository name
     #[serde(rename = "repoName")]
     pub repo_name: String,
-    /// 分支名称
+    /// Branch name
     #[serde(rename = "repoBranch")]
     pub repo_branch: String,
 }
 
-/// 技能对象（兼容旧 API，内部使用 DiscoverableSkill）
+/// Skill object (compatible with the old API, uses DiscoverableSkill internally)
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Skill {
-    /// 唯一标识: "owner/name:directory" 或 "local:directory"
+    /// Unique identifier: "owner/name:directory" or "local:directory"
     pub key: String,
-    /// 显示名称 (从 SKILL.md 解析)
+    /// Display name (parsed from SKILL.md)
     pub name: String,
-    /// 技能描述
+    /// Skill description
     pub description: String,
-    /// 目录名称 (安装路径的最后一段)
+    /// Directory name (the last segment of the install path)
     pub directory: String,
     /// GitHub README URL
     #[serde(rename = "readmeUrl")]
     pub readme_url: Option<String>,
-    /// 是否已安装
+    /// Whether it is installed
     pub installed: bool,
-    /// 仓库所有者
+    /// Repository owner
     #[serde(rename = "repoOwner")]
     pub repo_owner: Option<String>,
-    /// 仓库名称
+    /// Repository name
     #[serde(rename = "repoName")]
     pub repo_name: Option<String>,
-    /// 分支名称
+    /// Branch name
     #[serde(rename = "repoBranch")]
     pub repo_branch: Option<String>,
 }
 
-/// 仓库配置
+/// Repository configuration
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct SkillRepo {
-    /// GitHub 用户/组织名
+    /// GitHub user/organization name
     pub owner: String,
-    /// 仓库名称
+    /// Repository name
     pub name: String,
-    /// 分支 (默认 "main")
+    /// Branch (default "main")
     pub branch: String,
-    /// 是否启用
+    /// Whether it is enabled
     pub enabled: bool,
 }
 
-/// 技能安装状态（旧版兼容）
+/// Skill install state (legacy compatibility)
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct SkillState {
-    /// 是否已安装
+    /// Whether it is installed
     pub installed: bool,
-    /// 安装时间
+    /// Install time
     #[serde(rename = "installedAt")]
     pub installed_at: DateTime<Utc>,
 }
 
-/// 持久化存储结构（仓库配置）
+/// Persistent storage structure (repository configuration)
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct SkillStore {
-    /// directory -> 安装状态（旧版兼容，新版不使用）
+    /// directory -> install state (legacy compatibility, not used by the new version)
     pub skills: HashMap<String, SkillState>,
-    /// 仓库列表
+    /// Repository list
     pub repos: Vec<SkillRepo>,
 }
 
@@ -190,7 +190,7 @@ impl Default for SkillStore {
     }
 }
 
-/// Skill 卸载结果
+/// Skill uninstall result
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SkillUninstallResult {
@@ -206,32 +206,33 @@ fn is_false(value: &bool) -> bool {
     !*value
 }
 
-/// Skill 更新检测结果
+/// Skill update check result
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SkillUpdateInfo {
     /// Skill ID
     pub id: String,
-    /// Skill 名称
+    /// Skill name
     pub name: String,
-    /// 当前本地哈希
+    /// Current local hash
     pub current_hash: Option<String>,
-    /// 远程最新哈希
+    /// Latest remote hash
     pub remote_hash: String,
 }
 
-/// 某个仓库没有读到（发现、检查更新时逐仓库报告，不再静默吞掉）
+/// A repository that could not be read (reported per repository during discovery and update
+/// checks, no longer silently swallowed)
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SkillRepoFailure {
     pub owner: String,
     pub name: String,
     pub branch: String,
-    /// 原始错误；下载类错误是 `format_skill_error` 的结构化 JSON
+    /// The original error; download errors are the structured JSON of `format_skill_error`
     pub error: String,
 }
 
-/// 发现结果：读到的 Skill + 没读到的仓库
+/// Discovery result: the Skills that were read + the repositories that were not
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SkillDiscoveryResult {
@@ -239,7 +240,7 @@ pub struct SkillDiscoveryResult {
     pub failures: Vec<SkillRepoFailure>,
 }
 
-/// 检查更新结果：可更新的 Skill + 没读到的仓库
+/// Update check result: the Skills that can be updated + the repositories that were not read
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SkillUpdateCheckResult {
@@ -247,18 +248,18 @@ pub struct SkillUpdateCheckResult {
     pub failures: Vec<SkillRepoFailure>,
 }
 
-/// ZIP 里因为目录名已被占用而跳过的 Skill（#3749）
+/// A Skill in a ZIP that was skipped because its directory name is already taken (#3749)
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ZipSkippedSkill {
-    /// ZIP 里这个 Skill 要用的目录名
+    /// The directory name this Skill in the ZIP would use
     pub directory: String,
-    /// 占用这个目录名的已安装 Skill
+    /// The installed Skill that occupies this directory name
     pub existing_id: String,
     pub existing_name: String,
 }
 
-/// 从 ZIP 安装的结果
+/// Result of installing from a ZIP
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ZipInstallResult {
@@ -266,7 +267,7 @@ pub struct ZipInstallResult {
     pub skipped: Vec<ZipSkippedSkill>,
 }
 
-/// 重新同步时某个 Skill 没同步成功
+/// A Skill that failed to sync during a resync
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SkillSyncFailure {
@@ -274,20 +275,20 @@ pub struct SkillSyncFailure {
     pub error: String,
 }
 
-/// 「立即重新同步」里单个应用的结果
+/// The result for a single app in 「立即重新同步」 (Resync now)
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SkillAppSyncOutcome {
     pub app: String,
     pub ok: bool,
-    /// 整个应用没同步（如读不了应用目录）
+    /// The whole app was not synced (e.g. its app directory cannot be read)
     #[serde(skip_serializing_if = "Option::is_none")]
     pub error: Option<String>,
-    /// 应用同步了，但其中这些 Skill 失败
+    /// The app was synced, but these Skills in it failed
     pub failed_skills: Vec<SkillSyncFailure>,
 }
 
-/// Skill 存储位置迁移结果
+/// Result of migrating the Skill storage location
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct MigrationResult {
@@ -302,12 +303,12 @@ enum PiSkillDeployment {
     Copy { expected_hash: String },
 }
 
-// ========== skills.sh API 类型 ==========
+// ========== skills.sh API types ==========
 
-/// skills.sh API 原始响应
+/// Raw skills.sh API response
 ///
-/// 注意：API 命名不一致（searchType 是 camelCase，duration_ms 是 snake_case），
-/// 因此不能用 rename_all，需要逐字段指定。
+/// Note: the API naming is inconsistent (searchType is camelCase, duration_ms is snake_case), so
+/// rename_all cannot be used and each field must be specified individually.
 #[derive(Debug, Clone, Deserialize)]
 struct SkillsShApiResponse {
     pub query: String,
@@ -320,7 +321,7 @@ struct SkillsShApiResponse {
     pub duration_ms: u64,
 }
 
-/// skills.sh API 原始技能条目
+/// Raw skill entry from the skills.sh API
 #[derive(Debug, Clone, Deserialize)]
 struct SkillsShApiSkill {
     pub id: String,
@@ -331,7 +332,7 @@ struct SkillsShApiSkill {
     pub source: String,
 }
 
-/// skills.sh 搜索结果（返回给前端）
+/// skills.sh search result (returned to the frontend)
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SkillsShSearchResult {
@@ -340,7 +341,7 @@ pub struct SkillsShSearchResult {
     pub query: String,
 }
 
-/// skills.sh 可安装技能（返回给前端）
+/// Installable skill from skills.sh (returned to the frontend)
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SkillsShDiscoverableSkill {
@@ -373,42 +374,49 @@ struct SkillBackupMetadata {
 
 const SKILL_BACKUP_RETAIN_COUNT: usize = 20;
 
-/// 仓库归档解压上限：条目数与解压后总字节数。
+/// Extraction limits for repository archives: entry count and total bytes after decompression.
 ///
-/// 归档字节由第三方完全控制（仓库可经 deeplink 添加，且 branch 可把下载落点
-/// 改写到攻击者自传的 release asset），没有上限时一个几 MB 的压缩炸弹就能塞满磁盘。
-/// 取值对齐 `webdav_sync/archive.rs` 里同款保护的量级。
+/// The archive bytes are entirely controlled by a third party (repositories can be added via
+/// deeplink, and branch can redirect the download to a release asset uploaded by the attacker), so
+/// without limits a zip bomb of a few MB could fill the disk. The values match the magnitude of
+/// the same protection in `webdav_sync/archive.rs`.
 ///
-/// 条目数只是解压前的快速失败：真正兜底磁盘与 inode 消耗的是字节预算——每个
-/// 文件、目录都至少按一个磁盘块计费。上限曾是 10_000，但下载的是整个仓库归档
-/// 而非单个技能目录，真实技能仓库（如 hugohe3/ppt-master，13k+ 条目）会被误拒
-/// （#7475）；30_000 给这类仓库留出余量，同时仍远低于字节预算能物化的条目数。
+/// The entry count is only a fast failure before decompression: what really bounds disk and inode
+/// consumption is the byte budget, where every file and directory is charged at least one disk
+/// block. The limit used to be 10_000, but what is downloaded is the whole repository archive
+/// rather than a single skill directory, and real skill repositories (such as hugohe3/ppt-master,
+/// 13k+ entries) were wrongly rejected (#7475); 30_000 leaves room for such repositories while
+/// still being far below the number of entries the byte budget can materialize.
 const MAX_ARCHIVE_ENTRIES: usize = 30_000;
 const MAX_ARCHIVE_TOTAL_BYTES: u64 = 512 * 1024 * 1024;
-/// symlink 目标就是一条路径，几十字节就够；给到 4 KiB 是宽松上限。
-/// 必须有这个上限：zip 2.4.2 的 `make_reader` 不按声明的 uncompressed_size
-/// 截断读取，所以一个打了 symlink 标志、deflate 流却能膨胀到数 GB 的条目，
-/// 会被 `read_to_string` 整个读进内存。
+/// A symlink target is just a path, and a few dozen bytes are enough; 4 KiB is a generous limit.
+/// This limit is mandatory: `make_reader` in zip 2.4.2 does not truncate reading at the declared
+/// uncompressed_size, so an entry flagged as a symlink whose deflate stream expands to several GB
+/// would be read into memory in full by `read_to_string`.
 const MAX_SYMLINK_TARGET_BYTES: u64 = 4 * 1024;
-/// 物化一个目录按一个目录块计费。空目录不写内容字节，但照样吃 inode 和磁盘块，
-/// 不计费就等于允许无限量地造目录。
+/// Materializing a directory is charged as one directory block. An empty directory writes no
+/// content bytes but still consumes an inode and a disk block, and not charging for it would allow
+/// an unlimited number of directories to be created.
 const DIRECTORY_BUDGET_COST: u64 = 4096;
-/// 文件同理：空文件与不足一块的小文件照样占 inode 和一个磁盘块。只按内容字节
-/// 计费时，一个全是空文件的归档能让预算读数一直停在 0，条目上限就成了唯一防线。
+/// The same goes for files: empty files and small files of less than a block still occupy an inode
+/// and a disk block. When charging only by content bytes, an archive made entirely of empty files
+/// could keep the budget reading at 0, leaving the entry limit as the only line of defense.
 const FILE_ENTRY_BUDGET_COST: u64 = DIRECTORY_BUDGET_COST;
-/// 压缩体上限。解压预算只有在 ZipArchive 建起来之后才生效，而那时整个响应体
-/// 已经在内存里了，所以下载这一步需要自己的上限。技能仓库是 Markdown，
-/// 128 MiB 的压缩包已经远超正常规模。
+/// Limit on the compressed body. The decompression budget only takes effect after the ZipArchive
+/// has been built, and by then the whole response body is already in memory, so the download step
+/// needs its own limit. Skill repositories are Markdown, and a 128 MiB archive is already far
+/// beyond the normal size.
 const MAX_ARCHIVE_DOWNLOAD_BYTES: u64 = 128 * 1024 * 1024;
 
-/// 技能元数据 (从 SKILL.md 解析)
+/// Skill metadata (parsed from SKILL.md)
 #[derive(Debug, Clone, Deserialize)]
 pub struct SkillMetadata {
     pub name: Option<String>,
     pub description: Option<String>,
 }
 
-/// 导入已有 Skill 时，前端显式提交的启用应用选择
+/// The selection of apps to enable, explicitly submitted by the frontend when importing existing
+/// Skills
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ImportSkillSelection {
@@ -423,15 +431,15 @@ struct LegacySkillMigrationRow {
     app_type: String,
 }
 
-// ========== ~/.agents/ lock 文件解析 ==========
+// ========== Parsing of the ~/.agents/ lock file ==========
 
-/// `~/.agents/.skill-lock.json` 文件结构
+/// Structure of the `~/.agents/.skill-lock.json` file
 #[derive(Deserialize)]
 struct AgentsLockFile {
     skills: HashMap<String, AgentsLockSkill>,
 }
 
-/// lock 文件中单个 skill 的信息
+/// Information about a single skill in the lock file
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct AgentsLockSkill {
@@ -469,7 +477,7 @@ fn parse_branch_from_source_url(source_url: Option<&str>) -> Option<String> {
         return None;
     }
 
-    // 支持 https://github.com/owner/repo/tree/<branch>/...
+    // Supports https://github.com/owner/repo/tree/<branch>/...
     if let Some((_, after_tree)) = source_url.split_once("/tree/") {
         let branch = after_tree
             .split('/')
@@ -479,7 +487,7 @@ fn parse_branch_from_source_url(source_url: Option<&str>) -> Option<String> {
         return Some(branch.to_string());
     }
 
-    // 支持 URL fragment: ...git#branch
+    // Supports URL fragment: ...git#branch
     if let Some((_, fragment)) = source_url.split_once('#') {
         let branch = fragment
             .split('&')
@@ -489,7 +497,7 @@ fn parse_branch_from_source_url(source_url: Option<&str>) -> Option<String> {
         return Some(branch.to_string());
     }
 
-    // 支持 query: ...?branch=xxx / ?ref=xxx
+    // Supports query: ...?branch=xxx / ?ref=xxx
     if let Some((_, query)) = source_url.split_once('?') {
         for pair in query.split('&') {
             let Some((key, value)) = pair.split_once('=') else {
@@ -507,13 +515,13 @@ fn parse_branch_from_source_url(source_url: Option<&str>) -> Option<String> {
     None
 }
 
-/// 获取 `~/.agents/skills/` 目录（存在时返回）
+/// Get the `~/.agents/skills/` directory (returned when it exists)
 fn get_agents_skills_dir() -> Option<PathBuf> {
     let dir = crate::config::get_home_dir().join(".agents").join("skills");
     dir.exists().then_some(dir)
 }
 
-/// 解析 `~/.agents/.skill-lock.json`，返回 skill_name -> 仓库信息
+/// Parse `~/.agents/.skill-lock.json` and return skill_name -> repository information
 fn parse_agents_lock() -> HashMap<String, LockRepoInfo> {
     let path = crate::config::get_home_dir()
         .join(".agents")
@@ -587,10 +595,11 @@ impl SkillService {
         }
     }
 
-    /// 构建 Skill 文档 URL（指向仓库中的 SKILL.md 文件）
+    /// Build the Skill documentation URL (pointing to the SKILL.md file in the repository)
     ///
-    /// 坐标不合法时返回 None：这个值会存进 `readme_url`，前端「查看文档」用
-    /// `openExternal` 直接打开，恶意 branch 能把它指到 github.com 上的任意路径。
+    /// Returns None when the coordinates are invalid: this value is stored in `readme_url`, which
+    /// the frontend's 「查看文档」 (View docs) opens directly with `openExternal`, and a malicious
+    /// branch could point it at an arbitrary path on github.com.
     fn build_skill_doc_url(
         owner: &str,
         repo: &str,
@@ -606,7 +615,8 @@ impl SkillService {
         ))
     }
 
-    /// 从旧 readme_url 中提取仓库内文档路径，兼容 `blob`/`tree` 两种格式
+    /// Extract the in-repository documentation path from an old readme_url, accepting both the
+    /// `blob` and `tree` formats
     fn extract_doc_path_from_url(url: &str) -> Option<String> {
         let marker = if url.contains("/blob/") {
             "/blob/"
@@ -624,9 +634,10 @@ impl SkillService {
         Some(path.to_string())
     }
 
-    // ========== 路径管理 ==========
+    // ========== Path management ==========
 
-    /// 获取 SSOT 目录（根据设置返回 ~/.multiclaude/skills/ 或 ~/.agents/skills/）
+    /// Get the SSOT directory (returns ~/.multiclaude/skills/ or ~/.agents/skills/ depending on
+    /// the settings)
     pub fn get_ssot_dir() -> Result<PathBuf> {
         let location = crate::settings::get_skill_storage_location();
         let dir = match location {
@@ -639,16 +650,16 @@ impl SkillService {
         Ok(dir)
     }
 
-    /// 获取 Skill 卸载备份目录（~/.multiclaude/skill-backups/）
+    /// Get the Skill uninstall backup directory (~/.multiclaude/skill-backups/)
     fn get_backup_dir() -> Result<PathBuf> {
         let dir = get_app_config_dir().join("skill-backups");
         fs::create_dir_all(&dir)?;
         Ok(dir)
     }
 
-    /// 获取应用的 skills 目录
+    /// Get an app's skills directory
     pub fn get_app_skills_dir(app: &AppType) -> Result<PathBuf> {
-        // 目录覆盖：优先使用用户在 settings.json 中配置的 override 目录
+        // Directory override: prefer the override directory the user configured in settings.json
         match app {
             AppType::Claude => {
                 if let Some(custom) = crate::settings::get_claude_override_dir() {
@@ -691,9 +702,10 @@ impl SkillService {
             }
         }
 
-        // 默认路径：回退到用户主目录下的标准位置。
-        // 必须走 get_home_dir()（可被 CC_SWITCH_TEST_HOME 覆盖）：Windows 上 dirs::home_dir()
-        // 走 Known Folder API，测试无法隔离真实用户目录。
+        // Default path: fall back to the standard location under the user's home directory. It
+        // must go through get_home_dir() (which can be overridden by CC_SWITCH_TEST_HOME): on
+        // Windows dirs::home_dir() uses the Known Folder API, so tests cannot isolate the real
+        // user directory.
         let home = crate::config::get_home_dir();
 
         Ok(match app {
@@ -774,9 +786,9 @@ impl SkillService {
         Ok(())
     }
 
-    // ========== 统一管理方法 ==========
+    // ========== Unified management methods ==========
 
-    /// 获取所有已安装的 Skills
+    /// Get all installed Skills
     pub fn get_all_installed(db: &Arc<Database>) -> Result<Vec<InstalledSkill>> {
         let mut skills = db.get_all_installed_skills()?;
         for skill in skills.values_mut() {
@@ -839,12 +851,12 @@ impl SkillService {
         Ok(None)
     }
 
-    /// 安装 Skill
+    /// Install a Skill
     ///
-    /// 流程：
-    /// 1. 下载到 SSOT 目录
-    /// 2. 保存到数据库
-    /// 3. 同步到启用的应用目录
+    /// Flow:
+    /// 1. Download into the SSOT directory
+    /// 2. Save to the database
+    /// 3. Sync to the enabled app directories
     pub async fn install(
         &self,
         db: &Arc<Database>,
@@ -853,7 +865,8 @@ impl SkillService {
     ) -> Result<InstalledSkill> {
         let ssot_dir = Self::get_ssot_dir()?;
 
-        // 允许多级目录（如 a/b/c），但必须是安全的相对路径。
+        // Multi-level directories (such as a/b/c) are allowed, but it must be a safe relative
+        // path.
         let source_rel = Self::sanitize_skill_source_path(&skill.directory).ok_or_else(|| {
             anyhow!(format_skill_error(
                 "INVALID_SKILL_DIRECTORY",
@@ -861,7 +874,8 @@ impl SkillService {
                 Some("checkZipContent"),
             ))
         })?;
-        // 安装目录名始终使用最后一段，避免在 SSOT 中创建多级目录。
+        // The install directory name always uses the last segment, to avoid creating multi-level
+        // directories in the SSOT.
         let install_name = source_rel
             .file_name()
             .and_then(|name| Self::sanitize_install_name(&name.to_string_lossy()))
@@ -887,11 +901,12 @@ impl SkillService {
         let dest = ssot_dir.join(&install_name);
 
         let mut repo_branch = skill.repo_branch.clone();
-        // 真实解析出的源目录推导的文档路径（仅本次真正下载解析时可得）
+        // Documentation path derived from the actually resolved source directory (only available
+        // when this run really downloaded and resolved it)
         let mut resolved_doc_path: Option<String> = None;
         let mut downloaded_source: Option<(tempfile::TempDir, PathBuf)> = None;
 
-        // 如果已存在则跳过下载
+        // Skip the download if it already exists
         if !dest.exists() {
             let repo = SkillRepo {
                 owner: skill.repo_owner.clone(),
@@ -900,7 +915,7 @@ impl SkillService {
                 enabled: true,
             };
 
-            // 下载仓库
+            // Download the repository
             let (temp_guard, used_branch) = timeout(
                 std::time::Duration::from_secs(60),
                 self.download_repo(&repo),
@@ -920,7 +935,7 @@ impl SkillService {
             let temp_dir = temp_guard.path();
             repo_branch = used_branch;
 
-            // 复制到 SSOT
+            // Copy into the SSOT
             let source =
                 Self::resolve_skill_source_dir(temp_dir, &skill.directory).ok_or_else(|| {
                     let missing = temp_dir.join(&source_rel).display().to_string();
@@ -949,13 +964,16 @@ impl SkillService {
                 )));
             }
 
-            // 用真实解析出的源目录推导文档路径——skills.sh 的 directory 只是
-            // skillId（末级目录名），嵌套目录场景直接拼接会丢路径、链接 404（#6111）
+            // Derive the documentation path from the actually resolved source directory: the
+            // directory of skills.sh is only the skillId (the leaf directory name), and
+            // concatenating it directly loses the path for nested directories, giving a 404 link
+            // (#6111)
             resolved_doc_path = Self::doc_path_for_source(&canonical_temp, &canonical_source);
 
             downloaded_source = Some((temp_guard, canonical_source));
 
-            // 使用实际下载成功的分支，避免 readme_url / repo_branch 与真实分支不一致。
+            // Use the branch that was actually downloaded successfully, to avoid readme_url /
+            // repo_branch disagreeing with the real branch.
             if repo_branch != skill.repo_branch {
                 log::info!(
                     "Skill {}/{} 分支自动回退: {} -> {}",
@@ -993,8 +1011,8 @@ impl SkillService {
             Self::copy_dir_recursive(source, &dest)?;
         }
 
-        // 创建 InstalledSkill 记录
-        // 计算内容哈希
+        // Create the InstalledSkill record
+        // Compute the content hash
         let content_hash = Self::compute_dir_hash(&dest).map(Some).unwrap_or_else(|e| {
             log::warn!("Failed to compute content hash for {}: {e}", install_name);
             None
@@ -1030,28 +1048,31 @@ impl SkillService {
         Ok(installed_skill)
     }
 
-    /// 卸载 Skill
+    /// Uninstall a Skill
     ///
-    /// 流程：
-    /// 1. 从所有应用目录删除
-    /// 2. 从 SSOT 删除
-    /// 3. 从数据库删除
+    /// Flow:
+    /// 1. Delete from all app directories
+    /// 2. Delete from the SSOT
+    /// 3. Delete from the database
     pub fn uninstall(db: &Arc<Database>, id: &str) -> Result<SkillUninstallResult> {
         let _state_guard = skill_state_write_guard();
 
-        // 获取 skill 信息
+        // Get the skill information
         let skill = db
             .get_installed_skill(id)?
             .ok_or_else(|| anyhow!("Skill not found: {id}"))?;
 
-        // DB 行可能被同步导入污染（远端快照 raw SQL 直接灌库，绕过安装期校验），
-        // 也可能是 v3.11.0 引入 sanitize_install_name 之前留下的存量脏值
-        // （当年扫描不过滤点开头目录，`.github/SKILL.md` 会存成 `.github`）。
+        // The DB row may have been polluted by a sync import (the raw SQL of a remote snapshot is
+        // loaded straight into the database, bypassing install-time validation), or may be an
+        // existing dirty value left from before sanitize_install_name was introduced in v3.11.0
+        // (the scan back then did not filter out directories starting with a dot, so
+        // `.github/SKILL.md` was stored as `.github`).
         //
-        // 守卫失败时**跳过全部文件系统操作、但仍删除 DB 行**：`db.delete_skill`
-        // 全项目只有这一处调用且未暴露为命令，若在此直接返回 Err，用户就再也无法
-        // 从界面删掉这条记录，只能手改 SQLite。安全目标是「不碰危险路径」，
-        // 不是「把用户锁在坏状态里」。
+        // When the guard fails, **skip all file system operations but still delete the DB row**:
+        // this is the only call of `db.delete_skill` in the whole project and it is not exposed
+        // as a command, so returning Err right here would mean the user could never delete this
+        // record from the UI again and would have to edit SQLite by hand. The security goal is
+        // "do not touch dangerous paths", not "lock the user into a bad state".
         let (backup_path, preserved_pi_path, pi_cleanup_incomplete) =
             match Self::require_valid_directory(&skill.directory) {
                 Ok(directory) => {
@@ -1077,11 +1098,13 @@ impl SkillService {
                         Ok(pi_dir) => {
                             let destination = pi_dir.join(&directory);
                             if Self::paths_alias(&ssot_dir, &pi_dir) {
-                                // Pi 直接使用 SSOT 时没有第二份副本；后续删除 SSOT 即完成清理。
+                                // When Pi uses the SSOT directly there is no second copy;
+                                // deleting the SSOT later completes the cleanup.
                                 log::debug!("Skill {id} 的 Pi Skills 目录与 SSOT 相同");
                             } else {
-                                // 即使当前不存在也保留目标路径；备份期间可能有另一进程
-                                // 同步该 Skill，删除 SSOT 前必须重新检查一次。
+                                // Keep the target path even if it does not exist at the moment;
+                                // another process may sync this Skill during the backup, so it
+                                // must be checked again before deleting the SSOT.
                                 pi_removal_path = Some(destination.clone());
                                 if destination.exists() || Self::is_symlink(&destination) {
                                     if let Err(err) = Self::inspect_pi_skill_destination(
@@ -1121,8 +1144,10 @@ impl SkillService {
                             )?;
                     }
 
-                    // Pi 目录可能包含用户自己维护的同名 Skill。删除 SSOT 前仅移除
-                    // 能验证为 MultiClaude 部署的副本；其余路径保留并返回警告。
+                    // The Pi directory may contain a Skill of the same name that the user
+                    // maintains themselves. Before deleting the SSOT, remove only copies that can
+                    // be verified as deployed by MultiClaude; keep other paths and return a
+                    // warning.
                     if let Some(destination) = pi_removal_path {
                         let removal =
                             Self::remove_verified_pi_destination(&source, &destination, &directory);
@@ -1135,7 +1160,7 @@ impl SkillService {
                         }
                     }
 
-                    // 其他应用沿用既有的逐项容错行为。
+                    // Other apps keep the existing per-item fault-tolerant behavior.
                     for app in AppType::all() {
                         if matches!(app, AppType::Pi | AppType::Mcode) {
                             continue;
@@ -1147,7 +1172,7 @@ impl SkillService {
                         );
                     }
 
-                    // 从 SSOT 删除
+                    // Delete from the SSOT
                     let skill_path = ssot_dir.join(&directory);
                     let overlaps_preserved_pi = preserved_pi_path
                         .as_deref()
@@ -1168,7 +1193,7 @@ impl SkillService {
                 }
             };
 
-        // 从数据库删除
+        // Delete from the database
         db.delete_skill(id)?;
 
         log::info!(
@@ -1187,12 +1212,13 @@ impl SkillService {
         })
     }
 
-    // ========== 更新检测 ==========
+    // ========== Update detection ==========
 
-    /// 计算目录内容的 SHA-256 哈希
+    /// Compute the SHA-256 hash of a directory's content
     ///
-    /// 递归遍历目录下所有非隐藏文件，按相对路径字典序排列，
-    /// 将 "相对路径\0内容\0" 逐文件 feed 给同一个 hasher。
+    /// Recursively walks all non-hidden files under the directory, sorted by relative path in
+    /// lexicographic order, and feeds "relative path\0content\0" file by file into a single
+    /// hasher.
     pub fn compute_dir_hash(dir: &Path) -> Result<String> {
         use sha2::{Digest, Sha256};
 
@@ -1215,7 +1241,7 @@ impl SkillService {
         Ok(format!("{:x}", hasher.finalize()))
     }
 
-    /// 递归收集目录下所有非隐藏文件
+    /// Recursively collect all non-hidden files under the directory
     #[allow(clippy::only_used_in_recursion)]
     fn collect_files_for_hash(base: &Path, current: &Path, files: &mut Vec<PathBuf>) -> Result<()> {
         let entries = fs::read_dir(current)
@@ -1236,8 +1262,9 @@ impl SkillService {
         Ok(())
     }
 
-    /// Pi copy 部署的破坏性操作需要比较完整目录树，不能沿用更新检测哈希：
-    /// 隐藏文件、空目录或文件类型变化都意味着用户已修改原生目录。
+    /// Destructive operations of a Pi copy deployment need to compare the complete directory tree
+    /// and cannot reuse the update detection hash: hidden files, empty directories or a change of
+    /// file type all mean the user has modified the native directory.
     fn compute_pi_deployment_hash(dir: &Path) -> Result<String> {
         use sha2::{Digest, Sha256};
 
@@ -1285,24 +1312,29 @@ impl SkillService {
         Ok(())
     }
 
-    /// 判定 check_updates 应使用的本地哈希。
+    /// Determine the local hash that check_updates should use.
     ///
-    /// 次序关键：必须先确认 SSOT 目录存在，再信任数据库缓存的 content_hash。
-    /// 换机恢复数据库备份后 Skill 文件不随库迁移，此时缓存哈希仍在而目录已
-    /// 缺失；若先取缓存会把这类 Skill 误报成「无更新」，缺失状态被永久掩盖。
-    /// 目录缺失 → 返回 None，与远端哈希必然不等，Skill 进入更新列表，
-    /// update_skill 对缺失目录本就容忍（存在才删、随后整体复制），点更新即可重建。
+    /// The order is critical: first confirm that the SSOT directory exists, then trust the
+    /// content_hash cached in the database. After restoring a database backup on a new machine,
+    /// the Skill files do not move with the database; the cached hash is still there while the
+    /// directory is missing. Taking the cache first would wrongly report such a Skill as 「无更新」 (no
+    /// updates), permanently hiding the missing state. Directory missing → return None, which
+    /// necessarily differs from the remote hash, so the Skill goes into the update list;
+    /// update_skill already tolerates a missing directory (delete only if it exists, then copy the
+    /// whole thing), so clicking update rebuilds it.
     ///
-    /// 返回 `(hash, freshly_computed)`；freshly_computed 表示哈希是现场算出的，
-    /// 调用方应回填数据库缓存。
+    /// Returns `(hash, freshly_computed)`; freshly_computed means the hash was computed on the
+    /// spot, and the caller should backfill the database cache.
     fn local_hash_for_update_check(
         ssot_dir: &Path,
         raw_directory: &str,
         cached_hash: Option<&str>,
     ) -> Option<(String, bool)> {
-        // 脏 directory 会让 compute_dir_hash 递归遍历任意目录，且哈希结果经
-        // 「有无更新」的界面状态泄露少量信息；无法安全拼路径时也不能报
-        // 「可更新」——update_skill 会在同一校验上硬报错，只能沿用缓存。
+        // A dirty directory would make compute_dir_hash recursively walk an arbitrary directory,
+        // and the hash result leaks a little information through the 「有无更新」 (update available or
+        // not) state in the UI; when a path cannot be built safely, it also must not report 「可更新」
+        // (update available): update_skill would fail hard on the same validation, so only the
+        // cache can be reused.
         let directory = match Self::require_valid_directory(raw_directory) {
             Ok(d) => d,
             Err(err) => {
@@ -1326,21 +1358,22 @@ impl SkillService {
         }
     }
 
-    /// 检查所有已安装 Skill 的更新
+    /// Check all installed Skills for updates
     ///
-    /// 仅检查有 repo_owner 的 Skill（本地 Skill 跳过），
-    /// 按仓库分组下载，避免重复下载同一仓库。
+    /// Only Skills with a repo_owner are checked (local Skills are skipped), and downloads are
+    /// grouped by repository to avoid downloading the same repository more than once.
     pub async fn check_updates(&self, db: &Arc<Database>) -> Result<Vec<SkillUpdateInfo>> {
         Ok(self.check_updates_report(db).await?.updates)
     }
 
-    /// 检查更新，并逐仓库报告没读到的仓库（下载失败 / 超时 / 扫描失败）。
+    /// Check for updates, and report per repository the repositories that could not be read
+    /// (download failure / timeout / scan failure).
     pub async fn check_updates_report(&self, db: &Arc<Database>) -> Result<SkillUpdateCheckResult> {
         let skills = db.get_all_installed_skills()?;
         let mut updates = Vec::new();
         let mut failures = Vec::new();
 
-        // 按 (owner, name, branch) 分组
+        // Group by (owner, name, branch)
         let mut repo_groups: HashMap<(String, String, String), Vec<InstalledSkill>> =
             HashMap::new();
 
@@ -1367,7 +1400,7 @@ impl SkillService {
                 enabled: true,
             };
 
-            // 下载仓库 ZIP
+            // Download the repository ZIP
             let (temp_guard, _used_branch) = match timeout(
                 std::time::Duration::from_secs(60),
                 self.download_repo(&repo),
@@ -1391,10 +1424,11 @@ impl SkillService {
             };
             let temp_dir = temp_guard.path();
 
-            // 扫描仓库中的所有 Skill 目录
+            // Scan all Skill directories in the repository
             let mut remote_skills: Vec<DiscoverableSkill> = Vec::new();
             if let Err(e) = self.scan_dir_recursive(temp_dir, temp_dir, &repo, &mut remote_skills) {
-                // 扫到一半失败：已扫到的照常比对，但如实报告这个仓库可能不完整
+                // The scan failed partway: compare what was already scanned as usual, but report
+                // truthfully that this repository may be incomplete
                 log::warn!("检查更新时扫描 {}/{} 失败: {e}", owner, name);
                 failures.push(Self::repo_failure(&repo, e.to_string()));
             }
@@ -1450,7 +1484,7 @@ impl SkillService {
             }
         }
 
-        // 分组用的是 HashMap，排一下让结果稳定
+        // Grouping uses a HashMap, sort so that the result is stable
         failures.sort_by(|a: &SkillRepoFailure, b| (&a.owner, &a.name).cmp(&(&b.owner, &b.name)));
         Ok(SkillUpdateCheckResult { updates, failures })
     }
@@ -1476,11 +1510,13 @@ impl SkillService {
         )
     }
 
-    /// 持久化更新后的 Skill 元数据，并重新读取数据库中的权威应用启用状态。
+    /// Persist the updated Skill metadata and re-read the authoritative app enabled states from
+    /// the database.
     ///
-    /// 更新过程包含网络下载，期间用户可能切换启用状态或卸载 Skill。这里必须
-    /// 使用只更新现有记录的 DAO，避免旧快照覆盖 `enabled_*`，也避免已卸载记录
-    /// 被重新插入。
+    /// The update process includes a network download, during which the user may toggle enabled
+    /// states or uninstall the Skill. The DAO that only updates an existing record must be used
+    /// here, to avoid an old snapshot overwriting `enabled_*` and to avoid re-inserting an
+    /// uninstalled record.
     fn persist_updated_skill_metadata(
         db: &Arc<Database>,
         updated_skill: &InstalledSkill,
@@ -1493,16 +1529,18 @@ impl SkillService {
             .ok_or_else(|| anyhow!("Skill no longer installed: {}", updated_skill.id))
     }
 
-    /// 更新单个 Skill（重新下载并替换本地文件）
+    /// Update a single Skill (download again and replace the local files)
     pub async fn update_skill(&self, db: &Arc<Database>, skill_id: &str) -> Result<InstalledSkill> {
         let mut skill = db
             .get_installed_skill(skill_id)?
             .ok_or_else(|| anyhow!("Skill not found: {skill_id}"))?;
         skill.apps.pi = Self::skill_exists_in_app(&skill.directory, &AppType::Pi);
 
-        // 本函数后续三种危险操作都用 directory 拼路径：备份源（把任意目录复制进
-        // 备份区并在界面列出）、remove_dir_all（删任意目录）、copy_dir_recursive
-        // （把远端仓库内容写到任意路径）。校验必须在这三者之前。
+        // The three dangerous operations that follow in this function all build paths from
+        // directory: the backup source (copies an arbitrary directory into the backup area and
+        // lists it in the UI), remove_dir_all (deletes an arbitrary directory), and
+        // copy_dir_recursive (writes remote repository content to an arbitrary path). The
+        // validation must come before all three.
         Self::require_valid_directory(&skill.directory)?;
 
         let (owner, name, branch) = match (&skill.repo_owner, &skill.repo_name) {
@@ -1529,7 +1567,7 @@ impl SkillService {
             Self::get_distinct_app_skills_dir(&ssot_dir, &AppType::Pi)?;
         }
 
-        // 下载仓库
+        // Download the repository
         let (temp_guard, used_branch) = timeout(
             std::time::Duration::from_secs(60),
             self.download_repo(&repo),
@@ -1544,7 +1582,7 @@ impl SkillService {
         })??;
         let temp_dir = temp_guard.path();
 
-        // 在解压的仓库中查找 Skill 源目录
+        // Find the Skill source directory in the extracted repository
         let mut remote_skills: Vec<DiscoverableSkill> = Vec::new();
         let _ = self.scan_dir_recursive(temp_dir, temp_dir, &repo, &mut remote_skills);
 
@@ -1583,9 +1621,10 @@ impl SkillService {
         // guard through the SSOT replacement, DB metadata update, and app sync.
         let _state_guard = skill_state_write_guard();
 
-        // 下载和扫描期间用户可能已经卸载了该 Skill。必须在任何备份、删除或
-        // 复制之前重新确认记录仍存在；否则即使最终的 metadata UPDATE 能发现
-        // 缺行，这里也会先把已卸载的 SSOT 目录重新创建出来。
+        // The user may have uninstalled this Skill during the download and scan. It must be
+        // confirmed again that the record still exists before any backup, deletion or copy;
+        // otherwise, even though the final metadata UPDATE would notice the missing row, the
+        // already uninstalled SSOT directory would first be recreated here.
         let mut current_skill = db
             .get_installed_skill(&skill.id)?
             .ok_or_else(|| anyhow!("Skill no longer installed: {}", skill.id))?;
@@ -1615,7 +1654,7 @@ impl SkillService {
             }
         }
 
-        // 备份旧文件
+        // Back up the old files
         let _ = Self::create_uninstall_backup(&skill);
 
         if !skill.apps.mcode {
@@ -1625,13 +1664,13 @@ impl SkillService {
             Self::copy_dir_recursive(&source, &dest)?;
         }
 
-        // 计算新哈希 + 解析新元数据
+        // Compute the new hash + parse the new metadata
         let metadata_source = if skill.apps.mcode { &source } else { &dest };
         let new_hash = Self::compute_dir_hash(metadata_source).ok();
         let skill_md = metadata_source.join("SKILL.md");
         let (new_name, new_description) = Self::read_skill_name_desc(&skill_md, &skill.directory);
 
-        // 更新 readme_url
+        // Update readme_url
         let doc_path = Self::choose_doc_path(
             resolved_doc_path,
             skill.readme_url.as_deref(),
@@ -1674,7 +1713,7 @@ impl SkillService {
         };
         updated_skill.apps.pi = Self::skill_exists_in_app(&updated_skill.directory, &AppType::Pi);
 
-        // 同步到所有已启用的应用目录
+        // Sync to all enabled app directories
         for app in updated_skill.apps.enabled_apps() {
             if matches!(app, AppType::Pi | AppType::Mcode) {
                 continue;
@@ -1774,7 +1813,7 @@ impl SkillService {
         result
     }
 
-    /// 为缺少 content_hash 的已安装 Skill 补算哈希
+    /// Compute the hash for installed Skills that lack a content_hash
     pub fn backfill_content_hashes(db: &Arc<Database>) -> Result<usize> {
         let _state_guard = skill_state_write_guard();
         let skills = db.get_all_installed_skills()?;
@@ -1810,9 +1849,10 @@ impl SkillService {
         Ok(count)
     }
 
-    /// 迁移 Skill 存储位置（在两个 SSOT 目录间移动文件）
+    /// Migrate the Skill storage location (move files between the two SSOT directories)
     ///
-    /// 安全策略：先移文件，后改设置。中途崩溃时设置仍指向旧目录。
+    /// Safety strategy: move the files first, change the setting afterwards. If it crashes midway,
+    /// the setting still points to the old directory.
     pub fn migrate_storage(
         db: &Arc<Database>,
         target: SkillStorageLocation,
@@ -1827,7 +1867,7 @@ impl SkillService {
             });
         }
 
-        // 1. 解析旧目录和新目录（不改设置）
+        // 1. Resolve the old and new directories (without changing the setting)
         let old_dir = Self::get_ssot_dir()?;
         let new_dir = match target {
             SkillStorageLocation::CcSwitch => get_app_config_dir().join("skills"),
@@ -1838,7 +1878,7 @@ impl SkillService {
         fs::create_dir_all(&new_dir)?;
         Self::validate_skill_storage_destination(&new_dir)?;
 
-        // 2. 逐个移动 skill 目录
+        // 2. Move the skill directories one by one
         let skills = db.get_all_installed_skills()?;
         let pi_dir = Self::get_app_skills_dir(&AppType::Pi)?;
         let pi_uses_old_ssot = Self::paths_alias(&old_dir, &pi_dir);
@@ -1852,9 +1892,10 @@ impl SkillService {
         };
 
         for skill in skills.values() {
-            // 下面是 rename 与 remove_dir_all，脏 directory 可把任意目录搬走或删掉。
-            // 软失败：本函数已有 errors 收集通道，记一条继续处理其余 skill，
-            // 不要整体中断——用户只是在切换存储位置。
+            // Below are rename and remove_dir_all, and a dirty directory could move away or
+            // delete an arbitrary directory. Soft failure: this function already has an errors
+            // collection channel, so record one entry and continue with the other skills without
+            // aborting the whole run, since the user is only switching the storage location.
             let directory = match Self::require_valid_directory(&skill.directory) {
                 Ok(directory) => directory,
                 Err(err) => {
@@ -1876,8 +1917,10 @@ impl SkillService {
                 continue;
             }
 
-            // 在移动 SSOT 前确认 Pi 目标确实由旧源管理。外部同名目录不参与迁移，
-            // 也不会被覆盖；已确认的链接或副本则携带旧值进入受保护替换。
+            // Before moving the SSOT, confirm that the Pi target is really managed by the old
+            // source. External directories of the same name take no part in the migration and are
+            // not overwritten; confirmed links or copies carry the old value into the protected
+            // replacement.
             let pi_deployment = if pi_uses_old_ssot {
                 None
             } else {
@@ -1897,7 +1940,8 @@ impl SkillService {
                 }
             }
 
-            // 优先 rename（同文件系统原子操作），失败则 copy+delete
+            // Prefer rename (an atomic operation on the same file system), fall back to
+            // copy+delete
             match fs::rename(&src, &dst) {
                 Ok(()) => {
                     result.migrated_count += 1;
@@ -1924,7 +1968,7 @@ impl SkillService {
             }
         }
 
-        // 3. 文件移动完成后才持久化设置
+        // 3. Persist the setting only after the files have been moved
         crate::settings::set_skill_storage_location(target)?;
 
         for (directory, destination, deployment) in mcode_deployments {
@@ -1936,7 +1980,7 @@ impl SkillService {
             }
         }
 
-        // 4. 刷新所有应用目录的 symlink（指向新 SSOT）
+        // 4. Refresh the symlinks in all app directories (pointing to the new SSOT)
         for app in AppType::all() {
             let _ = Self::sync_to_app_unlocked(db, &app);
         }
@@ -2048,8 +2092,9 @@ impl SkillService {
             ));
         }
 
-        // meta.json 是文件内容（可能来自手工放置或不可信备份），directory 此前
-        // 未经任何校验就直接 join——可穿越出 SSOT 目录写任意位置。必须先校验。
+        // meta.json is file content (it may come from manual placement or an untrusted backup),
+        // and directory was previously joined directly without any validation: it could traverse
+        // out of the SSOT directory and write anywhere. It must be validated first.
         let directory = Self::require_valid_directory(&metadata.skill.directory)?;
 
         let ssot_dir = Self::get_ssot_dir()?;
@@ -2069,7 +2114,7 @@ impl SkillService {
 
         Self::copy_dir_recursive(&backup_skill_dir, &restore_path)?;
 
-        // 重新计算内容哈希
+        // Recompute the content hash
         restored_skill.content_hash = Self::compute_dir_hash(&restore_path).ok();
 
         if let Err(err) = db.save_skill(&restored_skill) {
@@ -2094,21 +2139,21 @@ impl SkillService {
         Ok(restored_skill)
     }
 
-    /// 切换应用启用状态
+    /// Toggle an app's enabled state
     ///
-    /// 启用：复制到应用目录
-    /// 禁用：从应用目录删除
+    /// Enable: copy into the app directory
+    /// Disable: delete from the app directory
     pub fn toggle_app(db: &Arc<Database>, id: &str, app: &AppType, enabled: bool) -> Result<()> {
         let _state_guard = skill_state_write_guard();
-        // 获取当前 skill
+        // Get the current skill
         let mut skill = db
             .get_installed_skill(id)?
             .ok_or_else(|| anyhow!("Skill not found: {id}"))?;
 
-        // 更新状态
+        // Update the state
         skill.apps.set_enabled_for(app, enabled);
 
-        // 同步文件
+        // Sync the files
         if enabled {
             Self::sync_to_app_dir(&skill.directory, app)?;
         } else {
@@ -2126,9 +2171,9 @@ impl SkillService {
         Ok(())
     }
 
-    /// 扫描未管理的 Skills
+    /// Scan for unmanaged Skills
     ///
-    /// 扫描各应用目录，找出未被 MultiClaude 管理的 Skills
+    /// Scans each app's directory to find Skills not managed by MultiClaude
     pub fn scan_unmanaged(db: &Arc<Database>) -> Result<Vec<UnmanagedSkill>> {
         let _state_guard = skill_state_read_guard();
         let managed_skills = db.get_all_installed_skills()?;
@@ -2137,7 +2182,7 @@ impl SkillService {
             .map(|s| s.directory.clone())
             .collect();
 
-        // 收集所有待扫描的目录及其来源标签
+        // Collect all directories to scan and their source labels
         let mut scan_sources: Vec<(PathBuf, String)> = Vec::new();
         for app in AppType::all() {
             if let Ok(d) = Self::get_app_skills_dir(&app) {
@@ -2190,9 +2235,9 @@ impl SkillService {
         Ok(unmanaged.into_values().collect())
     }
 
-    /// 从应用目录导入 Skills
+    /// Import Skills from the app directories
     ///
-    /// 将未管理的 Skills 导入到 MultiClaude 统一管理
+    /// Import unmanaged Skills into MultiClaude's unified management
     pub fn import_from_apps(
         db: &Arc<Database>,
         imports: Vec<ImportSkillSelection>,
@@ -2204,14 +2249,14 @@ impl SkillService {
         let mut skipped_mcode = Vec::new();
         let mut not_enabled = Vec::new();
 
-        // 将 lock 文件中发现的仓库保存到 skill_repos
+        // Save the repositories found in the lock file to skill_repos
         save_repos_from_lock(
             db,
             &agents_lock,
             imports.iter().map(|selection| selection.directory.as_str()),
         );
 
-        // 收集所有候选搜索目录
+        // Collect all candidate directories to search
         let mut search_sources: Vec<(PathBuf, String)> = Vec::new();
         for app in AppType::all() {
             if let Ok(d) = Self::get_app_skills_dir(&app) {
@@ -2224,9 +2269,11 @@ impl SkillService {
         search_sources.push((ssot_dir.clone(), "cc-switch".to_string()));
 
         for selection in imports {
-            // selection.directory 由前端 IPC 直接传入、此前全程无校验，而它既被
-            // 用来探测源目录、又作为 copy_dir_recursive 的目标、最后还原样入库。
-            // 在入口处拒掉，同时切断「脏值 sink」和「脏值来源」两条线。
+            // selection.directory is passed in directly by frontend IPC and previously had no
+            // validation anywhere along the way, yet it is used to probe for the source
+            // directory, as the target of copy_dir_recursive, and is finally stored in the
+            // database unchanged. Rejecting it at the entry point cuts off both the "dirty value
+            // sink" and the "dirty value source".
             let dir_name = match Self::require_valid_directory(&selection.directory) {
                 Ok(dir_name) => dir_name,
                 Err(err) => {
@@ -2234,7 +2281,7 @@ impl SkillService {
                     continue;
                 }
             };
-            // 在所有候选目录中查找
+            // Search in all candidate directories
             let mut source_path: Option<PathBuf> = None;
 
             for (base, label) in &search_sources {
@@ -2260,17 +2307,18 @@ impl SkillService {
                 continue;
             }
 
-            // 复制到 SSOT
+            // Copy into the SSOT
             let dest = ssot_dir.join(&dir_name);
             if !dest.exists() {
                 Self::copy_dir_recursive(&source, &dest)?;
             }
 
-            // 解析元数据
+            // Parse the metadata
             let skill_md = dest.join("SKILL.md");
             let (name, description) = Self::read_skill_name_desc(&skill_md, &dir_name);
 
-            // 其他应用保存用户选择；Pi 的 exists=active 必须直接来自原生目录。
+            // Other apps save the user's selection; for Pi, exists=active must come directly from
+            // the native directory.
             let mut apps = selection.apps;
             apps.pi = Self::skill_exists_in_app(&dir_name, &AppType::Pi);
 
@@ -2312,10 +2360,12 @@ impl SkillService {
                 }
             }
 
-            // 勾选的应用里还没有这个 Skill（它是在别处发现的）：导入时就投影过去。
-            // 只存标志的话，界面显示已启用、应用却读不到，要等下次切换供应商才补上。
-            // 已经在应用目录里的保持原样；投影失败就不记这个应用的启用，
-            // 让库里的标志始终等于磁盘上的事实。
+            // A ticked app does not have this Skill yet (it was discovered elsewhere): project it
+            // there during import. Storing only the flag would make the UI show it as enabled
+            // while the app cannot read it, until it is filled in at the next provider switch.
+            // One already in the app directory is left as it is; if projection fails, the app is
+            // not recorded as enabled, so that the flags in the database always equal the facts
+            // on disk.
             for app in AppType::all() {
                 if matches!(app, AppType::Pi | AppType::Mcode)
                     || !apps.is_enabled_for(&app)
@@ -2330,15 +2380,15 @@ impl SkillService {
                 }
             }
 
-            // 从 lock 文件提取仓库信息
+            // Extract the repository information from the lock file
             let (id, repo_owner, repo_name, repo_branch, readme_url) =
                 build_repo_info_from_lock(&agents_lock, &dir_name);
 
-            // 计算内容哈希
+            // Compute the content hash
             let ssot_skill_dir = ssot_dir.join(&dir_name);
             let content_hash = Self::compute_dir_hash(&ssot_skill_dir).ok();
 
-            // 创建记录
+            // Create the record
             let skill = InstalledSkill {
                 id,
                 name,
@@ -2354,7 +2404,7 @@ impl SkillService {
                 updated_at: 0,
             };
 
-            // 保存到数据库
+            // Save to the database
             db.save_skill(&skill)?;
 
             imported.push(skill);
@@ -2384,12 +2434,12 @@ impl SkillService {
         }
     }
 
-    // ========== 文件同步方法 ==========
+    // ========== File sync methods ==========
 
-    /// 创建符号链接（跨平台）
+    /// Create a symbolic link (cross-platform)
     ///
-    /// - Unix: 使用 std::os::unix::fs::symlink
-    /// - Windows: 使用 std::os::windows::fs::symlink_dir
+    /// - Unix: uses std::os::unix::fs::symlink
+    /// - Windows: uses std::os::windows::fs::symlink_dir
     #[cfg(unix)]
     fn create_symlink(src: &Path, dest: &Path) -> Result<()> {
         std::os::unix::fs::symlink(src, dest)
@@ -2402,7 +2452,7 @@ impl SkillService {
             .with_context(|| format!("创建符号链接失败: {} -> {}", src.display(), dest.display()))
     }
 
-    /// 检查路径是否为符号链接
+    /// Check whether a path is a symbolic link
     fn is_symlink(path: &Path) -> bool {
         path.symlink_metadata()
             .map(|m| m.file_type().is_symlink())
@@ -2567,23 +2617,24 @@ impl SkillService {
         Ok(())
     }
 
-    /// 获取当前同步方式配置
+    /// Get the configured sync method
     fn get_sync_method() -> SyncMethod {
         crate::settings::get_skill_sync_method()
     }
 
-    /// 同步 Skill 到应用目录（使用 symlink 或 copy）
+    /// Sync a Skill to an app directory (using symlink or copy)
     ///
-    /// 根据配置和平台选择最佳同步方式：
-    /// - Auto: 优先尝试 symlink，失败时回退到 copy
-    /// - Symlink: 仅使用 symlink
-    /// - Copy: 仅使用文件复制
+    /// Chooses the best sync method by configuration and platform:
+    /// - Auto: try symlink first, fall back to copy on failure
+    /// - Symlink: use symlink only
+    /// - Copy: use file copy only
     pub fn sync_to_app_dir(directory: &str, app: &AppType) -> Result<()> {
         if matches!(app, AppType::ClaudeDesktop) {
             return Ok(());
         }
 
-        // directory 可能来自被污染的 DB 行（如同步导入的远端快照），join 前必须校验。
+        // directory may come from a polluted DB row (e.g. a remote snapshot from a sync import),
+        // so it must be validated before join.
         let directory = Self::require_valid_directory(directory)?;
 
         let ssot_dir = Self::get_ssot_dir()?;
@@ -2623,7 +2674,7 @@ impl SkillService {
                     Self::remove_path(&dest)?;
                 }
 
-                // 优先尝试 symlink
+                // Try symlink first
                 match Self::create_symlink(&source, &dest) {
                     Ok(()) => {
                         log::debug!("Skill {directory} 已通过 symlink 同步到 {app:?}");
@@ -2637,7 +2688,7 @@ impl SkillService {
                         );
                     }
                 }
-                // Fallback 到 copy
+                // Fall back to copy
                 Self::replace_dest_with_copy(&source, &dest, &directory)?;
                 log::debug!("Skill {directory} 已通过复制同步到 {app:?}");
             }
@@ -2657,25 +2708,25 @@ impl SkillService {
         Ok(())
     }
 
-    /// 复制 Skill 到应用目录（保留用于向后兼容）
+    /// Copy a Skill to an app directory (kept for backward compatibility)
     #[deprecated(note = "请使用 sync_to_app_dir() 代替")]
     pub fn copy_to_app(directory: &str, app: &AppType) -> Result<()> {
         Self::sync_to_app_dir(directory, app)
     }
 
-    /// 删除路径（支持 symlink 和真实目录）
+    /// Delete a path (supports symlinks and real directories)
     fn remove_path(path: &Path) -> Result<()> {
         if Self::is_symlink(path) {
-            // 符号链接：仅删除链接本身，不影响源文件
+            // Symbolic link: delete only the link itself, without affecting the source files
             #[cfg(unix)]
             fs::remove_file(path)?;
             #[cfg(windows)]
-            fs::remove_dir(path)?; // Windows 的目录 symlink 需要用 remove_dir
+            fs::remove_dir(path)?; // A directory symlink on Windows needs remove_dir
         } else if path.is_dir() {
-            // 真实目录：递归删除
+            // Real directory: delete recursively
             fs::remove_dir_all(path)?;
         } else if path.exists() {
-            // 普通文件
+            // Regular file
             fs::remove_file(path)?;
         }
         Ok(())
@@ -2738,7 +2789,7 @@ impl SkillService {
         Ok(())
     }
 
-    /// 判断路径是否为指向 SSOT 目录内的符号链接。
+    /// Check whether a path is a symbolic link pointing into the SSOT directory.
     fn is_symlink_to_ssot(path: &Path, ssot_dir: &Path) -> bool {
         if !Self::is_symlink(path) {
             return false;
@@ -2765,7 +2816,7 @@ impl SkillService {
         canonical_target.starts_with(&canonical_ssot)
     }
 
-    /// 从应用目录删除 Skill（支持 symlink 和真实目录）
+    /// Delete a Skill from an app directory (supports symlinks and real directories)
     pub fn remove_from_app(directory: &str, app: &AppType) -> Result<()> {
         Self::remove_from_app_preserving(directory, app, None)
     }
@@ -2779,8 +2830,9 @@ impl SkillService {
             return Ok(());
         }
 
-        // directory 可能来自被污染的 DB 行（如同步导入的远端快照），
-        // 这里执行的是删除操作，join 前必须校验，防止任意目录删除。
+        // directory may come from a polluted DB row (e.g. a remote snapshot from a sync import);
+        // what runs here is a deletion, so it must be validated before join to prevent deleting
+        // arbitrary directories.
         let directory = Self::require_valid_directory(directory)?;
 
         let ssot_dir = Self::get_ssot_dir()?;
@@ -2804,16 +2856,18 @@ impl SkillService {
         Ok(())
     }
 
-    /// 同步所有已启用的 Skills 到指定应用
+    /// Sync all enabled Skills to the specified app
     pub fn sync_to_app(db: &Arc<Database>, app: &AppType) -> Result<()> {
         let _state_guard = skill_state_read_guard();
         Self::sync_to_app_unlocked(db, app).map(|_| ())
     }
 
-    /// Skills 不由 `sync_to_app` 投影的应用：Claude Desktop、OpenClaw 不支持 Skills，
-    /// Pi 没有数据库列、按目录是否存在现算。这些应用的 skills 目录不归 MultiClaude 管，
-    /// 同步时一个字节都不能碰——OpenClaw 自己的 `~/.openclaw/skills` 里和受管
-    /// Skill 同名的真实目录，否则会被当成「已关掉的投影」删掉。
+    /// Apps whose Skills are not projected by `sync_to_app`: Claude Desktop and OpenClaw do not
+    /// support Skills, and Pi has no database column and computes it from whether the directory
+    /// exists. The skills directories of these apps are not managed by MultiClaude, and syncing
+    /// must not touch a single byte of them; otherwise a real directory in OpenClaw's own
+    /// `~/.openclaw/skills` with the same name as a managed Skill would be deleted as a
+    /// "turned-off projection".
     fn is_sync_managed_app(app: &AppType) -> bool {
         !matches!(
             app,
@@ -2821,8 +2875,9 @@ impl SkillService {
         )
     }
 
-    /// 「立即重新同步」：按数据库里的开关和当前同步方式，把 Skill 重新投影到各应用目录，
-    /// 逐应用报告结果（Claude Desktop、OpenClaw、Pi 不由这里同步，不在结果里）。
+    /// 「立即重新同步」 (Resync now): re-project Skills to each app directory according to the toggles in
+    /// the database and the current sync method, and report the result per app (Claude Desktop,
+    /// OpenClaw and Pi are not synced here and are not in the result).
     pub fn resync_all_apps(db: &Arc<Database>) -> Vec<SkillAppSyncOutcome> {
         let _state_guard = skill_state_read_guard();
         AppType::all()
@@ -2846,7 +2901,8 @@ impl SkillService {
     }
 
     /// Caller must hold either the Skills state read or write guard.
-    /// 返回同步失败、被跳过的 Skill（整个应用失败时返回 Err）。
+    /// Returns the Skills that failed to sync and were skipped (returns Err when the whole app
+    /// fails).
     fn sync_to_app_unlocked(db: &Arc<Database>, app: &AppType) -> Result<Vec<SkillSyncFailure>> {
         let mut failed = Vec::new();
         if !Self::is_sync_managed_app(app) {
@@ -2889,9 +2945,10 @@ impl SkillService {
 
         for skill in skills.values() {
             if skill.apps.is_enabled_for(app) {
-                // 逐条容错而非 `?` 传播：本函数在切换供应商时被调用，一条脏
-                // directory（存量点开头目录、或同步导入灌进来的行）不得让整个
-                // 应用的 skill 同步全部失效。
+                // Tolerate errors item by item instead of propagating with `?`: this function is
+                // called when switching providers, and one dirty directory (an existing one
+                // starting with a dot, or a row loaded by a sync import) must not break the skill
+                // sync of the whole app.
                 if let Err(err) = Self::sync_to_app_dir(&skill.directory, app) {
                     log::warn!(
                         "同步 skill {} 到 {app:?} 失败，跳过该条: {err}",
@@ -2908,9 +2965,9 @@ impl SkillService {
         Ok(failed)
     }
 
-    // ========== 发现功能（保留原有逻辑）==========
+    // ========== Discovery (original logic kept) ==========
 
-    /// 列出所有可发现的技能（从仓库获取）
+    /// List all discoverable skills (fetched from the repositories)
     pub async fn discover_available(
         &self,
         repos: Vec<SkillRepo>,
@@ -2918,7 +2975,8 @@ impl SkillService {
         Ok(self.discover_available_report(repos).await?.skills)
     }
 
-    /// 发现可安装的 Skill，并逐仓库报告没读到的仓库（停用的仓库不读也不报）。
+    /// Discover installable Skills, and report per repository the repositories that could not be
+    /// read (disabled repositories are neither read nor reported).
     pub async fn discover_available_report(
         &self,
         repos: Vec<SkillRepo>,
@@ -2926,7 +2984,7 @@ impl SkillService {
         let mut skills = Vec::new();
         let mut failures = Vec::new();
 
-        // 仅使用启用的仓库
+        // Use only enabled repositories
         let enabled_repos: Vec<SkillRepo> = repos.into_iter().filter(|repo| repo.enabled).collect();
 
         let fetch_tasks = enabled_repos
@@ -2946,28 +3004,28 @@ impl SkillService {
             }
         }
 
-        // 去重并排序
+        // Deduplicate and sort
         Self::deduplicate_discoverable_skills(&mut skills);
         skills.sort_by_key(|skill| skill.name.to_lowercase());
 
         Ok(SkillDiscoveryResult { skills, failures })
     }
 
-    /// 列出所有技能（兼容旧 API）
+    /// List all skills (compatible with the old API)
     pub async fn list_skills(
         &self,
         repos: Vec<SkillRepo>,
         db: &Arc<Database>,
     ) -> Result<Vec<Skill>> {
-        // 获取可发现的技能
+        // Get the discoverable skills
         let discoverable = self.discover_available(repos).await?;
 
-        // 获取已安装的技能
+        // Get the installed skills
         let installed = db.get_all_installed_skills()?;
         let installed_dirs: HashSet<String> =
             installed.values().map(|s| s.directory.clone()).collect();
 
-        // 转换为 Skill 格式
+        // Convert to the Skill format
         let mut skills: Vec<Skill> = discoverable
             .into_iter()
             .map(|d| {
@@ -2990,7 +3048,7 @@ impl SkillService {
             })
             .collect();
 
-        // 添加本地已安装但不在仓库中的技能
+        // Add skills that are installed locally but not in any repository
         for skill in installed.values() {
             let already_in_list = skills.iter().any(|s| {
                 let s_install_name = Path::new(&s.directory)
@@ -3020,7 +3078,7 @@ impl SkillService {
         Ok(skills)
     }
 
-    /// 从仓库获取技能列表
+    /// Get the skill list from a repository
     async fn fetch_repo_skills(&self, repo: &SkillRepo) -> Result<Vec<DiscoverableSkill>> {
         let (temp_guard, resolved_branch) =
             timeout(std::time::Duration::from_secs(60), self.download_repo(repo))
@@ -3036,7 +3094,7 @@ impl SkillService {
         Ok(skills)
     }
 
-    /// 递归扫描目录查找 SKILL.md
+    /// Recursively scan the directory looking for SKILL.md
     fn scan_dir_recursive(
         &self,
         current_dir: &Path,
@@ -3084,7 +3142,7 @@ impl SkillService {
         Ok(())
     }
 
-    /// 从 SKILL.md 构建技能对象
+    /// Build a skill object from SKILL.md
     fn build_skill_from_metadata(
         &self,
         skill_md: &Path,
@@ -3106,12 +3164,12 @@ impl SkillService {
         })
     }
 
-    /// 解析技能元数据
+    /// Parse the skill metadata
     fn parse_skill_metadata(&self, path: &Path) -> Result<SkillMetadata> {
         Self::parse_skill_metadata_static(path)
     }
 
-    /// 静态方法：解析技能元数据
+    /// Static method: parse the skill metadata
     fn parse_skill_metadata_static(path: &Path) -> Result<SkillMetadata> {
         let content = fs::read_to_string(path)?;
         let content = content.trim_start_matches('\u{feff}');
@@ -3133,7 +3191,8 @@ impl SkillService {
         Ok(meta)
     }
 
-    /// 从 SKILL.md 读取名称和描述，不存在则用目录名兜底
+    /// Read the name and description from SKILL.md, falling back to the directory name if it does
+    /// not exist
     fn read_skill_name_desc(skill_md: &Path, fallback_name: &str) -> (String, Option<String>) {
         if skill_md.exists() {
             match Self::parse_skill_metadata_static(skill_md) {
@@ -3148,7 +3207,8 @@ impl SkillService {
         }
     }
 
-    /// 校验并规范化技能源路径（允许多级目录），拒绝路径穿越和绝对路径
+    /// Validate and normalize a skill source path (multi-level directories allowed), rejecting
+    /// path traversal and absolute paths
     fn sanitize_skill_source_path(raw: &str) -> Option<PathBuf> {
         let trimmed = raw.trim();
         if trimmed.is_empty() {
@@ -3180,16 +3240,18 @@ impl SkillService {
         has_component.then_some(normalized)
     }
 
-    /// 校验并规范化安装目录名（最终落盘目录名，仅单段）
+    /// Validate and normalize the install directory name (the final on-disk directory name, a
+    /// single segment only)
     fn sanitize_install_name(raw: &str) -> Option<String> {
         let trimmed = raw.trim();
         if trimmed.is_empty() {
             return None;
         }
 
-        // 显式拒绝两种分隔符，不能依赖 components() 的平台语义：
-        // `\` 在 Linux/macOS 上不是分隔符，会被当成合法单段名放行，
-        // 但同一个值同步/还原到 Windows 上就变成了嵌套路径。
+        // Reject both separators explicitly instead of relying on the platform semantics of
+        // components(): `\` is not a separator on Linux/macOS and would be let through as a valid
+        // single-segment name, but the same value synced/restored to Windows becomes a nested
+        // path.
         if trimmed.contains('/') || trimmed.contains('\\') {
             return None;
         }
@@ -3213,16 +3275,19 @@ impl SkillService {
         }
     }
 
-    /// 校验来自 DB 行 / 备份 meta.json 等外部来源的 directory 字段。
+    /// Validate a directory field coming from external sources such as DB rows / backup meta.json.
     ///
-    /// 存储值按构造本应是单段安装名（见 sanitize_install_name），但有两个入口
-    /// 会绕过安装期校验：同步导入的远端快照直接灌库（raw SQL），以及手工放置 /
-    /// 不可信备份里的 meta.json。任何把它 join 进文件系统路径的使用点（尤其是
-    /// remove_dir_all 这类删除操作）必须先过这道校验，拒绝路径穿越。
+    /// By construction the stored value should be a single-segment install name (see
+    /// sanitize_install_name), but two entry points bypass install-time validation: remote
+    /// snapshots from a sync import loaded straight into the database (raw SQL), and meta.json
+    /// from manual placement / untrusted backups. Every place that joins it into a file system
+    /// path (especially deletions such as remove_dir_all) must pass this check first to reject
+    /// path traversal.
     ///
-    /// 只校验、不归一化：`sanitize_install_name` 会 `trim()`，若拿它的返回值替换
-    /// 原值，磁盘上真实带空格的目录名就再也 join 不中。所以这里要求归一化结果与
-    /// 原值逐字相同，否则一律视为非法。
+    /// It only validates and does not normalize: `sanitize_install_name` calls `trim()`, and if
+    /// its return value replaced the original, a directory name on disk that really has spaces
+    /// could never be joined again. So the normalized result is required to be
+    /// character-for-character identical to the original, otherwise it is considered invalid.
     fn require_valid_directory(directory: &str) -> Result<String> {
         match Self::sanitize_install_name(directory) {
             Some(normalized) if normalized == directory => Ok(normalized),
@@ -3232,17 +3297,19 @@ impl SkillService {
         }
     }
 
-    /// GitHub 账号名（user / org login）。
+    /// GitHub account name (user / org login).
     ///
-    /// 只放行 ASCII 字母数字与 `-`。这比 GitHub 自身的规则更严，但该字段会被拼进
-    /// 下载 URL，任何 `/`、`.`、`%`、`\` 都可能改写请求落点（见 validate_repo_ref）。
+    /// Only ASCII letters, digits and `-` are allowed. This is stricter than GitHub's own rules,
+    /// but this field is concatenated into the download URL, and any `/`, `.`, `%` or `\` could
+    /// rewrite where the request lands (see validate_repo_ref).
     fn is_valid_github_owner(owner: &str) -> bool {
         !owner.is_empty()
             && owner.len() <= 39
             && owner.chars().all(|c| c.is_ascii_alphanumeric() || c == '-')
     }
 
-    /// GitHub 仓库名。允许 `.` `-` `_`，但整体不能是 `.` 或 `..`。
+    /// GitHub repository name. `.` `-` `_` are allowed, but the whole name must not be `.` or
+    /// `..`.
     fn is_valid_github_repo_name(name: &str) -> bool {
         !name.is_empty()
             && name.len() <= 100
@@ -3253,19 +3320,24 @@ impl SkillService {
                 .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '_'))
     }
 
-    /// git 分支名。
+    /// git branch name.
     ///
-    /// 分支名合法含 `/`（`feature/x`），所以不能整体禁掉分隔符——按段做白名单。
-    /// 逐段 `!starts_with('.')` 比整体 `contains("..")` 更稳：它同时挡掉 `a/./b`、
-    /// `a/.../b` 这类变形。除 `git check-ref-format` 的规则外还额外禁掉 `#` 与 `%`：
-    /// 前者会把 URL 后半截变成 fragment，后者可用百分号编码绕过字符检查。
+    /// Branch names may legitimately contain `/` (`feature/x`), so the separator cannot be banned
+    /// outright: allowlist segment by segment. Checking `!starts_with('.')` per segment is more
+    /// robust than `contains("..")` on the whole: it also blocks variants such as `a/./b` and
+    /// `a/.../b`. On top of the `git check-ref-format` rules, `#` and `%` are also banned: the
+    /// former turns the rest of the URL into a fragment, and the latter can bypass the character
+    /// check through percent encoding.
     fn is_valid_git_branch(branch: &str) -> bool {
-        // 空串和 "HEAD" 都是 `download_repo` 的哨兵，语义都是「用仓库默认分支」：
-        // 分支候选表对两者一视同仁地跳过，改试 main / master，所以它们**永远不会
-        // 被拼进 URL**，也就没有可校验的攻击面。空串必须放行——`skill_repos` 的
-        // 存量行可以是空 branch（建表默认值是 'main'，但不禁止空串），前端两处
-        // `repo.branch || "main"` 就是照着这个前提写的。把它当非法会让那些仓库
-        // 在 download_repo 第一行就报 INVALID_REPO_REF，技能面板直接列不出来。
+        // The empty string and "HEAD" are both sentinels of `download_repo`, meaning "use the
+        // repository's default branch": the branch candidate list skips both alike and tries main
+        // / master instead, so they are **never concatenated into the URL** and have no attack
+        // surface to validate. The empty string must be let through: existing `skill_repos` rows
+        // may have an empty branch (the column default at table creation is 'main', but empty
+        // strings are not forbidden), and the two `repo.branch || "main"` uses in the frontend
+        // are written on exactly this premise. Treating it as invalid would make those
+        // repositories report INVALID_REPO_REF on the first line of download_repo, and the skills
+        // panel could not list them at all.
         if branch.is_empty() || branch.eq_ignore_ascii_case("HEAD") {
             return true;
         }
@@ -3278,8 +3350,8 @@ impl SkillService {
         if branch.contains("@{") {
             return false;
         }
-        // `is_ascii_control()` 的范围是 U+0000..=U+001F **加上** U+007F DELETE，
-        // 所以不需要另外再点名 DEL。
+        // The range of `is_ascii_control()` is U+0000..=U+001F **plus** U+007F DELETE, so DEL
+        // does not need to be named separately.
         if branch
             .chars()
             .any(|c| c.is_ascii_control() || " ~^:?*[\\#%".contains(c))
@@ -3294,13 +3366,15 @@ impl SkillService {
         })
     }
 
-    /// 校验一组仓库坐标，用于任何会被拼进 github.com URL 的地方。
+    /// Validate a set of repository coordinates, used everywhere they are concatenated into a
+    /// github.com URL.
     ///
-    /// 动机：`download_repo` 把 owner/name/branch 直接 format 进
-    /// `https://github.com/{owner}/{name}/archive/refs/heads/{branch}.zip`，而 URL
-    /// 解析会消解点段——branch 写成 `../../../releases/download/v1/evil` 时，落点变成
-    /// 该仓库的 **release asset**，即攻击者可上传的任意字节。归档内容一旦可控，
-    /// 解压路径校验就成了唯一防线，所以这一层必须堵死。
+    /// Motivation: `download_repo` formats owner/name/branch directly into
+    /// `https://github.com/{owner}/{name}/archive/refs/heads/{branch}.zip`, and URL parsing
+    /// collapses dot segments: when branch is written as `../../../releases/download/v1/evil`, the
+    /// request lands on a **release asset** of the repository, that is, arbitrary bytes an
+    /// attacker can upload. Once the archive content is controllable, the extraction path
+    /// validation is the only line of defense, so this layer must be sealed.
     pub(crate) fn validate_repo_ref(owner: &str, name: &str, branch: &str) -> Result<()> {
         if !Self::is_valid_github_owner(owner) || !Self::is_valid_github_repo_name(name) {
             return Err(anyhow!(format_skill_error(
@@ -3319,10 +3393,12 @@ impl SkillService {
         Ok(())
     }
 
-    /// 出口断言：URL 拼好后再确认它确实指向预期的 github.com 路径。
+    /// Exit assertion: after the URL is built, confirm once more that it really points to the
+    /// expected github.com path.
     ///
-    /// 这是纵深防御——即便上面的字符集校验将来漏了某种变形（百分号编码、新的
-    /// 分隔符语义等），这里也能拦住落点被改写的请求。
+    /// This is defense in depth: even if the character set validation above misses some variant in
+    /// the future (percent encoding, new separator semantics, etc.), requests whose destination
+    /// was rewritten are still stopped here.
     fn assert_github_archive_url(url: &str, owner: &str, name: &str) -> Result<()> {
         let parsed = url::Url::parse(url).map_err(|e| anyhow!("Invalid archive URL: {e}"))?;
         let expected_prefix = format!("/{owner}/{name}/archive/refs/heads/");
@@ -3339,10 +3415,11 @@ impl SkillService {
         Ok(())
     }
 
-    /// 在目录树中查找名称匹配且包含 SKILL.md 的子目录
+    /// Find a subdirectory in the directory tree whose name matches and which contains SKILL.md
     ///
-    /// 用于 skills.sh 安装回退：API 只返回 skillId（如 "find-skills"），
-    /// 但实际文件可能在仓库子目录中（如 "skills/find-skills"）。
+    /// Used as the skills.sh install fallback: the API only returns the skillId (e.g.
+    /// "find-skills"), but the actual files may be in a subdirectory of the repository (e.g.
+    /// "skills/find-skills").
     fn find_skill_dir_by_name(root: &Path, target_name: &str) -> Option<PathBuf> {
         fn walk(dir: &Path, target: &str, depth: usize) -> Option<PathBuf> {
             if depth > 3 {
@@ -3371,8 +3448,8 @@ impl SkillService {
         walk(root, target_name, 0)
     }
 
-    /// 在仓库扫描结果中定位已安装的技能：已保存的源路径优先，其次目录名，
-    /// metadata name 仅作唯一兜底。
+    /// Locate an installed skill in the repository scan results: the saved source path comes
+    /// first, then the directory name, and the metadata name only as a fallback when unique.
     fn find_remote_skill_for_install<'a>(
         remote_skills: &'a [DiscoverableSkill],
         install_name: &str,
@@ -3410,27 +3487,33 @@ impl SkillService {
             })
     }
 
-    /// 将 discoverable skill 的目录信息重新解析为解压目录中的真实源目录。
+    /// Resolve the directory information of a discoverable skill again into the real source
+    /// directory in the extracted tree.
     ///
-    /// **核心原则：返回的目录必定含 `SKILL.md`**（以 SKILL.md 为锚点）。解析顺序：
-    /// 1. 直接相对路径命中（如 `skills/foo`），校验含 `SKILL.md`——明确路径优先；
-    /// 2. 按安装名递归查找名字匹配 **且** 含 `SKILL.md` 的目录；
-    /// 3. 按 `SKILL.md` 的 metadata name 查找唯一匹配；
-    /// 4. 兜底：仓库根本身含 `SKILL.md`。
+    /// **Core principle: the returned directory always contains `SKILL.md`** (SKILL.md is the
+    ///  anchor). Resolution order:
+    /// 1. A direct relative path hit (such as `skills/foo`), verified to contain `SKILL.md`: an
+    ///    explicit path comes first;
+    /// 2. Search recursively by install name for a directory whose name matches **and** which
+    ///    contains `SKILL.md`;
+    /// 3. Look for a unique match by the metadata name in `SKILL.md`;
+    /// 4. Fallback: the repository root itself contains `SKILL.md`.
     fn resolve_skill_source_dir(root: &Path, raw_directory: &str) -> Option<PathBuf> {
         let source_rel = Self::sanitize_skill_source_path(raw_directory)?;
         let install_name = source_rel
             .file_name()
             .map(|n| n.to_string_lossy().to_string())?;
 
-        // 1. 直接相对路径命中（明确路径优先）——必须校验 SKILL.md，否则同名空壳目录
-        //    （如 ast-grep/agent-skill 根下的 plugin 包目录 ast-grep/）会被误判为源目录。
+        // 1. Direct relative path hit (an explicit path comes first): SKILL.md must be verified,
+        //    otherwise an empty shell directory of the same name (such as the plugin package
+        //    directory ast-grep/ at the root of ast-grep/agent-skill) would be mistaken for the
+        //    source directory.
         let direct = root.join(&source_rel);
         if direct.is_dir() && direct.join("SKILL.md").is_file() {
             return Some(direct);
         }
 
-        // 2. 按名字递归查找（find_skill_dir_by_name 已校验 SKILL.md）
+        // 2. Search recursively by name (find_skill_dir_by_name already verifies SKILL.md)
         if let Some(found) = Self::find_skill_dir_by_name(root, &install_name) {
             log::info!(
                 "Skill directory '{}' not found at direct path, using fallback: {}",
@@ -3440,8 +3523,9 @@ impl SkillService {
             return Some(found);
         }
 
-        // 3. skills.sh 的 skillId 可能与目录名不同；仅接受唯一 metadata 匹配，
-        //    避免同名 skill 因文件系统遍历顺序不同而随机安装。
+        // 3. The skillId of skills.sh may differ from the directory name; accept only a unique
+        //    metadata match, to avoid skills of the same name being installed at random depending
+        //    on the file system traversal order.
         if let Ok(skill_dirs) = Self::scan_skills_in_dir(root) {
             let mut metadata_matches = skill_dirs.into_iter().filter(|path| {
                 Self::parse_skill_metadata_static(&path.join("SKILL.md"))
@@ -3466,7 +3550,7 @@ impl SkillService {
             }
         }
 
-        // 4. 兜底：仓库根本身是 skill
+        // 4. Fallback: the repository root itself is a skill
         if root.join("SKILL.md").is_file() {
             log::info!(
                 "Skill directory '{}' not found, but SKILL.md exists at root, using repo root",
@@ -3478,8 +3562,9 @@ impl SkillService {
         None
     }
 
-    /// 由真实解析出的源目录推导 SKILL.md 在仓库内的相对文档路径（正斜杠）。
-    /// 两个参数都应是已 canonicalize 的路径（安装流程已做包含性校验）。
+    /// Derive the in-repository relative documentation path of SKILL.md (forward slashes) from the
+    /// actually resolved source directory. Both arguments should be canonicalized paths (the
+    /// install flow has already done the containment check).
     fn doc_path_for_source(repo_root: &Path, source: &Path) -> Option<String> {
         let rel = source.strip_prefix(repo_root).ok()?;
         let mut parts: Vec<String> = rel
@@ -3493,10 +3578,12 @@ impl SkillService {
         Some(parts.join("/"))
     }
 
-    /// 选择 readme_url 使用的仓库内文档路径：真实解析出的源目录优先，其次是
-    /// 旧 readme_url 中保存的路径，最后才按 directory 拼接。skills.sh 的
-    /// `directory` 只是 skillId（末级目录名），嵌套目录场景直接拼接会丢路径、
-    /// 文档链接 404（#6111），所以真实源目录必须排第一优先级。
+    /// Choose the in-repository documentation path used by readme_url: the actually resolved
+    /// source directory comes first, then the path saved in the old readme_url, and only last
+    /// concatenation from directory. The `directory` of skills.sh is only the skillId (the leaf
+    /// directory name), and concatenating it directly loses the path for nested directories,
+    /// giving a 404 documentation link (#6111), so the real source directory must have the highest
+    /// priority.
     fn choose_doc_path(
         resolved_source_doc_path: Option<String>,
         readme_url: Option<&str>,
@@ -3514,12 +3601,13 @@ impl SkillService {
         format!("{}/SKILL.md", directory.trim_end_matches('/'))
     }
 
-    /// 去重技能列表（基于完整 key，不同仓库的同名 skill 分开显示）
+    /// Deduplicate the skill list (based on the full key, so skills of the same name from
+    /// different repositories are shown separately)
     fn deduplicate_discoverable_skills(skills: &mut Vec<DiscoverableSkill>) {
         let mut seen = HashMap::new();
         skills.retain(|skill| {
-            // 使用完整 key（owner/repo:directory）作为唯一标识
-            // 这样不同仓库的同名 skill 会分开显示
+            // Use the full key (owner/repo:directory) as the unique identifier
+            // This way skills of the same name from different repositories are shown separately
             let unique_key = skill.key.to_lowercase();
             if let std::collections::hash_map::Entry::Vacant(e) = seen.entry(unique_key) {
                 e.insert(true);
@@ -3530,17 +3618,21 @@ impl SkillService {
         });
     }
 
-    /// 下载仓库
+    /// Download the repository
     ///
-    /// 这里是仓库坐标进入 URL 的**唯一收敛点**——`fetch_repo_skills`、`install`、
-    /// `check_updates`、`update_skill` 四条路径都经过它，而 `skill_repos` / `skills`
-    /// 两张表都会被同步导入的远端快照整表覆盖，入库校验管不住它们。所以主防线放这里。
+    /// This is the **only convergence point** where repository coordinates enter a URL: the four
+    /// paths `fetch_repo_skills`, `install`, `check_updates` and `update_skill` all go through it,
+    /// while both the `skill_repos` and `skills` tables can be overwritten wholesale by remote
+    /// snapshots from a sync import, which validation on insert cannot control. So the main line
+    /// of defense goes here.
     async fn download_repo(&self, repo: &SkillRepo) -> Result<(tempfile::TempDir, String)> {
         Self::validate_repo_ref(&repo.owner, &repo.name, &repo.branch)?;
 
-        // 守卫全程持有，成功后连同目录一起交给调用方（见 `extract_local_zip` 的说明）。
-        // 原来这里立刻 keep()，任何一步失败——下载超时、ARCHIVE_TOO_LARGE、解压出错
-        // ——都会把半个解压目录永久留在磁盘上，反复触发即可持续填盘。
+        // The guard is held throughout, and on success it is handed to the caller together with
+        // the directory (see the notes on `extract_local_zip`). This used to call keep() right
+        // away, so a failure at any step (download timeout, ARCHIVE_TOO_LARGE, extraction error)
+        // left a half-extracted directory on disk permanently, and triggering it repeatedly could
+        // keep filling the disk.
         let temp_dir = tempfile::tempdir()?;
         let temp_path = temp_dir.path().to_path_buf();
 
@@ -3573,8 +3665,9 @@ impl SkillService {
             match self.download_and_extract(&url, &temp_path).await {
                 Ok(_) => return Ok((temp_dir, branch.to_string())),
                 Err(e) => {
-                    // 每个分支各自重算预算，所以失败后必须把上一轮的残留清掉——
-                    // 否则 N 个候选分支等于 N 倍的落盘量堆在同一个目录里。
+                    // Each branch recomputes its own budget, so the leftovers of the previous
+                    // attempt must be removed after a failure; otherwise N candidate branches
+                    // would pile up N times the amount written to disk in the same directory.
                     let _ = fs::remove_dir_all(&temp_path);
                     let _ = fs::create_dir_all(&temp_path);
                     last_error = Some(e);
@@ -3586,7 +3679,7 @@ impl SkillService {
         Err(last_error.unwrap_or_else(|| anyhow::anyhow!("所有分支下载失败")))
     }
 
-    /// 下载并解压 ZIP
+    /// Download and extract the ZIP
     async fn download_and_extract(&self, url: &str, dest: &Path) -> Result<()> {
         let client = crate::proxy::http_client::get();
         let response = client.get(url).send().await?;
@@ -3604,9 +3697,11 @@ impl SkillService {
             )));
         }
 
-        // 逐块读并卡住压缩体大小：`response.bytes()` 会先把攻击者控制的整个归档
-        // 收进内存，之后才轮到 ZipArchive 和解压预算——那时候堆已经被吃光了。
-        // 不能只信 Content-Length（可以撒谎或缺失），必须按实际收到的字节数算。
+        // Read chunk by chunk and cap the compressed body size: `response.bytes()` would first
+        // pull the whole attacker-controlled archive into memory, and only afterwards would
+        // ZipArchive and the decompression budget get their turn, by which time the heap is
+        // already exhausted. Content-Length alone cannot be trusted (it can lie or be missing),
+        // so the count must be based on the bytes actually received.
         let mut response = response;
         let mut body: Vec<u8> = Vec::new();
         while let Some(chunk) = response.chunk().await? {
@@ -3626,9 +3721,11 @@ impl SkillService {
         Self::extract_repo_archive(archive, dest)
     }
 
-    /// 按预算把单个归档条目写出，累计超限即中止。
+    /// Write a single archive entry within the budget, aborting once the accumulated total exceeds
+    /// the limit.
     ///
-    /// 逐块累加而非读取归档头里声明的 size：那个值由归档作者填写，压缩炸弹会撒谎。
+    /// Accumulate chunk by chunk instead of reading the size declared in the archive header: that
+    /// value is filled in by the archive's author, and a zip bomb lies.
     fn copy_entry_within_budget<R: std::io::Read, W: std::io::Write>(
         reader: &mut R,
         writer: &mut W,
@@ -3645,10 +3742,12 @@ impl SkillService {
         }
     }
 
-    /// 把单个文件条目写到 `dest` 并计入归档预算，不足一个磁盘块的按一块补齐。
+    /// Write a single file entry to `dest` and charge it to the archive budget, rounding up to one
+    /// block when it is smaller than a disk block.
     ///
-    /// 解压路径（远端归档、本地 ZIP）与 symlink 物化都经这里落盘，保证"一个文件
-    /// 至少一块"的计费只有一处定义。
+    /// Both the extraction paths (remote archive, local ZIP) and symlink materialization write
+    /// through here, which guarantees that the "a file costs at least one block" accounting is
+    /// defined in only one place.
     fn write_file_within_budget<R: std::io::Read>(
         reader: &mut R,
         dest: &Path,
@@ -3664,21 +3763,22 @@ impl SkillService {
         Ok(())
     }
 
-    /// 读取 symlink 条目声明的目标路径。
+    /// Read the target path declared by a symlink entry.
     ///
-    /// 这条分支曾是唯一一处不经预算的解压：`read_to_string` 直接把整条解压流吞进
-    /// 内存，而 zip 2.4.2 的 `make_reader`（read.rs:437-449）只叠了 CRC 校验，
-    /// **没有**按声明的 uncompressed_size 截断。于是一个打着 symlink 标志、
-    /// deflate 后能膨胀到数 GB 的条目就是一颗内存炸弹，且预算读数全程为 0。
+    /// This branch used to be the only decompression that did not go through the budget:
+    /// `read_to_string` swallowed the entire decompressed stream into memory, and `make_reader` of
+    /// zip 2.4.2 (read.rs:437-449) only layers a CRC check on top and does **not** truncate at the
+    /// declared uncompressed_size. So an entry flagged as a symlink that expands to several GB
+    /// after deflate is a memory bomb, with the budget reading 0 the whole time.
     ///
-    /// 超长或非 UTF-8 一律返回 `None` 让调用方跳过：合法的 symlink 目标是一条
-    /// 路径，这两种形状都不可能是真实数据。
+    /// Anything too long or not UTF-8 returns `None` so the caller skips it: a valid symlink
+    /// target is a path, and neither of these shapes can be real data.
     fn read_symlink_target<R: std::io::Read>(
         reader: &mut R,
         total_bytes: &mut u64,
     ) -> Result<Option<String>> {
         let mut raw = Vec::new();
-        // 多读一个字节，用来区分"正好到上限"和"被截断"
+        // Read one extra byte, to distinguish "exactly at the limit" from "truncated"
         let mut limited = std::io::Read::take(reader, MAX_SYMLINK_TARGET_BYTES + 1);
         std::io::Read::read_to_end(&mut limited, &mut raw)?;
         if raw.len() as u64 > MAX_SYMLINK_TARGET_BYTES {
@@ -3690,12 +3790,13 @@ impl SkillService {
             .map(|target| target.trim().to_string()))
     }
 
-    /// 建目录并按**实际新建的层数**计费。
+    /// Create directories and charge by the **number of levels actually created**.
     ///
-    /// `create_dir_all` 会一次性把缺失的父目录全建出来，所以一个条目名
-    /// `a/a/…/a/f.txt` 可以隐式造出几百层目录。只在 symlink 物化那条路径上给目录
-    /// 计费是不够的：常规解压这条路上，不到 10_000 个条目照样能造出数百万目录，
-    /// 而内容字节几乎为零。
+    /// `create_dir_all` creates all missing parent directories at once, so a single entry name
+    /// `a/a/…/a/f.txt` can implicitly create several hundred levels of directories. Charging for
+    /// directories only on the symlink materialization path is not enough: on the regular
+    /// extraction path, fewer than 10_000 entries can still create millions of directories with
+    /// almost no content bytes.
     fn create_dir_all_within_budget(path: &Path, total_bytes: &mut u64) -> Result<()> {
         let missing = path.ancestors().take_while(|p| !p.exists()).count() as u64;
         if missing > 0 {
@@ -3705,12 +3806,13 @@ impl SkillService {
         Ok(())
     }
 
-    /// 归档预算的唯一扣费点。
+    /// The only charging point of the archive budget.
     ///
-    /// 抽出来是因为「写文件内容」不是归档能消耗的唯一资源：symlink 物化出来的
-    /// 目录一个字节都不写，但每一个都要占 inode 与一个目录块，而第二遍的
-    /// symlink 解析可以让目录数量按层数指数增长。只按内容字节计费时，一个全是
-    /// 空目录的归档能把预算读数一直停在 0。
+    /// It was factored out because "writing file content" is not the only resource an archive can
+    /// consume: directories materialized from symlinks write not a single byte, yet each takes an
+    /// inode and a directory block, and symlink resolution in the second pass can make the number
+    /// of directories grow exponentially with depth. When charging only by content bytes, an
+    /// archive made entirely of empty directories could keep the budget reading at 0.
     fn charge_archive_budget(total_bytes: &mut u64, amount: u64) -> Result<()> {
         if total_bytes.saturating_add(amount) > MAX_ARCHIVE_TOTAL_BYTES {
             let limit_mb = (MAX_ARCHIVE_TOTAL_BYTES / 1024 / 1024).to_string();
@@ -3724,9 +3826,11 @@ impl SkillService {
         Ok(())
     }
 
-    /// 把 GitHub 仓库归档解压到 `dest`（剥掉归档自带的一层根目录）。
+    /// Extract a GitHub repository archive into `dest` (stripping the single root directory the
+    /// archive carries).
     ///
-    /// 与 `download_and_extract` 分离，使 zip-slip 防护可在不联网的情况下被单测覆盖。
+    /// Separated from `download_and_extract` so that the zip-slip protection can be covered by
+    /// unit tests without network access.
     fn extract_repo_archive<R: std::io::Read + std::io::Seek>(
         mut archive: zip::ZipArchive<R>,
         dest: &Path,
@@ -3743,9 +3847,10 @@ impl SkillService {
             )));
         };
 
-        // 归档字节完全由第三方控制（仓库可经 deeplink 添加），所以解压必须限量，
-        // 否则一个几 MB 的压缩炸弹就能塞满磁盘。webdav_sync/archive.rs 早有同款
-        // 双重上限，这条下载路径一直没有。
+        // The archive bytes are entirely controlled by a third party (repositories can be added
+        // via deeplink), so extraction must be capped, otherwise a zip bomb of a few MB could
+        // fill the disk. webdav_sync/archive.rs has long had the same double limit, but this
+        // download path never did.
         if archive.len() > MAX_ARCHIVE_ENTRIES {
             let count = archive.len().to_string();
             let limit = MAX_ARCHIVE_ENTRIES.to_string();
@@ -3757,29 +3862,33 @@ impl SkillService {
         }
         let mut total_bytes: u64 = 0;
 
-        // 第一遍：解压普通文件和目录，收集 symlink 条目
+        // First pass: extract regular files and directories, and collect symlink entries
         let mut symlinks: Vec<(PathBuf, String)> = Vec::new();
 
         for i in 0..archive.len() {
             let mut file = archive.by_index(i)?;
-            // 第一道：enclosed_name() 拒绝绝对路径、盘符前缀，以及净深度为负
-            // （即逃出归档自身根目录）的条目。skill 仓库可由 deeplink 添加，
-            // 压缩包内容属第三方可控输入。
+            // First line: enclosed_name() rejects absolute paths, drive prefixes, and entries
+            // with a negative net depth (that is, escaping the archive's own root directory).
+            // Skill repositories can be added by deeplink, and the archive content is third-party
+            // controllable input.
             let Some(safe_path) = file.enclosed_name() else {
                 log::warn!("跳过不安全的压缩包条目: {}", file.name());
                 continue;
             };
 
-            // GitHub 归档统一带一层 `<repo>-<branch>/` 根目录，需剥掉后再落盘。
+            // GitHub archives always carry one `<repo>-<branch>/` root directory, which must be
+            // stripped before writing to disk.
             let Ok(relative_path) = safe_path.strip_prefix(&root_name) else {
                 continue;
             };
 
-            // 第二道：enclosed_name() 的保证是相对**归档根**的，且它不规范化路径
-            // ——`..` 会原样留在返回值里。上面剥掉 root_name 等于花掉一级深度预算，
-            // 于是 `repo-main/../evil` 这类条目仍能落到 dest 之外（Unix 逃一层；
-            // Windows 上 root_name 可含反斜杠而被当作多段，逃逸深度随之放大）。
-            // 因此 join 之前必须对**实际使用的相对路径**再验一次。
+            // Second line: the guarantee of enclosed_name() is relative to the **archive root**,
+            // and it does not normalize the path: `..` stays in the return value as is. Stripping
+            // root_name above amounts to spending one level of the depth budget, so entries such
+            // as `repo-main/../evil` can still land outside dest (escaping one level on Unix; on
+            // Windows root_name may contain backslashes and be treated as several segments, which
+            // increases the escape depth accordingly). So the **relative path actually used**
+            // must be verified once more before join.
             if relative_path
                 .components()
                 .any(|c| matches!(c, Component::ParentDir))
@@ -3806,21 +3915,22 @@ impl SkillService {
                 if let Some(parent) = outpath.parent() {
                     Self::create_dir_all_within_budget(parent, &mut total_bytes)?;
                 }
-                // 按实际写入的字节累计，而不是信任归档头里声明的 size——
-                // 压缩炸弹的声明值可以是假的。
+                // Accumulate by the bytes actually written instead of trusting the size declared
+                // in the archive header: the declared value of a zip bomb can be fake.
                 Self::write_file_within_budget(&mut file, &outpath, &mut total_bytes)?;
             }
         }
 
-        // 第二遍：解析 symlink，将目标内容复制到 symlink 位置
+        // Second pass: resolve symlinks and copy the target content to the symlink location
         Self::resolve_symlinks_in_dir(dest, &symlinks, &mut total_bytes)?;
 
         Ok(())
     }
 
-    /// 与 `copy_dir_recursive` 同语义，但把写出的字节计入归档总预算。
-    /// 仅用于解压期间物化 symlink——常规的目录复制（安装、备份、迁移）不该受
-    /// 归档预算约束，所以两个函数刻意不合并。
+    /// Same semantics as `copy_dir_recursive`, but counts the bytes written against the total
+    /// archive budget. Used only for materializing symlinks during extraction: regular directory
+    /// copies (install, backup, migration) should not be constrained by the archive budget, so the
+    /// two functions are deliberately not merged.
     fn copy_dir_within_budget(src: &Path, dest: &Path, total_bytes: &mut u64) -> Result<()> {
         Self::create_dir_all_within_budget(dest, total_bytes)?;
 
@@ -3839,14 +3949,15 @@ impl SkillService {
         Ok(())
     }
 
-    /// 复制单个文件并计入归档总预算，复用 `write_file_within_budget` 以保证
-    /// 上限、最小计费与报错文案只有一处定义。
+    /// Copy a single file and charge it to the total archive budget, reusing
+    /// `write_file_within_budget` so that the limit, the minimum charge and the error message are
+    /// defined in only one place.
     fn copy_file_within_budget(src: &Path, dest: &Path, total_bytes: &mut u64) -> Result<()> {
         let mut reader = fs::File::open(src)?;
         Self::write_file_within_budget(&mut reader, dest, total_bytes)
     }
 
-    /// 递归复制目录
+    /// Copy a directory recursively
     fn copy_dir_recursive(src: &Path, dest: &Path) -> Result<()> {
         fs::create_dir_all(dest)?;
 
@@ -3869,8 +3980,9 @@ impl SkillService {
         skill: &InstalledSkill,
         excluded_path: Option<&Path>,
     ) -> Result<Option<PathBuf>> {
-        // 返回值会被整目录复制进 ~/.multiclaude/skill-backups/ 并由 get_skill_backups
-        // 在界面上列出——脏 directory 在这里等于任意文件读取 + 外泄通道。
+        // The return value is copied as a whole directory into ~/.multiclaude/skill-backups/ and
+        // listed in the UI by get_skill_backups: a dirty directory here amounts to an arbitrary
+        // file read + exfiltration channel.
         let directory = Self::require_valid_directory(&skill.directory)?;
 
         let ssot_path = Self::get_ssot_dir()?.join(&directory);
@@ -4026,27 +4138,28 @@ impl SkillService {
         Ok(Some(backup_path))
     }
 
-    /// 解析 ZIP 中的符号链接：将目标内容复制到 symlink 位置
+    /// Resolve symbolic links in a ZIP: copy the target content to the symlink location
     ///
-    /// GitHub ZIP 归档保留了 symlink 元数据，解压时可通过 `is_symlink()` 检测。
-    /// 此方法将 symlink 解析为实际文件/目录内容（而非创建真实 symlink），
-    /// 以确保跨平台兼容且 skill 内容自包含。
+    /// GitHub ZIP archives preserve symlink metadata, which can be detected during extraction with
+    /// `is_symlink()`. This method resolves symlinks into actual file/directory content (instead
+    /// of creating real symlinks), to ensure cross-platform compatibility and self-contained skill
+    /// content.
     fn resolve_symlinks_in_dir(
         base_dir: &Path,
         symlinks: &[(PathBuf, String)],
         total_bytes: &mut u64,
     ) -> Result<()> {
-        // 规范化 base_dir（macOS 上 /tmp → /private/tmp，需保持一致）
+        // Canonicalize base_dir (on macOS /tmp → /private/tmp, which must be kept consistent)
         let canonical_base = base_dir
             .canonicalize()
             .unwrap_or_else(|_| base_dir.to_path_buf());
 
         for (link_path, target) in symlinks {
-            // 计算 symlink 的父目录，然后拼接目标的相对路径
+            // Compute the symlink's parent directory, then append the target's relative path
             let parent = link_path.parent().unwrap_or(base_dir);
             let resolved = parent.join(target);
 
-            // 规范化路径（解析 .. 等）
+            // Canonicalize the path (resolving .. etc.)
             let resolved = match resolved.canonicalize() {
                 Ok(p) => p,
                 Err(_) => {
@@ -4059,7 +4172,7 @@ impl SkillService {
                 }
             };
 
-            // 安全检查一：确保目标在 base_dir 内（防止路径穿越）
+            // Safety check one: make sure the target is inside base_dir (prevents path traversal)
             if !resolved.starts_with(&canonical_base) {
                 log::warn!(
                     "Symlink 目标超出仓库范围，跳过: {} -> {}",
@@ -4069,23 +4182,29 @@ impl SkillService {
                 continue;
             }
 
-            // 安全检查二：目标不能包含 link 自身。上面那条防的是「跑出 base」，
-            // 防不住「套进自己」——`dir/link -> ..` 解析后正是 base 本身，完全
-            // 合规，随后递归复制会把归档根复制进自己的子目录；每递归一层都重新
-            // 看到刚落盘的副本，目录树逐层膨胀直到 PATH_MAX 才失败。
+            // Safety check two: the target must not contain the link itself. The check above
+            // guards against "running out of base" but not against "nesting into itself":
+            // `dir/link -> ..` resolves to base itself, which is fully compliant, and the
+            // recursive copy that follows would copy the archive root into its own subdirectory;
+            // at each level of recursion it sees the freshly written copy again, and the
+            // directory tree grows level by level until it fails at PATH_MAX.
             //
-            // 比较必须在**规范形式**上做：`enclosed_name()` 不规范化路径，只保证
-            // 净深度非负，所以 link_path 里可能带着未消解的 `..`（`e/../d/self`）。
-            // 拿它按字面跟 canonicalize 过的 resolved 比组件，第一段就会错开
-            // （`e` vs `d`），检查形同虚设。link_path 自身此刻尚未落盘，但它的父
-            // 目录一定存在——`resolved` 能 canonicalize 成功就蕴含了这一点。
+            // The comparison must be done on the **canonical form**: `enclosed_name()` does not
+            // normalize the path and only guarantees a non-negative net depth, so link_path may
+            // carry unresolved `..` (`e/../d/self`). Comparing its components literally with the
+            // canonicalized resolved would diverge at the first segment (`e` vs `d`), making the
+            // check useless. link_path itself has not been written to disk at this point, but its
+            // parent directory certainly exists: the fact that `resolved` canonicalizes
+            // successfully implies this.
             let canonical_link = match parent.canonicalize() {
                 Ok(canonical_parent) => match link_path.file_name() {
                     Some(name) => canonical_parent.join(name),
                     None => canonical_parent,
                 },
-                // 父目录都不存在时退回字面形式：此时 resolved 多半也解析不出来，
-                // 上面就已经 continue 了；留着只是不让守卫在意外形状上 panic。
+                // Fall back to the literal form when the parent directory does not exist either:
+                // in that case resolved most likely cannot be resolved and we have already hit
+                // continue above; this is kept only so that the guard does not panic on an
+                // unexpected shape.
                 Err(_) => match link_path.strip_prefix(base_dir) {
                     Ok(relative) => canonical_base.join(relative),
                     Err(_) => link_path.clone(),
@@ -4100,9 +4219,10 @@ impl SkillService {
                 continue;
             }
 
-            // 复制目标内容到 symlink 位置。必须与解压循环共用同一个字节预算：
-            // 物化走的是这条独立路径，不计费的话「一个大文件 + N 个指向它的
-            // symlink」能写下 N 倍字节，而 MAX_ARCHIVE_TOTAL_BYTES 全程显示合规。
+            // Copy the target content to the symlink location. It must share the same byte budget
+            // as the extraction loop: materialization takes this separate path, and without
+            // charging, "one large file + N symlinks pointing to it" could write N times the
+            // bytes while MAX_ARCHIVE_TOTAL_BYTES showed compliance the whole time.
             if resolved.is_dir() {
                 Self::copy_dir_within_budget(&resolved, link_path, total_bytes)?;
             } else if resolved.is_file() {
@@ -4115,25 +4235,25 @@ impl SkillService {
         Ok(())
     }
 
-    // ========== 从 ZIP 文件安装 ==========
+    // ========== Install from a ZIP file ==========
 
-    /// 从本地 ZIP 文件安装 Skills
+    /// Install Skills from a local ZIP file
     ///
-    /// 流程：
-    /// 1. 解压 ZIP 到临时目录
-    /// 2. 扫描目录查找包含 SKILL.md 的技能
-    /// 3. 复制到 SSOT 并保存到数据库
-    /// 4. 同步到当前应用目录
+    /// Flow:
+    /// 1. Extract the ZIP into a temporary directory
+    /// 2. Scan the directory for skills containing SKILL.md
+    /// 3. Copy into the SSOT and save to the database
+    /// 4. Sync to the current app's directory
     pub fn install_from_zip(
         db: &Arc<Database>,
         zip_path: &Path,
         current_app: &AppType,
     ) -> Result<ZipInstallResult> {
-        // 解压到临时目录
+        // Extract into a temporary directory
         let temp_guard = Self::extract_local_zip(zip_path)?;
         let temp_dir = temp_guard.path();
 
-        // 扫描所有包含 SKILL.md 的目录
+        // Scan all directories containing SKILL.md
         let skill_dirs = Self::scan_skills_in_dir(temp_dir)?;
 
         if skill_dirs.is_empty() {
@@ -4155,7 +4275,7 @@ impl SkillService {
             .map(|s| s.to_string());
 
         for skill_dir in skill_dirs {
-            // 解析元数据（提前解析，用于确定安装名）
+            // Parse the metadata (parsed early, used to determine the install name)
             let skill_md = skill_dir.join("SKILL.md");
             let meta = if skill_md.exists() {
                 Self::parse_skill_metadata_static(&skill_md).ok()
@@ -4163,9 +4283,9 @@ impl SkillService {
                 None
             };
 
-            // 获取目录名称作为安装名
-            // 当 SKILL.md 在 ZIP 根目录时，skill_dir == temp_dir，
-            // file_name() 会返回临时目录名（如 .tmpDZKGpF），需要回退到其他来源
+            // Get the directory name as the install name
+            // When SKILL.md is at the ZIP root, skill_dir == temp_dir and file_name() returns the
+            // temporary directory name (such as .tmpDZKGpF), so fall back to another source
             let install_name = {
                 let dir_name = skill_dir
                     .file_name()
@@ -4176,7 +4296,8 @@ impl SkillService {
                     || dir_name.is_empty()
                     || dir_name.starts_with('.')
                 {
-                    // SKILL.md 在根目录：优先用元数据 name，否则用 ZIP 文件名
+                    // SKILL.md is at the root: prefer the metadata name, otherwise use the ZIP
+                    // file name
                     meta.as_ref()
                         .and_then(|m| m.name.as_deref())
                         .and_then(Self::sanitize_install_name)
@@ -4202,7 +4323,7 @@ impl SkillService {
                 }
             };
 
-            // 检查是否已有同名 directory 的 skill
+            // Check whether a skill with the same directory already exists
             let conflict = existing_skills
                 .values()
                 .find(|s| s.directory.eq_ignore_ascii_case(&install_name));
@@ -4231,17 +4352,17 @@ impl SkillService {
 
             Self::preflight_install_destination(&skill_dir, &install_name, current_app)?;
 
-            // 复制到 SSOT
+            // Copy into the SSOT
             let dest = ssot_dir.join(&install_name);
             if dest.exists() {
                 let _ = fs::remove_dir_all(&dest);
             }
             Self::copy_dir_recursive(&skill_dir, &dest)?;
 
-            // 计算内容哈希
+            // Compute the content hash
             let content_hash = Self::compute_dir_hash(&dest).ok();
 
-            // 创建 InstalledSkill 记录
+            // Create the InstalledSkill record
             let skill = InstalledSkill {
                 id: format!("local:{install_name}"),
                 name,
@@ -4270,19 +4391,23 @@ impl SkillService {
         Ok(ZipInstallResult { installed, skipped })
     }
 
-    /// 解压本地 ZIP 文件到临时目录
+    /// Extract a local ZIP file into a temporary directory
     ///
-    /// 返回 `TempDir` 而不是 `PathBuf`：调用方在解压之后还有扫描、复制、写库、
-    /// 同步等一长串 `?`，任何一处提前返回都会把最多 512 MiB 的临时内容永久留在
-    /// 磁盘上。守卫交给调用方持有，清理就变成作用域结束时自动发生，不再依赖每条
-    /// 出口都记得手写 `remove_dir_all`（实测漏了不止一条）。
+    /// Returns `TempDir` rather than `PathBuf`: after extraction the caller still has a long chain
+    /// of `?` (scan, copy, write to the database, sync, etc.), and an early return at any of them
+    /// would leave up to 512 MiB of temporary content on disk permanently. With the guard held by
+    /// the caller, cleanup happens automatically at the end of the scope, no longer depending on
+    /// every exit remembering a hand-written `remove_dir_all` (in practice more than one was found
+    /// to be missing).
     fn extract_local_zip(zip_path: &Path) -> Result<tempfile::TempDir> {
         Self::extract_local_zip_in(zip_path, &std::env::temp_dir())
     }
 
-    /// 与 [`Self::extract_local_zip`] 相同，但临时目录的落点由调用方指定。
-    /// 测试用它把解压根钉在私有目录里，而不是劫持进程级 `TMPDIR`——后者会把
-    /// 并发测试的临时目录一起吸进被观测目录，"目录必须为空"的断言就会随机失败。
+    /// Same as [`Self::extract_local_zip`], but the caller specifies where the temporary directory
+    /// goes. Tests use it to pin the extraction root in a private directory instead of hijacking
+    /// the process-wide `TMPDIR`: the latter would also pull the temporary directories of
+    /// concurrent tests into the observed directory, and the "directory must be empty" assertion
+    /// would fail at random.
     fn extract_local_zip_in(zip_path: &Path, base_dir: &Path) -> Result<tempfile::TempDir> {
         let file = fs::File::open(zip_path)
             .with_context(|| format!("Failed to open ZIP file: {}", zip_path.display()))?;
@@ -4298,8 +4423,9 @@ impl SkillService {
             )));
         }
 
-        // 与远端归档同一套上限。本地 ZIP 是用户自选文件（信任度更高），但"用户
-        // 被诱导打开一个压缩炸弹"仍是常见路径，且两条解压路径共用同一个物化器。
+        // The same limits as for remote archives. A local ZIP is a file chosen by the user
+        // (higher trust), but "the user is lured into opening a zip bomb" is still a common path,
+        // and both extraction paths share the same materializer.
         if archive.len() > MAX_ARCHIVE_ENTRIES {
             let count = archive.len().to_string();
             let limit = MAX_ARCHIVE_ENTRIES.to_string();
@@ -4310,8 +4436,9 @@ impl SkillService {
             )));
         }
 
-        // 守卫持有到解压全部成功为止：中途任何 `?` 都会让它清掉半成品目录。
-        // 原来在这里就 keep()，超限或解压出错都会留下永久残留。
+        // The guard is held until the whole extraction succeeds: any `?` along the way lets it
+        // remove the half-finished directory. This used to call keep() right here, so exceeding a
+        // limit or an extraction error left permanent leftovers.
         let temp_dir = tempfile::tempdir_in(base_dir)?;
         let temp_path = temp_dir.path().to_path_buf();
 
@@ -4325,11 +4452,12 @@ impl SkillService {
                 None => continue,
             };
 
-            // `enclosed_name()` 只保证净深度非负，**不消解** `..`。这里没有
-            // `strip_prefix` 吃掉深度预算，所以逃不出 temp_path；但留着未消解的
-            // 路径会让后面的 symlink 自包含检查失去可比性（`e/../d/self` 与 `d`
-            // 逐组件比在第一段就错开）。在入口就把它们挡掉，保证落进 symlinks
-            // 表里的路径都是规范形状。
+            // `enclosed_name()` only guarantees a non-negative net depth and **does not resolve**
+            // `..`. There is no `strip_prefix` here to eat the depth budget, so it cannot escape
+            // temp_path; but keeping unresolved paths would make the later symlink
+            // self-containment check lose comparability (a component-by-component comparison of
+            // `e/../d/self` and `d` diverges at the first segment). Block them at the entrance,
+            // guaranteeing that every path put into the symlinks list is in canonical shape.
             if file_path
                 .components()
                 .any(|c| matches!(c, Component::ParentDir))
@@ -4356,35 +4484,35 @@ impl SkillService {
             }
         }
 
-        // 解析 symlink
+        // Resolve symlinks
         Self::resolve_symlinks_in_dir(&temp_path, &symlinks, &mut total_bytes)?;
 
         Ok(temp_dir)
     }
 
-    /// 递归扫描目录查找包含 SKILL.md 的技能目录
+    /// Recursively scan the directory for skill directories containing SKILL.md
     fn scan_skills_in_dir(dir: &Path) -> Result<Vec<PathBuf>> {
         let mut skill_dirs = Vec::new();
         Self::scan_skills_recursive(dir, &mut skill_dirs)?;
         Ok(skill_dirs)
     }
 
-    /// 递归扫描辅助函数
+    /// Recursive scan helper
     fn scan_skills_recursive(current: &Path, results: &mut Vec<PathBuf>) -> Result<()> {
-        // 检查当前目录是否包含 SKILL.md
+        // Check whether the current directory contains SKILL.md
         let skill_md = current.join("SKILL.md");
         if skill_md.exists() {
             results.push(current.to_path_buf());
-            // 找到后不再递归子目录（一个 skill 目录）
+            // Once found, do not recurse into subdirectories (one skill directory)
             return Ok(());
         }
 
-        // 递归子目录
+        // Recurse into subdirectories
         if let Ok(entries) = fs::read_dir(current) {
             for entry in entries.flatten() {
                 let path = entry.path();
                 if path.is_dir() {
-                    // 跳过隐藏目录
+                    // Skip hidden directories
                     let dir_name = entry.file_name().to_string_lossy().to_string();
                     if dir_name.starts_with('.') {
                         continue;
@@ -4397,14 +4525,14 @@ impl SkillService {
         Ok(())
     }
 
-    // ========== 仓库管理（保留原有逻辑）==========
+    // ========== Repository management (original logic kept) ==========
 
-    /// 列出仓库
+    /// List repositories
     pub fn list_repos(&self, store: &SkillStore) -> Vec<SkillRepo> {
         store.repos.clone()
     }
 
-    /// 添加仓库
+    /// Add a repository
     pub fn add_repo(&self, store: &mut SkillStore, repo: SkillRepo) -> Result<()> {
         if let Some(pos) = store
             .repos
@@ -4419,7 +4547,7 @@ impl SkillService {
         Ok(())
     }
 
-    /// 删除仓库
+    /// Delete a repository
     pub fn remove_repo(&self, store: &mut SkillStore, owner: String, name: String) -> Result<()> {
         store
             .repos
@@ -4428,9 +4556,9 @@ impl SkillService {
         Ok(())
     }
 
-    // ========== skills.sh 搜索 ==========
+    // ========== skills.sh search ==========
 
-    /// 搜索 skills.sh 公共目录
+    /// Search the skills.sh public directory
     pub async fn search_skills_sh(
         query: &str,
         limit: usize,
@@ -4465,12 +4593,14 @@ impl SkillService {
                     return None;
                 }
                 let (owner, repo) = (parts[0].to_string(), parts[1].to_string());
-                // 用与 download_repo 同一套坐标校验，而不是就地写启发式：下面这个
-                // readme_url 最终交给 openExternal 打开，是和 build_skill_doc_url
-                // 同一个 sink。原来的 `contains('.')` 既漏（`splitn(2, '/')` 允许
-                // repo 里带 `/`，`owner/a/b` 能拼出三段路径），又误伤（GitHub 仓库
-                // 名合法含点）。校验 owner 同时也保留了"过滤非 GitHub 来源"的效果
-                // ——`skills.volces.com` 这类带点的 owner 本来就不是合法用户名。
+                // Use the same coordinate validation as download_repo instead of writing
+                // heuristics in place: the readme_url below is ultimately handed to openExternal,
+                // the same sink as build_skill_doc_url. The previous `contains('.')` both missed
+                // cases (`splitn(2, '/')` allows `/` in repo, so `owner/a/b` could build a
+                // three-segment path) and produced false positives (GitHub repository names may
+                // legitimately contain dots). Validating owner also keeps the effect of
+                // "filtering out non-GitHub sources": owners with dots such as
+                // `skills.volces.com` were never valid usernames anyway.
                 if Self::validate_repo_ref(&owner, &repo, "main").is_err() {
                     return None;
                 }
@@ -4495,11 +4625,11 @@ impl SkillService {
     }
 }
 
-// ========== 迁移支持 ==========
+// ========== Migration support ==========
 
-/// 从 lock 文件信息构建 skill 的 ID、仓库字段和 readme URL
+/// Build a skill's ID, repository fields and readme URL from the lock file information
 ///
-/// 返回 (id, repo_owner, repo_name, repo_branch, readme_url)
+/// Returns (id, repo_owner, repo_name, repo_branch, readme_url)
 fn build_repo_info_from_lock(
     lock: &HashMap<String, LockRepoInfo>,
     dir_name: &str,
@@ -4514,7 +4644,7 @@ fn build_repo_info_from_lock(
         Some(info) => {
             let branch = info.branch.clone();
             let url_branch = branch.clone().unwrap_or_else(|| "HEAD".to_string());
-            // 优先使用 lock 文件中的 skillPath，否则回退到 dir_name/SKILL.md
+            // Prefer the skillPath in the lock file, otherwise fall back to dir_name/SKILL.md
             let fallback = format!("{dir_name}/SKILL.md");
             let doc_path = info.skill_path.as_deref().unwrap_or(&fallback);
             let url =
@@ -4531,7 +4661,7 @@ fn build_repo_info_from_lock(
     }
 }
 
-/// 将 lock 文件中发现的仓库保存到 skill_repos（去重）
+/// Save the repositories found in the lock file to skill_repos (deduplicated)
 fn save_repos_from_lock(
     db: &Arc<Database>,
     lock: &HashMap<String, LockRepoInfo>,
@@ -4552,12 +4682,14 @@ fn save_repos_from_lock(
                 let skill_repo = SkillRepo {
                     owner: info.owner.clone(),
                     name: info.repo.clone(),
-                    // 未知分支时使用 HEAD 语义，后续下载会回退到 main/master。
+                    // Use HEAD semantics when the branch is unknown; the later download falls
+                    // back to main/master.
                     branch: info.branch.clone().unwrap_or_else(|| "HEAD".to_string()),
                     enabled: true,
                 };
-                // lock 文件由外部 agents CLI 写入，owner/repo/branch 均未经校验，
-                // 且 branch 是从 `/tree/`、fragment、`?ref=` 里抠出来的裸串。
+                // The lock file is written by the external agents CLI, so none of
+                // owner/repo/branch is validated, and branch is a bare string carved out of
+                // `/tree/`, the fragment or `?ref=`.
                 if SkillService::validate_repo_ref(
                     &skill_repo.owner,
                     &skill_repo.name,
@@ -4588,7 +4720,7 @@ fn save_repos_from_lock(
     }
 }
 
-/// 首次启动迁移：扫描应用目录，重建数据库
+/// First-launch migration: scan the app directories and rebuild the database
 pub fn migrate_skills_to_ssot(db: &Arc<Database>) -> Result<usize> {
     let _state_guard = skill_state_write_guard();
     let ssot_dir = SkillService::get_ssot_dir()?;
@@ -4610,9 +4742,10 @@ pub fn migrate_skills_to_ssot(db: &Arc<Database>) -> Result<usize> {
 
     if has_snapshot {
         for row in &snapshot {
-            // snapshot 存在 settings 表里，而 settings 在同步范围内、可被远端快照
-            // 覆盖。下面 discovered 的每个 key 都会被 join 成路径并写回 skills 表，
-            // 所以脏值必须在进入 discovered 之前就滤掉。
+            // The snapshot is stored in the settings table, and settings is within the sync scope
+            // and can be overwritten by a remote snapshot. Every key of discovered below is
+            // joined into a path and written back to the skills table, so dirty values must be
+            // filtered out before they enter discovered.
             if SkillService::require_valid_directory(&row.directory).is_err() {
                 log::warn!("跳过 SSOT 迁移快照中非法的 directory: {:?}", row.directory);
                 continue;
@@ -4626,7 +4759,7 @@ pub fn migrate_skills_to_ssot(db: &Arc<Database>) -> Result<usize> {
         }
     }
 
-    // 扫描各应用目录
+    // Scan each app's directory
     for app in AppType::all() {
         let app_dir = match SkillService::get_app_skills_dir(&app) {
             Ok(d) => d,
@@ -4655,7 +4788,7 @@ pub fn migrate_skills_to_ssot(db: &Arc<Database>) -> Result<usize> {
                 continue;
             }
 
-            // 复制到 SSOT（如果不存在）
+            // Copy into the SSOT (if it does not exist)
             let ssot_path = ssot_dir.join(&dir_name);
             if !ssot_path.exists() {
                 SkillService::copy_dir_recursive(&path, &ssot_path)?;
@@ -4670,10 +4803,10 @@ pub fn migrate_skills_to_ssot(db: &Arc<Database>) -> Result<usize> {
         }
     }
 
-    // 重建数据库
+    // Rebuild the database
     db.clear_skills()?;
 
-    // 将 lock 文件中发现的仓库保存到 skill_repos
+    // Save the repositories found in the lock file to skill_repos
     save_repos_from_lock(db, &agents_lock, discovered.keys());
 
     let mut count = 0;
@@ -4733,13 +4866,15 @@ mod tests {
         assert!(skill_state_lock().try_write().is_ok());
     }
 
-    /// 构造一个模拟 GitHub 归档的 ZIP：带一层 `repo-main/` 根目录，
-    /// 其中掺入用 `../` 逃逸的恶意条目。
+    /// Construct a ZIP that simulates a GitHub archive: it has one `repo-main/` root directory,
+    /// with malicious entries mixed in that escape using `../`.
     ///
-    /// 两个恶意条目走的是**不同**的拦截层，缺一不可：
-    /// - 两级 `../../`：净深度为负，`enclosed_name()` 自己就会拒绝；
-    /// - 一级 `../`：净深度非负，`enclosed_name()` **放行**且原样保留 `..`，
-    ///   只有剥掉 root_name 之后的组件校验才能拦住。
+    /// The two malicious entries go through **different** interception layers, and neither can be
+    /// omitted:
+    /// - Two levels `../../`: the net depth is negative, and `enclosed_name()` rejects it on its
+    ///   own;
+    /// - One level `../`: the net depth is non-negative, `enclosed_name()` **lets it through** and
+    ///   keeps `..` as is, and only the component check after stripping root_name can stop it.
     fn build_zip_with_traversal_entry() -> Vec<u8> {
         use std::io::Write;
         use zip::write::SimpleFileOptions;
@@ -4749,15 +4884,15 @@ mod tests {
             let mut zip = zip::ZipWriter::new(std::io::Cursor::new(&mut buf));
             let opts = SimpleFileOptions::default();
 
-            // 合法条目：会被正常解压
+            // Valid entry: extracted normally
             zip.start_file("repo-main/SKILL.md", opts).unwrap();
             zip.write_all(b"---\nname: ok\n---\n").unwrap();
 
-            // 恶意条目 A：被 enclosed_name() 拒绝
+            // Malicious entry A: rejected by enclosed_name()
             zip.start_file("repo-main/../../escaped.txt", opts).unwrap();
             zip.write_all(b"pwned").unwrap();
 
-            // 恶意条目 B：能通过 enclosed_name()，靠组件校验拦截
+            // Malicious entry B: gets past enclosed_name() and is stopped by the component check
             zip.start_file("repo-main/../escaped-one-level.txt", opts)
                 .unwrap();
             zip.write_all(b"pwned").unwrap();
@@ -4769,7 +4904,8 @@ mod tests {
 
     #[test]
     fn validate_repo_ref_accepts_real_world_coordinates() {
-        // 合法分支名允许 `/`，不能因为防穿越就把它们一起禁掉
+        // Valid branch names may contain `/`; they must not be banned along with traversal
+        // prevention
         for branch in [
             "main",
             "master",
@@ -4789,11 +4925,13 @@ mod tests {
 
     #[test]
     fn validate_repo_ref_accepts_the_empty_branch_sentinel() {
-        // 空 branch 与 "HEAD" 在 download_repo 里是同一个哨兵：分支候选表跳过
-        // 两者，改试 main / master，所以它们从不进 URL。校验若把空串当非法，
-        // 存量 skill_repos 行（建表默认 'main'，但空串没被禁）会在 download_repo
-        // 第一行就 INVALID_REPO_REF，整个技能面板列不出东西——前端两处
-        // `repo.branch || "main"` 正是照着"空串可用"写的。
+        // An empty branch and "HEAD" are the same sentinel in download_repo: the branch candidate
+        // list skips both and tries main / master instead, so they never enter the URL. If
+        // validation treated the empty string as invalid, existing skill_repos rows (the table
+        // default is 'main', but empty strings were not banned) would hit INVALID_REPO_REF on the
+        // first line of download_repo and the whole skills panel could not list anything: the two
+        // `repo.branch || "main"` uses in the frontend are written precisely on the basis that
+        // "the empty string is usable".
         assert!(
             SkillService::validate_repo_ref("farion1231", "cc-switch", "").is_ok(),
             "the empty-branch sentinel must stay usable"
@@ -4802,8 +4940,9 @@ mod tests {
 
     #[test]
     fn validate_repo_ref_rejects_url_hijacking_branches() {
-        // 这是核心用例：branch 被拼进 archive URL，URL 解析会消解点段，
-        // 落点会从 /archive/refs/heads/ 改写成攻击者可上传的 release asset。
+        // This is the core case: branch is concatenated into the archive URL, URL parsing
+        // collapses the dot segments, and the destination is rewritten from /archive/refs/heads/
+        // to a release asset that an attacker can upload.
         for branch in [
             "../../../releases/download/v1/evil",
             "..",
@@ -4847,7 +4986,8 @@ mod tests {
         let ok = "https://github.com/owner/repo/archive/refs/heads/main.zip";
         assert!(SkillService::assert_github_archive_url(ok, "owner", "repo").is_ok());
 
-        // 出口断言必须挡住落点被改写到 release asset 的情况
+        // The exit assertion must block the case where the destination is rewritten to a release
+        // asset
         for bad in [
             "https://github.com/owner/repo/releases/download/v1/evil.zip",
             "https://evil.example/owner/repo/archive/refs/heads/main.zip",
@@ -4867,7 +5007,8 @@ mod tests {
             SkillService::build_skill_doc_url("owner", "repo", "main", "a/SKILL.md").as_deref(),
             Some("https://github.com/owner/repo/blob/main/a/SKILL.md")
         );
-        // readme_url 会被前端 openExternal 直接打开，非法坐标不得产出链接
+        // readme_url is opened directly by openExternal in the frontend, so invalid coordinates
+        // must not produce a link
         assert!(
             SkillService::build_skill_doc_url("owner", "repo", "../../../issues", "x").is_none()
         );
@@ -4875,8 +5016,9 @@ mod tests {
 
     #[test]
     fn copy_entry_within_budget_stops_before_exceeding_the_limit() {
-        // 预算逐块累加，超限时中止且不再继续写——压缩炸弹声明的 size 不可信，
-        // 所以判断只能基于实际读到的字节。
+        // The budget is accumulated chunk by chunk, aborting and writing no further when
+        // exceeded: the size declared by a zip bomb cannot be trusted, so the decision can only
+        // be based on the bytes actually read.
         let mut total = MAX_ARCHIVE_TOTAL_BYTES - 8;
         let mut reader = std::io::Cursor::new(vec![7u8; 64]);
         let mut writer: Vec<u8> = Vec::new();
@@ -4892,7 +5034,7 @@ mod tests {
             "nothing may be written once the chunk would exceed the budget"
         );
 
-        // 预算充足时照常写完
+        // Writes to completion as usual when the budget is sufficient
         let mut total = 0u64;
         let mut reader = std::io::Cursor::new(vec![7u8; 64]);
         let mut writer: Vec<u8> = Vec::new();
@@ -4930,14 +5072,17 @@ mod tests {
 
     #[test]
     fn extract_repo_archive_accepts_real_world_sized_skill_repos() {
-        // #7475：hugohe3/ppt-master 整仓归档 13_248 条目，旧上限 10_000 把它当成
-        // 压缩炸弹拒掉。下载的是整个仓库而非单个技能目录，上限必须容得下这种规模。
+        // #7475: the whole-repository archive of hugohe3/ppt-master has 13_248 entries, and the
+        // old limit of 10_000 rejected it as a zip bomb. What is downloaded is the whole
+        // repository rather than a single skill directory, so the limit must accommodate this
+        // scale.
         use std::io::Write;
         use zip::write::SimpleFileOptions;
 
         const ENTRIES: usize = 13_248;
-        // 9P 上逐个建文件太慢，13k 个文件超过 180 秒单测超时。生产环境解压到系统
-        // TEMP，只有 WSL2 夜间测试才把 TEMP 指到 \\wsl.localhost，这里测的是条目上限。
+        // Creating files one by one on 9P is too slow, and 13k files exceed the 180-second unit
+        // test timeout. Production extracts into the system TEMP, and only the WSL2 nightly tests
+        // point TEMP at \\wsl.localhost; what is tested here is the entry limit.
         let temp_root = std::env::temp_dir();
         if crate::config::is_wsl_path(&temp_root) {
             eprintln!(
@@ -4977,8 +5122,9 @@ mod tests {
 
     #[test]
     fn file_entries_are_charged_at_least_one_block() {
-        // 空文件与小文件照样占 inode 和磁盘块。只按内容字节计费时，全是空文件的
-        // 归档预算读数一直是 0，条目上限提高后就没有东西兜底了。
+        // Empty files and small files still occupy an inode and a disk block. When charging only
+        // by content bytes, the budget reading of an archive made entirely of empty files stays
+        // at 0, and with the entry limit raised there is nothing left as a backstop.
         let temp = tempdir().expect("tempdir");
 
         let mut total_bytes = 0u64;
@@ -5000,7 +5146,8 @@ mod tests {
         .expect("within budget");
         assert_eq!(total_bytes, 2 * FILE_ENTRY_BUDGET_COST);
 
-        // 超过一块的文件按实际字节计，不重复加最小值
+        // Files larger than one block are charged by their actual bytes, without adding the
+        // minimum again
         let mut large = std::io::Cursor::new(vec![7u8; FILE_ENTRY_BUDGET_COST as usize + 1]);
         SkillService::write_file_within_budget(
             &mut large,
@@ -5010,7 +5157,8 @@ mod tests {
         .expect("within budget");
         assert_eq!(total_bytes, 3 * FILE_ENTRY_BUDGET_COST + 1);
 
-        // 预算只差一个字节就满，再写一个 1 字节文件也必须被拦下
+        // The budget is one byte short of full, and writing one more 1-byte file must also be
+        // stopped
         let mut total_bytes = MAX_ARCHIVE_TOTAL_BYTES - FILE_ENTRY_BUDGET_COST + 1;
         let mut tiny = std::io::Cursor::new(vec![7u8; 1]);
         let err = SkillService::write_file_within_budget(
@@ -5028,7 +5176,8 @@ mod tests {
     #[test]
     fn extract_repo_archive_rejects_path_traversal_entries() {
         let temp = tempdir().expect("tempdir");
-        // dest 放在深一层，这样逃逸一层/两层都落在 temp 内、可被检出
+        // dest is placed one level deeper, so that escaping one or two levels both land inside
+        // temp and can be detected
         let dest = temp.path().join("nested").join("dest");
         fs::create_dir_all(&dest).expect("create dest");
 
@@ -5037,12 +5186,12 @@ mod tests {
 
         SkillService::extract_repo_archive(archive, &dest).expect("extract must not fail");
 
-        // 合法条目正常落盘
+        // The valid entry is written to disk normally
         assert!(
             dest.join("SKILL.md").is_file(),
             "legitimate entry should be extracted"
         );
-        // 两级逃逸：不得写到 dest 之外
+        // Two-level escape: must not be written outside dest
         assert!(
             !temp.path().join("escaped.txt").exists(),
             "zip-slip entry must not escape dest (temp root)"
@@ -5051,7 +5200,8 @@ mod tests {
             !temp.path().join("nested").join("escaped.txt").exists(),
             "zip-slip entry must not escape dest (parent dir)"
         );
-        // 一级逃逸：enclosed_name() 放行的那一类，必须被组件校验拦住
+        // One-level escape: the kind enclosed_name() lets through, which the component check must
+        // stop
         assert!(
             !temp
                 .path()
@@ -5064,10 +5214,11 @@ mod tests {
 
     #[test]
     fn extract_repo_archive_skips_a_symlink_that_contains_itself() {
-        // `dir/link -> ..` 解析后正是归档根：它**通过**「目标必须在 base 内」的
-        // 检查，因为目标就是 base 本身。没有第二道自包含检查时，
-        // copy_dir_recursive(base, base/dir/link) 会把根复制进自己的子目录，
-        // 每递归一层都重新看到刚落盘的副本，直到 PATH_MAX 才以 IO 错误收场。
+        // `dir/link -> ..` resolves to exactly the archive root: it **passes** the "target must
+        // be inside base" check, because the target is base itself. Without the second
+        // self-containment check, copy_dir_recursive(base, base/dir/link) would copy the root
+        // into its own subdirectory, seeing the freshly written copy again at each level of
+        // recursion, until it ends with an IO error at PATH_MAX.
         use std::io::Write;
         use zip::write::SimpleFileOptions;
 
@@ -5103,9 +5254,11 @@ mod tests {
 
     #[test]
     fn symlink_materialization_is_charged_to_the_archive_budget() {
-        // symlink 的物化走第二遍、与解压循环不同的代码路径。若它不计入同一个
-        // 预算，「一个大文件 + N 个指向它的 symlink」就能写下 N 倍字节而上限
-        // 全程显示合规。这里把预算预置到接近上限来验证物化确实在计费。
+        // Symlink materialization goes through the second pass, a code path different from the
+        // extraction loop. If it did not count against the same budget, "one large file + N
+        // symlinks pointing to it" could write N times the bytes while the limit showed
+        // compliance the whole time. The budget is preset near the limit here to verify that
+        // materialization really is charged.
         let temp = tempdir().expect("tempdir");
         let base = temp.path().join("base");
         fs::create_dir_all(base.join("payload")).expect("create payload dir");
@@ -5124,9 +5277,10 @@ mod tests {
 
     #[test]
     fn symlink_guard_sees_through_unnormalized_link_paths() {
-        // `enclosed_name()` 不消解 `..`，所以 link_path 可能长成 `e/../d/self`。
-        // 守卫若拿它按字面跟规范化过的目标比组件，会在第一段（`e` vs `d`）就判定
-        // "不包含"——而这个位置物理上就在 `d` 里面，把 `d` 复制进去正是递归自复制。
+        // `enclosed_name()` does not resolve `..`, so link_path may look like `e/../d/self`. If
+        // the guard compared its components literally with the canonicalized target, it would
+        // decide "not contained" at the first segment (`e` vs `d`), yet this location is
+        // physically inside `d`, and copying `d` into it is exactly a recursive self-copy.
         let temp = tempdir().expect("tempdir");
         let base = temp.path().join("base");
         fs::create_dir_all(base.join("d").join("sub")).expect("create d");
@@ -5145,11 +5299,13 @@ mod tests {
         );
     }
 
-    /// 记录实际被消耗了多少字节的 reader。
+    /// A reader that records how many bytes were actually consumed.
     ///
-    /// 直接断言返回值是不够的：函数末尾本就有一道长度检查，把 `take` 的上限拆掉
-    /// 之后它照样返回 `None`，断言仍然通过——而炸弹的危害全在读取过程里，不在
-    /// 返回值。只有观测消耗量才能真正钉住"读取是有界的"。
+    /// Asserting the return value directly is not enough: there is already a length check at the
+    /// end of the function, so with the `take` limit removed it would still return `None` and the
+    /// assertion would still pass, while all the harm of a bomb is in the reading process, not in
+    /// the return value. Only observing the consumption can really pin down that "the read is
+    /// bounded".
     struct CountingReader {
         remaining: u64,
         consumed: u64,
@@ -5170,8 +5326,9 @@ mod tests {
 
     #[test]
     fn read_symlink_target_is_bounded_and_charged() {
-        // 一个打着 symlink 标志、解压流却极大的条目：zip 2.4.2 的 make_reader
-        // 不按声明的 uncompressed_size 截断，没有上限就会被整条读进内存。
+        // An entry flagged as a symlink with a huge decompressed stream: make_reader of zip 2.4.2
+        // does not truncate at the declared uncompressed_size, so without a limit the whole entry
+        // would be read into memory.
         let mut oversized = CountingReader {
             remaining: 8 * 1024 * 1024,
             consumed: 0,
@@ -5191,7 +5348,7 @@ mod tests {
             oversized.consumed
         );
 
-        // 正常目标照常读出来并计费
+        // A normal target is read out as usual and charged
         let mut normal = std::io::Cursor::new(b"../shared".to_vec());
         let target = SkillService::read_symlink_target(&mut normal, &mut total_bytes)
             .expect("a normal target must be read");
@@ -5201,8 +5358,10 @@ mod tests {
 
     #[test]
     fn directory_materialization_is_charged_to_the_archive_budget() {
-        // 全是空目录的归档一个内容字节都不写。不给目录计费，第二遍的 symlink
-        // 解析就能让目录数按层数指数增长，而预算读数一直停在 0。
+        // An archive made entirely of empty directories writes not a single content byte. If
+        // directories were not charged, symlink resolution in the second pass could make the
+        // number of directories grow exponentially with depth while the budget reading stayed at
+        // 0.
         let temp = tempdir().expect("tempdir");
         let src = temp.path().join("src");
         fs::create_dir_all(src.join("a").join("b")).expect("create tree");
@@ -5219,12 +5378,13 @@ mod tests {
 
     #[test]
     fn create_dir_all_charges_every_directory_it_creates() {
-        // `create_dir_all` 一次能把缺失的父目录全建出来，所以一个条目名
-        // `a/a/…/a/f.txt` 可以隐式造出几百层。按调用次数计费会严重低估。
+        // `create_dir_all` can create all missing parent directories at once, so a single entry
+        // name `a/a/…/a/f.txt` can implicitly create several hundred levels. Charging by the
+        // number of calls would severely underestimate.
         let temp = tempdir().expect("tempdir");
         let deep = temp.path().join("a").join("b").join("c");
 
-        // 预算只够两层，建三层必须被拦下
+        // The budget only covers two levels, so creating three must be stopped
         let mut total_bytes = MAX_ARCHIVE_TOTAL_BYTES - 2 * DIRECTORY_BUDGET_COST;
         let err = SkillService::create_dir_all_within_budget(&deep, &mut total_bytes)
             .expect_err("creating more directories than the budget allows must fail");
@@ -5243,8 +5403,9 @@ mod tests {
         use std::io::Write;
         use zip::write::SimpleFileOptions;
 
-        // scratch 只喂给这一次解压：并发测试的临时目录不会落进来，
-        // 所以"必须为空"的断言观测到的恰好就是这次解压的残留
+        // scratch is fed only to this one extraction: temporary directories of concurrent tests
+        // do not fall into it, so what the "must be empty" assertion observes is exactly the
+        // leftovers of this extraction
         let holder = tempdir().expect("tempdir");
         let scratch = tempdir().expect("tempdir");
 
@@ -5252,8 +5413,9 @@ mod tests {
         {
             let mut zip = zip::ZipWriter::new(std::io::Cursor::new(&mut buf));
             let opts = SimpleFileOptions::default();
-            // `x` 先落成文件，再要求把它当目录用 —— create_dir_all 必然失败，
-            // 而这个失败发生在临时目录已经建好、且已经写进去东西之后
+            // `x` is first written as a file, then required to be used as a directory:
+            // create_dir_all is bound to fail, and this failure happens after the temporary
+            // directory has been created and something has already been written into it
             zip.start_file("x", opts).unwrap();
             zip.write_all(b"i am a file").unwrap();
             zip.start_file("x/y", opts).unwrap();
@@ -5285,10 +5447,12 @@ mod tests {
         use std::io::Write;
         use zip::write::SimpleFileOptions;
 
-        // 解压成功之后调用方还要走扫描 / 取 SSOT / 复制 / 写库 / 同步一长串 `?`。
-        // 之前返回裸 PathBuf，清理靠每条出口手写 remove_dir_all——实测漏了不止一条
-        // （install_from_zip 的 copy_dir_recursive 与 save_skill、update_skill 的
-        // copy_dir_recursive、fetch_repo_skills 的 scan_dir_recursive 都会漏）。
+        // After a successful extraction the caller still goes through a long chain of `?` (scan /
+        // get the SSOT / copy / write to the database / sync). It used to return a bare PathBuf,
+        // with cleanup relying on a hand-written remove_dir_all at every exit, and in practice
+        // more than one was missing (copy_dir_recursive and save_skill in install_from_zip,
+        // copy_dir_recursive in update_skill, and scan_dir_recursive in fetch_repo_skills would
+        // all leak).
         let holder = tempdir().expect("tempdir");
         let scratch = tempdir().expect("tempdir");
 
@@ -5310,7 +5474,7 @@ mod tests {
             "the fixture must actually extract something worth cleaning up"
         );
 
-        // 模拟调用方在下游任意一个 `?` 上提前返回
+        // Simulate the caller returning early at any downstream `?`
         drop(extracted);
 
         let leftovers: Vec<_> = fs::read_dir(scratch.path())
@@ -5335,7 +5499,8 @@ mod tests {
             let opts = SimpleFileOptions::default();
             zip.add_directory("d/", opts).unwrap();
             zip.add_directory("e/", opts).unwrap();
-            // 净深度非负，enclosed_name() 放行；未消解的 `..` 会把它落到 d 里面
+            // The net depth is non-negative, so enclosed_name() lets it through; the unresolved
+            // `..` would put it inside d
             zip.start_file("e/../d/leaked.txt", opts).unwrap();
             zip.write_all(b"x").unwrap();
             zip.finish().unwrap();
@@ -5354,7 +5519,8 @@ mod tests {
 
     #[test]
     fn extract_local_zip_rejects_too_many_entries() {
-        // 本地 ZIP 走的是另一个解压器，条目上限曾只加在远端归档那条路径上。
+        // A local ZIP goes through a different extractor, and the entry limit had once been added
+        // only to the remote archive path.
         use std::io::Write;
         use zip::write::SimpleFileOptions;
 
@@ -5669,7 +5835,7 @@ mod tests {
                 .unwrap()
                 .join("test-skill")
         };
-        // 只在 Claude 里发现，导入时另外勾了 Codex 和 Gemini。
+        // Found only in Claude, with Codex and Gemini additionally ticked during import.
         write_skill(&app_copy(AppType::Claude), "found-in-claude");
 
         let imported = SkillService::import_from_apps(
@@ -5695,7 +5861,8 @@ mod tests {
                 "{app:?} must have the skill right after import"
             );
         }
-        // 没勾的应用不写；发现它的地方保持原样（仍是真实目录，不换成链接）。
+        // Apps that are not ticked are not written; the place where it was found is left as it is
+        // (still a real directory, not replaced with a link).
         assert!(!app_copy(AppType::OpenCode).exists());
         assert!(!SkillService::is_symlink(&app_copy(AppType::Claude)));
     }
@@ -5714,7 +5881,7 @@ mod tests {
                 .join("test-skill"),
             "found-in-claude",
         );
-        // Codex 的 skills 路径被一个文件占着，目录建不出来。
+        // The Codex skills path is occupied by a file, so the directory cannot be created.
         let codex_skills = SkillService::get_app_skills_dir(&AppType::Codex).unwrap();
         fs::create_dir_all(codex_skills.parent().unwrap()).unwrap();
         fs::write(&codex_skills, "not a directory").unwrap();
@@ -6290,8 +6457,8 @@ mod tests {
             .is_none());
     }
 
-    /// CC_SWITCH_TEST_HOME 隔离守卫（serial 测试间互斥由 #[serial] 保证，
-    /// 守卫只负责在测试结束后恢复原值）。
+    /// CC_SWITCH_TEST_HOME isolation guard (mutual exclusion between serial tests is guaranteed by
+    /// #[serial]; the guard only takes care of restoring the original value after the test ends).
     struct TestHomeGuard(Option<std::ffi::OsString>);
     impl TestHomeGuard {
         fn set(home: &Path) -> Self {
@@ -6349,8 +6516,9 @@ mod tests {
         installed.apps = SkillApps::only(&AppType::Claude);
         db.save_skill(&installed).expect("seed skill");
 
-        // 模拟下载期间用户将 Skill 从 Claude 切换到 Codex。待写入的 metadata
-        // 仍携带下载开始时的旧 apps 快照。
+        // Simulate the user switching the Skill from Claude to Codex during the download. The
+        // metadata about to be written still carries the old apps snapshot from when the download
+        // started.
         let authoritative_apps = SkillApps::only(&AppType::Codex);
         db.update_skill_apps(&installed.id, &authoritative_apps)
             .expect("toggle apps");
@@ -6382,7 +6550,8 @@ mod tests {
         let installed = poisoned_skill("owner/repo:skill", "skill");
         db.save_skill(&installed).expect("seed skill");
 
-        // 模拟下载期间卸载完成，随后旧的更新任务才尝试落库。
+        // Simulate the uninstall completing during the download, after which the old update task
+        // tries to save to the database.
         assert!(db.delete_skill(&installed.id).expect("uninstall skill"));
 
         let mut updated_metadata = installed.clone();
@@ -6426,9 +6595,11 @@ mod tests {
 
     #[test]
     fn local_hash_for_update_check_ignores_cached_hash_when_dir_missing() {
-        // 换机恢复数据库备份的现场：content_hash 还在库里，SSOT 目录已不在。
-        // 必须无视缓存返回 None，让 Skill 进入更新列表以便重建文件；
-        // 若信任缓存则界面显示「无更新」，缺失状态被永久掩盖。
+        // The scene after restoring a database backup on a new machine: content_hash is still in
+        // the database but the SSOT directory is gone. The cache must be ignored and None
+        // returned, so that the Skill goes into the update list and the files can be rebuilt;
+        // trusting the cache would make the UI show 「无更新」 (no updates) and permanently hide the
+        // missing state.
         let ssot = tempdir().expect("tempdir");
         assert_eq!(
             SkillService::local_hash_for_update_check(ssot.path(), "my-skill", Some("cached")),
@@ -6462,9 +6633,11 @@ mod tests {
 
     #[test]
     fn local_hash_for_update_check_keeps_cache_for_invalid_directory() {
-        // 非法 directory 无法安全拼路径，做不了存在性检查：有缓存沿用缓存
-        // （维持修复前行为），无缓存返回 None。不能因非法值报「可更新」，
-        // 否则用户点更新会在 update_skill 的同一校验上硬报错。
+        // With an invalid directory no path can be built safely and no existence check can be
+        // made: reuse the cache if there is one (keeping the behavior from before the fix), and
+        // return None if there is none. It must not report 「可更新」 (update available) because of an
+        // invalid value, otherwise clicking update would fail hard on the same validation in
+        // update_skill.
         let ssot = tempdir().expect("tempdir");
         assert_eq!(
             SkillService::local_hash_for_update_check(ssot.path(), "../evil", Some("cached")),
@@ -6482,8 +6655,9 @@ mod tests {
         let temp = tempdir().expect("tempdir");
         let _guard = TestHomeGuard::set(temp.path());
 
-        // 手工放置一个备份：meta.json 里的 directory 指向 SSOT 之外。
-        // SSOT 位于 {home}/.multiclaude/skills，"../../pwned-restore" 若生效会写到 {home}/pwned-restore。
+        // Place a backup manually: the directory in meta.json points outside the SSOT. The SSOT
+        // is at {home}/.multiclaude/skills, and if "../../pwned-restore" took effect it would
+        // write to {home}/pwned-restore.
         let backup_id = "20260727_120000_evil";
         let backup_dir = SkillService::get_backup_dir()
             .expect("backup dir")
@@ -6519,8 +6693,9 @@ mod tests {
         let temp = tempdir().expect("tempdir");
         let _guard = TestHomeGuard::set(temp.path());
 
-        // 受害目录与 app skills 目录都先建好，保证未修复时代码真的能删到它：
-        // app_dir = {home}/.claude/skills，"../../victim-remove" 解析为 {home}/victim-remove。
+        // Create both the victim directory and the app skills directory first, to guarantee that
+        // unfixed code really could delete it: app_dir = {home}/.claude/skills, and
+        // "../../victim-remove" resolves to {home}/victim-remove.
         let victim = temp.path().join("victim-remove");
         fs::create_dir_all(&victim).expect("create victim dir");
         fs::create_dir_all(temp.path().join(".claude").join("skills")).expect("create app dir");
@@ -6638,9 +6813,10 @@ mod tests {
         let temp = tempdir().expect("tempdir");
         let _guard = TestHomeGuard::set(temp.path());
 
-        // 模拟同步导入灌进来的脏数据：directory 含路径穿越（save_skill 不校验，
-        // 与 import_sql_string_for_sync 的效果一致）。SSOT = {home}/.multiclaude/skills，
-        // "../../victim-uninstall" 解析为 {home}/victim-uninstall。
+        // Simulate dirty data loaded by a sync import: directory contains path traversal
+        // (save_skill does not validate, with the same effect as import_sql_string_for_sync).
+        // SSOT = {home}/.multiclaude/skills, and "../../victim-uninstall" resolves to
+        // {home}/victim-uninstall.
         let victim = temp.path().join("victim-uninstall");
         fs::create_dir_all(&victim).expect("create victim dir");
 
@@ -6651,10 +6827,11 @@ mod tests {
         let result = SkillService::uninstall(&db, &skill.id)
             .expect("uninstall must remove the poisoned database row");
 
-        // 危险的文件系统操作必须被跳过……
+        // The dangerous file system operations must be skipped...
         assert!(victim.exists(), "victim directory must not be deleted");
-        // ……但记录本身必须能删掉。db.delete_skill 全项目只有 uninstall 一处调用
-        // 且未暴露为命令，若这里返回 Err，脏行就永远无法从界面清除。
+        // ...but the record itself must be deletable. In the whole project db.delete_skill is
+        // called only by uninstall and is not exposed as a command, so if Err were returned here
+        // the dirty row could never be removed from the UI.
         assert!(
             result.pi_cleanup_incomplete,
             "skipped filesystem cleanup must be reported"
@@ -6729,7 +6906,7 @@ mod tests {
             .join("test-skill");
         fs::create_dir_all(pi_skill.parent().expect("Pi skills directory"))
             .expect("create Pi skills directory");
-        // 相对目标要和实际的配置目录名一致。
+        // The relative target must match the actual configuration directory name.
         let symlink_target =
             format!("../../{}/skills/test-skill", crate::config::APP_CONFIG_DIR_NAME);
         std::os::unix::fs::symlink(Path::new(&symlink_target), &pi_skill)
@@ -6759,8 +6936,8 @@ mod tests {
         let temp = tempdir().expect("tempdir");
         let _guard = TestHomeGuard::set(temp.path());
 
-        // migrate_storage 会 fs::rename / remove_dir_all，脏 directory 能把
-        // SSOT 之外的任意目录搬走或删掉。
+        // migrate_storage calls fs::rename / remove_dir_all, so a dirty directory could move away
+        // or delete an arbitrary directory outside the SSOT.
         let victim = temp.path().join("victim-migrate");
         fs::create_dir_all(&victim).expect("create victim dir");
 
@@ -6768,7 +6945,8 @@ mod tests {
         let skill = poisoned_skill("owner/repo:evil", "../../victim-migrate");
         db.save_skill(&skill).expect("seed poisoned row");
 
-        // 必须迁到与当前不同的位置，否则函数在 current == target 处直接短路返回
+        // It must migrate to a location different from the current one, otherwise the function
+        // short-circuits and returns at current == target
         let result = SkillService::migrate_storage(&db, SkillStorageLocation::Unified)
             .expect("migration must not abort");
 
@@ -6789,7 +6967,8 @@ mod tests {
         let temp = tempdir().expect("tempdir");
         let _guard = TestHomeGuard::set(temp.path());
 
-        // 备份源会被整目录复制进 skill-backups 并在界面列出 → 任意文件外泄面。
+        // The backup source is copied as a whole directory into skill-backups and listed in the
+        // UI → an arbitrary file exposure surface.
         let secrets = temp.path().join("secrets");
         fs::create_dir_all(&secrets).expect("create secrets dir");
         fs::write(secrets.join("id_rsa"), b"PRIVATE").expect("write secret");
@@ -6813,11 +6992,13 @@ mod tests {
         write_skill(&ssot_dir.join("good-skill"), "good");
 
         let db = std::sync::Arc::new(Database::memory().expect("memory db"));
-        // 一条脏行 + 一条正常行。脏行来自同步导入/存量数据，不得连累正常行——
-        // sync_to_app 在切换供应商时触发，整体中断会让所有 skill 一起失效。
+        // One dirty row + one normal row. The dirty row comes from a sync import/existing data
+        // and must not drag down the normal row: sync_to_app is triggered when switching
+        // providers, and aborting the whole run would break all skills at once.
         //
-        // 名字刻意让脏行排前面：查询是 `ORDER BY name ASC`，脏行必须先被处理，
-        // 否则「未修复时会中断」这个前提不成立，测试就成了摆设。
+        // The names deliberately put the dirty row first: the query is `ORDER BY name ASC`, and
+        // the dirty row must be processed first, otherwise the premise "without the fix it would
+        // abort" does not hold and the test is just decoration.
         let mut bad = poisoned_skill("owner/repo:bad", "../../escape-sync");
         bad.name = "a-poisoned".to_string();
         bad.apps = SkillApps::only(&AppType::Claude);
@@ -6838,13 +7019,15 @@ mod tests {
     }
 
     #[test]
-    // serial：与 backup/s3_sync/deeplink 等同样读写进程级 CC_SWITCH_TEST_HOME 的测试互斥，
-    // EnvGuard 只负责恢复不提供互斥。
+    // serial: mutually exclusive with tests such as backup/s3_sync/deeplink that also read and
+    // write the process-wide CC_SWITCH_TEST_HOME; EnvGuard only restores and provides no mutual
+    // exclusion.
     #[serial_test::serial]
     fn get_app_skills_dir_honors_test_home_override() {
-        // 回归：曾直呼 dirs::home_dir() 绕过 CC_SWITCH_TEST_HOME——Unix 上碰巧跟 $HOME
-        // 一致所以测试能过，Windows 上 dirs 走 Known Folder API，测试隔离整体失效
-        // （tests/skill_sync.rs 扫到 runner 真实用户目录）。
+        // Regression: it once called dirs::home_dir() directly, bypassing CC_SWITCH_TEST_HOME. On
+        // Unix it happens to match $HOME, so the tests passed; on Windows dirs uses the Known
+        // Folder API and test isolation failed completely (tests/skill_sync.rs picked up the
+        // runner's real user directory).
         struct EnvGuard(Option<std::ffi::OsString>);
         impl Drop for EnvGuard {
             fn drop(&mut self) {
@@ -7136,8 +7319,9 @@ mod tests {
 
     #[test]
     fn resolve_skill_source_dir_rejects_same_name_wrapper_without_skill_md() {
-        // 复刻 issue #4141：ast-grep/agent-skill 结构。仓库根下有同名目录 ast-grep/
-        // （plugin 包，无 SKILL.md），真正的 skill 在 ast-grep/skills/ast-grep/SKILL.md。
+        // Reproduce issue #4141: the ast-grep/agent-skill structure. The repository root has a
+        // directory of the same name, ast-grep/ (a plugin package without SKILL.md), and the real
+        // skill is at ast-grep/skills/ast-grep/SKILL.md.
         let temp = tempdir().expect("tempdir");
         let wrapper = temp.path().join("ast-grep");
         fs::create_dir_all(wrapper.join(".claude-plugin")).expect("create wrapper plugin dir");
@@ -7149,7 +7333,8 @@ mod tests {
         let real_skill = wrapper.join("skills").join("ast-grep");
         write_skill(&real_skill, "ast-grep");
 
-        // directory 只给了 skill 名 "ast-grep"（skills.sh API 的语义），不能命中空壳 wrapper。
+        // directory only gives the skill name "ast-grep" (the semantics of the skills.sh API),
+        // and it must not hit the empty shell wrapper.
         let resolved = SkillService::resolve_skill_source_dir(temp.path(), "ast-grep")
             .expect("should resolve to the inner skill dir, not the same-name wrapper");
 
@@ -7159,7 +7344,8 @@ mod tests {
 
     #[test]
     fn resolve_skill_source_dir_finds_two_level_catalog_skill() {
-        // catalog layout：skills/category/foo/SKILL.md（depth 3，find_skill_dir_by_name 可达）。
+        // catalog layout: skills/category/foo/SKILL.md (depth 3, reachable by
+        // find_skill_dir_by_name).
         let temp = tempdir().expect("tempdir");
         let catalog_skill = temp.path().join("skills").join("category").join("foo");
         write_skill(&catalog_skill, "Foo Skill");
@@ -7172,8 +7358,10 @@ mod tests {
 
     #[test]
     fn resolve_skill_source_dir_returns_none_for_wrapper_without_inner_skill() {
-        // 同名 wrapper 存在、无 SKILL.md，且无 inner skill / root SKILL.md 可兜底时，
-        // 必须返回 None——守住 #4141 这个 bug class 的负例（不能把空壳目录当源目录）。
+        // When a wrapper of the same name exists without SKILL.md, and there is no inner skill /
+        // root SKILL.md as a fallback, None must be returned: this guards the negative case of
+        // the #4141 bug class (an empty shell directory must not be taken as the source
+        // directory).
         let temp = tempdir().expect("tempdir");
         let wrapper = temp.path().join("ast-grep");
         fs::create_dir_all(wrapper.join(".claude-plugin")).expect("create wrapper plugin dir");
@@ -7206,10 +7394,11 @@ mod tests {
 
     #[test]
     fn choose_doc_path_prefers_resolved_source_over_stale_readme_url() {
-        // #6111 现场还原：skills.sh 安装嵌套目录 skill——directory 是 skillId
-        // （末级目录名），readme_url 是仓库根 URL，真实嵌套路径只能来自
-        // 解析出的源目录。若退回"readme_url 提取优先、directory 拼接兜底"，
-        // 本断言即失败（旧逻辑产出 alibabacloud-cli-guidance/SKILL.md → 404）。
+        // Reconstruction of #6111: skills.sh installs a skill in a nested directory: directory is
+        // the skillId (the leaf directory name) and readme_url is the repository root URL, so the
+        // real nested path can only come from the resolved source directory. If it regressed to
+        // "extract from readme_url first, concatenate directory as fallback", this assertion
+        // would fail (the old logic produced alibabacloud-cli-guidance/SKILL.md → 404).
         let doc_path = SkillService::choose_doc_path(
             Some("skills/developertools/solutions/alibabacloud-cli-guidance/SKILL.md".to_string()),
             Some("https://github.com/aliyun/alibabacloud-aiops-skills"),
@@ -7223,8 +7412,9 @@ mod tests {
 
     #[test]
     fn choose_doc_path_falls_back_to_readme_url_path_then_directory() {
-        // 无解析结果（SSOT 目录已存在、未重新下载）时沿用旧 readme_url 的仓库内
-        // 路径，兼容 blob/tree 两种格式并补 SKILL.md 后缀
+        // When there is no resolution result (the SSOT directory already existed and was not
+        // downloaded again), keep the in-repository path of the old readme_url, accepting both
+        // the blob and tree formats and appending the SKILL.md suffix
         let doc_path = SkillService::choose_doc_path(
             None,
             Some("https://github.com/o/r/tree/main/skills/foo"),
@@ -7232,7 +7422,7 @@ mod tests {
         );
         assert_eq!(doc_path, "skills/foo/SKILL.md");
 
-        // 旧 readme_url 已是完整文档路径时原样保留
+        // Keep the old readme_url as is when it is already a complete documentation path
         let doc_path = SkillService::choose_doc_path(
             None,
             Some("https://github.com/o/r/blob/main/skills/foo/SKILL.md"),
@@ -7240,7 +7430,7 @@ mod tests {
         );
         assert_eq!(doc_path, "skills/foo/SKILL.md");
 
-        // 两者都没有时按 directory 拼接
+        // Concatenate from directory when neither exists
         let doc_path = SkillService::choose_doc_path(None, None, "skills/foo");
         assert_eq!(doc_path, "skills/foo/SKILL.md");
     }
@@ -7260,12 +7450,14 @@ mod tests {
             SkillService::doc_path_for_source(temp.path(), &nested),
             Some("skills/developertools/solutions/foo/SKILL.md".to_string())
         );
-        // 源目录即仓库根：文档路径就是根下的 SKILL.md
+        // The source directory is the repository root: the documentation path is the SKILL.md at
+        // the root
         assert_eq!(
             SkillService::doc_path_for_source(temp.path(), temp.path()),
             Some("SKILL.md".to_string())
         );
-        // 仓库根之外：None（调用方已做包含性校验，防御性兜底）
+        // Outside the repository root: None (the caller has already done the containment check,
+        // this is a defensive fallback)
         assert_eq!(
             SkillService::doc_path_for_source(temp.path(), std::path::Path::new("/elsewhere")),
             None
@@ -7292,9 +7484,9 @@ mod tests {
         let report = service
             .discover_available_report(vec![
                 repo("owner", "repo", true),
-                // 坐标不合法：下载前就失败，不碰网络
+                // Invalid coordinates: fail before downloading, without touching the network
                 repo("bad owner!", "broken", true),
-                // 停用的仓库不读，也不该出现在失败里
+                // Disabled repositories are not read and should not appear in the failures either
                 repo("bad owner?", "disabled", false),
             ])
             .await
@@ -7324,7 +7516,7 @@ mod tests {
             failure.error
         );
 
-        // 旧接口只取 skills，行为不变
+        // The old interface only takes skills, behavior unchanged
         let skills = service
             .discover_available(vec![
                 repo("owner", "repo", true),
@@ -7377,7 +7569,8 @@ mod tests {
         buf
     }
 
-    /// #3749：ZIP 里和已安装 Skill 同名的被跳过时要如实返回，而不是让界面说「ZIP 中没有技能」。
+    /// #3749: when skills in a ZIP are skipped for having the same name as installed Skills,
+    /// report it truthfully instead of letting the UI say 「ZIP 中没有技能」 (No skills in the ZIP).
     #[test]
     #[serial_test::serial]
     fn install_from_zip_reports_skills_skipped_for_taken_directory() {
@@ -7411,7 +7604,8 @@ mod tests {
             }]
         );
 
-        // 全部同名：不再报错，安装列表为空、跳过列表如实给出
+        // All names clash: no longer an error; the installed list is empty and the skipped list
+        // is reported truthfully
         let only_taken = home.path().join("taken.zip");
         fs::write(&only_taken, build_skills_zip(&["fresh"])).expect("write zip");
         let result = SkillService::install_from_zip(&db, &only_taken, &AppType::Claude)
@@ -7460,8 +7654,9 @@ mod tests {
         assert!(outcomes.iter().filter(|o| o.app != "claude").all(|o| o.ok));
     }
 
-    /// OpenClaw 不支持 Skills，`~/.openclaw/skills` 归它自己：里面和受管 Skill 同名的
-    /// 真实目录不能被当成「已关掉的投影」删掉。
+    /// OpenClaw does not support Skills, and `~/.openclaw/skills` belongs to it: a real directory
+    /// in there with the same name as a managed Skill must not be deleted as a "turned-off
+    /// projection".
     #[test]
     #[serial_test::serial]
     fn resync_all_apps_leaves_openclaw_skills_dir_alone() {
@@ -7492,7 +7687,7 @@ mod tests {
         );
         assert!(openclaw_dir.join("other").join("SKILL.md").exists());
 
-        // 切换供应商走的同一条同步也不能碰它
+        // The same sync taken when switching providers must not touch it either
         SkillService::sync_to_app(&db, &AppType::OpenClaw).expect("no-op sync");
         assert!(own_skill.exists());
     }

@@ -15,8 +15,10 @@ import {
 import type { SessionTurn, TimelineStep, TurnEvent } from "./turns";
 
 /**
- * 「复制这一轮 / 复制整段为 Markdown」（§3.4 旧功能落点）：提问原文、步骤写成
- * `- ⏺ Bash(cargo build) — 失败 · exit 101 · 12s` 列表、最终回复原文；思考默认不含（决策 D14）。
+ * "复制这一轮 / 复制整段为 Markdown" (Copy this turn / Copy the whole thing as Markdown)
+ * (§3.4 landing spot for the old feature): the question text, steps written as
+ * a `- ⏺ Bash(cargo build) — 失败 · exit 101 · 12s` ("失败" = failed) list, and the
+ * final reply text; thinking is excluded by default (decision D14).
  */
 
 export interface MarkdownExportOptions {
@@ -43,7 +45,7 @@ const metaText = (meta: StepMeta, t: Translate) => {
   return parts.length ? ` — ${parts.join(" · ")}` : "";
 };
 
-/** 列表项里的多行文本：续行缩进两格 */
+/** Multi-line text in a list item: continuation lines are indented two spaces */
 const indentBody = (text: string, prefix = "  ") =>
   text
     .trim()

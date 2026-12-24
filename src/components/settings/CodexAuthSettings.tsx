@@ -9,11 +9,11 @@ import { formatBytes } from "@/components/settings/BackupStorageSection";
 
 interface CodexAuthSettingsProps {
   settings: SettingsFormState;
-  /** 返回 false（或 resolve 为 false）表示保存失败；其余返回值视为成功 */
+  /** Returning false (or resolving to false) means the save failed; any other return value counts as success */
   onChange: (
     updates: Partial<SettingsFormState>,
   ) => void | boolean | Promise<void | boolean>;
-  /** 已保存的 Codex 配置目录覆盖（不是输入框里的草稿）：变了就重读会话压缩状态 */
+  /** The saved Codex config directory override (not the draft in the input box): when it changes, reread the session compression state */
   codexConfigDir?: string;
 }
 
@@ -27,15 +27,18 @@ export function CodexAuthSettings({
   const [showDisableConfirm, setShowDisableConfirm] = useState(false);
   const [hasUnifyBackup, setHasUnifyBackup] = useState(false);
   const classicSubagents = settings.codexStackClassicSubagents ?? false;
-  // config.toml 用 [features] multi_agent_v2 强制了新版工具时，开关不生效
+  // When config.toml forces the new tools with [features] multi_agent_v2, the
+  // switch has no effect
   const [forcesMultiAgentV2, setForcesMultiAgentV2] = useState(false);
-  // 会话压缩开关以 config.toml 为准，不走设置表单的自动保存
+  // The session compression switch follows config.toml and doesn't go through
+  // the settings form's auto save
   const [sessionCompression, setSessionCompression] = useState(false);
   const [sessionCompressionSaving, setSessionCompressionSaving] =
     useState(false);
   const [sessionsBytes, setSessionsBytes] = useState<number | null>(null);
 
-  // 后端按已保存的目录读写 config.toml，同页保存新目录后要跟着重读
+  // The backend reads and writes config.toml in the saved directory, so after
+  // saving a new directory on the same page it must be reread
   useEffect(() => {
     let cancelled = false;
     setSessionsBytes(null);
@@ -92,7 +95,8 @@ export function CodexAuthSettings({
       setShowEnableConfirm(true);
       return;
     }
-    // 先探测有无迁移备份，决定关闭弹窗是否提供"恢复备份"勾选
+    // First probe whether there is a migration backup, to decide whether the
+    // turn-off dialog offers the "恢复备份" (Restore backup) checkbox
     void settingsApi
       .hasCodexUnifyHistoryBackup()
       .catch(() => false)
@@ -110,9 +114,11 @@ export function CodexAuthSettings({
     });
   };
 
-  // 备份探测可能落后于正在后台进行的迁移（刚勾选迁入就立刻关闭时，
-  // 备份尚未产出）。只要本轮勾选过"迁入既有会话"，就必须提供恢复入口；
-  // 真正有没有账本交给后端 restore 的 skippedReason 判定。
+  // Backup probing may lag behind a migration running in the background
+  // (ticking migrate in and turning off right away, before the backup is
+  // produced). As long as "迁入既有会话" (Migrate existing sessions) was ticked this
+  // round, a restore entry must be offered; whether there actually is a ledger
+  // is decided by the skippedReason of the backend restore.
   const showRestoreOption =
     hasUnifyBackup || (settings.unifyCodexMigrateExisting ?? false);
 
@@ -122,16 +128,19 @@ export function CodexAuthSettings({
       unifyCodexSessionHistory: false,
       unifyCodexMigrateExisting: false,
     });
-    // 关闭保存失败时绝不还原：否则开关仍开着（live 仍统一路由），
-    // 已迁移会话却被翻回 openai 桶，历史被拆成两半。
+    // Never restore when saving the turn-off fails: otherwise the switch stays
+    // on (live still routes unified) while the migrated sessions are flipped
+    // back to the openai bucket, splitting history in two.
     if (saved === false) return;
-    // 不再以探测结果短路：还原命令会在迁移锁上排队，等到迁移落盘后
-    // 拿到完整账本；确实无账本时由 skippedReason 提示。
+    // No longer short-circuit on the probe result: the restore command queues
+    // on the migration lock and gets the complete ledger after the migration is
+    // written to disk; when there really is no ledger, skippedReason says so.
     if (!restoreBackup) return;
     try {
       const result = await settingsApi.restoreCodexUnifiedHistory();
       if (result.skippedReason) {
-        // unify_toggle_on：还原排队期间开关被重新开启，后端拒绝还原
+        // unify_toggle_on: the switch was turned back on while the restore was
+        // queued, and the backend refuses to restore
         toast.info(
           result.skippedReason === "unify_toggle_on"
             ? t("settings.unifyCodexHistoryRestoreSkippedToggleOn")
@@ -151,7 +160,7 @@ export function CodexAuthSettings({
     }
   };
 
-  // 设置 → 应用配置 → Codex 卡片里的四行
+  // The four rows in the Settings → App config → Codex card
   return (
     <>
       <SettingsSwitchRow

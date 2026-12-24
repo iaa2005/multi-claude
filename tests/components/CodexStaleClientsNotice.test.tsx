@@ -98,7 +98,8 @@ describe("CodexStaleClientsNotice", () => {
       }),
     );
     renderNotice({ daemon: false, others: true });
-    // 没有 onDismiss 也不是「可能」：不给关闭按钮，也不记确认。
+    // No onDismiss and not "possibly": no close button, and no acknowledgement
+    // recorded.
     expect(
       screen.queryByRole("button", { name: "common.close" }),
     ).not.toBeInTheDocument();
@@ -125,7 +126,8 @@ describe("CodexStaleClientsNotice", () => {
     fireEvent.click(
       screen.getByRole("button", { name: "proxy.stackMode.codexStale.restart" }),
     );
-    // 只是打开确认框：会中断正在运行的任务，没确认之前不重启。
+    // Only opens the confirmation dialog: it would interrupt running tasks, so
+    // don't restart before confirming.
     expect(
       screen.getByText("proxy.stackMode.codexStale.confirmMessage"),
     ).toBeInTheDocument();
@@ -141,7 +143,7 @@ describe("CodexStaleClientsNotice", () => {
       ),
     );
     expect(restarts).toBe(1);
-    // 重新查 Stack 名单，提示随之消失。
+    // The Stack member list is queried again and the notice disappears with it.
     expect(invalidate).toHaveBeenCalledWith({ queryKey: ["providers", "codex"] });
     await waitFor(() =>
       expect(

@@ -33,14 +33,18 @@ pub use prompt::import_prompt_from_deeplink;
 pub use provider::{import_provider_from_deeplink, parse_and_merge_config};
 pub use skill::import_skill_from_deeplink;
 
-/// 等前端处理的深链接（解析结果或解析错误）
+/// Deep links waiting for the frontend to handle (parse result or parse error)
 ///
-/// 链接经常在前端还没注册监听时到达：冷启动、轻量模式重建窗口。事件一发出去就没了，
-/// 所以先存在这里，再发 `deeplink-pending` 通知；前端在挂载时和收到通知时都调
-/// `peek_pending_deeplink` 读一次，真正显示之后再按 `id` 调 `ack_pending_deeplink` 清除。
+/// Links often arrive before the frontend has registered its listener: cold start, or a window
+/// rebuilt in lightweight mode. An event is gone once emitted, so store it here first and then
+/// send the `deeplink-pending` notification; the frontend calls `peek_pending_deeplink` to read it
+/// both on mount and on receiving the notification, and clears it by `id` with
+/// `ack_pending_deeplink` only after it has actually been displayed.
 ///
-/// 读取不清除：前端读到之后、显示之前可能被打断（启动时校正语言会重建 effect、窗口被销毁），
-/// 读即清的话链接就丢了。同一条链接收到多次通知，前端按 `id` 去重，只弹一次框。
+/// Reading does not clear: the frontend may be interrupted after reading and before displaying
+/// (language correction at startup rebuilds effects, or the window is destroyed), and clearing on
+/// read would lose the link. When notifications for the same link arrive several times, the
+/// frontend deduplicates by `id` and shows the dialog only once.
 #[derive(Debug, Clone, Serialize)]
 #[serde(tag = "kind", rename_all = "camelCase")]
 pub enum PendingDeepLink {
@@ -48,7 +52,7 @@ pub enum PendingDeepLink {
     Error { url: String, error: String },
 }
 
-/// 带编号的待处理深链接，编号用于确认清除和前端去重
+/// A pending deep link with a number, used for clear confirmation and frontend deduplication
 #[derive(Debug, Clone, Serialize)]
 pub struct PendingDeepLinkEntry {
     pub id: u64,
@@ -64,18 +68,20 @@ fn pending_slot() -> std::sync::MutexGuard<'static, Option<PendingDeepLinkEntry>
         .unwrap_or_else(|poisoned| poisoned.into_inner())
 }
 
-/// 暂存一条待处理的深链接，覆盖还没处理的旧链接（只保留最新一条）
+/// Store one pending deep link, overwriting an old one that has not been handled yet (only the
+/// latest is kept)
 pub fn set_pending_deeplink(link: PendingDeepLink) {
     let id = NEXT_PENDING_ID.fetch_add(1, Ordering::Relaxed);
     *pending_slot() = Some(PendingDeepLinkEntry { id, link });
 }
 
-/// 读取待处理的深链接，不清除
+/// Read the pending deep link without clearing it
 pub fn peek_pending_deeplink() -> Option<PendingDeepLinkEntry> {
     pending_slot().clone()
 }
 
-/// 前端显示之后确认清除；编号对不上（期间来了新链接）就不动
+/// Clear after the frontend confirms it has displayed it; do nothing if the number does not match
+/// (a new link arrived in the meantime)
 pub fn ack_pending_deeplink(id: u64) {
     let mut slot = pending_slot();
     if slot.as_ref().is_some_and(|entry| entry.id == id) {
@@ -102,8 +108,10 @@ pub struct DeepLinkImportRequest {
     /// Resource name
     #[serde(skip_serializing_if = "Option::is_none")]
     pub name: Option<String>,
-    /// 导入后是否立即生效：供应商（切换式应用）切过去、累加式应用写进配置文件、提示词启用。
-    /// 确认框里有对应开关，链接里的值只是开关的初始值，导入时以开关为准。
+    /// Whether it takes effect immediately after import: switch to the provider (switch-mode
+    /// apps), write it into the config file (additive apps), or enable the prompt.
+    /// The confirmation dialog has a corresponding toggle; the value in the link is only the
+    /// toggle's initial value, and import follows the toggle.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub enabled: Option<bool>,
 
@@ -120,8 +128,10 @@ pub struct DeepLinkImportRequest {
     /// Optional built-in provider icon name; anything else is dropped by the parser
     #[serde(skip_serializing_if = "Option::is_none")]
     pub icon: Option<String>,
-    /// 供应商图标的下载地址（https）。确认框打开时由 `fetch_deeplink_icon` 下载、前端重新编码后
-    /// 放进 `icon`；导入本身从不下载它，下载失败就用 `icon` 里的内置图标或首字母
+    /// Download address of the provider icon (https). When the confirmation dialog opens,
+    /// `fetch_deeplink_icon` downloads it, and the frontend re-encodes it and puts it into `icon`;
+    /// the import itself never downloads it, and if the download fails the built-in icon in `icon`
+    /// or the initial letter is used
     #[serde(skip_serializing_if = "Option::is_none")]
     pub icon_url: Option<String>,
     /// Optional model name
@@ -139,8 +149,9 @@ pub struct DeepLinkImportRequest {
     /// Optional Opus model (Claude only, v3.7.1+)
     #[serde(skip_serializing_if = "Option::is_none")]
     pub opus_model: Option<String>,
-    /// 供应商的接口格式：`anthropic` | `openai_chat` | `openai_responses` | `gemini_native`，
-    /// 按应用换算成各自的字段（见 `provider::ApiFormat`）。没写时用各应用的默认格式。
+    /// The provider's API format: `anthropic` | `openai_chat` | `openai_responses` |
+    /// `gemini_native`, translated per app into its own field (see `provider::ApiFormat`). When
+    /// not specified, each app's default format is used.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub api_format: Option<String>,
 

@@ -2,12 +2,15 @@ import { renderHook } from "@testing-library/react";
 import { describe, it, expect } from "vitest";
 import { useCodexConfigState } from "@/components/providers/forms/hooks/useCodexConfigState";
 
-// 回归：编辑已存在的原生 Responses 供应商时，读回 modelCatalog 必须保留隐藏字段
-// (supportsParallelToolCalls / inputModalities / baseInstructions)，否则保存会
-// 把它们剥掉，导致生成的 Codex catalog 丢官方 base_instructions、并行工具、图像模态。
+// Regression: when editing an existing native Responses provider, reading back
+// modelCatalog must keep the hidden fields (supportsParallelToolCalls /
+// inputModalities / baseInstructions), otherwise saving strips them, and the
+// generated Codex catalog loses the official base_instructions, parallel tools
+// and image modality.
 //
-// 注意：initialData 必须是稳定引用（hook 的 init effect 依赖 [initialData]）。
-// 写成内联字面量会每次 re-render 产生新引用 → effect 反复 setState → 死循环 OOM。
+// Note: initialData must be a stable reference (the hook's init effect depends
+// on [initialData]). Written as an inline literal it creates a new reference on
+// every re-render → the effect repeatedly setStates → infinite loop OOM.
 describe("useCodexConfigState catalog load", () => {
   it("preserves native-profile hidden fields (camelCase, DB SSOT)", () => {
     const initialData = {

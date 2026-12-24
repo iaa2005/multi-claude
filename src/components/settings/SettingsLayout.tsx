@@ -4,7 +4,8 @@ import { HelpTip } from "@/components/ui/help-tip";
 import { cn } from "@/lib/utils";
 
 /**
- * 设置页的版式（v7）：分节标题 15/600 → 带边框的卡片 → 一行一项，左边名称、右边控件。
+ * Settings page layout (v7): section title 15/600 → bordered card → one item
+ * per row, name on the left, control on the right.
  */
 export function SettingsBlock({
   id,
@@ -16,9 +17,9 @@ export function SettingsBlock({
 }: {
   id?: string;
   title?: ReactNode;
-  /** 标题旁的「?」：规则和术语放这里，后果不放 */
+  /** The "?" next to the title: rules and terms go here, consequences don't */
   help?: { title: string; body: ReactNode };
-  /** 分节右侧的操作（如本节的「保存」） */
+  /** Actions on the right of a section (such as this section's "保存" (Save)) */
   actions?: ReactNode;
   children: ReactNode;
   className?: string;
@@ -39,7 +40,7 @@ export function SettingsBlock({
   );
 }
 
-/** 一组设置行：白底卡片，行与行之间一条细线。 */
+/** A group of settings rows: a white card with a thin line between rows. */
 export function SettingsCard({
   children,
   className,
@@ -70,11 +71,11 @@ export function SettingsRow({
 }: {
   label: ReactNode;
   help?: { title: string; body: ReactNode };
-  /** 只有真正的数据（路径、地址）才写在名称下面；说明进「?」 */
+  /** Only real data (paths, addresses) is written under the name; explanations go into "?" */
   description?: ReactNode;
   control?: ReactNode;
   htmlFor?: string;
-  /** 控件下面整行宽的内容（如路径输入框） */
+  /** Full-row-width content below the control (such as a path input) */
   children?: ReactNode;
   className?: string;
 }) {
@@ -139,7 +140,7 @@ export function SettingsSwitchRow({
   );
 }
 
-/** 设置页正文：最大宽度 760，左右 24 的内边距，分节间距 28。 */
+/** Settings page body: max width 760, 24 padding left and right, 28 section spacing. */
 export function SettingsBody({ children }: { children: ReactNode }) {
   return (
     <div className="mx-auto w-full max-w-[760px] space-y-7 px-6 pb-10 pt-6">

@@ -1,8 +1,9 @@
 /**
  * OpenClaw provider presets configuration
  * OpenClaw uses models.providers structure with custom provider configs
- * 费用为标准 USD / 百万 tokens 估算，优先使用供应商公布的单价。
- * 套餐和中转参考价不包含订阅费用或账户折扣。
+ * Costs are estimates in standard USD / million tokens, preferring the unit
+ * prices published by providers. Plan and relay reference prices do not include
+ * subscription fees or account discounts.
  */
 import type {
   ProviderCategory,
@@ -29,7 +30,7 @@ export interface OpenClawProviderPreset extends PresetFamilyFields {
   settingsConfig: OpenClawProviderConfig;
   isOfficial?: boolean;
   isPartner?: boolean;
-  primePartner?: boolean; // 旧版的置顶合作伙伴标记；v7 起界面不再读取，新预设不写
+  primePartner?: boolean; // The old pinned partner marker; no longer read by the UI since v7, not written in new presets
   partnerPromotionKey?: string;
   category?: ProviderCategory;
   /** Template variable definitions */
@@ -102,7 +103,9 @@ export const openclawApiProtocols = [
  * OpenClaw provider presets list
  */
 export const openclawProviderPresets: OpenClawProviderPreset[] = [
-  // ===== 赞助商预设：文件顺序与 README 赞助商表对齐（仅维护约定；应用内一律按显示名排序，不置顶）=====
+  // ===== Sponsor presets: file order matches the README sponsor table (a
+  // maintenance convention only; in the app everything is sorted by display
+  // name, nothing is pinned) =====
   {
     name: "Kimi",
     family: "kimi",
@@ -171,7 +174,8 @@ export const openclawProviderPresets: OpenClawProviderPreset[] = [
       modelCatalog: { "kimi/kimi-k2.7-code": { alias: "Kimi" } },
     },
   },
-  // API 开放平台海外/Global 变体：platform.kimi.ai + api.moonshot.ai 端点
+  // Overseas/Global variant of the API open platform: platform.kimi.ai +
+  // api.moonshot.ai endpoint
   {
     name: "Kimi Global",
     family: "kimi",
@@ -281,7 +285,8 @@ export const openclawProviderPresets: OpenClawProviderPreset[] = [
       modelCatalog: { "kimi-coding/kimi-for-coding": { alias: "Kimi" } },
     },
   },
-  // 海外/Global 变体：kimi.ai/code + api.kimi.ai 端点，其余与国内版一致
+  // Overseas/Global variant: kimi.ai/code + api.kimi.ai endpoint, the rest is
+  // the same as the China version
   {
     name: "Kimi For Coding Global",
     family: "kimi",
@@ -982,18 +987,24 @@ export const openclawProviderPresets: OpenClawProviderPreset[] = [
     },
   },
   {
-    // FluxA AgentMarket 以合作价转售的百度智能云 TokenPlan：产品页写明
-    // "purchase it through AgentMarket, then use Baidu AI Cloud's endpoint and
-    // API key directly"，端点取其所链的百度国际站 Token Plan Enterprise 文档
-    // （2026-09-16 版）team 专属基址 —— 与国内个人版 qianfan.baidubce.com/
-    // .../personal 是两套部署，勿合并。阵容与窗口按 FluxA 产品页模型表
-    // （glm-5.2 500k ≠ 国内版千帆平台 1M，国际 team 部署口径，勿按国内预设
-    // "修正"）；标注 Coming soon 的 deepseek-v4-pro-0813 / glm-5.3 不收。
-    // Kimi K2.6 是定稿赞助文案点名的模型，FluxA 产品页模型表与百度国际站
-    // team 文档都没列它：id / 窗口取 FluxA baidu-ai-cloud 模型目录（categories
-    // 只有 text）与国内 Token Plan 预设（262144）双重印证，非臆造；
-    // maxTokens 取同一张表的 Max output 列。cost 不填：FluxA 按 credits 计费、
-    // 未公布每百万 token 单价，不造数
+    // Baidu AI Cloud TokenPlan resold by FluxA AgentMarket at a partner price:
+    // the product page says "purchase it through AgentMarket, then use Baidu AI
+    // Cloud's endpoint and API key directly", and the endpoint is the
+    // team-specific base from the Baidu international Token Plan Enterprise doc
+    // it links to (2026-09-16 version). It is a different deployment from the
+    // China personal version qianfan.baidubce.com/.../personal; do not merge
+    // them. Lineup and windows follow the model table on FluxA's product page
+    // (glm-5.2 500k ≠ 1M on the China Qianfan platform; this is the
+    // international team deployment figure, do not "fix" it to match the China
+    // preset); deepseek-v4-pro-0813 / glm-5.3, marked Coming soon, are not
+    // included. Kimi K2.6 is the model named in the finalized sponsor copy, but
+    // neither FluxA's product page model table nor the Baidu international team
+    // doc lists it: the id / window are doubly confirmed by the FluxA
+    // baidu-ai-cloud model catalog (categories only has text) and the China
+    // Token Plan preset (262144), not invented; maxTokens is taken from the Max
+    // output column of the same table. cost is not filled in: FluxA bills by
+    // credits and publishes no unit price per million tokens, so no numbers are
+    // made up
     name: "FluxA Token Plan",
     websiteUrl: "https://agentmarket.fluxapay.xyz/",
     apiKeyUrl: "https://agentmarket.fluxapay.xyz/marketplace/tokenplans",
@@ -1052,8 +1063,9 @@ export const openclawProviderPresets: OpenClawProviderPreset[] = [
           maxTokens: 131072,
         },
         {
-          // FluxA 产品页模型表无 Kimi 行 → maxTokens 照仓库内既有 kimi-k2.6
-          // 条目（262144），勿按 GLM 行的 131072 推
+          // The model table on FluxA's product page has no Kimi row → maxTokens
+          // follows the existing kimi-k2.6 entry in the repo (262144); do not
+          // infer from the 131072 of the GLM row
           id: "kimi-k2.6",
           name: "Kimi K2.6",
           input: ["text"],
@@ -1746,8 +1758,8 @@ export const openclawProviderPresets: OpenClawProviderPreset[] = [
       ],
     },
     category: "aggregator",
-    isPartner: true, // 合作伙伴
-    partnerPromotionKey: "ucloud", // 促销信息 i18n key
+    isPartner: true, // Partner
+    partnerPromotionKey: "ucloud", // Promotion message i18n key
     icon: "ucloud",
     iconColor: "#000000",
     templateValues: {
@@ -1788,8 +1800,8 @@ export const openclawProviderPresets: OpenClawProviderPreset[] = [
       ],
     },
     category: "aggregator",
-    isPartner: true, // 合作伙伴
-    partnerPromotionKey: "ucloud", // 促销信息 i18n key（复用）
+    isPartner: true, // Partner
+    partnerPromotionKey: "ucloud", // Promotion message i18n key (reused)
     icon: "ucloud",
     iconColor: "#000000",
     templateValues: {
@@ -2327,7 +2339,8 @@ export const openclawProviderPresets: OpenClawProviderPreset[] = [
       },
     },
   },
-  // ===== 非赞助商预设：应用内展示按显示名排序，此处文件顺序不影响展示 =====
+  // ===== Non-sponsor presets: the app sorts by display name, so file order
+  // here does not affect display =====
   {
     name: "Tu-zi",
     nameKey: "providerForm.presets.tuzi",
@@ -2450,8 +2463,10 @@ export const openclawProviderPresets: OpenClawProviderPreset[] = [
     },
   },
   {
-    // 平台 OpenClaw 指南：anthropic-messages 协议 baseUrl 不带 /v1（指南里
-    // "去掉 /v2 后缀"是笔误，/v2/* 实测全 404）。定价取模型市场标价（USD）。
+    // Platform OpenClaw guide: the baseUrl of the anthropic-messages protocol
+    // has no /v1 (the "去掉 /v2 后缀" (remove the /v2 suffix) in the guide is a
+    // typo; testing shows /v2/* is all 404). Prices are the marketplace list
+    // prices (USD).
     name: "Soshow",
     websiteUrl: "https://aimarket.so-show.com",
     apiKeyUrl: "https://aimarket.so-show.com/workbench/access-key",
@@ -2640,14 +2655,18 @@ export const openclawProviderPresets: OpenClawProviderPreset[] = [
     },
   },
   {
-    // 腾讯云 Token Plan 个人版（1823/130060，2026-08-21 版）：通用 + Hy 两
-    // 系列共用同一端点与 API Key；Auto 智能路由调用 ID 是 tc-code-latest。
-    // 模型条目照官方 OpenClaw 接入页（1823/130062，2026-08-27 版）原样：
-    // cost 全零、ctx/maxTokens 为官方 OpenClaw 口径（≠平台模型列表页，如
-    // deepseek 1000000≠1048576，勿按平台口径"修正"）。kimi-k2.5 官方
-    // 2026-08-31 下线不收（接入页仍列，随阵容口径弃用）。超出接入页的
-    // minimax-m2.7/glm-5.1/glm-5.2/hy3 按平台模型列表页（1300/78934）补
-    // maxTokens；hy3 reasoning:true 与 hy3-preview 一致（Preserved Thinking）
+    // Tencent Cloud Token Plan personal edition (1823/130060, 2026-08-21
+    // version): the General + Hy series share the same endpoint and API Key;
+    // the call ID of Auto intelligent routing is tc-code-latest. Model entries
+    // are exactly as on the official OpenClaw integration page (1823/130062,
+    // 2026-08-27 version): cost all zero, ctx/maxTokens per the official
+    // OpenClaw figures (≠ the platform model list page, e.g. deepseek
+    // 1000000≠1048576; do not "fix" to platform figures). kimi-k2.5 was
+    // officially retired on 2026-08-31 and is not included (the integration
+    // page still lists it, dropped per the lineup).
+    // minimax-m2.7/glm-5.1/glm-5.2/hy3, beyond the integration page, get
+    // maxTokens from the platform model list page (1300/78934); hy3
+    // reasoning:true matches hy3-preview (Preserved Thinking)
     name: "Tencent Token Plan",
     family: "tencent",
     planKey: "tokenPlan",
@@ -2686,7 +2705,9 @@ export const openclawProviderPresets: OpenClawProviderPreset[] = [
           contextWindow: 1000000,
           maxTokens: 384000,
         },
-        // 接入页未列：maxTokens 按平台列表（128k）；reasoning 同族接入页口径
+        // Not listed on the integration page: maxTokens per the platform list
+        // (128k); reasoning follows the same-family figures on the integration
+        // page
         {
           id: "minimax-m2.7",
           name: "MiniMax M2.7",
@@ -2705,7 +2726,9 @@ export const openclawProviderPresets: OpenClawProviderPreset[] = [
           contextWindow: 202752,
           maxTokens: 16384,
         },
-        // 接入页未列：maxTokens 按平台列表（128k）；reasoning 同族接入页口径
+        // Not listed on the integration page: maxTokens per the platform list
+        // (128k); reasoning follows the same-family figures on the integration
+        // page
         {
           id: "glm-5.1",
           name: "GLM-5.1",
@@ -2715,7 +2738,8 @@ export const openclawProviderPresets: OpenClawProviderPreset[] = [
           contextWindow: 200000,
           maxTokens: 131072,
         },
-        // 接入页未列：maxTokens 按平台列表（128k，与企业版接入页 131072 一致）
+        // Not listed on the integration page: maxTokens per the platform list
+        // (128k, consistent with the 131072 on the enterprise integration page)
         {
           id: "glm-5.2",
           name: "GLM-5.2",
@@ -2725,8 +2749,10 @@ export const openclawProviderPresets: OpenClawProviderPreset[] = [
           contextWindow: 1048576,
           maxTokens: 131072,
         },
-        // 接入页未列：hy3 与 hy3-preview 同模型（preview 调用自动路由至
-        // hy3），reasoning/口径随接入页 hy3-preview；maxTokens 按平台列表
+        // Not listed on the integration page: hy3 is the same model as
+        // hy3-preview (preview calls are automatically routed to hy3),
+        // reasoning/figures follow hy3-preview on the integration page;
+        // maxTokens per the platform list
         {
           id: "hy3",
           name: "Hy3",
@@ -2771,13 +2797,16 @@ export const openclawProviderPresets: OpenClawProviderPreset[] = [
     },
   },
   {
-    // 国际站（新加坡地域）个人版（intl 1300/81315，2026-08-20 版）：Auto
-    // 调用 ID 是 auto（≠国内 tc-code-latest），阵容不同（无 GLM-5/5.1/
-    // Hy3）。端点用国际站文档钦定的 tencentcloudmaas.com 域；Key 按站独立。
-    // 个人版无国际站专属 OpenClaw 接入页：auto/glm-5.2/minimax-m3 取自
-    // 企业版接入页（1300/81503）口径、deepseek 取自国内个人版接入页
-    //（1823/130062）口径，cost 全零；kimi-k2.6 接入页未列，maxTokens 按
-    // 平台模型列表页（1300/78934，256k）
+    // International site (Singapore region) personal edition (intl 1300/81315,
+    // 2026-08-20 version): the Auto call ID is auto (≠ tc-code-latest in
+    // China), and the lineup differs (no GLM-5/5.1/Hy3). The endpoint uses the
+    // tencentcloudmaas.com domain mandated by the international docs; Keys are
+    // separate per site. The personal edition has no international OpenClaw
+    // integration page: auto/glm-5.2/minimax-m3 follow the figures of the
+    // enterprise integration page (1300/81503), deepseek follows the China
+    // personal integration page (1823/130062), cost all zero; kimi-k2.6 is not
+    // listed on the integration page, maxTokens per the platform model list
+    // page (1300/78934, 256k)
     name: "Tencent Token Plan (Intl)",
     family: "tencent",
     planKey: "tokenPlan",
@@ -2807,7 +2836,9 @@ export const openclawProviderPresets: OpenClawProviderPreset[] = [
           contextWindow: 1048576,
           maxTokens: 131072,
         },
-        // 接入页未列：maxTokens 按平台列表（256k）；reasoning 同族接入页口径
+        // Not listed on the integration page: maxTokens per the platform list
+        // (256k); reasoning follows the same-family figures on the integration
+        // page
         {
           id: "kimi-k2.6",
           name: "Kimi K2.6",
@@ -2870,14 +2901,19 @@ export const openclawProviderPresets: OpenClawProviderPreset[] = [
     },
   },
   {
-    // Token Plan 企业版专业套餐（1823/130659，2026-08-25 版，广州地域）：
-    // 模型条目照官方企业版 OpenClaw 接入页（1300/81503，Pro 块）原样
-    //（cost 全零、ctx/maxTokens 为官方 OpenClaw 口径）；glm-5/deepseek
-    // 带日期对取个人版接入页（1823/130062）口径；接入页未列的
-    // glm-5.3/glm-5.1/glm-5-turbo/kimi-k2.6/minimax-m2.7/deepseek-*-0731/
-    // -0813 按平台模型列表页（1300/78934）补 maxTokens、reasoning 随同族
-    // 接入页口径（全 false）。kimi-k2.5 官方 2026-08-31 下线不收；
-    // minimax-m2.5 官方已除名且平台计划下线，2026-09-07 从全部 app 移除
+    // Token Plan enterprise professional package (1823/130659, 2026-08-25
+    // version, Guangzhou region): model entries are exactly as on the official
+    // enterprise OpenClaw integration page (1300/81503, Pro block) (cost all
+    // zero, ctx/maxTokens per the official OpenClaw figures); glm-5 / dated
+    // deepseek pairs follow the figures of the personal integration page
+    // (1823/130062);
+    // glm-5.3/glm-5.1/glm-5-turbo/kimi-k2.6/minimax-m2.7/deepseek-*-0731/-0813,
+    // not listed on the integration page, get maxTokens from the platform model
+    // list page (1300/78934), and reasoning follows the same-family figures of
+    // the integration page (all false). kimi-k2.5 was officially retired on
+    // 2026-08-31 and is not included; minimax-m2.5 has been delisted by the
+    // vendor and the platform plans to take it offline, so it was removed from
+    // all apps on 2026-09-07
     name: "Tencent Token Plan Enterprise Pro",
     family: "tencent",
     planKey: "enterprisePro",
@@ -2898,7 +2934,8 @@ export const openclawProviderPresets: OpenClawProviderPreset[] = [
           contextWindow: 196608,
           maxTokens: 32768,
         },
-        // 接入页未列：maxTokens 按平台列表（128k）
+        // Not listed on the integration page: maxTokens per the platform list
+        // (128k)
         {
           id: "glm-5.3",
           name: "GLM-5.3",
@@ -2926,7 +2963,8 @@ export const openclawProviderPresets: OpenClawProviderPreset[] = [
           contextWindow: 202752,
           maxTokens: 16384,
         },
-        // 接入页未列：maxTokens 按平台列表（128k）
+        // Not listed on the integration page: maxTokens per the platform list
+        // (128k)
         {
           id: "glm-5.1",
           name: "GLM-5.1",
@@ -2936,7 +2974,8 @@ export const openclawProviderPresets: OpenClawProviderPreset[] = [
           contextWindow: 200000,
           maxTokens: 131072,
         },
-        // 接入页未列：maxTokens 按平台列表（128k）
+        // Not listed on the integration page: maxTokens per the platform list
+        // (128k)
         {
           id: "glm-5-turbo",
           name: "GLM-5 Turbo",
@@ -2964,7 +3003,8 @@ export const openclawProviderPresets: OpenClawProviderPreset[] = [
           contextWindow: 262144,
           maxTokens: 262144,
         },
-        // 接入页未列：maxTokens 按平台列表（256k）
+        // Not listed on the integration page: maxTokens per the platform list
+        // (256k)
         {
           id: "kimi-k2.6",
           name: "Kimi K2.6",
@@ -2974,7 +3014,8 @@ export const openclawProviderPresets: OpenClawProviderPreset[] = [
           contextWindow: 262144,
           maxTokens: 262144,
         },
-        // 接入页未列：maxTokens 按平台列表（128k）
+        // Not listed on the integration page: maxTokens per the platform list
+        // (128k)
         {
           id: "minimax-m2.7",
           name: "MiniMax M2.7",
@@ -3011,7 +3052,8 @@ export const openclawProviderPresets: OpenClawProviderPreset[] = [
           contextWindow: 1048576,
           maxTokens: 393216,
         },
-        // 接入页未列：maxTokens 按平台列表（384k，与企业版接入页同口径）
+        // Not listed on the integration page: maxTokens per the platform list
+        // (384k, same figure as the enterprise integration page)
         {
           id: "deepseek-v4-flash-0731",
           name: "DeepSeek V4 Flash 0731 GA",
@@ -3021,7 +3063,8 @@ export const openclawProviderPresets: OpenClawProviderPreset[] = [
           contextWindow: 1048576,
           maxTokens: 393216,
         },
-        // 接入页未列：maxTokens 按平台列表（384k，与企业版接入页同口径）
+        // Not listed on the integration page: maxTokens per the platform list
+        // (384k, same figure as the enterprise integration page)
         {
           id: "deepseek-v4-pro-0813",
           name: "DeepSeek V4 Pro 0813 GA",
@@ -3075,11 +3118,14 @@ export const openclawProviderPresets: OpenClawProviderPreset[] = [
     },
   },
   {
-    // 国际站企业版专业套餐（intl 1300/81489，2026-08-26 版，新加坡地域）：
-    // 阵容为广州地域子集（无 GLM-5/5.1/5-Turbo、Kimi-K2.6、MiniMax-M2.7）。
-    // 模型条目照官方企业版 OpenClaw 接入页（1300/81503，Pro 块）原样
-    //（cost 全零）；接入页未列的 glm-5.3/deepseek-*-0731/-0813 按平台
-    // 模型列表页（1300/78934）补 maxTokens、reasoning 随同族口径
+    // International site enterprise professional package (intl 1300/81489,
+    // 2026-08-26 version, Singapore region): the lineup is a subset of the
+    // Guangzhou region (no GLM-5/5.1/5-Turbo, Kimi-K2.6, MiniMax-M2.7). Model
+    // entries are exactly as on the official enterprise OpenClaw integration
+    // page (1300/81503, Pro block) (cost all zero);
+    // glm-5.3/deepseek-*-0731/-0813, not listed on the integration page, get
+    // maxTokens from the platform model list page (1300/78934), and reasoning
+    // follows the same-family figures
     name: "Tencent Token Plan Enterprise Pro (Intl)",
     family: "tencent",
     planKey: "enterprisePro",
@@ -3100,7 +3146,8 @@ export const openclawProviderPresets: OpenClawProviderPreset[] = [
           contextWindow: 196608,
           maxTokens: 32768,
         },
-        // 接入页未列：maxTokens 按平台列表（128k）
+        // Not listed on the integration page: maxTokens per the platform list
+        // (128k)
         {
           id: "glm-5.3",
           name: "GLM-5.3",
@@ -3164,7 +3211,8 @@ export const openclawProviderPresets: OpenClawProviderPreset[] = [
           contextWindow: 1048576,
           maxTokens: 393216,
         },
-        // 接入页未列：maxTokens 按平台列表（384k，与企业版接入页同口径）
+        // Not listed on the integration page: maxTokens per the platform list
+        // (384k, same figure as the enterprise integration page)
         {
           id: "deepseek-v4-flash-0731",
           name: "DeepSeek V4 Flash 0731 GA",
@@ -3174,7 +3222,8 @@ export const openclawProviderPresets: OpenClawProviderPreset[] = [
           contextWindow: 1048576,
           maxTokens: 393216,
         },
-        // 接入页未列：maxTokens 按平台列表（384k，与企业版接入页同口径）
+        // Not listed on the integration page: maxTokens per the platform list
+        // (384k, same figure as the enterprise integration page)
         {
           id: "deepseek-v4-pro-0813",
           name: "DeepSeek V4 Pro 0813 GA",
@@ -3228,8 +3277,9 @@ export const openclawProviderPresets: OpenClawProviderPreset[] = [
     },
   },
   {
-    // Token Plan 企业版轻享套餐（1823/131173，2026-08-28 版）：仅 Auto 模型。
-    // 条目照官方企业版 OpenClaw 接入页（1300/81503，Lite 块）原样
+    // Token Plan enterprise lite package (1823/131173, 2026-08-28 version):
+    // Auto model only. The entry is exactly as on the official enterprise
+    // OpenClaw integration page (1300/81503, Lite block)
     name: "Tencent Token Plan Enterprise Lite",
     family: "tencent",
     planKey: "enterpriseLite",
@@ -3276,9 +3326,10 @@ export const openclawProviderPresets: OpenClawProviderPreset[] = [
     },
   },
   {
-    // 国际站企业版轻享套餐（intl 1300/81490）：新加坡地域（资源调度范围
-    // Global），仅 Auto 模型。条目照官方企业版 OpenClaw 接入页
-    //（1300/81503，Lite 块）原样
+    // International site enterprise lite package (intl 1300/81490): Singapore
+    // region (resource scheduling scope Global), Auto model only. The entry is
+    // exactly as on the official enterprise OpenClaw integration page
+    // (1300/81503, Lite block)
     name: "Tencent Token Plan Enterprise Lite (Intl)",
     family: "tencent",
     planKey: "enterpriseLite",
@@ -3325,10 +3376,12 @@ export const openclawProviderPresets: OpenClawProviderPreset[] = [
     },
   },
   {
-    // 千帆 Token Plan 个人版（2026-07-13 起替代 Coding Plan 发售）。模型
-    // 条目照官方 OpenClaw 接入页（2026-07-22 版）原样：cost/窗口 98304/
-    // maxTokens 65536 均为官方钦定的 OpenClaw 口径（≠平台模型列表页 1M，
-    // 与智谱预设 128000≠平台 200K 同款惯例，勿按平台口径"修正"）
+    // Qianfan Token Plan personal edition (sold instead of Coding Plan since
+    // 2026-07-13). Model entries are exactly as on the official OpenClaw
+    // integration page (2026-07-22 version): cost/window 98304/maxTokens 65536
+    // are all the officially mandated OpenClaw figures (≠ 1M on the platform
+    // model list page, the same convention as the Zhipu preset 128000≠platform
+    // 200K; do not "fix" to platform figures)
     name: "Baidu Qianfan Token Plan",
     websiteUrl: "https://cloud.baidu.com/product/codingplan.html",
     apiKeyUrl: "https://console.bce.baidu.com/qianfan/resource/token-plan",
@@ -3468,13 +3521,15 @@ export const openclawProviderPresets: OpenClawProviderPreset[] = [
       },
     },
   },
-  // ===== QwenCloud（DashScope 国际站）=====
-  // 与上面国内条目是两套独立站点：域名、控制台、密钥互不通用。
-  // QwenCloud 与 Token Plan 都走 anthropic-messages，地址比 Claude Code 的
-  // 多一段 /v1；国内 Token Plan 是唯一例外，官方文档给的就是不带 /v1 的
-  // /apps/anthropic，勿照搬国际站补齐。
-  // modelCatalog 必须逐条覆盖 models：OpenClaw 把 agents.defaults.models
-  // 当白名单，漏写的模型会在客户端里被隐藏。
+  // ===== QwenCloud (DashScope international) =====
+  // It and the China entry above are two separate sites: domains, consoles and
+  // keys are not interchangeable. QwenCloud and Token Plan both use
+  // anthropic-messages, and their addresses have one more /v1 segment than
+  // Claude Code's; the China Token Plan is the only exception, where the
+  // official docs give /apps/anthropic without /v1, so don't copy the
+  // international site and add it. modelCatalog must cover models entry by
+  // entry: OpenClaw treats agents.defaults.models as an allowlist, and omitted
+  // models are hidden in the client.
   {
     name: "QwenCloud",
     family: "qwencloud",
@@ -4446,9 +4501,10 @@ export const openclawProviderPresets: OpenClawProviderPreset[] = [
     name: "Baseten",
     websiteUrl: "https://www.baseten.co",
     apiKeyUrl: "https://app.baseten.co/settings/api_keys",
-    // OpenAI Chat 端点 /v1/chat/completions（docs.baseten.co/development/
-    // model-apis/overview，2026-10-14 核对）；窗口、最大输出与输入模态取同页
-    // 模型表
+    // OpenAI Chat endpoint /v1/chat/completions
+    // (docs.baseten.co/development/model-apis/overview, checked 2026-10-14);
+    // window, max output and input modalities come from the model table on the
+    // same page
     settingsConfig: {
       baseUrl: "https://inference.baseten.co/v1",
       apiKey: "",
@@ -4616,10 +4672,12 @@ export const openclawProviderPresets: OpenClawProviderPreset[] = [
     name: "Ollama Cloud",
     websiteUrl: "https://ollama.com",
     apiKeyUrl: "https://ollama.com/settings/keys",
-    // 云端 OpenAI 兼容 base 为 https://ollama.com/v1（docs.ollama.com/api/
-    // openai-compatibility，2026-10-14 核对）。cost 取 https://ollama.com/pricing
-    // 同日标准时段价（非 off-peak 半价）；maxTokens 平台未公布，取 models.dev
-    // 的 ollama-cloud 条目，DeepSeek 两款按官方 384K
+    // The cloud OpenAI-compatible base is https://ollama.com/v1
+    // (docs.ollama.com/api/openai-compatibility, checked 2026-10-14). cost is
+    // the standard-hours price from https://ollama.com/pricing, same day (not
+    // the off-peak half price); maxTokens is not published by the platform,
+    // taken from the ollama-cloud entry of models.dev, and the two DeepSeek
+    // models use the official 384K
     settingsConfig: {
       baseUrl: "https://ollama.com/v1",
       apiKey: "",
@@ -4701,10 +4759,12 @@ export const openclawProviderPresets: OpenClawProviderPreset[] = [
     name: "Meta Model API",
     websiteUrl: "https://dev.meta.ai",
     apiKeyUrl: "https://dev.meta.ai",
-    // OpenAI Chat 端点 /v1/chat/completions（dev.meta.ai/docs/coding-agents.md，
-    // 2026-10-14 核对），Bearer 鉴权。cost 取 dev.meta.ai/docs/
-    // pricing-rate-limits.md 同日 Standard mode 价（每百万 token）；缓存自动
-    // 生效、写入不另收故记 0。最大输出取官方 OpenCode 配置的 limit.output
+    // OpenAI Chat endpoint /v1/chat/completions
+    // (dev.meta.ai/docs/coding-agents.md, checked 2026-10-14), Bearer auth.
+    // cost is the same-day Standard mode price from
+    // dev.meta.ai/docs/pricing-rate-limits.md (per million tokens); caching
+    // takes effect automatically and writes are not charged extra, so recorded
+    // as 0. Max output is limit.output of the official OpenCode configuration
     settingsConfig: {
       baseUrl: "https://api.meta.ai/v1",
       apiKey: "",
@@ -4750,10 +4810,13 @@ export const openclawProviderPresets: OpenClawProviderPreset[] = [
     name: "DeepInfra",
     websiteUrl: "https://deepinfra.com",
     apiKeyUrl: "https://deepinfra.com/dash/api_keys",
-    // OpenAI Chat 端点 base 为 /v1/openai（docs.deepinfra.com/chat/overview.md，
-    // 2026-10-14 核对），Bearer 鉴权。cost 取 https://api.deepinfra.com/models/<id>
-    // 同日原价（每百万 token）：GLM-5.2 / 5.3 网页另有无截止日期的折扣，促销价
-    // 会变，故记原价；缓存写入不另收记 0。窗口与最大输出同 OpenCode 预设
+    // The OpenAI Chat endpoint base is /v1/openai
+    // (docs.deepinfra.com/chat/overview.md, checked 2026-10-14), Bearer auth.
+    // cost is the same-day list price of https://api.deepinfra.com/models/<id>
+    // (per million tokens): the GLM-5.2 / 5.3 web pages show an additional
+    // discount with no end date, but promotional prices change, so the list
+    // price is recorded; cache writes are not charged extra, recorded as 0.
+    // Window and max output are the same as the OpenCode preset
     settingsConfig: {
       baseUrl: "https://api.deepinfra.com/v1/openai",
       apiKey: "",
@@ -4828,12 +4891,14 @@ export const openclawProviderPresets: OpenClawProviderPreset[] = [
     websiteUrl: "https://vercel.com/ai-gateway",
     apiKeyUrl:
       "https://vercel.com/d?to=%2F%5Bteam%5D%2F%7E%2Fai-gateway%2Fapi-keys",
-    // 官方 OpenClaw 接入文档（vercel.com/docs/ai-gateway/coding-agents/openclaw，
-    // 2026-10-14 核对）原文即 /coding-agent/v1 + openai-completions，且只有写进
-    // models 的模型才能路由。cost 取 GET https://ai-gateway.vercel.sh/v1/models
-    // 同日公开价（每百万 token）的低档价：Haiku 5.5 超 100K、GPT-6 系超 272K
-    // 后单价上浮；Gemini 3.8 Flash 未列缓存写入记 0。窗口与最大输出同 OpenCode
-    // 预设
+    // The official OpenClaw integration doc
+    // (vercel.com/docs/ai-gateway/coding-agents/openclaw, checked 2026-10-14)
+    // says exactly /coding-agent/v1 + openai-completions, and only models
+    // written into models can be routed. cost is the lower tier of the same-day
+    // public price of GET https://ai-gateway.vercel.sh/v1/models (per million
+    // tokens): unit prices rise beyond 100K for Haiku 5.5 and beyond 272K for
+    // the GPT-6 series; Gemini 3.8 Flash lists no cache write, recorded as 0.
+    // Window and max output are the same as the OpenCode preset
     settingsConfig: {
       baseUrl: "https://ai-gateway.vercel.sh/coding-agent/v1",
       apiKey: "",
@@ -4919,11 +4984,12 @@ export const openclawProviderPresets: OpenClawProviderPreset[] = [
     name: "Nebius Token Factory",
     websiteUrl: "https://nebius.com/token-factory",
     apiKeyUrl: "https://tokenfactory.nebius.com/project/api-keys",
-    // OpenAI Chat 端点 base 为 /v1（docs.tokenfactory.nebius.com/switch.md，
-    // 2026-10-14 核对），Bearer 鉴权。cost 取官方公开目录
-    // tokenfactory.nebius.com/api/public/models_info 同日价（每百万 token）；
-    // 目录里所有模型都没有缓存价，故只写 input / output。窗口与最大输出同
-    // OpenCode 预设
+    // The OpenAI Chat endpoint base is /v1
+    // (docs.tokenfactory.nebius.com/switch.md, checked 2026-10-14), Bearer
+    // auth. cost is the same-day price (per million tokens) of the official
+    // public catalog tokenfactory.nebius.com/api/public/models_info; no model
+    // in the catalog has a cache price, so only input / output are written.
+    // Window and max output are the same as the OpenCode preset
     settingsConfig: {
       baseUrl: "https://api.tokenfactory.nebius.com/v1",
       apiKey: "",
@@ -4995,11 +5061,14 @@ export const openclawProviderPresets: OpenClawProviderPreset[] = [
     name: "Groq",
     websiteUrl: "https://groq.com",
     apiKeyUrl: "https://console.groq.com/keys",
-    // OpenAI Chat 端点 base 为 https://api.groq.com/openai/v1（console.groq.com/
-    // docs/openai，2026-10-14 核对），Bearer 鉴权。cost 取各模型页同日价
-    //（console.groq.com/docs/model/openai/gpt-oss-120b、.../gpt-oss-20b，每百万
-    // token）；缓存自动生效、命中部分五折（console.groq.com/docs/prompt-caching），
-    // 20b 的缓存价按页面显示值 0.037 填。窗口与最大输出同 OpenCode 预设
+    // The OpenAI Chat endpoint base is https://api.groq.com/openai/v1
+    // (console.groq.com/docs/openai, checked 2026-10-14), Bearer auth. cost is
+    // the same-day price on each model page
+    // (console.groq.com/docs/model/openai/gpt-oss-120b, .../gpt-oss-20b, per
+    // million tokens); caching takes effect automatically with half price for
+    // hits (console.groq.com/docs/prompt-caching), and the 20b cache price is
+    // filled with the 0.037 shown on the page. Window and max output are the
+    // same as the OpenCode preset
     settingsConfig: {
       baseUrl: "https://api.groq.com/openai/v1",
       apiKey: "",
@@ -5044,12 +5113,15 @@ export const openclawProviderPresets: OpenClawProviderPreset[] = [
     name: "SambaNova",
     websiteUrl: "https://sambanova.ai",
     apiKeyUrl: "https://cloud.sambanova.ai/apis",
-    // OpenAI 兼容 base 为 https://api.sambanova.ai/v1（docs.sambanova.ai/docs/en/
-    // integrations/opencode，2026-10-14 核对），Bearer 鉴权。窗口与 cost 取公开
-    // /v1/models 同日值（每百万 token，与 cloud.sambanova.ai/plans/pricing 一致）；
-    // 只有 MiniMax-M3 有自动前缀缓存（docs.sambanova.ai/docs/en/features/
-    // prompt-caching）。平台要求输入加输出不超窗，maxTokens 按 MiniMax 官方值
-    // 131072 写，不照平台声明的 1048576
+    // The OpenAI-compatible base is https://api.sambanova.ai/v1
+    // (docs.sambanova.ai/docs/en/integrations/opencode, checked 2026-10-14),
+    // Bearer auth. Window and cost are the same-day values of the public
+    // /v1/models (per million tokens, consistent with
+    // cloud.sambanova.ai/plans/pricing); only MiniMax-M3 has automatic prefix
+    // caching (docs.sambanova.ai/docs/en/features/prompt-caching). The platform
+    // requires input plus output not to exceed the window, so maxTokens is
+    // written as MiniMax's official 131072, not the 1048576 the platform
+    // declares
     settingsConfig: {
       baseUrl: "https://api.sambanova.ai/v1",
       apiKey: "",
@@ -5094,14 +5166,18 @@ export const openclawProviderPresets: OpenClawProviderPreset[] = [
     name: "DigitalOcean",
     websiteUrl: "https://www.digitalocean.com/products/ai-platform",
     apiKeyUrl: "https://cloud.digitalocean.com/model-studio/manage-keys",
-    // 官方 Coding Agents 文档的 OpenClaw 段（docs.digitalocean.com/products/
-    // inference/how-to/use-with-coding-agents，2026-10-14 核对）原文即
-    // digitalocean 供应商 + https://inference.do-ai.run/v1 + openai-completions，
-    // Bearer 鉴权。窗口与最大输出取平台模型表、cost 取平台价目表（每百万
-    // token，docs.digitalocean.com/products/inference/details/pricing 同日）；
-    // Kimi K3 平台未公布最大输出，按 models.dev 写 131072；DeepSeek V4 Pro 0813
-    // 平台表写的最大输出等于窗口，可疑，按 V4 Pro 官方值 384000 写。Sonnet 5.5
-    // 须 Tier 3+ 账号，缓存写入取 5 分钟价。默认 GLM-5.3，所有等级可用
+    // The OpenClaw section of the official Coding Agents doc
+    // (docs.digitalocean.com/products/inference/how-to/use-with-coding-agents,
+    // checked 2026-10-14) says exactly: digitalocean provider +
+    // https://inference.do-ai.run/v1 + openai-completions, Bearer auth. Window
+    // and max output come from the platform model table, cost from the platform
+    // price list (per million tokens,
+    // docs.digitalocean.com/products/inference/details/pricing, same day); the
+    // platform publishes no max output for Kimi K3, written as 131072 per
+    // models.dev; the max output the platform table gives for DeepSeek V4 Pro
+    // 0813 equals the window, which is suspicious, so the official V4 Pro value
+    // 384000 is used. Sonnet 5.5 requires a Tier 3+ account, and cache writes
+    // use the 5-minute price. Default GLM-5.3, available to all tiers
     settingsConfig: {
       baseUrl: "https://inference.do-ai.run/v1",
       apiKey: "",
@@ -5165,12 +5241,16 @@ export const openclawProviderPresets: OpenClawProviderPreset[] = [
     websiteUrl: "https://huggingface.co/inference/models",
     apiKeyUrl:
       "https://huggingface.co/settings/tokens/new?ownUserPermissions=inference.serverless.write&tokenType=fineGrained",
-    // Inference Providers 的 OpenAI Chat 端点 base 为 https://router.huggingface.co/v1
-    //（docs.openclaw.ai/providers/huggingface 与 huggingface.co/docs/
-    // inference-providers/index，2026-10-14 核对），Bearer 鉴权；OpenClaw 官方
-    // 示例的模型引用带 :cheapest 后缀，冒号可用。上游钉 :baseten（同 Claude Code
-    // 预设）；窗口、输入模态与 cost（每百万 token）取公开 /v1/models 对 Baseten
-    // 的同日声明，缓存价未公布故不写 cacheRead；最大输出平台未声明，沿用仓库口径
+    // The OpenAI Chat endpoint base of Inference Providers is
+    // https://router.huggingface.co/v1 (docs.openclaw.ai/providers/huggingface
+    // and huggingface.co/docs/inference-providers/index, checked 2026-10-14),
+    // Bearer auth; the model references in OpenClaw's official examples carry
+    // the :cheapest suffix, so colons are usable. The upstream is pinned to
+    // :baseten (same as the Claude Code preset); window, input modalities and
+    // cost (per million tokens) come from the same-day Baseten declarations of
+    // the public /v1/models, and no cache price is published so cacheRead is
+    // not written; the platform declares no max output, so the repo convention
+    // is kept
     settingsConfig: {
       baseUrl: "https://router.huggingface.co/v1",
       apiKey: "",
@@ -5234,17 +5314,23 @@ export const openclawProviderPresets: OpenClawProviderPreset[] = [
     name: "Microsoft Foundry",
     websiteUrl: "https://azure.microsoft.com/en-us/products/ai-foundry",
     apiKeyUrl: "https://ai.azure.com/",
-    // OpenClaw 官方 Microsoft Foundry 文档（docs.openclaw.ai/plugins/reference/
-    // microsoft-foundry.md，2026-10-14 核对）：Foundry 上的 Claude 要配成自定义
-    // anthropic-messages 供应商；内置插件占用 microsoft-foundry 这个 ID，供应商
-    // 名请另取（下面引用用 foundry-claude）。base 同 Claude Code 预设，为
-    // https://<资源名>.services.ai.azure.com/anthropic、不带 /v1，API Key 发
-    // x-api-key（learn.microsoft.com/en-us/azure/foundry/foundry-models/how-to/
-    // use-foundry-models-claude 同日），资源名用字面占位符。模型 ID 填默认部署名；
-    // 部署名与模型 ID 不一致时须在模型上设 params.canonicalModelId，否则思考档位
-    // 处理会错。窗口与最大输出取微软模型表（.../concepts/claude-models 同日），
-    // cost（每百万 token）取 Anthropic 官方价（Foundry 按同价折 CCU），缓存写入
-    // 取 5 分钟价；Haiku 5.5 取提示词 10 万 token 以内的标准档
+    // OpenClaw's official Microsoft Foundry doc
+    // (docs.openclaw.ai/plugins/reference/microsoft-foundry.md, checked
+    // 2026-10-14): Claude on Foundry must be configured as a custom
+    // anthropic-messages provider; the built-in plugin occupies the ID
+    // microsoft-foundry, so pick another provider name (the references below
+    // use foundry-claude). base is the same as the Claude Code preset,
+    // https://<resource name>.services.ai.azure.com/anthropic without /v1, and
+    // the API Key is sent as x-api-key
+    // (learn.microsoft.com/en-us/azure/foundry/foundry-models/how-to/use-foundry-models-claude,
+    // same day); the resource name uses a literal placeholder. The model ID is
+    // filled with the default deployment name; when the deployment name differs
+    // from the model ID, params.canonicalModelId must be set on the model,
+    // otherwise effort level handling goes wrong. Window and max output come
+    // from Microsoft's model table (.../concepts/claude-models, same day), cost
+    // (per million tokens) from Anthropic's official price (Foundry converts to
+    // CCU at the same price), cache writes use the 5-minute price; Haiku 5.5
+    // uses the standard tier for prompts up to 100K tokens
     settingsConfig: {
       baseUrl: "https://YOUR_RESOURCE_NAME.services.ai.azure.com/anthropic",
       apiKey: "",
@@ -5304,15 +5390,20 @@ export const openclawProviderPresets: OpenClawProviderPreset[] = [
     name: "Fireworks AI",
     websiteUrl: "https://fireworks.ai",
     apiKeyUrl: "https://app.fireworks.ai/settings/users/api-keys",
-    // OpenClaw 官方 Fireworks 文档（docs.openclaw.ai/providers/fireworks，
-    // 2026-10-14 核对）：base 为 https://api.fireworks.ai/inference/v1、
-    // openai-completions，Bearer 鉴权，模型引用写 fireworks/accounts/fireworks/
-    // models/<id>。官方 Fireworks 插件（须另装）占用 fireworks / fireworks-ai
-    // 两个 ID，装了插件的话供应商名请另取。引用前缀不能省：rebase 在第一个 /
-    // 处切开，省了会把 accounts 当成供应商键。窗口、输入模态取各模型页，cost
-    //（每百万 token，标准档）取 docs.fireworks.ai/serverless/pricing 同日；
-    // 定价页没列缓存写入价，写 0。最大输出平台写"可到整个上下文"，保守按 131072
-    // 写，DeepSeek V4.1 Flash 取 384000；MiniMax M3 只开 512K、不收图片
+    // OpenClaw's official Fireworks doc (docs.openclaw.ai/providers/fireworks,
+    // checked 2026-10-14): base is https://api.fireworks.ai/inference/v1,
+    // openai-completions, Bearer auth, model references written as
+    // fireworks/accounts/fireworks/models/<id>. The official Fireworks plugin
+    // (installed separately) occupies the two IDs fireworks / fireworks-ai, so
+    // with the plugin installed, pick another provider name. The reference
+    // prefix cannot be omitted: rebase splits at the first /, and omitting it
+    // would treat accounts as the provider key. Window and input modalities
+    // come from each model page, cost (per million tokens, standard tier) from
+    // docs.fireworks.ai/serverless/pricing, same day; the pricing page lists no
+    // cache write price, written as 0. The platform says max output "can be up
+    // to the whole context", conservatively written as 131072, with DeepSeek
+    // V4.1 Flash taking 384000; MiniMax M3 only offers 512K and accepts no
+    // images
     settingsConfig: {
       baseUrl: "https://api.fireworks.ai/inference/v1",
       apiKey: "",
@@ -5384,15 +5475,19 @@ export const openclawProviderPresets: OpenClawProviderPreset[] = [
     name: "Mistral AI",
     websiteUrl: "https://mistral.ai",
     apiKeyUrl: "https://console.mistral.ai/api-keys",
-    // OpenAI Chat 端点 base 为 https://api.mistral.ai/v1（docs.mistral.ai/
-    // openapi.yaml，2026-10-14 核对），Bearer 鉴权。OpenClaw 的 Mistral 支持是
-    // 须另装的官方插件（docs.openclaw.ai/providers/mistral 同日），装了插件的话
-    // 供应商名请另取。模型用官方模型表（docs.mistral.ai/models.md 同日）的固定
-    // 版本 ID，窗口官方写 256k；cost（每百万 token）取 docs.mistral.ai/inference/
-    // pricing.md 同日，缓存读按官方「缓存 token 按输入价 10% 计」
-    //（docs.mistral.ai/studio/conversations/advanced/prompt-caching.md）推算，
-    // 不收缓存写入费，写 0。官方没有单独的最大输出，规则是 prompt + max_tokens
-    // ≤ 窗口，保守按 32768 写
+    // The OpenAI Chat endpoint base is https://api.mistral.ai/v1
+    // (docs.mistral.ai/openapi.yaml, checked 2026-10-14), Bearer auth.
+    // OpenClaw's Mistral support is an official plugin that must be installed
+    // separately (docs.openclaw.ai/providers/mistral, same day), so with the
+    // plugin installed, pick another provider name. Models use the fixed
+    // version IDs of the official model table (docs.mistral.ai/models.md, same
+    // day), the window is officially stated as 256k; cost (per million tokens)
+    // from docs.mistral.ai/inference/pricing.md, same day; cache reads are
+    // derived from the official "cached tokens are billed at 10% of the input
+    // price" (docs.mistral.ai/studio/conversations/advanced/prompt-caching.md),
+    // and there is no cache write charge, written as 0. The vendor gives no
+    // separate max output; the rule is prompt + max_tokens ≤ window,
+    // conservatively written as 32768
     settingsConfig: {
       baseUrl: "https://api.mistral.ai/v1",
       apiKey: "",
@@ -5438,18 +5533,27 @@ export const openclawProviderPresets: OpenClawProviderPreset[] = [
     name: "Cloudflare AI Gateway",
     websiteUrl: "https://developers.cloudflare.com/ai-gateway/",
     apiKeyUrl: "https://dash.cloudflare.com/profile/api-tokens",
-    // 走 REST 统一 API（developers.cloudflare.com/ai-gateway/usage/rest-api，
-    // 2026-05-21 上线，2026-10-14 核对）：base 为 https://api.cloudflare.com/
-    // client/v4/accounts/<账户 ID>/ai/v1，标准 Bearer 鉴权，默认走 default 网关；
-    // 该页要求 token 带 Workers AI Read（只有 AI Gateway 权限会 401）。表单不替换
-    // 模板变量，账户 ID 用字面占位符，忘了改会 401。旧的 /compat 端点已废弃不用。
-    // OpenClaw 官方插件 @openclaw/cloudflare-ai-gateway-provider 用的 provider ID
-    // 是 cloudflare-ai-gateway（docs.openclaw.ai/providers/cloudflare-ai-gateway
-    // 同日），供应商名请另取（如 cloudflare）免得撞车。模型 ID 为 author/model、
-    // 用点号；Claude 系列在官方目录（developers.cloudflare.com/ai/models 同日）只
-    // 写 Anthropic Messages 格式，Chat 端点不放。窗口、最大输出与 cost（每百万
-    // token）取该目录与 models.dev 的 cloudflare-ai-gateway 条目同日，GPT 取 272K
-    // 内的单价；缓存写入未列，不写。带工具调用加流式的实际行为未经真 Key 实测
+    // Goes through the REST unified API
+    // (developers.cloudflare.com/ai-gateway/usage/rest-api, launched
+    // 2026-05-21, checked 2026-10-14): base is
+    // https://api.cloudflare.com/client/v4/accounts/<account ID>/ai/v1,
+    // standard Bearer auth, using the default gateway by default; that page
+    // requires the token to have Workers AI Read (only AI Gateway permissions
+    // gets 401). The form does not substitute template variables, so the
+    // account ID uses a literal placeholder, and forgetting to change it gets
+    // 401. The old /compat endpoint is deprecated and not used. The provider ID
+    // used by OpenClaw's official plugin
+    // @openclaw/cloudflare-ai-gateway-provider is cloudflare-ai-gateway
+    // (docs.openclaw.ai/providers/cloudflare-ai-gateway, same day), so pick
+    // another provider name (e.g. cloudflare) to avoid a clash. Model IDs are
+    // author/model with dots; the Claude series is only listed with the
+    // Anthropic Messages format in the official catalog
+    // (developers.cloudflare.com/ai/models, same day), so it is not put on the
+    // Chat endpoint. Window, max output and cost (per million tokens) come from
+    // that catalog and the cloudflare-ai-gateway entry of models.dev, same day;
+    // GPT takes the unit price within 272K; cache writes are not listed, so not
+    // written. The actual behavior with tool calls plus streaming has not been
+    // tested with a real Key
     settingsConfig: {
       baseUrl:
         "https://api.cloudflare.com/client/v4/accounts/YOUR_ACCOUNT_ID/ai/v1",
@@ -5635,7 +5739,7 @@ export const openclawProviderPresets: OpenClawProviderPreset[] = [
     name: "AWS Bedrock",
     websiteUrl: "https://aws.amazon.com/bedrock/",
     settingsConfig: {
-      // 请将 us-west-2 替换为你的 AWS Region
+      // Replace us-west-2 with your AWS Region
       baseUrl: "https://bedrock-runtime.us-west-2.amazonaws.com",
       apiKey: "",
       api: "bedrock-converse-stream",
@@ -5689,7 +5793,8 @@ export const openclawProviderPresets: OpenClawProviderPreset[] = [
           input: ["text", "image"],
           contextWindow: 1000000,
           maxTokens: 128000,
-          // 供应商未公布缓存写入价，按 Anthropic 标准参考价估算。
+          // The provider has not published a cache write price; estimated from
+          // Anthropic's standard reference price.
           cost: { input: 4, output: 20, cacheRead: 0.2, cacheWrite: 5 },
         },
         {

@@ -87,7 +87,7 @@ const promptFileKey = (kind: EditablePiPromptFileKind) =>
   ["pi", "promptFile", kind] as const;
 
 export const promptTemplatesKey = ["pi", "promptTemplates"] as const;
-/** 编辑页保存用的 mutation key：页面据此在保存进行中锁住导航 */
+/** Mutation key of the edit page save: the page uses it to lock navigation while saving is in progress */
 export const PI_PROMPT_SAVE_MUTATION_KEY = ["pi", "promptSave"] as const;
 
 export function usePiPromptTemplatesQuery() {
@@ -101,7 +101,7 @@ function showMutationError(error: unknown, fallback: string) {
   toast.error(extractErrorMessage(error) || fallback);
 }
 
-/** 编辑页外壳：整页（带返回按钮的页头）、正文滚动、底栏 56。 */
+/** Edit page shell: full page (header with back button), scrolling body, 56 bottom bar. */
 function PromptDrawer({
   title,
   description,
@@ -330,7 +330,7 @@ function PiInstructionFileEditor({
   );
 }
 
-/** Pi · 系统提示：两个固定文件，文件存在就生效，不加启用开关（Pi 规范 §5）。 */
+/** Pi · System prompt: two fixed files that take effect if they exist; no enable switch (Pi spec §5). */
 export function PiSystemPromptFiles() {
   const { t } = useTranslation();
   const queryClient = useQueryClient();
@@ -346,7 +346,9 @@ export function PiSystemPromptFiles() {
     }),
   ];
 
-  // 删除不弹确认框：直接删、关抽屉，toast 给「撤销」（原样写回）；原本是空白的文件不给撤销
+  // Delete shows no confirmation dialog: delete directly, close the drawer, and
+  // the toast offers "撤销" (Undo) (writes back as is); no undo for a file that
+  // was blank to begin with
   const remove = useMutation({
     mutationFn: async ({
       kind,
@@ -552,7 +554,8 @@ function PiPromptTemplateEditor({
         ? t("pi.prompts.templateSlugExists", { slug: normalizedSlug })
         : "";
   const showSlugError = attempted && Boolean(slugError);
-  // 合法时预告保存位置；编辑时改了名，写明保存会把命令改名
+  // When valid, preview the save location; if the name is changed while
+  // editing, state that saving renames the command
   const slugHint =
     slugError || !normalizedSlug
       ? ""
@@ -751,12 +754,12 @@ export interface PiPromptTemplatesHandle {
 }
 
 interface PiPromptTemplatesProps {
-  /** 搜索框在页面工具行里，这里只按它过滤 */
+  /** The search box is in the page toolbar; here only filter by it */
   search?: string;
   onClearSearch?: () => void;
 }
 
-/** Pi · 模板：~/.pi/agent/prompts/<命令>.md，不用启用，在 Pi 里输入 /命令名 调用。 */
+/** Pi · Templates: ~/.pi/agent/prompts/<command>.md, no enabling needed; type /command name in Pi to invoke. */
 export const PiPromptTemplates = forwardRef<
   PiPromptTemplatesHandle,
   PiPromptTemplatesProps
@@ -777,7 +780,8 @@ export const PiPromptTemplates = forwardRef<
     await queryClient.invalidateQueries({ queryKey: promptTemplatesKey });
   };
 
-  // 删除不弹确认框：直接删，toast 给「撤销」（按 expectedRevision="missing" 原样写回）
+  // Delete shows no confirmation dialog: delete directly, the toast offers "撤销"
+  // (Undo) (writes back as is with expectedRevision="missing")
   const remove = useMutation({
     mutationFn: (template: PiPromptTemplate) =>
       promptsApi.deletePiPromptTemplate(template.slug, template.revision),

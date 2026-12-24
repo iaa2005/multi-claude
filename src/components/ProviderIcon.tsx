@@ -10,13 +10,13 @@ import { cn } from "@/lib/utils";
 import { isCustomIcon } from "@/utils/customIcon";
 
 interface ProviderIconProps {
-  icon?: string; // 图标名称
-  name: string; // 供应商名称（用于 fallback）
-  color?: string; // 自定义颜色 (Deprecated, kept for compatibility but ignored for SVG)
-  size?: number | string; // 尺寸
+  icon?: string; // Icon name
+  name: string; // Provider name (used for fallback)
+  color?: string; // Custom color (Deprecated, kept for compatibility but ignored for SVG)
+  size?: number | string; // Size
   className?: string;
-  showFallback?: boolean; // 是否显示 fallback
-  fallbackClassName?: string; // 覆盖首字母 fallback 的底色 / 文字色
+  showFallback?: boolean; // Whether to show the fallback
+  fallbackClassName?: string; // Override the background / text color of the initial letter fallback
 }
 
 export const ProviderIcon: React.FC<ProviderIconProps> = ({
@@ -28,7 +28,7 @@ export const ProviderIcon: React.FC<ProviderIconProps> = ({
   showFallback = true,
   fallbackClassName,
 }) => {
-  // 获取内联 SVG 字符串
+  // Get the inline SVG string
   const iconSvg = useMemo(() => {
     if (icon && !isCustomIcon(icon) && !isUrlIcon(icon) && hasIcon(icon)) {
       return getIcon(icon);
@@ -36,8 +36,10 @@ export const ProviderIcon: React.FC<ProviderIconProps> = ({
     return "";
   }, [icon]);
 
-  // 获取图标 URL：内置的大图（URL_ICONS 列表中的 SVG / 光栅图片），或用户上传的 PNG。
-  // 自定义图标只认我们自己编码的 PNG data URI，从不把外链地址当图标加载
+  // Get the icon URL: a built-in large image (SVG / raster image in the
+  // URL_ICONS list), or a user-uploaded PNG.
+  // Custom icons only accept PNG data URIs encoded by ourselves; an external
+  // address is never loaded as an icon
   const iconUrl = useMemo(() => {
     if (isCustomIcon(icon)) {
       return icon;
@@ -48,10 +50,11 @@ export const ProviderIcon: React.FC<ProviderIconProps> = ({
     return "";
   }, [icon]);
 
-  // 解码失败的图片（截断、损坏的自定义图标）记下来，退回首字母，不显示破图
+  // Record images that fail to decode (truncated or damaged custom icons) and
+  // fall back to the initial letter instead of showing a broken image
   const [brokenUrl, setBrokenUrl] = useState<string>();
 
-  // 计算尺寸样式
+  // Compute size styles
   const sizeStyle = useMemo(() => {
     const sizeValue = typeof size === "number" ? `${size}px` : size;
     return {
@@ -62,7 +65,8 @@ export const ProviderIcon: React.FC<ProviderIconProps> = ({
     };
   }, [size]);
 
-  // 获取有效颜色：优先使用传入的有效 color，否则从元数据获取 defaultColor
+  // Get the effective color: prefer a valid color passed in, otherwise take
+  // defaultColor from the metadata
   const effectiveColor = useMemo(() => {
     if (color && typeof color === "string" && color.trim() !== "") {
       return color;
@@ -76,7 +80,7 @@ export const ProviderIcon: React.FC<ProviderIconProps> = ({
     return undefined;
   }, [color, icon]);
 
-  // 内联 SVG 渲染（支持 CSS currentColor 着色）
+  // Inline SVG rendering (supports CSS currentColor tinting)
   if (iconSvg) {
     return (
       <span
@@ -91,7 +95,7 @@ export const ProviderIcon: React.FC<ProviderIconProps> = ({
     );
   }
 
-  // URL-based 图标（大型 SVG / 光栅图片）：以 <img> 渲染
+  // URL-based icons (large SVG / raster images): rendered with <img>
   if (iconUrl && iconUrl !== brokenUrl) {
     return (
       <img
@@ -109,7 +113,7 @@ export const ProviderIcon: React.FC<ProviderIconProps> = ({
     );
   }
 
-  // Fallback：显示首字母
+  // Fallback: show the initial letter
   if (showFallback) {
     const initials = name
       .split(" ")

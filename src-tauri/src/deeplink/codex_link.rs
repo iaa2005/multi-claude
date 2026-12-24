@@ -1,12 +1,16 @@
-//! Codex 供应商链接附带的 `config.toml`：只收属于这个供应商的部分。
+//! The `config.toml` attached to a Codex provider link: only the parts that belong to this
+//! provider are accepted.
 //!
-//! 链接是不可信输入。导入的行在切换时由投影写进 `~/.codex/config.toml`，降级后旧版还会
-//! 把行里的 config 整份写进去，所以这里按白名单收：选路表里和连接有关的键，加上投影会写的
-//! 顶层关键字段、独有字段和嵌套的模型名。用户自己的全局设置（`[features]`、`[tools]`、
-//! MCP、sandbox、notify 等）不收，切换本来也不写它们。
+//! A link is untrusted input. An imported row is written into `~/.codex/config.toml` by projection
+//! when switching, and after a downgrade the old version writes the row's whole config in as well,
+//! so acceptance here is by allowlist: the connection-related keys of the routing table, plus the
+//! top-level key fields, exclusive fields and nested model names that projection writes. The
+//! user's own global settings (`[features]`, `[tools]`, MCP, sandbox, notify and so on) are not
+//! accepted; switching never writes them anyway.
 //!
-//! 让 Codex 从本机取凭据或执行命令的键直接拒绝，不能悄悄换成另一种鉴权方式；`env_key`
-//! 丢掉，Key 用链接自己给的。
+//! Keys that make Codex obtain credentials from the local machine or execute commands are rejected
+//! outright; they must not be silently swapped for another authentication method. `env_key` is
+//! dropped, and the Key given by the link itself is used.
 
 use toml_edit::{DocumentMut, Item, Table, TableLike, Value};
 use url::Url;
@@ -15,7 +19,8 @@ use crate::error::AppError;
 use crate::live::floor;
 use crate::live::project::codex::{ROUTE_ID, ROW_TOP_FIELDS};
 
-/// 选路表里可以从链接带进来的键（Codex 0.162 的 `ModelProviderInfo`，去掉下面两类）。
+/// Keys of the routing table that may be brought in from a link (Codex 0.162's
+/// `ModelProviderInfo`, minus the two categories below).
 const TABLE_KEYS: &[&str] = &[
     "name",
     "base_url",
@@ -34,17 +39,20 @@ const TABLE_KEYS: &[&str] = &[
     "supports_standalone_web_search",
 ];
 
-/// 让 Codex 执行命令（`auth`）、读本机的云凭据（`aws`、`gateway_oauth`）或环境变量
-/// （`env_http_headers`）取凭据。链接带了就拒绝导入。
+/// These make Codex obtain credentials by executing commands (`auth`) or by reading local cloud
+/// credentials (`aws`, `gateway_oauth`) or environment variables (`env_http_headers`). A link that
+/// carries them is refused import.
 const REJECTED_TABLE_KEYS: &[&str] = &["auth", "aws", "gateway_oauth", "env_http_headers"];
 
-/// 从环境变量取 Key：丢掉，改用链接给的 Key。链接只给了它、没给 Key 时由调用方报错。
+/// Takes the Key from an environment variable: drop it and use the Key given by the link instead.
+/// When the link gives only this and no Key, the caller reports an error.
 const ENV_KEY_FIELDS: &[&str] = &["env_key", "env_key_instructions"];
 
-/// 链接 config 参数里的 Codex 配置文本。
+/// The Codex config text in the link's config parameter.
 ///
-/// 两种写法：`{"auth": {...}, "config": "<toml 文本>"}`（和供应商行同形），或者整份就是
-/// `config.toml`（`configFormat=toml`，或 JSON 写的同一份内容）。只带 `auth` 的返回 `None`。
+/// Two forms: `{"auth": {...}, "config": "<toml 文本>"}` (same shape as a provider row), or the
+/// whole thing is `config.toml` (`configFormat=toml`, or the same content written as JSON).
+/// Returns `None` when there is only `auth`.
 pub(super) fn config_text(config: &serde_json::Value) -> Result<Option<String>, AppError> {
     if let Some(text) = config.get("config").and_then(serde_json::Value::as_str) {
         return Ok(Some(text.to_string()));
@@ -62,15 +70,15 @@ pub(super) fn config_text(config: &serde_json::Value) -> Result<Option<String>, 
         .map_err(|e| AppError::InvalidInput(format!("Invalid Codex config: {e}")))
 }
 
-/// 链接里的 Codex 配置，已按白名单过滤。
+/// The Codex config from the link, already filtered by the allowlist.
 pub(super) struct CodexLinkConfig {
-    /// 链接选中的供应商表。
+    /// The provider table selected by the link.
     table: Option<Table>,
-    /// 顶层的关键字段和独有字段，按投影的顺序。
+    /// Top-level key fields and exclusive fields, in projection order.
     top: Vec<(&'static str, Value)>,
-    /// 嵌在 `[agents]`、`[memories]` 里的模型名。
+    /// Model names nested in `[agents]` and `[memories]`.
     nested: Vec<(&'static [&'static str], Value)>,
-    /// 选中的表用 `env_key` 取 Key。
+    /// The selected table takes its Key via `env_key`.
     pub declares_env_key: bool,
 }
 
@@ -129,7 +137,7 @@ impl CodexLinkConfig {
         })
     }
 
-    /// 选中的表里的地址。
+    /// The address in the selected table.
     pub(super) fn base_url(&self) -> Option<String> {
         non_empty_str(self.table.as_ref()?.get("base_url"))
     }
@@ -144,8 +152,9 @@ impl CodexLinkConfig {
             .map(str::to_string)
     }
 
-    /// 写成供应商行的 `config`：一律选路到 `[model_providers.custom]`。链接参数优先：
-    /// 地址、模型名、Key 用合并后的值（URL 参数已经盖过配置里的）。
+    /// Write the provider row's `config`: it always routes to `[model_providers.custom]`. Link
+    /// parameters take precedence: address, model name and Key use the merged values (URL
+    /// parameters have already overridden those in the config).
     pub(super) fn render(
         &self,
         display_name: &str,
@@ -201,7 +210,8 @@ impl CodexLinkConfig {
                 continue;
             }
             if key == "experimental_bearer_token" {
-                // 只留一份 Key：和 auth 里的同值，降级后旧版写进 live 也不会拿到过期的 Key。
+                // Keep only one copy of the Key: the same value as in auth, so that after a
+                // downgrade the old version writing it to live does not get an expired Key.
                 table.insert(key, toml_edit::value(api_key));
             } else {
                 table.insert(key, item.clone());
@@ -219,8 +229,9 @@ impl CodexLinkConfig {
     }
 }
 
-/// Codex 取模型目录时带着这个供应商的鉴权，目录地址必须和请求地址同源，不能借链接把 Key
-/// 发到确认框里没显示的地方。
+/// Codex fetches the model catalog with this provider's authentication, so the catalog address
+/// must have the same origin as the request address; a link must not be able to send the Key
+/// somewhere that the confirmation dialog did not show.
 fn check_catalog_origin(catalog: &str, endpoint: &str) -> Result<(), AppError> {
     let same_origin = match (Url::parse(catalog), Url::parse(endpoint)) {
         (Ok(catalog), Ok(endpoint)) => catalog.origin() == endpoint.origin(),
@@ -236,7 +247,8 @@ fn check_catalog_origin(catalog: &str, endpoint: &str) -> Result<(), AppError> {
     }
 }
 
-/// 链接选中的供应商表：`model_provider` 指向的那张，没写选路时取唯一的一张。
+/// The provider table selected by the link: the one `model_provider` points to, or the only one
+/// when no routing is written.
 fn selected_table(doc: &DocumentMut) -> Option<&dyn TableLike> {
     let providers = doc.get("model_providers")?.as_table_like()?;
     match non_empty_str(doc.get("model_provider")) {
@@ -268,7 +280,8 @@ fn undecorated_value(value: &Value) -> Value {
     value
 }
 
-/// 去掉原文的注释和空白；子表保留成子表（`[model_providers.custom.http_headers]`）。
+/// Strip the original comments and whitespace; sub-tables stay sub-tables
+/// (`[model_providers.custom.http_headers]`).
 fn undecorated(item: &Item) -> Item {
     match item {
         Item::Value(value) => Item::Value(undecorated_value(value)),

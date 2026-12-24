@@ -1,13 +1,14 @@
-//! 官方供应商种子数据
+//! Official provider seed data
 //!
-//! 启动时调用 `Database::init_default_official_providers` 把这些条目
-//! 写入 `providers` 表，让所有用户都能看到一个"一键切回官方"的入口。
+//! At startup `Database::init_default_official_providers` is called to write these entries into
+//! the `providers` table, so that every user sees an entry point for "switching back to official
+//! with one click".
 //!
-//! 字段与前端预设保持一致，参见：
-//! - `src/config/claudeProviderPresets.ts`（"Claude Official"）
-//! - `src/config/codexProviderPresets.ts`（"OpenAI Official"）
-//! - `src/config/geminiProviderPresets.ts`（"Google Official"）
-//! - `src/components/providers/forms/GrokBuildProviderForm.tsx`（"Grok Official"）
+//! The fields stay consistent with the frontend presets, see:
+//! - `src/config/claudeProviderPresets.ts` ("Claude Official")
+//! - `src/config/codexProviderPresets.ts` ("OpenAI Official")
+//! - `src/config/geminiProviderPresets.ts` ("Google Official")
+//! - `src/components/providers/forms/GrokBuildProviderForm.tsx` ("Grok Official")
 
 use crate::app_config::AppType;
 
@@ -16,7 +17,7 @@ pub(crate) const CLAUDE_SCIENCE_OFFICIAL_PROVIDER_ID: &str = "claude-science-off
 pub(crate) const CODEX_OFFICIAL_PROVIDER_ID: &str = "codex-official";
 pub(crate) const GROKBUILD_OFFICIAL_PROVIDER_ID: &str = "grokbuild-official";
 
-/// 单条官方供应商种子定义。
+/// Definition of a single official provider seed.
 pub(crate) struct OfficialProviderSeed {
     pub id: &'static str,
     pub app_type: AppType,
@@ -24,13 +25,14 @@ pub(crate) struct OfficialProviderSeed {
     pub website_url: &'static str,
     pub icon: &'static str,
     pub icon_color: &'static str,
-    /// settings_config 的 JSON 字符串，每个 app 结构不同。
+    /// The JSON string of settings_config; its structure differs per app.
     pub settings_config_json: &'static str,
 }
 
-/// Claude / Claude Desktop / Codex / Gemini 的官方预设。
+/// Official presets for Claude / Claude Desktop / Codex / Gemini.
 ///
-/// id 固定，便于幂等检查；name 直接用英文原名（与前端预设一致），不做 i18n。
+/// The ids are fixed to make idempotency checks easy; name uses the original English name directly
+/// (consistent with the frontend presets), with no i18n.
 pub(crate) const OFFICIAL_SEEDS: &[OfficialProviderSeed] = &[
     OfficialProviderSeed {
         id: "claude-official",
@@ -39,7 +41,7 @@ pub(crate) const OFFICIAL_SEEDS: &[OfficialProviderSeed] = &[
         website_url: "https://www.anthropic.com/claude-code",
         icon: "anthropic",
         icon_color: "#D4915D",
-        // 空 env 让用户走 Claude CLI 默认认证流程
+        // An empty env lets the user go through Claude CLI's default authentication flow
         settings_config_json: r#"{"env":{}}"#,
     },
     OfficialProviderSeed {
@@ -49,7 +51,8 @@ pub(crate) const OFFICIAL_SEEDS: &[OfficialProviderSeed] = &[
         website_url: "https://claude.ai/download",
         icon: "anthropic",
         icon_color: "#D4915D",
-        // 空 env 只是占位；切换该 provider 时会恢复 Claude Desktop 1P 模式
+        // The empty env is only a placeholder; switching to this provider restores Claude Desktop
+        // 1P mode
         settings_config_json: r#"{"env":{}}"#,
     },
     OfficialProviderSeed {
@@ -59,7 +62,8 @@ pub(crate) const OFFICIAL_SEEDS: &[OfficialProviderSeed] = &[
         website_url: "https://claude.ai",
         icon: "anthropic",
         icon_color: "#D4915D",
-        // 空 env：切到它时守护进程不带任何 ANTHROPIC_* 重启，回到登录的 claude.ai 账号
+        // Empty env: when switching to it, the daemon restarts without any ANTHROPIC_* variables
+        // and goes back to the logged-in claude.ai account
         settings_config_json: r#"{"env":{}}"#,
     },
     OfficialProviderSeed {
@@ -69,7 +73,7 @@ pub(crate) const OFFICIAL_SEEDS: &[OfficialProviderSeed] = &[
         website_url: "https://chatgpt.com/codex",
         icon: "openai",
         icon_color: "#00A67E",
-        // 空 auth + 空 config 让用户走 ChatGPT Plus/Pro OAuth
+        // Empty auth + empty config lets the user go through ChatGPT Plus/Pro OAuth
         settings_config_json: r#"{"auth":{},"config":""}"#,
     },
     OfficialProviderSeed {
@@ -79,7 +83,7 @@ pub(crate) const OFFICIAL_SEEDS: &[OfficialProviderSeed] = &[
         website_url: "https://ai.google.dev/",
         icon: "gemini",
         icon_color: "#4285F4",
-        // 空 env + 空 config 让用户走 Google OAuth
+        // Empty env + empty config lets the user go through Google OAuth
         settings_config_json: r#"{"env":{},"config":{}}"#,
     },
     OfficialProviderSeed {
@@ -89,14 +93,16 @@ pub(crate) const OFFICIAL_SEEDS: &[OfficialProviderSeed] = &[
         website_url: "https://x.ai/grok",
         icon: "grok",
         icon_color: "currentColor",
-        // 空 config = 不写自定义模型表，Grok CLI 回落到自带的 xAI OAuth 登录
+        // Empty config = no custom model table is written, and Grok CLI falls back to its
+        // built-in xAI OAuth login
         settings_config_json: r#"{"config":""}"#,
     },
 ];
 
-/// 判断给定的 provider id 是否属于内置官方种子。
+/// Check whether the given provider id belongs to a built-in official seed.
 ///
-/// 单一事实源：直接扫描 `OFFICIAL_SEEDS`，避免在多处重复维护 id 列表。
+/// Single source of truth: scans `OFFICIAL_SEEDS` directly, to avoid maintaining the id list in
+/// multiple places.
 pub(crate) fn is_official_seed_id(id: &str) -> bool {
     OFFICIAL_SEEDS.iter().any(|seed| seed.id == id)
 }
@@ -136,7 +142,7 @@ mod tests {
 
         assert_eq!(seed.app_type, AppType::GrokBuild);
         assert!(is_official_seed_id(GROKBUILD_OFFICIAL_PROVIDER_ID));
-        // 空 config = 官方登录态：切换时不注入自定义模型表
+        // Empty config = official login state: no custom model table is injected when switching
         assert_eq!(seed.settings_config_json, r#"{"config":""}"#);
     }
 }

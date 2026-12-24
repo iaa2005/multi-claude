@@ -20,8 +20,10 @@ import { isWindows } from "@/lib/platform";
 import { isUpdateAvailable } from "@/lib/version";
 
 /**
- * 「应用」页的安装 / 升级 / 卸载逻辑。任务、确认队列和版本结果放在模块级的
- * store 里：离开页面也不中断，回来立刻恢复进度。
+ * Install / upgrade / uninstall logic of the "Apps" page. Tasks, the
+ * confirmation queue and version results live in a module-level store: leaving
+ * the page does not interrupt them, and progress is restored immediately on
+ * return.
  */
 
 export interface ToolVersion {
@@ -29,12 +31,14 @@ export interface ToolVersion {
   version: string | null;
   latest_version: string | null;
   error: string | null;
-  // 后端已定位到可执行文件但 --version 报错（装了却跑不起来）。直接读此字段，
-  // 不要靠匹配 error 文案反推——避免前端与后端字符串硬耦合。
+  // The backend located the executable but --version errored (installed but
+  // cannot run). Read this field directly; do not infer it by matching error
+  // text, avoiding hard string coupling between frontend and backend.
   installed_but_broken: boolean;
   env_type: "windows" | "wsl" | "macos" | "linux" | "unknown";
   wsl_distro: string | null;
-  // 有新版本、但这处安装用的 Node 达不到新版本的要求：不给升级，提示先升级 Node。
+  // A new version exists, but the Node used by this install does not meet its
+  // requirement: no upgrade offered; ask to upgrade Node first.
   update_blocked_by_node: NodeRequirementGap | null;
 }
 
@@ -121,13 +125,15 @@ const MCODE_WINDOWS_INSTALL_COMMAND = `powershell -NoProfile -ExecutionPolicy By
   "irm https://filecdn.minimax.chat/public/install.ps1 | iex",
 )}`;
 
-// 与后端 npm_install_command_for("claude") 保持一致：原生依赖和 postinstall 缺一不可，
-// 否则 bin/claude.exe 会保留文本占位文件，在 Windows 上报兼容性错误。
+// Kept consistent with the backend npm_install_command_for("claude"): both the
+// native dependency and postinstall are required, otherwise bin/claude.exe
+// keeps the text placeholder file and reports a compatibility error on Windows.
 const CLAUDE_NPM_INSTALL_COMMAND =
   "npm i -g @anthropic-ai/claude-code@latest --ignore-scripts=false --include=optional --allow-scripts=@anthropic-ai/claude-code";
 
-// 与后端 npm_install_command_for("mcode") 保持一致：npm 12 默认拦截依赖的 install
-// 脚本，不放行 better-sqlite3 时 SQLite 不可用。
+// Kept consistent with the backend npm_install_command_for("mcode"): npm 12
+// blocks dependency install scripts by default, and SQLite is unusable without
+// allowing better-sqlite3.
 const MCODE_NPM_INSTALL_COMMAND =
   'npm i -g @minimax-ai/code@latest --ignore-scripts=false --include=optional "--allow-scripts=@minimax-ai/code,better-sqlite3"';
 
@@ -185,8 +191,10 @@ export const TOOL_DISPLAY_NAMES: Record<ToolName, string> = {
   mcode: "MiniMax Code",
 };
 
-// 后端返回的 tool 是 string；这里收敛唯一的 ToolName 断言与兜底，供升级确认
-// 对话框按工具名展示（避免在 JSX 里内联 cast、且每次渲染都新建闭包）。
+// The tool returned by the backend is a string; converge the only ToolName
+// assertion and fallback here, for the upgrade confirmation dialog to display
+// by tool name (avoiding an inline cast in JSX and a new closure on every
+// render).
 export function toolDisplayName(tool: string): string {
   return TOOL_DISPLAY_NAMES[tool as ToolName] ?? tool;
 }
@@ -203,12 +211,17 @@ export const TOOL_APP_IDS: Record<ToolName, AppId> = {
   mcode: "mcode",
 };
 
-// 工具版本探测代价高：每个工具一次 `--version` 子进程 + 一次 npm/github/pypi 网络请求。
-// 「应用」页离开就卸载，每次回来都重挂，若都全量重查纯属浪费。用「模块级」缓存（生命周期 = JS 模块 = 应用会话，不随组件卸载销毁）
-// 跨重挂存活：重挂时若缓存仍新鲜（距上次全量加载 < TTL）直接复用、跳过探测；超期或用户
-// 手动「刷新」才强制重查。at = 最近一次「全量加载」完成时刻；单工具刷新（切 shell / 升级
-// 后）只更新数据、不重置 at，避免一次局部刷新把整体 TTL 续命。
-const TOOL_VERSIONS_CACHE_TTL_MS = 10 * 60 * 1000; // 10 分钟
+// Tool version probing is expensive: one `--version` subprocess + one
+// npm/github/pypi network request per tool. The "Apps" page unmounts when left
+// and remounts every time you return; refetching everything each time would be
+// pure waste. A "module-level" cache (lifetime = JS module = app session, not
+// destroyed on component unmount) survives remounts: on remount, if the cache
+// is still fresh (< TTL since the last full load) reuse it directly and skip
+// probing; only when expired or the user clicks "Refresh" is a requery forced.
+// at = completion time of the latest "full load"; single tool refreshes (shell
+// switch / after upgrade) only update the data and do not reset at, so that a
+// partial refresh does not extend the overall TTL.
+const TOOL_VERSIONS_CACHE_TTL_MS = 10 * 60 * 1000; // 10 minutes
 const EMPTY_TOOL_VERSIONS: ToolVersion[] = [];
 let toolVersionRequestSequence = 0;
 const latestToolVersionRequests = new Map<string, number>();
@@ -218,12 +231,14 @@ interface ToolManagementState {
   busyTools: ReadonlyMap<ToolName, ToolLifecycleAction>;
   pendingUpgrades: readonly PendingUpgrade[];
   batchAction: ToolLifecycleAction | null;
-  /** 每个工具的安装分布（路径、来源、多处安装），页面打开时探测一次 */
+  /** Install distribution of each tool (path, source, multiple installs), probed once when the page opens */
   installReports: Partial<Record<ToolName, ToolInstallationReport>> | null;
 }
 
-// 安装/升级不会随设置页卸载而结束。将任务、确认队列与版本结果一起保留在会话中，
-// 让新挂载的页面立即恢复进度，并收到原任务的完成结果。
+// Installs/upgrades do not end when the settings page unmounts. Keep tasks, the
+// confirmation queue and version results in the session together, so a newly
+// mounted page restores progress immediately and receives the completion result
+// of the original task.
 let toolManagementState: ToolManagementState = {
   toolVersionsCache: null,
   busyTools: new Map(),
@@ -244,8 +259,10 @@ function updateToolManagementState(update: Partial<ToolManagementState>) {
   toolManagementListeners.forEach((listener) => listener());
 }
 
-// 把探测结果按 name 合并进已有列表：替换同名项、追加新项；空列表时直接采用新结果。
-// 组件 state 与模块缓存共用同一套合并语义（单工具与全量探测都经此函数）。
+// Merge probe results into the existing list by name: replace same-named
+// entries, append new ones; if the list is empty, use the new results directly.
+// Component state and the module cache share the same merge semantics (both
+// single tool and full probes go through this function).
 function mergeToolVersions(
   prev: ToolVersion[],
   updated: ToolVersion[],
@@ -261,8 +278,9 @@ function mergeToolVersions(
 }
 
 /**
- * 设置里打开了「启动时检查应用更新」时，启动后在后台查一次（结果进同一个模块缓存）。
- * 不弹任何提示，只让侧栏「应用」上出现圆点。
+ * When "check for app updates at startup" is on in settings, check once in the
+ * background after startup (results go into the same module cache). No prompts;
+ * only a dot appears on "Apps" in the sidebar.
  */
 export async function checkToolUpdatesInBackground(): Promise<void> {
   const cache = toolManagementState.toolVersionsCache;
@@ -287,7 +305,7 @@ export async function checkToolUpdatesInBackground(): Promise<void> {
   }
 }
 
-/** 已检查过的命令行应用里有没有可升级的（不触发检查，只读缓存）。 */
+/** Whether any of the already checked command line apps can be upgraded (does not trigger a check, only reads the cache). */
 export function useToolUpdatesAvailable(): boolean {
   const { toolVersionsCache } = useSyncExternalStore(
     subscribeToolManagement,
@@ -311,8 +329,10 @@ export function useToolManagement() {
   } = useSyncExternalStore(subscribeToolManagement, getToolManagementState);
   const toolVersions = toolVersionsCache?.data ?? EMPTY_TOOL_VERSIONS;
   const pendingUpgrade = pendingUpgrades[0] ?? null;
-  // 有缓存（哪怕已超期）就先展示旧值、初始不 loading；超期时由挂载副作用触发后台
-  // 重查（stale-while-revalidate）。无缓存（首次）才从 loading 起步。
+  // With a cache (even expired), show the old values first without initial
+  // loading; when expired, the mount effect triggers a background recheck
+  // (stale-while-revalidate). Only with no cache (first time) start from
+  // loading.
   const [isLoadingTools, setIsLoadingTools] = useState(
     () => toolVersionsCache === null,
   );
@@ -321,14 +341,18 @@ export function useToolManagement() {
     Record<string, WslShellPreference>
   >({});
   const [loadingTools, setLoadingTools] = useState<Record<string, boolean>>({});
-  // 多处安装冲突诊断结果：按工具存储，有冲突的工具会在其卡片下方展示。
-  // 来源两路：顶部「诊断安装冲突」按钮一次性扫全部，或升级后版本未变时自动补诊。
+  // Multiple install conflict diagnosis results: stored per tool, and tools
+  // with conflicts are shown under their cards. Two sources: the "Diagnose
+  // install conflicts" button at the top scans all at once, or an automatic
+  // follow-up diagnosis when the version did not change after upgrade.
   const [toolDiagnostics, setToolDiagnostics] = useState<
     Partial<Record<ToolName, ToolInstallation[]>>
   >({});
   const [isDiagnosingAll, setIsDiagnosingAll] = useState(false);
-  // 每个工具独立锁定，覆盖预检、等待确认、执行与版本刷新。
-  // 共享状态同步加锁，避免重复点击或重挂后的页面重复提交同一工具。
+  // Each tool is locked independently, covering preflight, waiting for
+  // confirmation, execution and version refresh. Lock the shared state
+  // synchronously, to prevent repeated clicks or a remounted page from
+  // submitting the same tool twice.
   const releaseTools = useCallback((toolNames: ToolName[]) => {
     if (toolNames.length === 0) return;
     const next = new Map(toolManagementState.busyTools);
@@ -361,13 +385,16 @@ export function useToolManagement() {
     ): Promise<ToolVersion[]> => {
       if (toolNames.length === 0) return [];
 
-      // 请求顺序跨组件挂载保留，旧页面的迟到响应不能覆盖后续刷新或升级结果。
+      // Request order is preserved across component mounts; late responses of
+      // the old page must not overwrite the results of later refreshes or
+      // upgrades.
       const requestId = ++toolVersionRequestSequence;
       toolNames.forEach((name) =>
         latestToolVersionRequests.set(name, requestId),
       );
 
-      // 单工具刷新使用统一后端入口（get_tool_versions）并带工具过滤。
+      // Single tool refresh uses the unified backend entry (get_tool_versions)
+      // with a tool filter.
       setLoadingTools((prev) => {
         const next = { ...prev };
         for (const name of toolNames) next[name] = true;
@@ -384,10 +411,14 @@ export function useToolManagement() {
         );
         if (current.length === 0) return [];
 
-        // 同步进模块缓存，供切 Tab 重挂时复用。时间戳沿用上次「全量加载」的（单工具
-        // 刷新不算全量、不重置 TTL）；缓存为空时以 at=0 起步——0 是「尚未完成全量加载」
-        // 的过期哨兵，确保探测中途切走/切回时，残缺缓存被判过期而触发重查，而非把半套
-        // 数据当成完整结果复用。真实时间戳只由 loadAllToolVersions 的 finally 盖上。
+        // Sync into the module cache for reuse when switching tabs and
+        // remounting. The timestamp keeps that of the last "full load" (a
+        // single tool refresh is not a full one and does not reset the TTL);
+        // with an empty cache start with at=0: 0 is the expired sentinel of
+        // "full load not yet completed", ensuring that when switching away/back
+        // mid-probe, a partial cache is judged expired and triggers a recheck
+        // instead of half the data being reused as a complete result. The real
+        // timestamp is stamped only by the finally of loadAllToolVersions.
         const cache = toolManagementState.toolVersionsCache;
         updateToolManagementState({
           toolVersionsCache: {
@@ -396,7 +427,8 @@ export function useToolManagement() {
           },
         });
 
-        // 返回刷新结果，调用方可据此判断版本是否真的探到（避免读 state 撞 stale closure）。
+        // Return the refresh result so the caller can judge whether the version
+        // was really probed (avoiding a stale closure when reading state).
         return current;
       } catch (error) {
         console.error("[useToolManagement] Failed to refresh tools", error);
@@ -420,8 +452,10 @@ export function useToolManagement() {
     async (options?: { force?: boolean }) => {
       const force = options?.force ?? false;
       const cache = toolManagementState.toolVersionsCache;
-      // 命中新鲜缓存：切回「关于」Tab 触发的重挂直接复用上次结果，跳过 6 个 `--version`
-      // 子进程 + 6 个 latest 版本网络请求。手动「刷新」传 force 绕过缓存强制重查。
+      // Fresh cache hit: the remount triggered by switching back to the "About"
+      // tab reuses the last results directly, skipping 6 `--version`
+      // subprocesses + 6 latest version network requests. Manual "Refresh"
+      // passes force to bypass the cache and force a recheck.
       if (
         !force &&
         cache &&
@@ -432,19 +466,26 @@ export function useToolManagement() {
       }
       setIsLoadingTools(true);
       try {
-        // 逐工具并发探测：每个工具一完成就合并进 toolVersions（并写模块缓存）、清掉自己
-        // 的 loadingTools 标志，对应卡片随即独立刷新——而非等全部探测完才一次性显示（后端
-        // 原本对 6 个工具串行 await，总耗时累加；并发后压成「最慢的那一个」）。refreshTool-
-        // Versions 已内建按 name 合并 + per-tool loading + try/catch 兜底（单工具失败返回 []
-        // 不拖累其余），故 Promise.all 永不 reject。Respect current shell/flag overrides.
-        // 切页后即使缓存已过期，也跳过忙碌工具，由原任务在执行结束后刷新版本。
+        // Probe tool by tool concurrently: each tool merges into toolVersions
+        // (and writes the module cache) as soon as it finishes and clears its
+        // own loadingTools flag, so its card refreshes independently, instead
+        // of showing everything only after all probes finish (the backend
+        // originally awaited the 6 tools serially, adding up the total time;
+        // with concurrency it shrinks to "the slowest one").
+        // refreshTool-Versions already has merge by name + per-tool loading +
+        // try/catch fallback built in (a single tool failure returns [] without
+        // dragging down the rest), so Promise.all never rejects. Respect
+        // current shell/flag overrides. After switching pages, even if the
+        // cache is expired, busy tools are skipped, and the original task
+        // refreshes the version after execution ends.
         await Promise.all(
           TOOL_NAMES.filter(
             (toolName) => !toolManagementState.busyTools.has(toolName),
           ).map((toolName) => refreshToolVersions([toolName], wslShellByTool)),
         );
       } finally {
-        // 全量探测结束：把缓存时间戳刷新为现在，标记「刚完成一次全量加载」、重置 TTL。
+        // Full probe finished: refresh the cache timestamp to now, mark "a full
+        // load just completed" and reset the TTL.
         const latestCache = toolManagementState.toolVersionsCache;
         if (latestCache) {
           updateToolManagementState({
@@ -480,7 +521,8 @@ export function useToolManagement() {
     await refreshToolVersions([toolName], { [toolName]: nextPref });
   };
 
-  // 安装分布：路径、来源（npm / 原生 / Homebrew…）、有没有多处安装。只在本机探测，不联网。
+  // Install distribution: path, source (npm / native / Homebrew...), whether
+  // there are multiple installs. Probes this machine only, no network.
   const loadInstallations = useCallback(
     async (options?: { force?: boolean }) => {
       if (!options?.force && toolManagementState.installReports) return;
@@ -532,16 +574,21 @@ export function useToolManagement() {
     }
   }, [t]);
 
-  // 升级后自动补诊单个工具：静默后台执行。有冲突写入结果；无冲突则清掉该工具可能残留
-  // 的过期冲突展示（外部卸载/修复后冲突可能已消失，不清会一直显示旧列表）。不弹 toast、
-  // 不报错打扰——与用户主动点的全量诊断区别对待。
+  // Automatic follow-up diagnosis of a single tool after upgrade: silent
+  // background run. Write the result if there is a conflict; if not, clear any
+  // stale conflict display the tool may have left (the conflict may be gone
+  // after an external uninstall/fix, and without clearing it the old list would
+  // keep showing). No toast and no error interruption: treated differently from
+  // the full diagnosis the user clicks on purpose.
   const diagnoseToolSilently = useCallback(async (toolName: ToolName) => {
     try {
       const [report] = await settingsApi.probeToolInstallations([toolName]);
-      // 没拿到报告代表状态未知，不能把它当成「没有其他安装」。
+      // Not getting a report means the state is unknown; it cannot be treated
+      // as "no other installs".
       if (!report) return false;
-      // 同一份报告也是行上的路径 / 来源 / 「另有 N 处安装」：装完、升级完就刷新，
-      // 不用等手动「检查更新」
+      // The same report is also the path / source / "N more installs" on the
+      // row: refresh it right after install and upgrade, without waiting for a
+      // manual "Check for updates"
       updateToolManagementState({
         installReports: {
           ...(toolManagementState.installReports ?? {}),
@@ -552,7 +599,8 @@ export function useToolManagement() {
         if (report.is_conflict) {
           return { ...prev, [toolName]: report.installs };
         }
-        // 无冲突：清掉残留;无旧结果则返回同引用，避免无谓 re-render。
+        // No conflict: clear the leftover; with no old result return the same
+        // reference, to avoid a needless re-render.
         if (!(toolName in prev)) return prev;
         const next = { ...prev };
         delete next[toolName];
@@ -568,8 +616,9 @@ export function useToolManagement() {
     }
   }, []);
 
-  // 顶部按钮：一次性诊断全部 6 个工具，有冲突的写入各自卡片，
-  // 全部无冲突时给一条 info toast。后端逐工具枚举所有安装并判定分歧。
+  // Top button: diagnose all 6 tools at once, write those with conflicts into
+  // their cards, and show an info toast when none conflicts. The backend
+  // enumerates all installs tool by tool and judges the divergence.
   const handleDiagnoseAll = useCallback(async () => {
     setIsDiagnosingAll(true);
     try {
@@ -590,7 +639,9 @@ export function useToolManagement() {
       if (conflicts === 0) {
         toast.info(t("settings.toolDiagnoseNoConflict"), { closeButton: true });
       } else {
-        // 冲突列表在对应行里展开（AppsPage 看 toolDiagnostics 自动展开），这里只说一句
+        // The conflict list expands in the corresponding row (AppsPage watches
+        // toolDiagnostics and expands automatically); here just say one
+        // sentence
         toast.warning(
           t("settings.toolDiagnoseConflicts", { count: conflicts }),
           {
@@ -609,7 +660,9 @@ export function useToolManagement() {
     }
   }, [t]);
 
-  // 已通过必要的确认后，各工具独立提交、刷新和解锁；安装写入由后端串行调度。
+  // After the necessary confirmations, each tool is submitted, refreshed and
+  // unlocked independently; install writes are scheduled serially by the
+  // backend.
   const executeRun = useCallback(
     async (
       toolNames: ToolName[],
@@ -619,9 +672,12 @@ export function useToolManagement() {
     ) => {
       const isBatch = toolNames.length > 1;
 
-      // 每个工具独立调用后端，一个失败不会中断其它工具。
-      // soft=true 表示"命令成功执行但结果仍需用户介入"（版本没变/无法运行/卸载待核实），
-      // 与命令本身报错（soft=false）区别对待：前者不算硬失败，toast 降级为 warning。
+      // Each tool calls the backend independently; one failure does not
+      // interrupt the others. soft=true means "the command succeeded but the
+      // result still needs user action" (version unchanged / cannot run /
+      // uninstall to be verified), treated differently from the command itself
+      // erroring (soft=false): the former is not a hard failure and the toast
+      // is downgraded to warning.
       const failures: {
         toolName: ToolName;
         detail: string;
@@ -661,7 +717,8 @@ export function useToolManagement() {
                 return next;
               });
             }
-            // 静默执行真正结束后刷新该工具版本，卡片立即反映结果。
+            // Refresh that tool's version after the silent execution really
+            // ends, so the card reflects the result immediately.
             const refreshed = await refreshToolVersions(
               [toolName],
               wslOverrides,
@@ -706,8 +763,10 @@ export function useToolManagement() {
                 isUpdateAvailable(tool.version, latestVersion);
 
               if (versionUnchangedAfterUpdate) {
-                // 有些上游 updater 会在未实际改动版本时仍返回 0。这里用刷新后的
-                // 当前版本 + latest_version 再确认一次，避免给用户误报升级成功。
+                // Some upstream updaters still return 0 without actually
+                // changing the version. Confirm once more here with the
+                // refreshed current version + latest_version, to avoid falsely
+                // reporting a successful upgrade to the user.
                 failures.push({
                   toolName,
                   detail: t("settings.toolActionVersionUnchanged", {
@@ -720,16 +779,23 @@ export function useToolManagement() {
                 void diagnoseToolSilently(toolName);
               } else {
                 succeeded += 1;
-                // 升级成功后无条件补诊：版本没变多半被另一处遮蔽，版本变了另一处也可能仍在，
-                // 两种都要刷新冲突展示（diagnoseToolSilently 无冲突时会自动清旧）。
+                // Follow up with a diagnosis unconditionally after a successful
+                // upgrade: an unchanged version is mostly shadowed by another
+                // install, and even with a changed version another one may
+                // still exist; both need the conflict display refreshed
+                // (diagnoseToolSilently clears the old one automatically when
+                // there is no conflict).
                 if (action === "update") {
                   void diagnoseToolSilently(toolName);
                 }
               }
             } else {
-              // 命令退出码为 0、但刷新后仍探不到版本：多半是"装上了却跑不起来"
-              // （如 openclaw 要求更高的 Node 版本）。refreshToolVersions 的 merge 已把
-              // version 置空并写入后端 error，这里只需归类为软失败并展示原因。
+              // The command exit code is 0 but the version still cannot be
+              // probed after refresh: mostly "installed but cannot run" (e.g.
+              // openclaw requires a newer Node version). The merge in
+              // refreshToolVersions has already emptied version and written the
+              // backend error; here we only need to classify it as a soft
+              // failure and show the reason.
               const detail =
                 tool?.error?.trim() || t("settings.toolNotRunnable");
               failures.push({
@@ -738,7 +804,8 @@ export function useToolManagement() {
                 soft: true,
                 kind: "notRunnable",
               });
-              // 装了却跑不起来同样可能源于多处安装，自动诊断帮用户定位。
+              // Installed but cannot run may also come from multiple installs;
+              // automatic diagnosis helps the user locate it.
               void diagnoseToolSilently(toolName);
             }
           } catch (error) {
@@ -783,7 +850,8 @@ export function useToolManagement() {
         return;
       }
 
-      // 批量场景每个失败只摘取错误末行（最相关），单工具场景给出完整详情。
+      // In batch scenarios take only the last line of each failure's error
+      // (most relevant); in single tool scenarios give full details.
       const lastLine = (text: string) => {
         const lines = text.trim().split("\n").filter(Boolean);
         return lines[lines.length - 1] ?? text;
@@ -802,8 +870,9 @@ export function useToolManagement() {
         failures.every((f) => f.soft && f.kind === "versionUnchanged");
 
       if (succeeded === 0 && hardFailures.length === 0) {
-        // 命令均成功执行、但结果需要用户介入（版本没变 / 无法运行 / 卸载待核实）
-        // → 降级为 warning 并解释原因。
+        // All commands succeeded but the results need user action (version
+        // unchanged / cannot run / uninstall to be verified) → downgrade to
+        // warning and explain why.
         toast.warning(
           action === "uninstall"
             ? t("settings.toolUninstallWarningTitle")
@@ -828,7 +897,8 @@ export function useToolManagement() {
           },
         );
       } else {
-        // 部分成功：用 warning 汇总成败数量，详情列出失败的工具。
+        // Partial success: summarize the success and failure counts with a
+        // warning, listing the failed tools in the details.
         toast.warning(
           t("settings.toolActionPartial", {
             succeeded,
@@ -848,7 +918,8 @@ export function useToolManagement() {
     ],
   );
 
-  // 单独升级与全部升级共用按工具加锁的入口，自动跳过已在处理的工具。
+  // Single upgrade and upgrade all share the per-tool locking entry,
+  // automatically skipping tools already being processed.
   const handleRunToolAction = useCallback(
     async (
       requestedTools: ToolName[],
@@ -859,7 +930,8 @@ export function useToolManagement() {
         (name) => !toolManagementState.busyTools.has(name),
       );
       if (toolNames.length === 0) return;
-      // 确认可能发生在重新挂载的页面，执行与结果刷新均使用提交时的参数快照。
+      // Confirmation may happen on a remounted page; both execution and result
+      // refresh use the parameter snapshot taken at submit time.
       const wslOverrides = Object.fromEntries(
         Object.entries(wslShellByTool).map(([name, pref]) => [
           name,
@@ -872,9 +944,12 @@ export function useToolManagement() {
           ...toolNames.map((name) => [name, action] as const),
         ]),
       });
-      // 锁移交给 executeRun 或确认队列后，由其负责释放；入口只释放未移交的工具。
+      // Once the lock is handed to executeRun or the confirmation queue, they
+      // are responsible for releasing it; the entry only releases tools not
+      // handed over.
       let toolsToRelease = toolNames;
-      // 全部升级即使只剩一个工具，也在预检和执行期间显示进度。
+      // Upgrade all shows progress during preflight and execution even if only
+      // one tool remains.
       const fromBatchEntry = options?.fromBatchEntry ?? false;
       if (fromBatchEntry) {
         updateToolManagementState({ batchAction: action });
@@ -894,7 +969,8 @@ export function useToolManagement() {
         try {
           reports = await settingsApi.probeToolInstallations(toolNames);
         } catch (error) {
-          // 探测失败不应阻断升级：退回直接执行（等同旧行为）。
+          // A probe failure should not block the upgrade: fall back to
+          // executing directly (equivalent to the old behavior).
           console.error(
             "[useToolManagement] probeToolInstallations failed",
             error,
@@ -903,8 +979,11 @@ export function useToolManagement() {
           await executeRun(toolNames, action, wslOverrides);
           return;
         }
-        // 认不出安装渠道的原生安装（winget / Scoop / 手动下载的二进制等）不执行升级：
-        // 退回 npm 只会另装一份 npm 版（#7650）。跳过并提示用原安装方式升级，其余照常。
+        // Do not upgrade native installs whose install channel cannot be
+        // recognized (winget / Scoop / manually downloaded binaries, etc.):
+        // falling back to npm would only install another npm copy (#7650). Skip
+        // them and suggest upgrading the original way; the rest proceed as
+        // usual.
         const unmanaged = reports.filter((r) => r.unmanaged);
         if (unmanaged.length > 0) {
           toast.warning(t("settings.toolUpgradeUnmanagedTitle"), {
@@ -935,7 +1014,8 @@ export function useToolManagement() {
           await executeRun(runnableTools, action, wslOverrides);
           return;
         }
-        // 并发探测的确认按到达顺序排队，切页后也能继续确认或取消。
+        // Confirmations from concurrent probes are queued in arrival order, and
+        // can still be confirmed or cancelled after switching pages.
         updateToolManagementState({
           pendingUpgrades: [
             ...toolManagementState.pendingUpgrades,
@@ -993,9 +1073,10 @@ export function useToolManagement() {
     releaseTools(pendingUpgrade.toolNames);
   }, [pendingUpgrade, releaseTools]);
 
-  // 全量刷新和诊断仍等待升级结束；各工具的操作只受自身忙碌状态影响。
+  // Full refresh and diagnosis still wait for upgrades to finish; each tool's
+  // actions are affected only by its own busy state.
   const isAnyBusy = busyTools.size > 0;
-  // 最近一次全量检查完成的时刻；0 表示还没完整查过一次
+  // Time the last full check completed; 0 means a full check has not run yet
   const lastCheckedAt =
     toolVersionsCache && toolVersionsCache.at > 0 ? toolVersionsCache.at : null;
 

@@ -7,20 +7,23 @@ import {
 } from "@/lib/query/queries";
 import type { UsageResult } from "@/types";
 
-// keep-last-good 的纯决策逻辑：仅"瞬时/网络类"失败才在 KEEP_LAST_GOOD_MS 窗口内继续
-// 展示上一次成功；确定性失败（鉴权/空 key/未知供应商等）必须立即透出。
+// The pure decision logic of keep-last-good: only "transient/network" failures
+// keep showing the last success within the KEEP_LAST_GOOD_MS window;
+// deterministic failures (auth/empty key/unknown provider, etc.) must be
+// surfaced immediately.
 
 const ok = (remaining: number): UsageResult => ({
   success: true,
   data: [{ remaining, unit: "USD" }],
 });
-// 默认用网络类错误（瞬时），需要确定性失败时显式传入。
+// Use a network error (transient) by default; pass it explicitly when a
+// deterministic failure is needed.
 const fail = (error = "Network error: connection reset"): UsageResult => ({
   success: false,
   error,
 });
 
-const T0 = 1_000_000_000_000; // 任意基准时刻（ms）
+const T0 = 1_000_000_000_000; // An arbitrary reference time (ms)
 
 describe("isTransientUsageError", () => {
   it("网络类失败 → 瞬时（true）", () => {
@@ -60,7 +63,8 @@ describe("isTransientUsageError", () => {
     expect(
       isTransientUsageError(fail("API error (HTTP 502): bad gateway")),
     ).toBe(true);
-    // 429 是限流：稍后重试即可恢复，归瞬时——且不应清空 keep-last-good 快照
+    // 429 is rate limiting: retrying later recovers, so it is transient, and
+    // the keep-last-good snapshot shouldn't be cleared
     expect(
       isTransientUsageError(fail("API error (HTTP 429): rate limited")),
     ).toBe(true);
@@ -92,16 +96,16 @@ describe("resolveDisplayUsage (keep-last-good)", () => {
 
   it("瞬时失败 + 窗口内有上次成功：继续展示成功值，lastQueriedAt 指向成功时刻", () => {
     const prev: LastGoodUsage = { data: ok(42), at: T0 };
-    const now = T0 + KEEP_LAST_GOOD_MS - 1; // 刚好仍在窗口内
+    const now = T0 + KEEP_LAST_GOOD_MS - 1; // Just still within the window
     const r = resolveDisplayUsage(fail(), now, prev, now);
-    expect(r.data).toBe(prev.data); // 展示的是上次成功
-    expect(r.lastQueriedAt).toBe(T0); // 时间戳反映成功的年龄
-    expect(r.lastGood).toBe(prev); // 失败不更新 lastGood
+    expect(r.data).toBe(prev.data); // What is shown is the last success
+    expect(r.lastQueriedAt).toBe(T0); // The timestamp reflects the age of the success
+    expect(r.lastGood).toBe(prev); // A failure doesn't update lastGood
   });
 
   it("瞬时失败 + 上次成功已过期（>= 窗口）：展示失败本身", () => {
     const prev: LastGoodUsage = { data: ok(42), at: T0 };
-    const now = T0 + KEEP_LAST_GOOD_MS; // 边界：恰好到 10 分钟即过期
+    const now = T0 + KEEP_LAST_GOOD_MS; // Boundary: expires at exactly 10 minutes
     const failure = fail();
     const r = resolveDisplayUsage(failure, now, prev, now);
     expect(r.data).toBe(failure);
@@ -111,24 +115,24 @@ describe("resolveDisplayUsage (keep-last-good)", () => {
 
   it("确定性失败（鉴权/空 key/未知供应商）：即使窗口内有上次成功也立即透出，并清空 lastGood", () => {
     const prev: LastGoodUsage = { data: ok(42), at: T0 };
-    const now = T0 + 1000; // 远在窗口内
+    const now = T0 + 1000; // Far within the window
     for (const failure of [
       fail("Authentication failed (HTTP 401)"),
       fail("API key is empty"),
       fail("Unknown coding plan provider"),
     ]) {
       const r = resolveDisplayUsage(failure, now, prev, now);
-      expect(r.data).toBe(failure); // 不掩盖 → 透出确定性失败
+      expect(r.data).toBe(failure); // Don't mask → surface the deterministic failure
       expect(r.lastQueriedAt).toBe(now);
-      expect(r.lastGood).toBeNull(); // 旧快照已不可信 → 清空，防止后续被复活
+      expect(r.lastGood).toBeNull(); // The old snapshot is no longer trustworthy → clear it, to prevent it being revived later
     }
   });
 
   it("确定性失败清空 lastGood：随后的网络抖动不会复活旧成功", () => {
-    // 成功 → 记录 lastGood
+    // Success → record lastGood
     const afterSuccess = resolveDisplayUsage(ok(42), T0, null, T0);
     expect(afterSuccess.lastGood).not.toBeNull();
-    // 401 鉴权失败 → 透出失败并清空 lastGood
+    // 401 auth failure → surface the failure and clear lastGood
     const afterAuthFail = resolveDisplayUsage(
       fail("Authentication failed (HTTP 401)"),
       T0 + 1000,
@@ -136,7 +140,8 @@ describe("resolveDisplayUsage (keep-last-good)", () => {
       T0 + 1000,
     );
     expect(afterAuthFail.lastGood).toBeNull();
-    // 随后一次网络抖动（瞬时）→ lastGood 已空 → 不复活旧成功，照常透出失败
+    // A following network blip (transient) → lastGood already empty → don't
+    // revive the old success, surface the failure as usual
     const netFail = fail();
     const afterBlip = resolveDisplayUsage(
       netFail,
@@ -190,13 +195,14 @@ describe("resolveDisplayUsage (keep-last-good)", () => {
       prev,
       now,
     );
-    expect(r.data).toBe(prev.data); // 掩盖：继续展示上次成功
-    expect(r.lastGood).toBe(prev); // 快照保留，抖动过去后可继续兜底
+    expect(r.data).toBe(prev.data); // Mask: keep showing the last success
+    expect(r.lastGood).toBe(prev); // The snapshot is kept and can continue as a backstop after the blip passes
   });
 });
 
-// 订阅系 hooks（useSubscriptionQuota / useCodexOauthQuota）复用同一决策函数，
-// 这里用 SubscriptionQuota 的形状锁定泛型行为。
+// Subscription hooks (useSubscriptionQuota / useCodexOauthQuota) reuse the same
+// decision function; here the SubscriptionQuota shape locks the generic
+// behavior.
 describe("resolveDisplayUsage（SubscriptionQuota 形状）", () => {
   interface QuotaLike {
     success: boolean;
@@ -227,7 +233,7 @@ describe("resolveDisplayUsage（SubscriptionQuota 形状）", () => {
       now,
     );
     expect(r.data).toBe(prev.data);
-    expect(r.data?.queriedAt).toBe(T0); // 展示的相对时间指向旧成功
+    expect(r.data?.queriedAt).toBe(T0); // The displayed relative time points to the old success
   });
 
   it("确定性失败（token 过期）：立即透出并清空 lastGood", () => {
@@ -240,17 +246,19 @@ describe("resolveDisplayUsage（SubscriptionQuota 形状）", () => {
   });
 });
 
-// invoke reject（后端 Err：网络/超时/读体中断）时 react-query 保留上次成功 data，
-// `rejected` 标志让这份"陈旧成功"走同一 keep-last-good 窗口（锚定上次成功时刻
-// dataUpdatedAt），而不是无限期被当作新鲜成功展示——否则「彻底断网」反而比
-// 「单次 5xx」掩盖更久。
+// On an invoke reject (backend Err: network/timeout/body read interrupted),
+// react-query keeps the last successful data, and the `rejected` flag makes
+// this "stale success" go through the same keep-last-good window (anchored at
+// the last success time dataUpdatedAt) rather than being shown indefinitely as
+// a fresh success. Otherwise a "total network outage" would be masked longer
+// than a "single 5xx".
 describe("resolveDisplayUsage（rejected：reject 保留的旧成功按窗口过期）", () => {
   it("窗口内：继续展示旧成功；prevLastGood=null（组件重挂丢 ref）也从 dataUpdatedAt 补种", () => {
-    const stale = ok(42); // react-query 保留的旧成功，dataUpdatedAt = 其成功时刻
+    const stale = ok(42); // The old success kept by react-query, dataUpdatedAt = the time of that success
     const now = T0 + KEEP_LAST_GOOD_MS - 1;
     const r = resolveDisplayUsage(stale, T0, null, now, { rejected: true });
     expect(r.data).toBe(stale);
-    expect(r.lastQueriedAt).toBe(T0); // 相对时间指向上次真实成功
+    expect(r.lastQueriedAt).toBe(T0); // The relative time points to the last real success
     expect(r.lastGood).toEqual({ data: stale, at: T0 });
   });
 
@@ -260,7 +268,7 @@ describe("resolveDisplayUsage（rejected：reject 保留的旧成功按窗口过
     const r = resolveDisplayUsage(stale, T0, null, now, { rejected: true });
     expect(r.data).toBeUndefined();
     expect(r.lastQueriedAt).toBe(T0);
-    expect(r.lastGood).toEqual({ data: stale, at: T0 }); // reject 属瞬时，不清快照
+    expect(r.lastGood).toEqual({ data: stale, at: T0 }); // A reject is transient and doesn't clear the snapshot
   });
 
   it("reject 且从无成功（raw=undefined，首次查询即失败）：data 为 undefined，lastGood 不变", () => {
@@ -282,7 +290,7 @@ describe("resolveDisplayUsage（rejected：reject 保留的旧成功按窗口过
 
   it("rejected 未传（默认 false）：成功照常作为新鲜结果，既有语义不变", () => {
     const success = ok(7);
-    const now = T0 + KEEP_LAST_GOOD_MS * 3; // 距 T0 很久也无妨：非 reject 的成功就是新鲜的
+    const now = T0 + KEEP_LAST_GOOD_MS * 3; // Being far from T0 doesn't matter: a success that isn't a reject is fresh
     const r = resolveDisplayUsage(success, now, null, now);
     expect(r.data).toBe(success);
     expect(r.lastGood).toEqual({ data: success, at: now });

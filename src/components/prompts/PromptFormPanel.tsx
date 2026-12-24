@@ -27,7 +27,7 @@ interface PromptFormPanelProps {
   onClose: () => void;
 }
 
-/** 和 Input / Textarea 同一套外观（ui/input.tsx 的 fieldClass） */
+/** Same look as Input / Textarea (fieldClass in ui/input.tsx) */
 export const promptFieldClass = fieldClass;
 
 export function FieldError({ id, children }: { id: string; children: string }) {
@@ -47,8 +47,9 @@ export function FieldError({ id, children }: { id: string; children: string }) {
 }
 
 /**
- * 添加 / 编辑提示词的抽屉（宽 560，PromptsEdit.dc.html）。
- * 启用中的那条：保存按钮写明会覆盖哪个文件；删除照样画出来但不能点，原因挂在按钮上。
+ * Drawer for adding / editing a prompt (width 560, PromptsEdit.dc.html). The
+ * enabled one: the save button states which file will be overwritten; delete is
+ * still drawn but cannot be clicked, with the reason attached to the button.
  */
 const PromptFormPanel: React.FC<PromptFormPanelProps> = ({
   appId,

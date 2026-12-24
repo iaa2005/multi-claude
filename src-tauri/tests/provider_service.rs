@@ -146,7 +146,7 @@ command = "say"
         );
     }
 
-    // 使用新的统一 MCP 结构（v3.7.0+）
+    // Use the new unified MCP structure (v3.7.0+)
     let servers = initial_config
         .mcp
         .servers
@@ -192,7 +192,8 @@ command = "say"
 
     let config_text =
         std::fs::read_to_string(cc_switch_lib::get_codex_config_path()).expect("read config.toml");
-    // 只替换关键字段：live 里用户的 MCP 原样留着；行里的 MCP 不是关键字段，不投影。
+    // Replace only key fields: the user's MCP in live stays as is; the MCP in the row is not a
+    // key field and is not projected.
     assert!(
         config_text.contains("[mcp_servers.legacy]"),
         "live settings outside the key fields stay: {config_text}"
@@ -201,7 +202,8 @@ command = "say"
         !config_text.contains("mcp_servers.latest"),
         "the row's own MCP section is not projected: {config_text}"
     );
-    // 这张卡没有路由（只有 MCP），Key 没有第三方地址可发，不写进 live。
+    // This card has no route (only MCP), so there is no third-party address to send the key to
+    // and it isn't written into live.
     assert!(
         !config_text.contains("experimental_bearer_token"),
         "{config_text}"
@@ -232,7 +234,8 @@ command = "say"
 }
 
 #[test]
-/// 第三方路由一律写成 `custom`：行里用什么 id 都一样，行本身不改写。
+/// Third-party routes are always written as `custom`: whatever id the row uses is the same, and
+/// the row itself is not rewritten.
 fn provider_service_switch_codex_writes_every_third_party_route_as_custom() {
     let _guard = test_mutex().lock().unwrap_or_else(|e| e.into_inner());
     reset_test_fs();
@@ -488,8 +491,9 @@ requires_openai_auth = true
         Some(true)
     );
 
-    // 旧版按行的 id 写进 live 的表（id 和地址都对得上 legacy-provider 的投影）被清掉，
-    // 里面的真实 Key 不再留在 live 里。
+    // The table an old version wrote into live under the row's id (a projection matching
+    // legacy-provider in both id and address) is removed, and the real key in it no longer stays
+    // in live.
     assert!(
         parsed_live
             .get("model_providers")
@@ -1455,7 +1459,8 @@ fn reapply_codex_official_live_rewrites_only_the_session_routing() {
         "OPENAI_API_KEY": null,
         "tokens": { "access_token": "official-oauth-token", "account_id": "acct" }
     });
-    // live 里已有用户的 MCP 和其他设置：开关只改选路，其余字节不碰。
+    // live already has the user's MCP and other settings: the switch only changes route
+    // selection, leaving other bytes untouched.
     let user_part =
         "approval_policy = \"on-request\"\n\n[mcp_servers.echo-server]\ncommand = \"echo\"\n";
     write_codex_live_atomic(&live_auth, Some(user_part)).expect("seed official live");
@@ -1480,7 +1485,8 @@ fn reapply_codex_official_live_rewrites_only_the_session_routing() {
     ProviderService::switch(&state, AppType::Codex, "official-provider")
         .expect("switch to official provider");
 
-    // 坏掉的 ~/.claude.json 和 Codex 无关，不能挡住开关，也不能被碰。
+    // A broken ~/.claude.json has nothing to do with Codex: it must not block the switch and must
+    // not be touched.
     let claude_json = cc_switch_lib::get_claude_mcp_path();
     std::fs::write(&claude_json, "{ not valid json").expect("seed broken claude json");
 
@@ -1529,10 +1535,11 @@ fn reapply_codex_official_live_rewrites_only_the_session_routing() {
     );
 }
 
-/// 切换供应商与 reapply 是同一类场景：live 整体重写后只需重投影本应用
-/// 的 MCP。历史实现走全量 sync_all_enabled + `?`，损坏的 ~/.claude.json
-/// 会让"切 Codex"直接报切换失败——而此时 DB is_current 与 live 都已
-/// 落盘，切换事实上成功，报错只制造分裂假象。
+/// Switching providers and reapply are the same kind of scenario: after live is rewritten as a
+/// whole, only this app's MCP needs re-projecting. The historical implementation ran the full
+/// sync_all_enabled + `?`, so a damaged ~/.claude.json made "switch Codex" report a failed switch,
+/// even though the DB is_current and live had both been written to disk by then and the switch had
+/// in fact succeeded; the error only created a false impression of inconsistency.
 #[test]
 fn switch_codex_ignores_a_broken_claude_json() {
     let _guard = test_mutex().lock().unwrap_or_else(|e| e.into_inner());
@@ -1589,9 +1596,9 @@ fn switch_codex_ignores_a_broken_claude_json() {
 
     let state = create_test_state_with_config(&config).expect("create test state");
 
-    // 坏 JSON 能通过 should_sync_claude_mcp 门控（文件存在即过），
-    // 但 read_mcp_servers_map 解析必然报错；codex-only 服务器也会
-    // 触发 claude 的 remove 分支去读这个文件。
+    // Bad JSON passes the should_sync_claude_mcp gate (existing file is enough), but parsing in
+    // read_mcp_servers_map is bound to error; a codex-only server also triggers claude's remove
+    // branch, which reads this file.
     let claude_json = cc_switch_lib::get_claude_mcp_path();
     std::fs::write(&claude_json, "{ not valid json").expect("seed broken claude json");
 
@@ -1609,11 +1616,11 @@ fn switch_codex_ignores_a_broken_claude_json() {
     );
 }
 
-/// sync_all_enabled 的全量语义（配置导入 / 云同步恢复）：单个应用的
-/// live 损坏不阻断其余应用的投影，但失败必须聚合上报——调用方需要
-/// 知道结果不完整。历史实现按 AppType::all() 顺序 `?` 短路，Claude
-/// 排在 Codex 前面，一份坏 ~/.claude.json 会让所有后续应用的 MCP
-/// 状态永远陈旧。
+/// Full semantics of sync_all_enabled (config import / cloud sync restore): damage in one app's
+/// live doesn't block projection for the others, but failures must be aggregated and reported,
+/// since the caller needs to know the result is incomplete. The historical implementation
+/// short-circuited with `?` in AppType::all() order, and Claude comes before Codex, so one bad
+/// ~/.claude.json left the MCP state of all later apps stale forever.
 #[test]
 fn sync_all_enabled_reports_broken_app_but_projects_the_rest() {
     let _guard = test_mutex().lock().unwrap_or_else(|e| e.into_inner());
@@ -1663,7 +1670,7 @@ fn sync_all_enabled_reports_broken_app_but_projects_the_rest() {
         "aggregated error should name the failing app, got: {message}"
     );
 
-    // Claude 的失败不能阻断 Codex：best-effort 必须继续投影其余应用。
+    // Claude's failure must not block Codex: best-effort must continue projecting the other apps.
     let live = std::fs::read_to_string(cc_switch_lib::get_codex_config_path())
         .expect("read config.toml after sync_all_enabled");
     assert!(
@@ -2423,7 +2430,8 @@ fn provider_service_switch_claude_updates_live_and_state() {
     let legacy_provider = providers
         .get("old-provider")
         .expect("legacy provider still exists");
-    // 不再回填：用户在 live 里的改动留在 live，上一家的行不变。
+    // No more backfill: the user's changes in live stay in live, and the previous provider's row
+    // is unchanged.
     assert_eq!(
         legacy_provider.settings_config,
         json!({ "env": { "ANTHROPIC_API_KEY": "stale-key" } }),
@@ -2435,7 +2443,8 @@ fn provider_service_switch_claude_updates_live_and_state() {
     );
 }
 
-/// Claude 供应商都勾选了通用配置，`current` 的 live 是原样的 `live` 文本。
+/// The Claude providers all have common config checked; the live of `current` is the unmodified
+/// `live` text.
 fn seed_claude_switch_state(
     providers: &[(&str, serde_json::Value)],
     current: &str,
@@ -2482,8 +2491,9 @@ fn claude_live() -> serde_json::Value {
     read_json_file(&get_claude_settings_path()).expect("read claude live")
 }
 
-/// 切换只替换关键字段：hooks、插件、权限、状态栏和用户自己的 env 键原样留在 live，
-/// 顺序不变；A→B→A 之后整份文件和切换前逐字节相同。不回填，也不碰通用配置片段。
+/// Switching replaces only key fields: hooks, plugins, permissions, status line and the user's own
+/// env keys stay in live as is, in the same order; after A→B→A the whole file is byte-for-byte the
+/// same as before switching. No backfill, and the common config snippet isn't touched.
 #[test]
 fn switch_claude_only_replaces_key_fields() {
     let _guard = test_mutex().lock().unwrap_or_else(|e| e.into_inner());
@@ -2560,7 +2570,8 @@ fn switch_claude_only_replaces_key_fields() {
     assert_eq!(claude_live_text(), live, "A→B→A is byte-identical");
 }
 
-/// 独有字段跟着供应商走：切入时写，切走时只删上一家带进来、值没被改过的。
+/// Exclusive fields follow the provider: written on switching in; on switching out, delete only
+/// those the previous provider brought in whose values weren't changed.
 #[test]
 fn switch_claude_moves_compat_switches_with_their_provider() {
     let _guard = test_mutex().lock().unwrap_or_else(|e| e.into_inner());
@@ -2587,7 +2598,8 @@ fn switch_claude_moves_compat_switches_with_their_provider() {
     ProviderService::switch(&state, AppType::Claude, "deepseek").expect("back to deepseek");
     assert_eq!(claude_live(), deepseek);
 
-    // 用户在 live 里手动改成了 0：不是 CC Switch 写的，切走时保留。
+    // The user manually changed it to 0 in live: it wasn't written by CC Switch, so keep it on
+    // switching out.
     let mut edited = claude_live();
     edited["env"]["CLAUDE_CODE_DISABLE_ARTIFACT"] = json!("0");
     std::fs::write(get_claude_settings_path(), edited.to_string()).expect("edit live");
@@ -2598,8 +2610,9 @@ fn switch_claude_moves_compat_switches_with_their_provider() {
     );
 }
 
-/// 窗口值按供应商走：千问 → Kimi 换值，Kimi → 官方删掉；旧版给 Kimi 注入、行里
-/// 没有的值由残留清理兜住。
+/// Window values follow the provider: Qwen → Kimi changes the value, Kimi → official deletes it;
+/// values that old versions injected for Kimi and that aren't in the row are caught by leftover
+/// cleanup.
 #[test]
 fn switch_claude_window_values_follow_the_provider() {
     let _guard = test_mutex().lock().unwrap_or_else(|e| e.into_inner());
@@ -2639,7 +2652,8 @@ fn switch_claude_window_values_follow_the_provider() {
     ProviderService::switch(&state, AppType::Claude, "claude-official").expect("to official");
     assert_eq!(claude_live(), json!({ "env": {} }));
 
-    // 旧版切到早期的 Kimi 行时注入的默认值：上一家的行里查不到。
+    // Default values injected when an old version switched to an early Kimi row: not found in the
+    // previous provider's row.
     ProviderService::switch(&state, AppType::Claude, "old-kimi").expect("to old kimi");
     let mut live = claude_live();
     live["env"]["CLAUDE_CODE_MAX_CONTEXT_TOKENS"] = json!("262144");
@@ -2649,7 +2663,8 @@ fn switch_claude_window_values_follow_the_provider() {
     assert_eq!(claude_live(), json!({ "env": {} }));
 }
 
-/// live 解析不了：切换报错，文件字节、mtime 和当前供应商都不变。
+/// live can't be parsed: the switch errors and file bytes, mtime and current provider are all
+/// unchanged.
 #[test]
 fn switch_claude_refuses_a_settings_file_it_cannot_parse() {
     let _guard = test_mutex().lock().unwrap_or_else(|e| e.into_inner());
@@ -2814,8 +2829,9 @@ fn provider_service_delete_codex_removes_provider_and_files() {
         !providers.contains_key("to-delete"),
         "provider entry should be removed"
     );
-    // v3.7.0+ 不再使用供应商特定文件（如 auth-*.json, config-*.toml）
-    // 删除供应商只影响数据库记录，不清理这些旧格式文件
+    // v3.7.0+ no longer uses provider-specific files (such as auth-*.json, config-*.toml)
+    // Deleting a provider only affects the database record and doesn't clean up these old-format
+    // files
 }
 
 #[test]
@@ -2874,8 +2890,9 @@ fn provider_service_delete_claude_removes_provider_files() {
         !providers.contains_key("delete"),
         "claude provider should be removed"
     );
-    // v3.7.0+ 不再使用供应商特定文件（如 settings-*.json）
-    // 删除供应商只影响数据库记录，不清理这些旧格式文件
+    // v3.7.0+ no longer uses provider-specific files (such as settings-*.json)
+    // Deleting a provider only affects the database record and doesn't clean up these old-format
+    // files
 }
 
 #[test]
@@ -2933,7 +2950,8 @@ fn recover_from_crash_without_backup_cleans_placeholder_instead_of_writing_it_ba
     reset_test_fs();
     let _home = ensure_test_home();
 
-    // 接管态 Claude Live，且 DB 中无备份（模拟切换 app_config_dir 后新库首启的场景）
+    // Takeover-state Claude Live with no backup in the DB (simulating the first start of a new
+    // database after switching app_config_dir)
     let taken_over_live = json!({
         "env": {
             "ANTHROPIC_BASE_URL": "http://127.0.0.1:15721",
@@ -2950,7 +2968,8 @@ fn recover_from_crash_without_backup_cleans_placeholder_instead_of_writing_it_ba
 
     let state = create_test_state().expect("create test state");
 
-    // 模拟历史异常：接管态 Live 已被导入成 current provider（SSOT 被污染）
+    // Simulate a historical anomaly: a takeover-state Live was imported as the current provider
+    // (SSOT polluted)
     let provider = Provider::with_id(
         "default".to_string(),
         "default".to_string(),
@@ -2966,7 +2985,8 @@ fn recover_from_crash_without_backup_cleans_placeholder_instead_of_writing_it_ba
         .set_current_provider(AppType::Claude.as_str(), "default")
         .expect("set current provider");
 
-    // 启动时处理旧版遗留的接管态：没开代理（enabled=0），写回直连。
+    // Handle the takeover state left by an old version at startup: proxy not on (enabled=0),
+    // write back direct.
     futures::executor::block_on(cc_switch_lib::mode::controller::startup(&state));
 
     let live_after: serde_json::Value =
@@ -2986,9 +3006,10 @@ fn recover_from_crash_without_backup_cleans_placeholder_instead_of_writing_it_ba
     );
 }
 
-/// 切换写出的 live 文件里有 Key（Codex 的 auth.json 与 config.toml、Claude Code 的
-/// settings.json、Grok Build 的 config.toml），新建或替换时都只给本人读写：普通写入
-/// 新建文件按 umask 落成 0644，同机其他用户就能读到 Key。
+/// The live files written by switching contain keys (Codex's auth.json and config.toml, Claude
+/// Code's settings.json, Grok Build's config.toml), so both new and replaced files are read/write
+/// for the owner only: a plain write creates new files as 0644 under the umask, letting other
+/// users on the same machine read the key.
 #[cfg(unix)]
 #[test]
 fn switch_writes_credential_files_owner_only() {
@@ -3000,7 +3021,7 @@ fn switch_writes_credential_files_owner_only() {
     for dir in [".claude", ".codex", ".grok"] {
         std::fs::create_dir_all(home.join(dir)).expect("create client dir");
     }
-    // 已有的 settings.json 是 0644：替换写入后也收紧。
+    // An existing settings.json is 0644: it is tightened after the replacing write too.
     let claude_settings = get_claude_settings_path();
     std::fs::write(&claude_settings, "{}").expect("seed claude settings");
     std::fs::set_permissions(&claude_settings, std::fs::Permissions::from_mode(0o644))
@@ -3088,7 +3109,7 @@ fn editor_save(base: &serde_json::Value, on_conflict: &str) -> cc_switch_lib::Ed
     serde_json::from_value(json!({ "base": base, "onConflict": on_conflict })).expect("editor save")
 }
 
-/// 打开编辑器：显示的就是切到这个供应商之后的 settings.json。
+/// Open the editor: what is shown is settings.json after switching to this provider.
 fn open_claude_editor(state: &cc_switch_lib::AppState, id: &str) -> (Provider, serde_json::Value) {
     let row = state
         .db
@@ -3118,8 +3139,9 @@ fn save_claude_editor(
     )
 }
 
-/// 编辑器里改全局设置（加 hook、写 `alwaysThinkingEnabled: false`）：保存后立刻进 live，
-/// 切换到别的供应商后仍在；供应商行里不会多出这些键。编辑的是非当前供应商也一样。
+/// Change global settings in the editor (add a hook, write `alwaysThinkingEnabled: false`): they
+/// go into live immediately on save and remain after switching to another provider; the provider
+/// row gains none of these keys. The same when editing a non-current provider.
 #[test]
 fn claude_editor_global_settings_go_to_live() {
     let _guard = test_mutex().lock().unwrap_or_else(|e| e.into_inner());
@@ -3164,8 +3186,10 @@ fn claude_editor_global_settings_go_to_live() {
     assert!(live.get("hooks").is_some(), "the hook survives the switch");
 }
 
-/// 关键字段、独有字段存进供应商行：非当前供应商改地址、写窗口值，live 不变；
-/// 切过去之后才生效。当前供应商取消「禁用 Artifact」，live 里立刻删掉。
+/// Key fields and exclusive fields are stored in the provider row: changing the address or writing
+/// a window value on a non-current provider leaves live unchanged; they take effect only after
+/// switching to it. Unchecking "禁用 Artifact" (disable Artifact) on the current provider deletes it
+/// from live immediately.
 #[test]
 fn claude_editor_provider_fields_go_to_the_row() {
     let _guard = test_mutex().lock().unwrap_or_else(|e| e.into_inner());
@@ -3183,7 +3207,7 @@ fn claude_editor_provider_fields_go_to_the_row() {
         &serde_json::to_string_pretty(&deepseek).expect("serialize"),
     );
 
-    // 当前带着禁用 Artifact，编辑另一家：不显示这个键。
+    // The current one has disable Artifact set; editing another provider doesn't show this key.
     let (row, base) = open_claude_editor(&state, "qwen");
     assert!(base["env"].get("CLAUDE_CODE_DISABLE_ARTIFACT").is_none());
     let mut edited = base.clone();
@@ -3222,8 +3246,9 @@ fn claude_editor_provider_fields_go_to_the_row() {
     );
 }
 
-/// 深链带进来的非关键字段：编辑器提示它不随切换生效；加进全局设置后写进 live，
-/// 行里的原值还在。
+/// Non-key fields brought in by a deep link: the editor notes that they don't take effect on
+/// switching; once added to global settings they are written into live, and the original value in
+/// the row remains.
 #[test]
 fn claude_editor_lists_row_fields_that_never_reach_live() {
     let _guard = test_mutex().lock().unwrap_or_else(|e| e.into_inner());
@@ -3259,8 +3284,10 @@ fn claude_editor_lists_row_fields_that_never_reach_live() {
     assert_eq!(claude_row(&state, "relay"), imported);
 }
 
-/// 窗口打开后外部把某个键从 1 改成 3，用户在窗口里改成 2：保存报冲突、什么都不写；
-/// 选「用我的」覆盖成 2，选「保留外部的」留着 3，其余改动照常写。
+/// After the window was opened, something external changed a key from 1 to 3 and the user changed
+/// it to 2 in the window: saving reports a conflict and writes nothing; choosing "用我的" (use mine)
+/// overwrites with 2, choosing "保留外部的" (keep external) leaves 3, and the other changes are written
+/// as usual.
 #[test]
 fn claude_editor_refuses_to_silently_overwrite_external_edits() {
     let _guard = test_mutex().lock().unwrap_or_else(|e| e.into_inner());
@@ -3299,7 +3326,8 @@ fn claude_editor_refuses_to_silently_overwrite_external_edits() {
     assert_eq!(claude_live()["x"], json!(2));
 }
 
-/// 新增第一个供应商：用户已有的 settings.json 不被覆盖，只写关键字段，并设为当前。
+/// Add the first provider: the user's existing settings.json is not overwritten; only key fields
+/// are written and it is set as current.
 #[test]
 fn claude_editor_first_provider_keeps_the_existing_settings() {
     let _guard = test_mutex().lock().unwrap_or_else(|e| e.into_inner());
@@ -3378,8 +3406,10 @@ fn claude_editor_first_provider_keeps_the_existing_settings() {
     );
 }
 
-/// live 里用户自己写的独有字段（`ENABLE_TOOL_SEARCH` 这类）不归当前供应商：原样保存不会
-/// 把它收进行，切走时也就不会删掉；在编辑器里删掉它就从 live 删；新加的独有字段归供应商。
+/// Exclusive fields the user wrote into live themselves (things like `ENABLE_TOOL_SEARCH`) don't
+/// belong to the current provider: saving unchanged doesn't pull them into the row, so switching
+/// away doesn't delete them either; deleting one in the editor deletes it from live; newly added
+/// exclusive fields belong to the provider.
 #[test]
 fn claude_editor_leaves_exclusive_fields_from_live_to_the_user() {
     let _guard = test_mutex().lock().unwrap_or_else(|e| e.into_inner());
@@ -3394,7 +3424,7 @@ fn claude_editor_leaves_exclusive_fields_from_live_to_the_user() {
         r#"{ "env": { "ANTHROPIC_BASE_URL": "https://a.example", "ENABLE_TOOL_SEARCH": "true", "DISABLE_INTERLEAVED_THINKING": "1" } }"#,
     );
 
-    // 只改名、配置原样保存。
+    // Only rename; the config is saved unchanged.
     let (mut row, base) = open_claude_editor(&state, "a");
     assert_eq!(base["env"]["ENABLE_TOOL_SEARCH"], json!("true"));
     row.name = "renamed".into();
@@ -3405,7 +3435,7 @@ fn claude_editor_leaves_exclusive_fields_from_live_to_the_user() {
         "live's exclusive fields stay out of the row"
     );
 
-    // 删掉一个从 live 带进来的，再加一个供应商自己的。
+    // Delete one brought in from live, and add one of the provider's own.
     let (row, base) = open_claude_editor(&state, "a");
     let mut edited = base.clone();
     edited["env"]
@@ -3433,8 +3463,8 @@ fn claude_editor_leaves_exclusive_fields_from_live_to_the_user() {
     );
 }
 
-/// 存量 Bedrock API Key 行在编辑器里保存后，Key 还在顶层 `apiKey`：旧版的代理只从那里
-/// 读，降级后照样能用。
+/// After an existing Bedrock API Key row is saved in the editor, the key is still in the top-level
+/// `apiKey`: the old version's proxy reads only from there, so it still works after a downgrade.
 #[test]
 fn claude_editor_keeps_a_legacy_bedrock_key_where_older_versions_read_it() {
     let _guard = test_mutex().lock().unwrap_or_else(|e| e.into_inner());
@@ -3469,8 +3499,9 @@ fn claude_editor_keeps_a_legacy_bedrock_key_where_older_versions_read_it() {
     );
 }
 
-/// 旧版没有 `category` 的 Google 卡：编辑器按库里那一行认出官方卡，预览的登录方式和切换
-/// 写的相同；新增时没有行，只看草稿的 `category`。
+/// A Google card from an old version without `category`: the editor recognizes it as the official
+/// card from the row in the database, and the previewed login method is the same as what switching
+/// writes; when adding there is no row, so only the draft's `category` is looked at.
 #[test]
 fn gemini_editor_recognizes_a_legacy_google_card_like_switching_does() {
     let _guard = test_mutex().lock().unwrap_or_else(|e| e.into_inner());
@@ -3520,8 +3551,8 @@ fn gemini_editor_recognizes_a_legacy_google_card_like_switching_does() {
     );
 }
 
-/// 新增对话框：底是还没套预设的 live，预设带的独有字段归新供应商，live 里用户自己的
-/// 独有字段不归它。
+/// Add dialog: the base is live without the preset applied; exclusive fields from the preset
+/// belong to the new provider, and the user's own exclusive fields in live don't.
 #[test]
 fn claude_add_dialog_keeps_the_users_exclusive_fields_out_of_the_new_row() {
     let _guard = test_mutex().lock().unwrap_or_else(|e| e.into_inner());
@@ -3555,8 +3586,9 @@ fn claude_add_dialog_keeps_the_users_exclusive_fields_out_of_the_new_row() {
     assert!(row["env"].get("ENABLE_TOOL_SEARCH").is_none(), "{row}");
 }
 
-/// 编辑当前供应商：先存行再写 live。存行失败时 live 不动；写 live 被冲突拒绝时撤回刚存
-/// 的行。两种情况行和 live 都还是保存前的样子。
+/// Editing the current provider: save the row first, then write live. When saving the row fails,
+/// live is untouched; when writing live is rejected for a conflict, withdraw the just-saved row.
+/// In both cases the row and live are still as before saving.
 #[test]
 fn claude_editor_never_leaves_the_row_and_live_apart() {
     let _guard = test_mutex().lock().unwrap_or_else(|e| e.into_inner());
@@ -3571,7 +3603,7 @@ fn claude_editor_never_leaves_the_row_and_live_apart() {
     );
     let before = claude_live_text();
 
-    // 行存不进去。
+    // The row can't be saved.
     let (row, base) = open_claude_editor(&state, "a");
     let mut edited = base.clone();
     edited["env"]["ANTHROPIC_AUTH_TOKEN"] = json!("sk-new");
@@ -3587,7 +3619,7 @@ fn claude_editor_never_leaves_the_row_and_live_apart() {
     assert_eq!(claude_live_text(), before, "live untouched");
     assert_eq!(claude_row(&state, "a"), a);
 
-    // live 写不进去（外部改了同一个全局键）。
+    // live can't be written (something external changed the same global key).
     std::fs::write(
         get_claude_settings_path(),
         before.replace("\"x\": 1", "\"x\": 3"),

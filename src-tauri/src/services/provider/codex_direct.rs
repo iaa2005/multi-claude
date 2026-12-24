@@ -1,18 +1,21 @@
-//! 写 Codex 的客户端文件：`config.toml` 只替换关键字段和独有字段，其余字节不碰；
-//! `auth.json`、模型目录、托管账号的登录标记、登录暂存和它在同一个操作里提交，崩溃后按
-//! pending 前滚或丢弃。
+//! Writes Codex's client files: in `config.toml` only the key fields and exclusive fields are
+//! replaced and no other bytes are touched; `auth.json`, the model catalog, the managed account
+//! login marker and the login stash are committed in the same operation as it, and after a crash
+//! are rolled forward or discarded according to pending.
 //!
-//! 写 Codex live 的入口（切换、新增第一个供应商、编辑当前供应商、同步、统一供应商、
-//! 进入 / 退出代理）都走这里。不回填、不合并通用配置片段、不补回 MCP：这些设置本来就
-//! 留在 live 里。
+//! All entry points that write Codex live (switching, adding the first provider, editing the
+//! current provider, syncing, universal provider, entering/leaving the proxy) go through here. No
+//! backfill, no merging of common config snippets, no restoring of MCP: these settings stay in
+//! live to begin with.
 //!
-//! 分三步：
-//! 1. [`prepare`]：拿写锁之前做要联网的事（取托管账号的 token、采纳 Codex CLI 轮换过的
-//!    refresh token）；
-//! 2. [`plan`]：在内存里算出 `config.toml` 的补丁、模型目录和代理契约，行有问题就在这里
-//!    报错，什么都不写；
-//! 3. [`run`]：拿写锁，读 live 的 `auth.json` 决定它的去向（见 `codex_login`），再按
-//!    盘上有没有登录定下路由表的 `requires_openai_auth`，一起提交。
+//! Three steps:
+//! 1. [`prepare`]: do what needs the network before taking the write lock (get the managed
+//!    account's token, adopt the refresh token rotated by the Codex CLI);
+//! 2. [`plan`]: compute the `config.toml` patch, model catalog and proxy contract in memory; if
+//!    the row has a problem, error out here and write nothing;
+//! 3. [`run`]: take the write lock, read live's `auth.json` to decide what happens to it (see
+//!    `codex_login`), then set the route table's `requires_openai_auth` according to whether there
+//!    is a login on disk, and commit together.
 
 use serde_json::{Map, Value};
 use toml_edit::{Item, Table, Value as TomlValue};
@@ -57,8 +60,8 @@ fn app() -> &'static str {
     AppType::Codex.as_str()
 }
 
-/// 官方卡：`category == "official"`，或按 `is_codex_official_provider` 认出来的（早期
-/// 绑定托管账号时没存 category 的卡）。
+/// Official card: `category == "official"`, or recognized by `is_codex_official_provider` (cards
+/// from early managed account binding that saved no category).
 pub(crate) fn is_official(provider: &Provider) -> bool {
     provider.category.as_deref() == Some("official")
         || crate::proxy::providers::is_codex_official_provider(provider)
@@ -68,7 +71,8 @@ fn managed_account(provider: &Provider) -> Option<String> {
     ProviderService::managed_codex_oauth_account_id(provider)
 }
 
-/// 本地代理给 Codex 的地址（带 `/v1`），不需要代理在运行：官方直连时写休眠表用。
+/// The local proxy's address given to Codex (with `/v1`); the proxy need not be running: used when
+/// writing the dormant table for official direct.
 pub(crate) fn configured_proxy_base_url(db: &Database) -> String {
     let (address, port) = db.get_proxy_client_endpoint_sync();
     let port = if port == 0 {
@@ -82,7 +86,8 @@ pub(crate) fn configured_proxy_base_url(db: &Database) -> String {
     )
 }
 
-/// `config_text` 是不是代理的官方路由（指向本地代理，但不带占位 Key）。
+/// Whether `config_text` is the proxy's official route (points to the local proxy, but without the
+/// placeholder Key).
 pub(crate) fn routes_official_to_proxy(db: &Database, config_text: &str) -> bool {
     let (address, port) = db.get_proxy_client_endpoint_sync();
     crate::codex_config::codex_config_routes_official_to_proxy(config_text, |url| {
@@ -90,8 +95,9 @@ pub(crate) fn routes_official_to_proxy(db: &Database, config_text: &str) -> bool
     })
 }
 
-/// `url`（去掉末尾 `/`）是不是本地代理给 Codex 的地址。端口配成 0 时代理用系统分配的
-/// 端口，只核对主机和路径。
+/// Whether `url` (with the trailing `/` removed) is the local proxy's address given to Codex. When
+/// the port is configured as 0, the proxy uses a system-assigned port, so only the host and path
+/// are checked.
 fn is_proxy_base_url(url: &str, address: &str, port: u16) -> bool {
     let origin = crate::services::proxy::proxy_origin(address, port);
     if port != 0 {
@@ -104,13 +110,14 @@ fn is_proxy_base_url(url: &str, address: &str, port: u16) -> bool {
         .is_some_and(|port| !port.is_empty() && port.bytes().all(|b| b.is_ascii_digit()))
 }
 
-/// 写成什么样。
+/// What to write it as.
 #[derive(Clone, Copy)]
 pub(crate) enum Target<'a> {
-    /// 直连：这个供应商（`None`：没有直连供应商，只清掉关键字段）。
+    /// Direct: this provider (`None`: no direct provider, only clear the key fields).
     Direct(Option<&'a Provider>),
-    /// 代理契约：路由供应商；`base_url` 是本地代理给 Codex 的地址（带 `/v1`）；`stack` 是
-    /// 发布的 Stack 供应商（不含路由那家），为空时和没有 Stack 模型逐字节一致。
+    /// Proxy contract: the route provider; `base_url` is the local proxy's address given to Codex
+    /// (with `/v1`); `stack` is the published Stack providers (excluding the route one); when
+    /// empty it is byte-for-byte identical to having no Stack models.
     Proxy {
         route: &'a Provider,
         base_url: &'a str,
@@ -118,12 +125,13 @@ pub(crate) enum Target<'a> {
     },
 }
 
-/// live 现在是谁写进去的：删它带进来的独有字段、认出要切走的托管账号、判断用户是不是
-/// 登出了，都看它。
+/// Who wrote the current live: used to delete the exclusive fields it brought in, to recognize the
+/// managed account being switched away from, and to decide whether the user has logged out.
 #[derive(Clone, Copy)]
 pub(crate) enum Owner<'a> {
     Provider(&'a Provider),
-    /// 代理契约，`route` 是契约对应的路由供应商（找得到时）。
+    /// Proxy contract; `route` is the route provider corresponding to the contract (when it can be
+    /// found).
     Contract {
         contract: &'a Contract,
         route: Option<&'a Provider>,
@@ -141,17 +149,21 @@ impl<'a> Owner<'a> {
     }
 }
 
-/// 拿写锁之前准备好的托管账号凭据和官方模型行。
+/// Managed account credentials and official model rows prepared before taking the write lock.
 #[derive(Default)]
 pub(crate) struct Prepared {
-    /// 目标托管账号和它的登录。
+    /// The target managed account and its login.
     target_login: Option<(String, Value)>,
-    /// 要切走的托管账号，和采纳 CLI 轮换后记下的盘上 refresh token。
+    /// The managed account being switched away from, and the on-disk refresh token recorded after
+    /// adopting the CLI rotation.
     outgoing: Option<(String, CodexLiveAuthSwitchGuard)>,
-    /// 官方做路由、又发布了 Stack 模型时目录里的官方行（[`prepare_official_rows`]）。
+    /// Official rows in the catalog when official is the route and Stack models are published
+    /// ([`prepare_official_rows`]).
     native: Option<NativeRows>,
-    /// 钥匙串里 Codex 的登录，在拿锁之前读好（见 [`prepare_official_rows`]）：钥匙串不归
-    /// 写锁管，`security` 还可能弹出授权对话框，不能让写锁等着用户点。锁里没有就当读不出。
+    /// Codex's login in the keychain, read before taking the lock (see [`prepare_official_rows`]):
+    /// the keychain is not covered by the write lock, and `security` may pop up an authorization
+    /// dialog, so the write lock must not wait for the user to click. If absent inside the lock,
+    /// treat as unreadable.
     keychain: Option<CodexKeychainLogin>,
 }
 
@@ -168,8 +180,9 @@ fn target_account(target: &Target<'_>) -> Option<String> {
         .and_then(managed_account)
 }
 
-/// 取目标托管账号的登录（必要时刷新 token），并在切走托管账号前采纳 Codex CLI 轮换过的
-/// refresh token。都可能联网，所以在拿写锁之前做。
+/// Gets the target managed account's login (refreshing the token if needed), and adopts the
+/// refresh token rotated by the Codex CLI before switching away from a managed account. Both may
+/// need the network, so this is done before taking the write lock.
 pub(crate) fn prepare(
     manager: &Arc<CodexOAuthManager>,
     owner: &Owner<'_>,
@@ -204,12 +217,14 @@ pub(crate) fn prepare(
     })
 }
 
-/// 官方做路由、又发布了 Stack 模型时，按操作之后 Codex 会用的登录取官方模型行。可能联网，
-/// 所以和 [`prepare`] 一样在拿写锁之前做；登录是按未加锁读到的内容预测的，拿锁后在
-/// [`run_with_edits`] 里按真实输入再核对一次。
+/// When official is the route and Stack models are published, gets the official model rows
+/// according to the login Codex will use after the operation. It may need the network, so like
+/// [`prepare`] it is done before taking the write lock; the login is predicted from unlocked
+/// reads, and after taking the lock [`run_with_edits`] checks it again against the real input.
 ///
-/// 读钥匙串（`security` 可能等用户点授权框）和取官方行（跑 Codex 子进程、联网最多
-/// 10 秒）放到阻塞线程池里做，不占异步运行时的工作线程。
+/// Reading the keychain (`security` may wait for the user to click the authorization box) and
+/// getting official rows (runs a Codex subprocess, up to 10 seconds of network) are done on the
+/// blocking thread pool, not occupying async runtime worker threads.
 pub(crate) async fn prepare_official_rows(
     db: &Database,
     owner: &Owner<'_>,
@@ -230,8 +245,9 @@ pub(crate) async fn prepare_official_rows(
     }
     let login = predicted_official_login(db, owner, target, prepared)?;
     let rows = off_runtime(move || codex_official_models::rows_for_switch(&login)).await?;
-    // 取官方行最多要 10 秒，这期间 Codex 可能在钥匙串里换了号。取完再读一次，拿锁后按
-    // 这次读到的核对（见 `run_with_edits`），换了号就停下。
+    // Getting official rows takes up to 10 seconds, during which Codex may switch accounts in the
+    // keychain. Read it once more after getting them, check against this read after taking the
+    // lock (see `run_with_edits`), and stop if the account changed.
     if rows.identity().is_some() && prepared.keychain.is_some() {
         prepared.keychain = Some(off_runtime(codex_official_models::keychain_login).await?);
     }
@@ -239,7 +255,7 @@ pub(crate) async fn prepare_official_rows(
     Ok(())
 }
 
-/// 放到阻塞线程池里做，不占异步运行时的工作线程。
+/// Done on the blocking thread pool, not occupying async runtime worker threads.
 pub(crate) async fn off_runtime<T: Send + 'static>(
     work: impl FnOnce() -> T + Send + 'static,
 ) -> Result<T, AppError> {
@@ -248,21 +264,24 @@ pub(crate) async fn off_runtime<T: Send + 'static>(
         .map_err(|error| AppError::Message(format!("后台线程异常退出: {error}")))
 }
 
-/// 官方做路由、发布了 Stack 模型：目录里要写全官方模型。
+/// Official is the route and Stack models are published: the catalog must list all official
+/// models.
 pub(crate) fn needs_official_rows(route: &Provider, stack: &[Member]) -> bool {
     !stack.is_empty() && is_official(route)
 }
 
-/// 按未加锁读到的内容预测这次操作之后 Codex 会用的登录（能取官方列表的才是 `Ok`，否则带
-/// 着取不到的原因）。钥匙串没预先读过（[`prepare_official_rows`] 之外的调用方）就在用到时
-/// 读，调用方要在阻塞线程里。
+/// Predicts from unlocked reads the login Codex will use after this operation (`Ok` only if it can
+/// fetch the official list, otherwise it carries the reason it cannot). If the keychain was not
+/// read in advance (callers other than [`prepare_official_rows`]), read it when needed; the caller
+/// must be on a blocking thread.
 pub(crate) fn predicted_official_login(
     db: &Database,
     owner: &Owner<'_>,
     target: &Target<'_>,
     prepared: &Prepared,
 ) -> Result<Result<OfficialLogin, OfficialSkip>, AppError> {
-    // 先按没有官方行算一遍，拿到这次对 auth.json 的去向（目录在第二遍才算）。
+    // First compute once without official rows to get what happens to auth.json this time (the
+    // catalog is computed only in the second pass).
     let planned = plan(db, owner, target, prepared)?;
     let live = read_current(&get_codex_auth_path())
         .ok()
@@ -295,10 +314,12 @@ pub(crate) fn predicted_official_login(
     )
 }
 
-/// 操作之后 Codex 实际会用的登录，按 `cli_auth_credentials_store`：file 看操作之后的
-/// `auth.json`；keyring 看系统钥匙串（MultiClaude 不改它）；auto 钥匙串里有就用它，确定
-/// 没有才同 file（读不出钥匙串时 Codex 可能用着另一个登录，`auth.json` 不能顶替）；
-/// ephemeral 和认不出的没有。`keychain` 只在要看钥匙串时调用。
+/// The login Codex will actually use after the operation, according to
+/// `cli_auth_credentials_store`: file looks at `auth.json` after the operation; keyring looks at
+/// the system keychain (MultiClaude does not change it); auto uses the keychain if it has one, and
+/// behaves like file only if it definitely has none (when the keychain cannot be read, Codex may
+/// be using another login, and `auth.json` cannot stand in); ephemeral and unrecognized values
+/// have none. `keychain` is called only when the keychain must be checked.
 fn login_after(
     auth_plan: &AuthPlan,
     live: Option<&Value>,
@@ -325,7 +346,7 @@ fn login_after(
     }
 }
 
-/// live 的 `config.toml`（读不出时为空）。
+/// Live's `config.toml` (empty when unreadable).
 pub(crate) fn read_config_text() -> String {
     read_current(&get_codex_config_path())
         .ok()
@@ -334,8 +355,9 @@ pub(crate) fn read_config_text() -> String {
         .unwrap_or_default()
 }
 
-/// live 的 `auth.json` 是不是这次涉及的托管账号的登录（切走时要清掉，不进暂存）。已被
-/// 删除的托管账号放弃了所有权：它留在盘上的登录按用户自己的登录处理。
+/// Whether live's `auth.json` is the login of a managed account involved this time (must be
+/// cleared when switching away, not stashed). A deleted managed account has given up ownership:
+/// its login left on disk is treated as the user's own login.
 fn live_is_managed(prepared: &Prepared, live: Option<&Value>) -> bool {
     let managed_accounts: Vec<&str> = prepared
         .outgoing
@@ -375,7 +397,7 @@ fn project(provider: &Provider) -> Result<CodexProjection, AppError> {
     })
 }
 
-/// 这个供应商的独有字段，含 `web_search`（需要时为 `"disabled"`）。
+/// This provider's exclusive fields, including `web_search` (`"disabled"` when needed).
 fn exclusive_of(provider: &Provider, projection: &CodexProjection) -> Vec<(String, TomlValue)> {
     let mut exclusive = projection.exclusive.clone();
     let profile = crate::proxy::providers::resolve_codex_catalog_tool_profile(provider);
@@ -393,7 +415,8 @@ fn exclusive_of(provider: &Provider, projection: &CodexProjection) -> Vec<(Strin
     exclusive
 }
 
-/// live 现在对应的那一家带进来的独有字段：切走时值还相同就删。
+/// Exclusive fields brought in by the provider live currently corresponds to: deleted on switching
+/// away if the value is still the same.
 pub(crate) fn outgoing_exclusive(owner: &Owner<'_>) -> Vec<(String, TomlValue)> {
     match owner {
         Owner::Provider(provider) => match project(provider) {
@@ -418,8 +441,9 @@ pub(crate) fn outgoing_exclusive(owner: &Owner<'_>) -> Vec<(String, TomlValue)> 
     }
 }
 
-/// 数据库里所有 Codex 行能证明的事：它们的投影写过哪些表、第三方的 Key、官方卡里存着的
-/// 登录（登录暂存第一次建立时用）。
+/// What all the Codex rows in the database can prove: which tables their projections wrote,
+/// third-party Keys, and the logins stored in official cards (used when the login stash is first
+/// created).
 struct RowFacts {
     retired: Vec<KnownTable>,
     third_party_keys: Vec<String>,
@@ -464,7 +488,8 @@ fn row_facts(db: &Database) -> Result<RowFacts, AppError> {
                 .and_then(Item::as_str)
                 .map(|url| url.trim().to_string())
         };
-        // 旧版整份写入时，路由表用的是行自己的 id（custom 是 MultiClaude 现在写的，不算）。
+        // When old versions wrote the whole file, the route table used the row's own id (custom
+        // is what MultiClaude writes now, so it does not count).
         let selector = doc
             .get("model_provider")
             .and_then(Item::as_str)
@@ -491,17 +516,18 @@ fn row_facts(db: &Database) -> Result<RowFacts, AppError> {
     Ok(facts)
 }
 
-/// `auth.json` 的去向（拥有所有权的版本，[`run`] 里转成 `codex_login::AuthTarget`）。
+/// What happens to `auth.json` (owned version, converted to `codex_login::AuthTarget` in [`run`]).
 #[derive(Debug, Clone)]
 enum AuthGoal {
     ThirdParty,
-    /// 代理的第三方路由，或者没有直连供应商：不动原生登录，只清托管账号的登录。
+    /// The proxy's third-party route, or no direct provider: do not touch the native login, only
+    /// clear the managed account's login.
     KeepNative,
     Official(Value),
     Managed(Value),
 }
 
-/// 行里的 `auth`（没有时是空对象）。
+/// The `auth` in the row (empty object when absent).
 fn row_auth(provider: &Provider) -> Value {
     provider
         .settings_config
@@ -510,31 +536,36 @@ fn row_auth(provider: &Provider) -> Value {
         .unwrap_or_else(|| Value::Object(Map::new()))
 }
 
-/// 在内存里算好的一次 Codex 写入。
+/// One Codex write computed in memory.
 pub(crate) struct Planned {
     config: CodexConfigPatch,
-    /// 第三方路由表的凭据来源：写入时按盘上有没有登录定 `requires_openai_auth`。
+    /// Credential source of the third-party route table: at write time, `requires_openai_auth` is
+    /// set according to whether there is a login on disk.
     stamp: Option<RouteAuth>,
     catalog: Option<Vec<u8>>,
     auth: AuthGoal,
-    /// 切走的是没绑托管账号的官方卡：它行里的 `auth`。
+    /// The card switched away from is an official card with no bound managed account: the `auth`
+    /// in its row.
     leaving_official: Option<Value>,
     retired_keys: Vec<String>,
     official_logins: Vec<Value>,
-    /// 目录里的官方行取自哪个登录的官方列表：拿写锁后和实际的目标登录核对。
+    /// Which login's official list the official rows in the catalog were taken from: checked
+    /// against the actual target login after taking the write lock.
     native_identity: Option<String>,
-    /// 代理契约（直连时也算，没有用处）。
+    /// Proxy contract (also computed for direct, where it is unused).
     pub contract: Contract,
 }
 
 impl Planned {
-    /// `config.toml` 的补丁（编辑器显示用：在内存里对 live 做一次切换投影）。
+    /// The `config.toml` patch (for editor display: a switch projection applied to live in
+    /// memory).
     pub(crate) fn config(&self) -> &CodexConfigPatch {
         &self.config
     }
 }
 
-/// 算出写入内容；行有问题（比如会把官方登录发给第三方）就在这里报错，什么都不写。
+/// Computes the content to write; if the row has a problem (e.g. it would send the official login
+/// to a third party), error out here and write nothing.
 pub(crate) fn plan(
     db: &Database,
     owner: &Owner<'_>,
@@ -622,8 +653,10 @@ pub(crate) fn plan(
         Target::Proxy { stack, .. } => *stack,
         Target::Direct(_) => &[],
     };
-    // 聚合模式下子代理跟随主模型（用户在模型选择器里选的），和 Claude Code 一样不写：行里
-    // 是路由那家的模型名，主模型换成别家的 Stack 模型后，子代理会被悄悄发回路由那家。
+    // In aggregation mode subagents follow the main model (chosen by the user in the model
+    // picker), and as with Claude Code nothing is written: the row holds the route provider's
+    // model names, and after the main model is changed to another provider's Stack model,
+    // subagents would be silently sent back to the route provider.
     if !stack.is_empty() {
         nested.retain(|(path, _)| !is_subagent_key(path));
     }
@@ -633,7 +666,8 @@ pub(crate) fn plan(
     };
     let catalog = match (stack_catalog, provider, &projection) {
         (Some(catalog), _, _) => {
-            // 窗口类全局键会覆盖目录里的每一行，改由各家写进自己的行。
+            // Window-type global keys override every row in the catalog; each provider writes
+            // them into its own row instead.
             exclusive.retain(|(key, _)| !STACK_SUNK_WINDOW_KEYS.contains(&key.as_str()));
             Some(catalog)
         }
@@ -693,7 +727,8 @@ pub(crate) fn plan(
     })
 }
 
-/// 能不能加进 Stack：配置要能解析。之后才坏掉的成员在目录里跳过（见 [`stack_catalog`]）。
+/// Whether it can be added to Stack: the config must parse. Members that break later are skipped
+/// in the catalog (see [`stack_catalog`]).
 pub(crate) fn check_stack_member(provider: &Provider) -> Result<(), AppError> {
     project(provider).map(|_| ()).map_err(|error| {
         AppError::Message(format!(
@@ -703,13 +738,14 @@ pub(crate) fn check_stack_member(provider: &Provider) -> Result<(), AppError> {
     })
 }
 
-/// 路由那家的行指定了自己管理的模型目录文件（`model_catalog_json`）：Codex 只读那个
-/// 文件，Stack 模型合并不进去。
+/// The route provider's row specifies its own managed model catalog file (`model_catalog_json`):
+/// Codex reads only that file, and Stack models cannot be merged into it.
 pub(crate) fn route_owns_catalog(route: &Provider) -> bool {
     project(route).is_ok_and(|projection| row_catalog_pointer(&projection.top).is_some())
 }
 
-/// 去掉路由那家行里自己指定的模型目录指针之后的 `settings_config`；行里没有时为 `None`。
+/// The `settings_config` after removing the model catalog pointer specified in the route
+/// provider's row; `None` when the row has none.
 pub(crate) fn settings_without_row_catalog(route: &Provider) -> Option<Value> {
     let text = without_row_catalog(route.settings_config.get("config")?.as_str()?)?;
     let mut settings = route.settings_config.clone();
@@ -719,16 +755,19 @@ pub(crate) fn settings_without_row_catalog(route: &Provider) -> Option<Value> {
     Some(settings)
 }
 
-/// 发布了 Stack 模型时不写进 `config.toml` 的全局键：Codex 拿它们覆盖目录里的每一行。
+/// Global keys not written into `config.toml` when Stack models are published: Codex uses them to
+/// override every row in the catalog.
 const STACK_SUNK_WINDOW_KEYS: &[&str] = &["model_context_window", "model_auto_compact_token_limit"];
 
-/// `[agents]` 里的子代理模型和推理强度（`floor::CODEX_FLOOR_NESTED` 的前两项）。
+/// Subagent model and reasoning effort in `[agents]` (the first two items of
+/// `floor::CODEX_FLOOR_NESTED`).
 fn is_subagent_key(path: &[String]) -> bool {
     path.first().is_some_and(|table| table == "agents")
 }
 
-/// 发布了 Stack 模型时的合并目录（路由那家的行在前，Stack 里的在后）；没有要发布的 Stack 模型，
-/// 或者这次发布不了时为 `None`，目录照原来的规则算。
+/// The merged catalog when Stack models are published (the route provider's rows first, Stack ones
+/// after); `None` when there are no Stack models to publish, or they cannot be published this
+/// time, and the catalog is computed by the original rules.
 fn stack_catalog(
     route: &Provider,
     projection: &CodexProjection,
@@ -738,8 +777,8 @@ fn stack_catalog(
     if stack.is_empty() {
         return Ok(None);
     }
-    // 路由那家的行指定了自己管理的目录文件：Codex 只读那个文件，合并不进去（界面上
-    // 由 `route_owns_catalog` 给出提示）。
+    // The route provider's row specifies its own managed catalog file: Codex reads only that file
+    // and nothing can be merged into it (the UI shows a hint via `route_owns_catalog`).
     if row_catalog_pointer(&projection.top).is_some() {
         log::warn!(
             "Codex 路由供应商 {} 使用自己的模型目录文件，Stack 模型不发布",
@@ -749,7 +788,8 @@ fn stack_catalog(
     }
     let route_text = projection.catalog_input_text();
     let route_row = if is_official(route) {
-        // 写了目录之后 Codex 只认文件里的模型：拿不到官方行时不能写出只有 Stack 模型的目录。
+        // After writing a catalog, Codex only recognizes models in the file: when official rows
+        // cannot be obtained, a catalog with only Stack models must not be written.
         match prepared.native.as_ref().and_then(NativeRows::rows) {
             Some(rows) => CodexStackRoute::Official {
                 native: rows.to_vec(),
@@ -770,8 +810,9 @@ fn stack_catalog(
         })
     };
 
-    // 一家的配置坏了（比如云同步带来的行解析不了）只跳过这一家：报错会让进出代理、换
-    // 路由、启动时接上这些 Codex 写入全部失败。
+    // A broken config of one provider (e.g. a row from cloud sync that does not parse) only skips
+    // that provider: erroring would make all Codex writes fail, including entering/leaving the
+    // proxy, changing route and attaching at startup.
     let inputs: Vec<_> = stack
         .iter()
         .filter_map(|member| match project(&member.provider) {
@@ -817,9 +858,11 @@ fn table_text(table: &Table) -> String {
     doc.to_string()
 }
 
-/// 代理契约：路由供应商在客户端那一侧的全部要求。摘要相同，换路由时客户端文件就不读
-/// 也不写。`requires_openai_auth` 跟着盘上的登录走，不算进契约；官方路由要的是谁的登录
-/// （托管账号，或 `official_login`：没绑托管账号的官方卡行里的账号）算进去。
+/// Proxy contract: all the requirements of the route provider on the client side. If the digest is
+/// the same, changing route neither reads nor writes client files. `requires_openai_auth` follows
+/// the on-disk login and is not part of the contract; whose login the official route needs (a
+/// managed account, or `official_login`: the account in the row of an official card with no bound
+/// managed account) is part of it.
 fn contract_of(
     target: &Target<'_>,
     config: &CodexConfigPatch,
@@ -840,7 +883,8 @@ fn contract_of(
             ROUTE_ID,
             table_text(&official_mirror_table(Some(base_url), false)),
         ),
-        // 不写选路，改道写在顶层（地址已经在 `url` 里）。
+        // Do not write routing selection; the redirect is written at the top level (the address
+        // is already in `url`).
         RouteWrite::OfficialProxy { unified: false, .. } => ("", "openai_base_url".to_string()),
         _ => ("", String::new()),
     };
@@ -885,16 +929,18 @@ fn contract_of(
     }
 }
 
-/// 读到的登录暂存。
+/// The login stash that was read.
 struct LoadedStash {
     stash: LoginStash,
     pre: Option<Vec<u8>>,
-    /// 文件在但解析不了（截断、半截拷贝）：里面可能还有登录，不能覆盖。按空的用，这次
-    /// 要往里存登录就停下。
+    /// The file exists but cannot be parsed (truncated, half copy): it may still contain logins,
+    /// so it must not be overwritten. Use it as empty, and stop if this run needs to store a login
+    /// into it.
     unreadable: Option<String>,
 }
 
-/// 读登录暂存。`live` 是现在的 `auth.json`：升级更早版本的暂存时要用（见 `LoginStash::loaded`）。
+/// Reads the login stash. `live` is the current `auth.json`: used when upgrading an older version
+/// of the stash (see `LoginStash::loaded`).
 fn load_stash(store: &DeviceStore, official_logins: &[Value], live: Option<&Value>) -> LoadedStash {
     let path = store.file(STASH_FILENAME);
     let pre = read_current(&path).ok().flatten();
@@ -926,8 +972,9 @@ fn guarded(pre: Option<&[u8]>, then: WholeFile) -> Guarded {
     }
 }
 
-/// 执行一次 Codex 写入：拿写锁，决定 `auth.json` 的去向，和 `config.toml`、模型目录、
-/// 托管账号标记、登录暂存一起提交，最后落定 `pending`（指针、模式状态）。
+/// Performs one Codex write: takes the write lock, decides what happens to `auth.json`, commits it
+/// together with `config.toml`, the model catalog, the managed account marker and the login stash,
+/// and finally settles `pending` (pointer, mode state).
 pub(crate) fn run(
     db: &Database,
     op: &str,
@@ -938,7 +985,8 @@ pub(crate) fn run(
     run_with_edits(db, op, planned, prepared, pending, None)
 }
 
-/// 同 [`run`]，另把编辑器里对全局设置的改动在同一次 `config.toml` 写入里应用。
+/// Same as [`run`], and additionally applies the editor's changes to global settings in the same
+/// `config.toml` write.
 pub(crate) fn run_with_edits(
     db: &Database,
     op: &str,
@@ -947,17 +995,21 @@ pub(crate) fn run_with_edits(
     pending: PendingTarget,
     edits: Option<&super::editor_toml::TomlEdits>,
 ) -> Result<OperationReport, AppError> {
-    // 先补完上一次的操作，再读 auth.json 和登录暂存：补完会改写它们，按补完前读到的内容
-    // 写下去会被当成外部修改；`owner` 也是调用方按补完前的指针定的。
+    // First complete the previous operation, then read auth.json and the login stash: completing
+    // it rewrites them, and writing based on content read before completion would be taken as an
+    // external modification; `owner` was also determined by the caller from the pointer before
+    // completion.
     let write = AppWrite::begin(db, app())?;
     let store = &write.store;
 
-    // 切走的托管账号：采纳之后 CLI 又刷新了就停下，免得删掉新 token。
+    // Managed account being switched away from: if the CLI refreshed again after adoption, stop,
+    // to avoid deleting the new token.
     if let Some((account, outgoing)) = &prepared.outgoing {
         outgoing.ensure_unchanged(account)?;
     }
 
-    // auth.json 读不了（比如被换成了目录）：不碰它，其余照常写。
+    // auth.json cannot be read (e.g. replaced by a directory): do not touch it, write the rest as
+    // usual.
     let auth_path = get_codex_auth_path();
     let (auth_pre, auth_readable) = match read_current(&auth_path) {
         Ok(pre) => (pre, true),
@@ -990,9 +1042,12 @@ pub(crate) fn run_with_edits(
         stash,
     });
     let config_text = read_config_text();
-    // 目录里的官方行是按拿锁前预测的登录取的：实际的目标登录换了人（Codex 恰好重新登录、
-    // settle 补完了上一次操作），就停下，什么都不写。不能换成别的来源：目录已经算进契约。
-    // 钥匙串用取完官方行后读到的那次（见 `prepare_official_rows`），不在锁里读。
+    // The official rows in the catalog were taken from the login predicted before taking the
+    // lock: if the actual target login changed (Codex happened to log in again, or settle
+    // completed the previous operation), stop and write nothing. Another source cannot be
+    // substituted: the catalog is already part of the contract. The keychain uses the read made
+    // after getting the official rows (see `prepare_official_rows`); it is not read inside the
+    // lock.
     if let Some(expected) = &planned.native_identity {
         let keychain = || {
             prepared
@@ -1011,8 +1066,9 @@ pub(crate) fn run_with_edits(
             ));
         }
     }
-    // 暂存坏了只当它是空的读；要往里存登录（`auth.json` 里的登录要被删掉或换掉）时照写
-    // 会覆盖掉里面原有的登录，停下。
+    // A broken stash is only read as empty; when a login needs to be stored into it (the login in
+    // `auth.json` is about to be deleted or replaced), writing anyway would overwrite the logins
+    // already in it, so stop.
     if let (Some(err), Some(_)) = (&stash_unreadable, &auth_plan.stash) {
         let path = store.file(STASH_FILENAME);
         return Err(AppError::localized(
@@ -1028,9 +1084,10 @@ pub(crate) fn run_with_edits(
         ));
     }
 
-    // Codex 把登录存在哪由 `cli_auth_credentials_store` 决定：只存 auth.json 时看它；
-    // 存在系统钥匙串（keyring、auto）或认不出时看不到登录，直连按保留登录开关、代理按
-    // 「登录不动」处理；ephemeral 从不落盘，当成没登录。
+    // Where Codex stores the login is decided by `cli_auth_credentials_store`: when stored only
+    // in auth.json, look at it; when in the system keychain (keyring, auto) or unrecognized, the
+    // login cannot be seen, so direct follows the keep-login switch and proxy treats it as "do
+    // not touch the login"; ephemeral never persists and is treated as not logged in.
     let login = match codex_config_auth_store_mode(&config_text) {
         CodexAuthStoreMode::File => auth_plan.login_on_disk,
         CodexAuthStoreMode::Ephemeral => false,
@@ -1086,7 +1143,7 @@ pub(crate) fn run_with_edits(
         })
         .transpose()?;
     let catalog_patch = planned.catalog.map(WholeFile::Write);
-    // 先应用编辑器里的全局改动（有的话），再换关键字段。
+    // First apply the editor's global changes (if any), then swap the key fields.
     let mut config_steps: Vec<&dyn TomlDocPatch> = Vec::new();
     if let Some(edits) = edits {
         config_steps.push(edits);
@@ -1095,7 +1152,8 @@ pub(crate) fn run_with_edits(
     let config_patch = TomlSteps(config_steps);
 
     let mut changes: Vec<FileChange<'_>> = Vec::new();
-    // auth.json 放第一个：Codex CLI 恰好在这时刷新了登录，就在发布任何文件之前停下。
+    // auth.json goes first: if the Codex CLI happens to refresh the login at this moment, stop
+    // before publishing any file.
     if let Some(patch) = &auth_patch {
         changes.push(FileChange {
             file: LiveFile::private(&auth_path),
@@ -1126,12 +1184,13 @@ pub(crate) fn run_with_edits(
     }
 
     let report = write.run(op, &changes, pending);
-    // 按磁盘上的实际内容记新启动的 Codex 会读到的目录：失败时可能已经发布了一部分。
+    // Record the catalog a newly started Codex will read according to the actual content on disk:
+    // on failure, part of it may already have been published.
     super::codex_client_catalog::observe(store);
     report
 }
 
-/// 直连写入：`prepare` → `plan` → `run`。
+/// Direct write: `prepare` → `plan` → `run`.
 pub(crate) fn write_direct(
     db: &Database,
     manager: &Arc<CodexOAuthManager>,
@@ -1146,7 +1205,8 @@ pub(crate) fn write_direct(
     run(db, op, planned, &prepared, pending)
 }
 
-/// 只校验，不写：切换前用它挡住会被拒绝的目标（行有问题时指针不能先动）。
+/// Validates only, writes nothing: used before switching to block targets that would be rejected
+/// (when the row has a problem, the pointer must not move first).
 pub(crate) fn preflight(db: &Database, provider: &Provider) -> Result<(), AppError> {
     let target = Target::Direct(Some(provider));
     plan(db, &Owner::None, &target, &Prepared::default()).map(|_| ())
@@ -1174,7 +1234,7 @@ mod tests {
             15721
         ));
         assert!(is_proxy_base_url("http://[::1]:15721/v1", "::", 15721));
-        // 端口 0：系统分配的端口，只核对主机和路径。
+        // Port 0: system-assigned port, only the host and path are checked.
         assert!(is_proxy_base_url(
             "http://127.0.0.1:54321/v1",
             "127.0.0.1",

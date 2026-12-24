@@ -137,7 +137,8 @@ function clonePlainRecord(value: unknown): Record<string, unknown> {
 
 function routeRoleFromId(route: string): RouteRole {
   const normalized = route.trim().toLowerCase();
-  // 与后端 claude_role_keyword 同序（opus → haiku → fable → sonnet）。
+  // Same order as the backend claude_role_keyword (opus → haiku → fable →
+  // sonnet).
   if (normalized.includes("opus")) return "opus";
   if (normalized.includes("haiku")) return "haiku";
   if (normalized.includes("fable")) return "fable";
@@ -195,10 +196,12 @@ function initialRouteRows(
   });
 }
 
-// Proxy 模式对齐 Claude Code：固定 Sonnet / Opus / Fable / Haiku 四档。
-// 把任意来源的 route 行按角色归类到固定四槽（缺档留空），保证 UI 永远四行、
-// 用户不会漏配某档导致子 agent 找不到模型。
-// （fable 自 Desktop 1.12603.1+ 起被 fail-all 校验放行，可作为独立档位。）
+// Proxy mode matches Claude Code: four fixed tiers Sonnet / Opus / Fable /
+// Haiku. Classify route rows from any source by role into four fixed slots
+// (missing tiers left empty), guaranteeing the UI always has four rows and the
+// user does not miss a tier, which would leave the subagent unable to find a
+// model. (fable passes the fail-all check since Desktop 1.12603.1+ and can be
+// an independent tier.)
 function normalizeProxyRows(rows: RouteRow[]): RouteRow[] {
   return ROLE_ORDER.map((role) => {
     const match = rows.find(
@@ -223,9 +226,11 @@ function isClaudeSafeRoute(route: string) {
       ? normalized.slice(CLAUDE_ROUTE_PREFIX.length)
       : "";
 
-  // 角色前缀后必须还有实际模型标识，拒绝 claude-sonnet- 这类退化值
-  // （否则会写入 profile 并触发 Claude Desktop fail-all 拒收整组）。
-  // 与后端 is_claude_safe_model_id 镜像；fable 自 Desktop 1.12603.1+ 起被校验放行。
+  // There must be an actual model identifier after the role prefix; reject
+  // degenerate values such as claude-sonnet- (otherwise they would be written
+  // to the profile and make Claude Desktop fail-all reject the whole group).
+  // Mirrors the backend is_claude_safe_model_id; fable passes validation since
+  // Desktop 1.12603.1+.
   return ["sonnet-", "opus-", "haiku-", "fable-"].some(
     (prefix) =>
       routeTail.startsWith(prefix) && routeTail.length > prefix.length,
@@ -316,9 +321,11 @@ export function ClaudeDesktopProviderForm({
   });
   const [proxyRoutes, setProxyRoutes] = useState<RouteRow[]>(() => {
     const rows = initialRouteRows(initialData?.meta?.claudeDesktopModelRoutes);
-    // proxy 模式归一化成固定四档；但初始无任何 route 时保持空数组，交给 seed
-    // effect 用默认路由回填（默认 1M 声明、ANTHROPIC_MODEL 预填），避免过早
-    // normalize 成空四档把 routes.length 撑到 4、永久挡住 seed。
+    // Proxy mode normalizes into the fixed four tiers; but when there is
+    // initially no route, keep an empty array and let the seed effect backfill
+    // with default routes (default 1M declaration, ANTHROPIC_MODEL prefill), to
+    // avoid normalizing too early into four empty tiers that would raise
+    // routes.length to 4 and permanently block the seed.
     return initialMode === "proxy" && rows.length > 0
       ? normalizeProxyRows(rows)
       : [];
@@ -370,7 +377,8 @@ export function ClaudeDesktopProviderForm({
 
   const presetEntries = useMemo<PresetEntry[]>(
     () =>
-      // 先编号再过滤 hidden：AddProviderDialog 按 id 里的原数组下标回查预设
+      // Number first, then filter hidden: AddProviderDialog looks up the preset
+      // by the original array index in the id
       claudeDesktopProviderPresets
         .map((preset, index) => ({
           id: `claude-desktop-${index}`,
@@ -419,7 +427,8 @@ export function ClaudeDesktopProviderForm({
   const routes = needsModelMapping ? proxyRoutes : directRoutes;
   const setRoutes = needsModelMapping ? setProxyRoutes : setDirectRoutes;
 
-  // API Key 获取/邀请链接（与 Claude Code 表单同款，见 ClaudeFormFields）
+  // API Key get/invite link (same as the Claude Code form, see
+  // ClaudeFormFields)
   const apiKeyLinkCategory = activePreset?.category ?? initialData?.category;
   const {
     shouldShowApiKeyLink,
@@ -524,11 +533,14 @@ export function ClaudeDesktopProviderForm({
     if (usesManagedOAuth) return;
     setMode(checked ? "proxy" : "direct");
     if (checked) {
-      // 切到 proxy：只恢复/初始化映射模式自己的固定四档，不复用直连模型列表。
+      // Switching to proxy: only restore/initialize the mapping mode's own
+      // fixed four tiers, not reusing the direct model list.
       setProxyRoutes((current) => {
-        // 默认路由（默认 1M 声明、ANTHROPIC_MODEL 预填）异步加载完成前，若当前
-        // 无路由则保持空数组，交给 seed effect 在加载后回填；不要过早 normalize
-        // 成空四档（会把 routes.length 撑到 4、永久挡住 seed）。
+        // Before the default routes (default 1M declaration, ANTHROPIC_MODEL
+        // prefill) finish loading asynchronously, keep an empty array if there
+        // is currently no route, leaving the seed effect to backfill after
+        // loading; do not normalize too early into four empty tiers (that would
+        // raise routes.length to 4 and permanently block the seed).
         if (current.length === 0 && defaultProxyRouteRows.length === 0) {
           return current;
         }
@@ -597,9 +609,10 @@ export function ClaudeDesktopProviderForm({
       return;
     }
     if (isOfficial) {
-      // 官方供应商使用 Claude Desktop 内置 1P 模式，保持空 env 占位；
-      // 不写 claudeDesktopMode / claudeDesktopModelRoutes / apiFormat，
-      // 与启动 seed 的 OFFICIAL_SEEDS 占位语义一致。
+      // Official providers use Claude Desktop's built-in 1P mode; keep an empty
+      // env placeholder; do not write claudeDesktopMode /
+      // claudeDesktopModelRoutes / apiFormat, matching the placeholder
+      // semantics of the OFFICIAL_SEEDS seeded at startup.
       const settingsConfig = clonePlainRecord(initialData?.settingsConfig);
       settingsConfig.env = {};
       const meta: ProviderMeta = { ...(initialData?.meta ?? {}) };
@@ -724,9 +737,11 @@ export function ClaudeDesktopProviderForm({
       .filter((route) => route.route || route.model);
 
     if (effectiveMode === "proxy") {
-      // 固定四档（Sonnet / Opus / Fable / Haiku），route_id 由 UI 生成、恒合法，
-      // 因此只要求至少填一个实际请求模型；留空档继承第一个已填档（Sonnet 优先），
-      // 对齐 Claude Code 的兜底，保证落库四档齐全、子 agent 不会找不到模型。
+      // Four fixed tiers (Sonnet / Opus / Fable / Haiku); route_id is generated
+      // by the UI and always valid, so only require at least one actual request
+      // model to be filled; empty tiers inherit the first filled tier (Sonnet
+      // first), matching Claude Code's fallback, ensuring all four tiers are
+      // saved and the subagent never fails to find a model.
       const primary = routeEntries.find((route) => route.model);
       if (!primary) {
         toast.error(
@@ -742,8 +757,10 @@ export function ClaudeDesktopProviderForm({
           if (!route.labelOverride) {
             route.labelOverride = primary.labelOverride || primary.model;
           }
-          // 回填的是同一个上游模型，窗口应与 primary 一致，
-          // 避免同模型在不同档声明不同窗口（除非该档用户已显式填写）。
+          // What is backfilled is the same upstream model, so the window should
+          // match primary, avoiding different windows declared for the same
+          // model in different tiers (unless the user explicitly filled that
+          // tier).
           if (!route.supports1m && !route.contextWindow) {
             route.supports1m = primary.supports1m;
             route.contextWindow = primary.contextWindow;
@@ -1151,8 +1168,10 @@ export function ClaudeDesktopProviderForm({
                               : t("claudeDesktop.routeRoleSonnet", {
                                   defaultValue: "Sonnet",
                                 });
-                      // Haiku 档示范映射到轻量模型（flash），其余档映射到 pro；
-                      // 两列占位联动，保持每行「菜单显示名 ↔ 实际请求模型」品牌一致。
+                      // The Haiku tier example maps to a lightweight model
+                      // (flash), the other tiers to pro; the two column
+                      // placeholders are linked, keeping each row's "menu
+                      // display name ↔ actual request model" brand consistent.
                       const isHaikuRole = role === "haiku";
                       const labelPlaceholder = isHaikuRole
                         ? "DeepSeek V4 Flash"

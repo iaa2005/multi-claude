@@ -96,11 +96,11 @@ interface ClaudeFormFieldsProps {
   isCopilotPreset?: boolean;
   usesOAuth?: boolean;
   isCopilotAuthenticated?: boolean;
-  /** 当前选中的 GitHub 账号 ID（多账号支持） */
+  /** Currently selected GitHub account ID (multi-account support) */
   selectedGitHubAccountId?: string | null;
-  /** GitHub 账号选择回调（多账号支持） */
+  /** GitHub account selection callback (multi-account support) */
   onGitHubAccountSelect?: (accountId: string | null) => void;
-  /** 打开托管账号管理入口 */
+  /** Open the managed account management entry */
   onManageAuthAccounts?: (target: ManagedAuthProvider) => void;
 
   // Codex OAuth (ChatGPT Plus/Pro)
@@ -146,7 +146,7 @@ interface ClaudeFormFieldsProps {
   defaultFableModel: string;
   defaultFableModelName: string;
   subagentModel: string;
-  /** `CLAUDE_CODE_MAX_CONTEXT_TOKENS`：这家所有模型共用的窗口，空是没设。 */
+  /** `CLAUDE_CODE_MAX_CONTEXT_TOKENS`: the window shared by all of this provider's models; empty means not set. */
   maxContextTokens?: string;
   onModelChange: (field: ClaudeModelEnvField, value: string) => void;
 
@@ -174,13 +174,14 @@ interface ClaudeFormFieldsProps {
   onLocalProxyBodyOverrideChange: (value: string) => void;
 
   /**
-   * 布局：`classic` 是直连 / 路由用的完整表单；`stack` 是 Stack 模式的简化面板（连接 +
-   * 模型列表 + 高级），不显示模型映射。
+   * Layout: `classic` is the full form used by direct / routing; `stack` is the
+   * simplified Stack mode panel (connection + model list + advanced), without
+   * model mapping.
    */
   variant?: "classic" | "stack";
-  /** 应用实际在直连时传：选了要靠路由转换的格式就在格式下面提示后果。 */
+  /** Passed when the app is actually in direct mode: hint the consequence below the format when a format needing routing conversion is selected. */
   directModeFormatNotice?: DirectModeFormatNotice;
-  /** Stack 布局的模型列表（第一行是这家的默认模型）。 */
+  /** Model list of the Stack layout (the first row is this provider's default model). */
   stackModelRows?: ClaudeStackModelRow[];
   onStackModelRowsChange?: (rows: ClaudeStackModelRow[]) => void;
 }
@@ -276,7 +277,8 @@ export function ClaudeFormFields({
     isXaiOauthPreset ? false : hasAnyAdvancedValue,
   );
 
-  // 预设填充高级值后自动展开（仅从折叠→展开，不会自动折叠）
+  // Auto expand after a preset fills advanced values (only collapsed →
+  // expanded, never auto collapses)
   useEffect(() => {
     if (isXaiOauthPreset) {
       setAdvancedExpanded(false);
@@ -285,17 +287,18 @@ export function ClaudeFormFields({
     }
   }, [hasAnyAdvancedValue, isXaiOauthPreset]);
 
-  // Stack 布局的高级区只有完整 URL、User-Agent 和请求覆盖，开了或填了才展开。
+  // The advanced section of the Stack layout has only full URL, User-Agent and
+  // request overrides, and expands only if on or filled.
   const [stackAdvancedExpanded, setStackAdvancedExpanded] = useState(
     isFullUrl || !!customUserAgent || hasRequestOverrides,
   );
 
-  // Copilot 可用模型列表
+  // List of models available to Copilot
   const [copilotModels, setCopilotModels] = useState<CopilotModel[]>([]);
   const [modelsLoading, setModelsLoading] = useState(false);
   const copilotModelsRequestRef = useRef(0);
 
-  // Codex OAuth 可用模型列表
+  // List of models available to Codex OAuth
   const [codexOauthModels, setCodexOauthModels] = useState<FetchedModel[]>([]);
   const [codexOauthModelsLoading, setCodexOauthModelsLoading] = useState(false);
   const codexOauthModelsRequestRef = useRef(0);
@@ -305,11 +308,12 @@ export function ClaudeFormFields({
   const xaiOauthModelsRequestRef = useRef(0);
   const fallbackUsesOneM = hasClaudeOneMMarker(claudeModel);
 
-  // 通用模型获取（非 Copilot 供应商）
+  // Generic model fetching (non-Copilot providers)
   const [fetchedModels, setFetchedModels] = useState<FetchedModel[]>([]);
   const [isFetchingModels, setIsFetchingModels] = useState(false);
 
-  // 聚合布局的模型列表拉取成功后直接打开选择弹窗，不再提示成功。
+  // After the model list of the aggregation layout is fetched successfully,
+  // open the selection popup directly without a success message.
   const opensModelPicker = variant === "stack" && !!onStackModelRowsChange;
   const showModelFetchResult = useCallback(
     (count: number) => {
@@ -330,8 +334,9 @@ export function ClaudeFormFields({
       });
       return;
     }
-    // 当 baseURL 仍是某预设的默认值时，优先使用预设上的 modelsUrl 覆写
-    // 避免多走一次失败的候选请求（如 DeepSeek 把 /models 挂在根，而不是 /anthropic 子路径下）
+    // When baseURL is still a preset's default, prefer the modelsUrl override
+    // on the preset, avoiding one more failing candidate request (e.g. DeepSeek
+    // serves /models at the root rather than under the /anthropic subpath)
     const matchedPreset = providerPresets.find((p) => {
       const env = (p.settingsConfig as { env?: Record<string, string> })?.env;
       return env?.ANTHROPIC_BASE_URL === baseUrl;
@@ -512,7 +517,7 @@ export function ClaudeFormFields({
         ? handleFetchXaiOauthModels
         : handleFetchModels;
 
-  // 模型输入框：支持手动输入 + 下拉选择
+  // Model input: supports manual typing + dropdown selection
   const renderModelInput = (
     id: string,
     value: string,
@@ -604,7 +609,8 @@ export function ClaudeFormFields({
       );
     }
 
-    // 普通供应商: 使用 ModelInputWithFetch（获取按钮在 section 标题旁）
+    // Ordinary providers: use ModelInputWithFetch (the fetch button is next to
+    // the section title)
     return (
       <ModelInputWithFetch
         id={id}
@@ -702,7 +708,7 @@ export function ClaudeFormFields({
 
   const oauthSections = (
     <>
-      {/* GitHub Copilot OAuth 认证 */}
+      {/* GitHub Copilot OAuth authentication */}
       {isCopilotPreset && (
         <CopilotAuthSection
           mode="select"
@@ -716,7 +722,7 @@ export function ClaudeFormFields({
         />
       )}
 
-      {/* Codex OAuth 认证 (ChatGPT Plus/Pro) */}
+      {/* Codex OAuth authentication (ChatGPT Plus/Pro) */}
       {isCodexOauthPreset && (
         <CodexOAuthSection
           mode="select"
@@ -743,7 +749,7 @@ export function ClaudeFormFields({
 
   const apiKeySection = (
     <>
-      {/* API Key 输入框（非 OAuth 预设时显示） */}
+      {/* API Key input (shown for non-OAuth presets) */}
       {shouldShowApiKey && !usesOAuth && (
         <ApiKeySection
           value={apiKey}
@@ -761,7 +767,7 @@ export function ClaudeFormFields({
 
   const templateSection = (
     <>
-      {/* 模板变量输入 */}
+      {/* Template variable inputs */}
       {templateValueEntries.length > 0 && (
         <div className="space-y-3">
           <FormLabel>
@@ -798,7 +804,8 @@ export function ClaudeFormFields({
     </>
   );
 
-  // 字段说明一律收进字段名后的「?」（和 Codex 表单一致），页面上只留后果提示。
+  // Field explanations all go into the "?" after the field name (consistent
+  // with the Codex form); the page keeps only consequence hints.
   const endpointHint =
     apiFormat === "openai_responses"
       ? t("providerForm.apiHintResponses")
@@ -810,7 +817,7 @@ export function ClaudeFormFields({
 
   const endpointSection = (
     <>
-      {/* Base URL 输入框；Codex / xAI 托管账号卡的上游地址由后端固定，不显示 */}
+      {/* Base URL input; not shown for Codex / xAI managed account cards, whose upstream address is fixed by the backend */}
       {shouldShowSpeedTest && !isCodexOauthPreset && !isXaiOauthPreset && (
         <EndpointField
           id="baseUrl"
@@ -830,7 +837,7 @@ export function ClaudeFormFields({
 
   const speedTestModal = (
     <>
-      {/* 端点测速弹窗 */}
+      {/* Endpoint speed test popup */}
       {shouldShowSpeedTest && showEndpointTools && isEndpointModalOpen && (
         <EndpointSpeedTest
           appId="claude"
@@ -848,14 +855,15 @@ export function ClaudeFormFields({
     </>
   );
 
-  // 上游格式、认证字段：经典布局放在高级选项里，Stack 布局放在连接区。
+  // Upstream format and auth field: in advanced options for the classic layout,
+  // in the connection area for the Stack layout.
   const apiFormatLabel = t("providerForm.apiFormat", {
     defaultValue: "上游格式",
   });
 
   const apiFormatField = (
     <>
-      {/* 上游格式选择（仅非云服务商显示；xAI、Codex 托管账号卡的格式由后端固定） */}
+      {/* Upstream format selection (shown only for non cloud service providers; the format of xAI and Codex managed account cards is fixed by the backend) */}
       {category !== "cloud_provider" &&
         !isXaiOauthPreset &&
         !isCodexOauthPreset && (
@@ -904,7 +912,7 @@ export function ClaudeFormFields({
     </>
   );
 
-  // 认证字段选择器
+  // Auth field selector
   const authFieldLabel = t("providerForm.authField", {
     defaultValue: "认证字段",
   });
@@ -945,14 +953,17 @@ export function ClaudeFormFields({
   const fallbackModelLabel = t("providerForm.fallbackModelLabel", {
     defaultValue: "默认兜底模型",
   });
-  // 只有第三方端点才认不出原始 Claude 模型名：直连看后台任务用的 Haiku 档，路由看兜底模型本身。
+  // Only third-party endpoints fail to recognize original Claude model names:
+  // direct looks at the Haiku tier used by background tasks, routing looks at
+  // the fallback model itself.
   const usesThirdPartyEndpoint =
     category !== "official" && category !== "cloud_provider";
   const fallbackModelMissing =
     usesThirdPartyEndpoint &&
     !(directModeFormatNotice ? defaultHaikuModel : claudeModel).trim();
 
-  // 完整 URL 跟着地址框：托管账号卡的地址由后端固定，没有这个开关。
+  // Full URL follows the address box: the address of managed account cards is
+  // fixed by the backend and has no such switch.
   const fullUrlToggle = shouldShowSpeedTest &&
     showEndpointTools &&
     !isCodexOauthPreset &&
@@ -964,7 +975,9 @@ export function ClaudeFormFields({
       />
     );
 
-  // 两项都只在路由、聚合模式下生效：在分组开头说一次，各自的作用收进字段名后的「?」。
+  // Both items take effect only in routing and aggregation modes: say so once
+  // at the start of the group, with each one's effect in the "?" after the
+  // field name.
   const userAgentAndOverrides = (
     <>
       <p className="text-xs leading-relaxed text-fg-2">
@@ -995,7 +1008,8 @@ export function ClaudeFormFields({
   );
 
   if (variant === "stack") {
-    // 批量勾选模型用当前预设对应的那份上游列表。
+    // Batch model checking uses the upstream list corresponding to the current
+    // preset.
     const stackFetchedModels: FetchedModel[] = isCopilotPreset
       ? copilotModels.map((m) => ({ id: m.id, ownedBy: m.vendor || null }))
       : isCodexOauthPreset
@@ -1003,7 +1017,8 @@ export function ClaudeFormFields({
         : isXaiOauthPreset
           ? xaiOauthModels
           : fetchedModels;
-    // 认证字段只对 Anthropic 格式、自己填 Key 的供应商有意义，放在 Key 旁边。
+    // The auth field is meaningful only for Anthropic format providers with a
+    // self-filled Key; put it next to the Key.
     const showAuthField =
       shouldShowApiKey &&
       !usesOAuth &&
@@ -1032,7 +1047,7 @@ export function ClaudeFormFields({
           />
         )}
 
-        {/* 高级区只有 UA 和请求覆盖；Copilot 的转发会跳过这两项，整块不显示 */}
+        {/* The advanced section has only UA and request overrides; Copilot forwarding skips both, so the whole block is not shown */}
         {!isCopilotPreset && (
           <Collapsible
             open={stackAdvancedExpanded}
@@ -1102,14 +1117,18 @@ export function ClaudeFormFields({
 
             {fullUrlToggle}
 
-            {/* 认证字段只决定 Anthropic 格式上游的认证头（OpenAI 格式一律 Bearer）；Copilot
-                靠它决定占位符写在哪个变量；Codex / xAI 托管账号卡的认证由后端注入。 */}
+            {/*
+             * The auth field only decides the auth header of Anthropic format
+             * upstreams (OpenAI format always uses Bearer); Copilot uses it to
+             * decide which variable the placeholder is written into; auth of
+             * Codex / xAI managed account cards is injected by the backend.
+             */}
             {!isCodexOauthPreset &&
               !isXaiOauthPreset &&
               (apiFormat === "anthropic" || isCopilotPreset) &&
               authFieldSelect}
 
-            {/* 模型映射 */}
+            {/* Model mapping */}
             <div className="space-y-1 border-t border-border pt-2">
               <div className="flex items-center justify-between">
                 <div className="flex items-center gap-0.5">
@@ -1119,13 +1138,14 @@ export function ClaudeFormFields({
                   </HelpTip>
                 </div>
                 <div className="flex gap-2">
-                  {/* 一键设置按钮 */}
+                  {/* One-click setup button */}
                   <Button
                     type="button"
                     variant="outline"
                     size="sm"
                     onClick={() => {
-                      // 按面板从上到下取值，默认兜底模型最后使用。
+                      // Take values from the panel top to bottom, with the
+                      // default fallback model used last.
                       const value =
                         defaultSonnetModel ||
                         defaultOpusModel ||
@@ -1284,7 +1304,7 @@ export function ClaudeFormFields({
                 <FormLabel htmlFor="claudeModel">
                   {fallbackModelLabel}
                 </FormLabel>
-                {/* 直连时它是 Claude Code 的主模型；经过路由时才是各档留空、没匹配到档位的回落。 */}
+                {/* In direct mode it is Claude Code's main model; only through routing is it the fallback for empty tiers and unmatched tiers. */}
                 <HelpTip title={fallbackModelLabel}>
                   {directModeFormatNotice
                     ? t("providerForm.fallbackModelHelpDirect", {
@@ -1382,7 +1402,7 @@ export function ClaudeFormFields({
               </div>
             </div>
 
-            {/* Copilot 的请求由转发层按 Copilot 客户端的样子发，UA 和请求覆盖都会被跳过 */}
+            {/* Copilot requests are sent by the forwarding layer in the form of the Copilot client, and UA and request overrides are both skipped */}
             {!isCopilotPreset && (
               <div className="space-y-4 border-t border-border pt-4">
                 {userAgentAndOverrides}

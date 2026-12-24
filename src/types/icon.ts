@@ -1,11 +1,12 @@
 export interface IconMetadata {
-  name: string; // 图标名称（小写，如 "openai"）
-  displayName: string; // 显示名称（如 "OpenAI"）
-  category: string; // 分类（如 "ai-provider", "cloud", "tool"）
-  keywords: string[]; // 搜索关键词
-  defaultColor?: string; // 默认颜色
-  // "tile"：图标自带实心底（方块 / 圆角块 / 圆形 / 白底），在图标框里铺满，
-  // 不按透明 logo 那样缩小居中，否则会变成「框里套一块小方块」
+  name: string; // Icon name (lowercase, e.g. "openai")
+  displayName: string; // Display name (e.g. "OpenAI")
+  category: string; // Category (e.g. "ai-provider", "cloud", "tool")
+  keywords: string[]; // Search keywords
+  defaultColor?: string; // Default color
+  // "tile": the icon comes with a solid background (square / rounded square /
+  // circle / white), fills the icon box, and is not shrunk and centered like a
+  // transparent logo, otherwise it becomes "a small square inside a box"
   shape?: "tile";
 }
 

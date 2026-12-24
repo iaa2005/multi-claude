@@ -32,14 +32,14 @@ export const sessionMenuItemClass = "h-8 rounded-control px-2.5 text-body";
 
 interface SessionItemProps {
   session: SessionMeta;
-  /** 选了「全部应用」时行首显示应用图标 */
+  /** Show the app icon at the start of the row when "All apps" is selected */
   showAppIcon: boolean;
-  /** 按时间模式在第二行先写项目目录名 */
+  /** In time mode, write the project directory name first on the second line */
   showDir: boolean;
   selectionMode: boolean;
   isChecked: boolean;
   searchQuery?: string;
-  /** 一键恢复用的终端名；为空表示这个平台不能一键恢复 */
+  /** Terminal name used for one-click resume; empty means this platform can't resume in one click */
   launchTerminal: string | null;
   bordered: boolean;
   openButtonId: string;

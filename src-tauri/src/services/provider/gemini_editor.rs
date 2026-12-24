@@ -1,16 +1,21 @@
-//! Gemini CLI 供应商编辑器：底部的环境变量和 settings.json 就是「切到这个供应商之后这两个
-//! 文件的样子」。
+//! Gemini CLI provider editor: the environment variables and settings.json at the bottom are "what
+//! these two files look like after switching to this provider".
 //!
-//! - 显示：在内存里对当前 live 做一次切换投影（和切换用同一个补丁）：`.env` 的关键字段换成
-//!   这个供应商的，`settings.json` 只换认证方式和模型名，其余是 live 原样。
-//! - 保存：关键字段写回这个供应商的行（行里其余内容原样保留）；其余改动是 Gemini CLI 的全局
-//!   设置，经引擎写进 live，只改用户动过的键。编辑的是直连模式下的当前供应商时，关键字段
-//!   在同一次写入里也换进 live。
-//! - 三方比较：每个改动都带着打开编辑器时的原值，live 里已经被别的程序改成了第三个值就算
-//!   冲突，由用户选保留哪一边。
+//! - Display: a switch projection applied to the current live in memory (using the same patch as
+//!   switching): the key fields in `.env` are replaced by this provider's, only the auth method
+//!   and model name in `settings.json` are changed, and the rest is as in live.
+//! - Save: key fields are written back to this provider's row (the rest of the row is kept as is);
+//!   the other changes are Gemini CLI global settings, written into live through the engine,
+//!   changing only keys the user touched. When editing the current provider in direct mode, the
+//!   key fields are also swapped into live in the same write.
+//! - Three-way comparison: every change carries the original value from when the editor was
+//!   opened; if live has been changed to a third value by another program, it is a conflict, and
+//!   the user chooses which side to keep.
 //!
-//! 改动的粒度：`.env` 按变量；settings.json 按叶子（两边都是对象就往下比）。认证方式和模型名
-//! 是关键字段，不算全局改动；认证方式由供应商类型决定，编辑器里改了也不存。
+//! Granularity of changes: `.env` by variable; settings.json by leaf (descend when both sides are
+//! objects). The auth method and model name are key fields and do not count as global changes; the
+//! auth method is determined by the provider type, so editing it in the editor is not saved
+//! either.
 
 use std::path::Path;
 
@@ -52,7 +57,8 @@ fn config_of(settings: &Value) -> Value {
     }
 }
 
-/// 编辑器显示的内容。`settings_config` 是这个供应商的行；`category` 用来认出官方卡。
+/// What the editor displays. `settings_config` is this provider's row; `category` is used to
+/// recognize official cards.
 pub fn view(
     _state: &AppState,
     settings_config: &Value,
@@ -86,8 +92,9 @@ pub fn view(
     })
 }
 
-/// 行里保存着、但不随切换生效的设置（值和显示的不同才列出）：非关键的环境变量，以及
-/// settings.json 的顶层键（去掉关键字段后比）。
+/// Settings stored in the row that do not take effect with switching (listed only when the value
+/// differs from the displayed one): non-key environment variables, and top-level keys of
+/// settings.json (compared after removing key fields).
 fn inactive_fields(row: &Value, env: &Map<String, Value>, config: &Value) -> Vec<InactiveField> {
     let mut fields = Vec::new();
     for (key, value) in env_of(row) {
@@ -116,8 +123,9 @@ fn inactive_fields(row: &Value, env: &Map<String, Value>, config: &Value) -> Vec
     fields
 }
 
-/// `value` 位于 `at`；去掉它下面的关键字段，因此变空的对象一并去掉。`value` 自己因此
-/// 变空时返回 `None`：和打开编辑器时一样，只剩关键字段的对象算不存在。
+/// `value` is at `at`; remove the key fields under it, and remove objects that become empty as a
+/// result. Returns `None` when `value` itself becomes empty: same as when opening the editor, an
+/// object with only key fields is treated as nonexistent.
 fn strip_floor(at: &KeyPath, value: &Value) -> Option<Value> {
     let mut value = value.clone();
     for floor_path in floor_paths() {
@@ -131,7 +139,8 @@ fn strip_floor(at: &KeyPath, value: &Value) -> Option<Value> {
     Some(value)
 }
 
-/// 删掉 `path`，并把因此变空的父对象一起删掉。返回 `value` 自己是否因此变空。
+/// Deletes `path`, along with parent objects that become empty as a result. Returns whether
+/// `value` itself became empty because of it.
 fn remove_pruning(value: &mut Value, path: &[String]) -> bool {
     let Some((first, rest)) = path.split_first() else {
         return false;
@@ -155,7 +164,8 @@ fn remove_pruning(value: &mut Value, path: &[String]) -> bool {
     map.is_empty()
 }
 
-/// 把关键字段放回原处（缺的父对象补上）；用户把某一层改成了非对象时放不回去，跳过。
+/// Puts the key fields back in place (filling in missing parent objects); if the user changed some
+/// level into a non-object they cannot be put back, so skip.
 fn restore(doc: &mut Value, path: &[String], value: Value) {
     let Some((last, parents)) = path.split_last() else {
         return;
@@ -174,17 +184,17 @@ fn restore(doc: &mut Value, path: &[String], value: Value) {
     }
 }
 
-/// `.env` 里一个变量的改动。
+/// A change of one variable in `.env`.
 #[derive(Debug, Clone, PartialEq)]
 struct EnvChange {
     key: String,
-    /// 打开编辑器时的值；`None` 表示当时没有。
+    /// Value when the editor was opened; `None` means it did not exist then.
     before: Option<String>,
-    /// 保存的值；`None` 表示删掉。
+    /// Saved value; `None` means delete.
     after: Option<String>,
 }
 
-/// 一次编辑器保存要写进 live 的全局改动。
+/// The global changes one editor save writes into live.
 #[derive(Debug, Clone)]
 pub(crate) struct GeminiEdits {
     env: Vec<EnvChange>,
@@ -237,7 +247,8 @@ fn json_changes(base: &Value, edited: &Value) -> Vec<JsonChange> {
     changes
 }
 
-/// 两边都是对象就往下比；否则整个值算一处改动。先按原有顺序，新加的键排在后面。
+/// Descend when both sides are objects; otherwise the whole value counts as one change. Keeps the
+/// original order first, with newly added keys after.
 fn diff_objects(
     parent: &KeyPath,
     before: &Map<String, Value>,
@@ -262,7 +273,8 @@ fn diff_objects(
     }
 }
 
-/// 写 `.env`：先按三方比较应用编辑器的改动，再换关键字段。
+/// Writes `.env`: first apply the editor's changes by three-way comparison, then swap the key
+/// fields.
 pub(crate) struct EnvWrite<'a> {
     pub edits: Option<&'a GeminiEdits>,
     pub key_fields: Option<DotenvPatch>,
@@ -304,8 +316,9 @@ impl LivePatch for EnvWrite<'_> {
     }
 }
 
-/// 写 `settings.json`：先按三方比较应用编辑器的改动（改动整片替换一个对象时，里面的
-/// 关键字段保留 live 原来的值），再换关键字段。
+/// Writes `settings.json`: first apply the editor's changes by three-way comparison (when a change
+/// replaces a whole object, keep the key fields inside at live's original values), then swap the
+/// key fields.
 pub(crate) struct SettingsWrite<'a> {
     pub edits: Option<&'a GeminiEdits>,
     pub key_fields: Option<JsonPatch>,
@@ -339,14 +352,15 @@ impl LivePatch for SettingsWrite<'_> {
     }
 }
 
-/// 一次编辑器保存：存进行的内容，和要写进 live 的全局改动。
+/// One editor save: the content stored into the row, and the global changes to write into live.
 pub(crate) struct GeminiEditorPlan {
     pub row_settings: Value,
     pub edits: GeminiEdits,
 }
 
-/// 把编辑器里的配置拆开：关键字段换进行（行里其余内容原样保留），其余部分和 `base` 比，
-/// 得出用户改过的全局设置。
+/// Splits the config in the editor: key fields are swapped into the row (the rest of the row is
+/// kept as is), and the other parts are compared with `base` to get the global settings the user
+/// changed.
 pub(crate) fn plan_save(
     stored_row: Option<&Value>,
     edited: &Value,
@@ -372,8 +386,10 @@ pub(crate) fn plan_save(
     })
 }
 
-/// 把编辑器里的关键字段存回行：`env` 的关键字段、`config.model.name` 换成编辑器的，其余
-/// 内容原样保留（降级后旧版会整份使用这些行）。认证方式由供应商类型决定，不存。
+/// Stores the editor's key fields back into the row: the key fields of `env` and
+/// `config.model.name` are replaced by the editor's, the rest is kept as is (old versions use
+/// these rows whole after a downgrade). The auth method is determined by the provider type and is
+/// not stored.
 fn store_into_row(stored_row: Option<&Value>, edited: &Value) -> Value {
     let mut row = stored_row
         .filter(|row| row.is_object())
@@ -430,8 +446,9 @@ fn store_into_row(stored_row: Option<&Value>, edited: &Value) -> Value {
     row
 }
 
-/// 把编辑器保存的改动写进 live。`key_fields` 有值时（直连模式下编辑当前供应商）关键
-/// 字段在同一次写入里换成它的；`set_pointer` 为新增第一个供应商，指针随操作落定。
+/// Writes the changes saved by the editor into live. When `key_fields` has a value (editing the
+/// current provider in direct mode), the key fields are swapped to its ones in the same write;
+/// `set_pointer` is for adding the first provider, and the pointer settles with the operation.
 pub(crate) fn write_live(
     db: &Database,
     edits: &GeminiEdits,
@@ -539,8 +556,9 @@ mod tests {
         let base = json!({"config": {"security": {"auth": {"selectedType": "gemini-api-key"}}}});
         let edited = json!({"config": {"security": "reset"}});
         let plan = plan_save(None, &edited, &base, ConflictPolicy::Refuse).unwrap();
-        // 只剩关键字段的 security 算不存在：这是一次新增，live 里也只有关键字段，不算冲突。
-        // 用户把它改成了非对象，关键字段放不回去。
+        // A security with only key fields is treated as nonexistent: this is an addition, live
+        // also has only key fields, so it is not a conflict. The user changed it into a
+        // non-object, so the key fields cannot be put back.
         let live = json!({"security": {"auth": {"selectedType": "oauth-personal"}}});
         assert_eq!(
             settings_apply(&plan.edits, &live).unwrap(),

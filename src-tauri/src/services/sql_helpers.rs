@@ -6,23 +6,23 @@
 //! summing `input_tokens` across providers must route through
 //! [`fresh_input_sql`] to recover a consistent semantics.
 
-/// Set of `app_type` values whose stored `input_tokens` already includes
-/// `cache_read_tokens`. Aggregations subtract cache reads from these rows
-/// to recover the fresh-input semantics used by Claude.
+/// Set of `app_type` values whose stored `input_tokens` already includes `cache_read_tokens`.
+/// Aggregations subtract cache reads from these rows to recover the fresh-input semantics used by
+/// Claude.
 ///
-/// Why list providers explicitly: new providers default to the
-/// Claude-style "input excludes cache" semantics, which is safer if the
-/// caller forgets to update this list. The wrong direction (a new OpenAI-
-/// style provider not added here) shows up loudly as a too-low cache hit
-/// rate, which is easier to catch than the silent over-deduction that
-/// would happen with the opposite default.
-/// 单一语义集（SSOT）：写入侧（proxy logger/calculator）、回填侧
-/// （usage_stats 成本重算）与展示侧（本文件的 SQL 归一）都必须引用这里，
-/// 防止同一语义散落多处后新增 app 时漏改（grokbuild 曾在回填侧漏掉）。
-/// 前端 `src/types/usage.ts` 的同名常量是跨语言的对应物，改动须同步。
+/// Why list providers explicitly: new providers default to the Claude-style "input excludes cache"
+/// semantics, which is safer if the caller forgets to update this list. The wrong direction (a new
+/// OpenAI-style provider not added here) shows up loudly as a too-low cache hit rate, which is
+/// easier to catch than the silent over-deduction that would happen with the opposite default.
+/// Single semantic set (SSOT): the write side (proxy logger/calculator), the backfill side
+/// (usage_stats cost recalculation) and the display side (the SQL normalization in this file) must
+/// all reference it, to prevent the same semantics from being scattered in several places and
+/// missed when a new app is added (grokbuild was once missed on the backfill side). The constant
+/// of the same name in the frontend `src/types/usage.ts` is the cross-language counterpart, and
+/// changes must be kept in step.
 pub(crate) const CACHE_INCLUSIVE_APP_TYPES: &[&str] = &["codex", "gemini", "grokbuild"];
 
-/// `app_type` 的存储 `input_tokens` 是否已包含 cache read/write。
+/// Whether the stored `input_tokens` of an `app_type` already includes cache read/write.
 pub(crate) fn is_cache_inclusive_app(app_type: &str) -> bool {
     CACHE_INCLUSIVE_APP_TYPES.contains(&app_type)
 }
@@ -66,10 +66,11 @@ pub fn fresh_input_sql(alias: &str) -> String {
     )
 }
 
-/// 单行的「真实消耗 Tokens」：新增输入 + 输出 + 缓存写入 + 缓存命中。
+/// The "real consumed Tokens" of a single row: new input + output + cache writes + cache hits.
 ///
-/// 与 `usage_stats::derive_real_total_and_hit_rate`（指标卡 / 趋势图）同口径，
-/// 供应商、模型等分组统计的 `total_tokens` 都用它，保证各行之和等于顶部总数。
+/// The same definition as `usage_stats::derive_real_total_and_hit_rate` (metric cards / trend
+/// chart); the `total_tokens` of grouped statistics by provider, model, etc. all use it, which
+/// guarantees that the sum of the rows equals the total at the top.
 pub fn real_total_tokens_sql(alias: &str) -> String {
     let prefix = if alias.is_empty() {
         String::new()

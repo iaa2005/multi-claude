@@ -7,7 +7,10 @@ import { useTranslation } from "react-i18next";
 import type { AppId } from "@/lib/api";
 import type { ResolvedDirectories } from "@/hooks/useSettings";
 
-export type DirectoryAppId = Exclude<AppId, "claude-desktop" | "claude-science" | "mcode">;
+export type DirectoryAppId = Exclude<
+  AppId,
+  "claude-desktop" | "claude-science" | "mcode"
+>;
 
 interface DirectorySettingsProps {
   appConfigDir?: string;
@@ -50,7 +53,7 @@ export function DirectorySettings({
 
   return (
     <div className="space-y-6">
-      {/* MultiClaude 配置目录 - 独立区块 */}
+      {/* MultiClaude config directory - standalone block */}
       <section className="space-y-4">
         <header className="space-y-1">
           <h3 className="text-sm font-medium">{t("settings.appConfigDir")}</h3>
@@ -91,7 +94,7 @@ export function DirectorySettings({
         </div>
       </section>
 
-      {/* Claude/Codex 配置目录 - 独立区块 */}
+      {/* Claude/Codex config directories - standalone block */}
       <section className="space-y-4">
         <header className="space-y-1">
           <h3 className="text-sm font-medium">

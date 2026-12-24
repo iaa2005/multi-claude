@@ -91,7 +91,7 @@ type ConfirmState =
   | { kind: "deleteBackup"; backup: SkillBackupEntry };
 
 interface UnifiedSkillsPanelProps {
-  /** 从旧的 skillsDiscovery 视图进来时直接打开「发现」段 */
+  /** When coming from the old skillsDiscovery view, open the "发现" (Discover) section directly */
   initialView?: SkillsView;
   onInteractionBlockedChange?: (blocked: boolean) => void;
   onNavigationBlockedChange?: (blocked: boolean) => void;
@@ -112,9 +112,12 @@ function isEditableTarget(target: EventTarget | null) {
 }
 
 /**
- * Skills 全局页（v7）：「已安装」矩阵 +「发现」合成一页。
- * Pi 列常驻（应用页里隐藏 Pi 时才不显示）；Pi 的状态来自后端对 ~/.pi/agent/skills 的目录检查，
- * get_installed_skills 返回前会用这个检查结果覆盖 apps.pi，所以这里显示的不是数据库里的开关。
+ * Skills global page (v7): the "已安装" (Installed) matrix + "发现" (Discover)
+ * combined into one page. The Pi column is always present (not shown only when
+ * Pi is hidden on the apps page); Pi's state comes from the backend's directory
+ * check of ~/.pi/agent/skills, and get_installed_skills overwrites apps.pi with
+ * this check result before returning, so what is shown here isn't the switch in
+ * the database.
  */
 const UnifiedSkillsPanel: React.FC<UnifiedSkillsPanelProps> = ({
   initialView = "installed",
@@ -126,7 +129,8 @@ const UnifiedSkillsPanel: React.FC<UnifiedSkillsPanelProps> = ({
   const { targets, setTargets, installTo } = useSkillInstallTargets(appIds);
 
   const [view, setView] = useState<SkillsView>(initialView);
-  // 「发现」段第一次打开后就一直挂着（隐藏而不卸载），来回切不再重新加载仓库列表
+  // The "发现" (Discover) section stays mounted after first opened (hidden rather
+  // than unmounted), so switching back and forth doesn't reload the repo list
   const [discoverMounted, setDiscoverMounted] = useState(
     initialView === "discover",
   );
@@ -147,14 +151,15 @@ const UnifiedSkillsPanel: React.FC<UnifiedSkillsPanelProps> = ({
   const [dismissedUnmanaged, setDismissedUnmanaged] = useState<number | null>(
     null,
   );
-  /** 关掉的是哪一次检查的「仓库没读到」横幅（按检查时间记） */
+  /** Which check's "仓库没读到" (repos not read) banner was dismissed (recorded by check time) */
   const [dismissedRepoFailAt, setDismissedRepoFailAt] = useState<number | null>(
     null,
   );
   const [highlightId, setHighlightId] = useState<string | null>(null);
   const [writePending, setWritePending] = useState(false);
   const [isUpdatingMany, setIsUpdatingMany] = useState(false);
-  // 更新进度：确认框点完就关，进度显示在搜索框旁的按钮上
+  // Update progress: the confirmation dialog closes once clicked, and progress
+  // shows on the button next to the search box
   const [updateProgress, setUpdateProgress] = useState<{
     done: number;
     total: number;
@@ -179,7 +184,8 @@ const UnifiedSkillsPanel: React.FC<UnifiedSkillsPanelProps> = ({
   const bulkToggleAppMutation = useBulkToggleSkillApp();
   const uninstallMutation = useUninstallSkill();
   const restoreBackupMutation = useRestoreSkillBackup();
-  // 进入页面时静默扫描一次「本机已有但未管理」的 Skill
+  // Silently scan once on entering the page for Skills that are "on this
+  // machine but unmanaged"
   const { data: unmanagedSkills, refetch: scanUnmanaged } =
     useScanUnmanagedSkills({ enabled: true });
   const importMutation = useImportSkillsFromApps();
@@ -208,8 +214,10 @@ const UnifiedSkillsPanel: React.FC<UnifiedSkillsPanelProps> = ({
     importOpen || restoreOpen || confirm !== null || repoManagerOpen;
   const navigationBlocked = writePending || mutationPending || dialogOpen;
   const interactionBlocked = navigationBlocked || isCheckingUpdates;
-  // 外观上的禁用晚 300ms 才出现：点一个格子写得很快时不让整页按钮闪一下变灰。
-  // 写入本身仍由写锁（writeLockRef / interactionBlocked）拦着。
+  // The visual disabled state appears only 300ms later: so that when clicking a
+  // cell writes quickly, the buttons of the whole page don't flash gray. Writes
+  // themselves are still blocked by the write lock (writeLockRef /
+  // interactionBlocked).
   const controlsDisabled = useDelayedFlag(interactionBlocked);
 
   useEffect(() => {
@@ -254,7 +262,7 @@ const UnifiedSkillsPanel: React.FC<UnifiedSkillsPanelProps> = ({
   const noun = t("skillsPage.noun");
   const installedSkills = skills ?? [];
 
-  // ─── 更新 ───────────────────────────────────────────────────────────
+  // ─── Updates ───────────────────────────────────────────────────────────
   const applicableSkillUpdates = useMemo(() => {
     const installedIds = new Set(installedSkills.map((skill) => skill.id));
     return (skillUpdates ?? []).filter((update) => installedIds.has(update.id));
@@ -282,7 +290,7 @@ const UnifiedSkillsPanel: React.FC<UnifiedSkillsPanelProps> = ({
     }
   }, [updatesCheckedAt, i18n.language, t]);
 
-  // ─── 来源 / 筛选 ────────────────────────────────────────────────────
+  // ─── Sources / filters ────────────────────────────────────────────────────
   const sourceKey = (skill: InstalledSkill) =>
     skill.repoOwner && skill.repoName
       ? `repo:${skill.repoOwner}/${skill.repoName}`
@@ -340,7 +348,8 @@ const UnifiedSkillsPanel: React.FC<UnifiedSkillsPanelProps> = ({
     updatesMap,
   ]);
 
-  // 「可更新」筛选下把最后一个也更新完：回到全部，免得停在空表上
+  // When the last one under the "可更新" (Updatable) filter is updated too: go
+  // back to all, to avoid sitting on an empty table
   const nApplicableUpdates = applicableSkillUpdates.length;
   const prevUpdatesRef = useRef(nApplicableUpdates);
   useEffect(() => {
@@ -361,7 +370,7 @@ const UnifiedSkillsPanel: React.FC<UnifiedSkillsPanelProps> = ({
     normalizedQuery ? "search" : filtersActive ? "filter" : null,
   );
 
-  // 已经不在列表里的勾选自动丢掉
+  // Selections no longer in the list are dropped automatically
   useEffect(() => {
     if (selected.size === 0) return;
     const ids = new Set(installedSkills.map((skill) => skill.id));
@@ -369,7 +378,7 @@ const UnifiedSkillsPanel: React.FC<UnifiedSkillsPanelProps> = ({
     if (next.size !== selected.size) setSelected(next);
   }, [installedSkills, selected]);
 
-  // 从「发现」跳回来时定位到那一行
+  // Locate that row when jumping back from "发现" (Discover)
   useEffect(() => {
     if (!highlightId || view !== "installed") return;
     const row = document.getElementById(`sk-row-${highlightId}`);
@@ -377,7 +386,7 @@ const UnifiedSkillsPanel: React.FC<UnifiedSkillsPanelProps> = ({
     row?.focus?.({ preventScroll: true });
   }, [highlightId, view]);
 
-  // 在「发现」段按 Escape 回到「已安装」
+  // Pressing Escape in the "发现" (Discover) section returns to "已安装" (Installed)
   useEffect(() => {
     if (view !== "discover") return;
     const onKey = (event: KeyboardEvent) => {
@@ -391,7 +400,8 @@ const UnifiedSkillsPanel: React.FC<UnifiedSkillsPanelProps> = ({
     return () => window.removeEventListener("keydown", onKey);
   }, [view]);
 
-  // ─── 写入与失败记录 ────────────────────────────────────────────────
+  // ─── Write and failure records
+  // ────────────────────────────────────────────────
   const recordResult = (
     id: string,
     app: AppId,
@@ -529,7 +539,7 @@ const UnifiedSkillsPanel: React.FC<UnifiedSkillsPanelProps> = ({
     });
   };
 
-  // ─── 卸载 / 更新 ────────────────────────────────────────────────────
+  // ─── Uninstall / update ────────────────────────────────────────────────────
   const uninstallIds = async (ids: string[]) => {
     if (!beginWrite(true)) return;
     const done: InstalledSkill[] = [];
@@ -583,7 +593,9 @@ const UnifiedSkillsPanel: React.FC<UnifiedSkillsPanelProps> = ({
 
   const updateIds = async (ids: string[], allowOpenDialog = false) => {
     if (ids.length === 0 || !beginWrite(allowOpenDialog)) return;
-    // 不让确认框等着整批更新跑完：点了确认就关，每行的 ⋯ 和页头按钮显示进度
+    // Don't make the confirmation dialog wait for the whole batch update to
+    // finish: close once confirmed, with progress shown on each row's ⋯ and the
+    // header button
     setConfirm(null);
     setIsUpdatingMany(ids.length > 1);
     setUpdateProgress({ done: 0, total: ids.length });
@@ -635,7 +647,8 @@ const UnifiedSkillsPanel: React.FC<UnifiedSkillsPanelProps> = ({
       const failures = result.data?.failures ?? [];
       setDismissedRepoFailAt(null);
       if (updates.length === 0 && failures.length > 0) {
-        // 有仓库没读到时不能说「全部最新」；哪些仓库、为什么写在横幅里
+        // When some repo wasn't read, can't say "全部最新" (All up to date); which
+        // repos and why is written in the banner
         toast.warning(
           t("skills.updatesIncomplete", { count: failures.length }),
           { closeButton: true },
@@ -643,7 +656,8 @@ const UnifiedSkillsPanel: React.FC<UnifiedSkillsPanelProps> = ({
       } else if (updates.length === 0) {
         toast.success(t("skills.noUpdates"), { closeButton: true });
       } else {
-        // 查到就直接问要不要全部更新，不用再去筛选里找「全部更新」
+        // When found, ask directly whether to update all, without having to go
+        // find "全部更新" (Update all) in the filter
         setConfirm({ kind: "updateAll" });
       }
     } catch (error) {
@@ -653,7 +667,7 @@ const UnifiedSkillsPanel: React.FC<UnifiedSkillsPanelProps> = ({
     }
   };
 
-  // ─── 导入 / ZIP / 备份 ───────────────────────────────────────────────
+  // ─── Import / ZIP / backup ───────────────────────────────────────────────
   const handleOpenImport = async () => {
     if (!beginWrite()) return;
     try {
@@ -713,7 +727,9 @@ const UnifiedSkillsPanel: React.FC<UnifiedSkillsPanelProps> = ({
         return result.installed;
       });
       if (skipped.length > 0) {
-        // #3749：同名被跳过要说清楚跳过了哪些、被谁占用，不能说成「ZIP 里没有技能」
+        // #3749: when skipped due to the same name, state clearly which were
+        // skipped and what occupies the name, rather than saying "ZIP 里没有技能"
+        // (no skills in the ZIP)
         const list = skipped
           .map((item) =>
             t("skills.installFromZip.skippedItem", {
@@ -884,7 +900,7 @@ const UnifiedSkillsPanel: React.FC<UnifiedSkillsPanelProps> = ({
     setHighlightId(skillId);
   };
 
-  // ─── 渲染：页头 ─────────────────────────────────────────────────────
+  // ─── Rendering: header ─────────────────────────────────────────────────────
   const nInstalled = installedSkills.length;
   const nUpdates = applicableSkillUpdates.length;
   const nUnmanaged = unmanagedSkills?.length ?? 0;
@@ -908,10 +924,10 @@ const UnifiedSkillsPanel: React.FC<UnifiedSkillsPanelProps> = ({
           <HelpTip title={t("skillsPage.helpTitle")}>
             {t("skillsPage.help")}
           </HelpTip>
-          {/* 已安装数量只写在页签上；页头只留可点的「N 个可更新」 */}
+          {/* The installed count is only written on the tab; the header keeps only the clickable "N 个可更新" (N updatable) */}
           {loadOk && nUpdates > 0 && (
             <span className="ms-2 flex items-center whitespace-nowrap text-body">
-              {/* 可点：把表格筛到可更新的项，再点恢复；「全部更新」在搜索框旁 */}
+              {/* Clickable: filter the table to updatable items, click again to restore; "全部更新" (Update all) is next to the search box */}
               <HoverTip
                 content={
                   updatesOnly
@@ -1009,8 +1025,11 @@ const UnifiedSkillsPanel: React.FC<UnifiedSkillsPanelProps> = ({
     />
   );
 
-  // 「已安装 / 发现」换的是整块内容：页面级导航，用下划线页签（不是分段控件）。
-  // 页签行只渲染一份（两段共用，下划线才滑得过去）；各段右侧的控件用 portal 放进 trailing 槽。
+  // "已安装 / 发现" (Installed / Discover) swaps the whole content block: page-level
+  // navigation, using underline tabs (not a segmented control). The tab row is
+  // rendered only once (shared by both sections, so the underline can slide);
+  // each section's right-side controls are put into the trailing slot via a
+  // portal.
   const [tabsTrailingSlot, setTabsTrailingSlot] =
     useState<HTMLDivElement | null>(null);
   const viewTabsTrailing = (owner: SkillsView, trailing: React.ReactNode) =>
@@ -1043,7 +1062,8 @@ const UnifiedSkillsPanel: React.FC<UnifiedSkillsPanelProps> = ({
     />
   );
 
-  // ─── 渲染：已安装段 ─────────────────────────────────────────────────
+  // ─── Rendering: installed section
+  // ─────────────────────────────────────────────────
   const statusLabel = (value: StatusFilter) => {
     if (value === "updates") return t("skillsPage.filter.updates");
     if (value === "none") return t("skillsPage.filter.none");
@@ -1140,7 +1160,8 @@ const UnifiedSkillsPanel: React.FC<UnifiedSkillsPanelProps> = ({
                         : false
                   }
                   onCheckedChange={() =>
-                    // 只管当前筛选出来的这些行；半选时点一下补齐
+                    // Only manages the rows currently filtered in; clicking
+                    // when partially selected completes the selection
                     setSelected((prev) => {
                       const next = new Set(prev);
                       for (const skill of filteredSkills) {
@@ -1444,7 +1465,7 @@ const UnifiedSkillsPanel: React.FC<UnifiedSkillsPanelProps> = ({
       {header}
       <div id="main-content" className="flex min-h-0 flex-1 flex-col">
         <div className="shrink-0 px-6 pt-1">{viewTabs}</div>
-        {/* 两段打开过就一直挂着，切回来不重新加载；不在看的那段只是隐藏 */}
+        {/* Both sections stay mounted once opened, without reloading when switching back; the one not being viewed is just hidden */}
         {discoverMounted && (
           <div
             className={cn(
@@ -1501,7 +1522,7 @@ const UnifiedSkillsPanel: React.FC<UnifiedSkillsPanelProps> = ({
                       : undefined
                   }
                 >
-                  {/* 已知有更新时这颗按钮就是「全部更新」；想重新检查走「⋯」菜单 */}
+                  {/* When updates are known, this button is "全部更新" (Update all); to check again use the "⋯" menu */}
                   {updateProgress ? (
                     <Button
                       type="button"
@@ -1623,7 +1644,8 @@ const UnifiedSkillsPanel: React.FC<UnifiedSkillsPanelProps> = ({
 
       <V7ConfirmDialog
         open={confirm?.kind === "uninstall"}
-        // 卸载前会备份、能从备份恢复：可恢复操作，不用红色确认键
+        // A backup is made before uninstall and can be restored: a recoverable
+        // operation, so no red confirm button
         danger={false}
         title={
           uninstallTargets.length === 1
@@ -1676,7 +1698,9 @@ const UnifiedSkillsPanel: React.FC<UnifiedSkillsPanelProps> = ({
                     {skill?.name ?? update.name}
                   </span>
                   {repo && skill && (
-                    // 和列表行的来源链接一样：有 README 地址开 README，否则开仓库首页
+                    // Same as the source link in the list row: open the README
+                    // if there is a README address, otherwise the repo home
+                    // page
                     <button
                       type="button"
                       onClick={() => void openDocs(skill)}
@@ -1758,7 +1782,8 @@ const UnifiedSkillsPanel: React.FC<UnifiedSkillsPanelProps> = ({
 
 UnifiedSkillsPanel.displayName = "UnifiedSkillsPanel";
 
-// ─── 已安装的一行 ────────────────────────────────────────────────────────
+// ─── One installed row
+// ────────────────────────────────────────────────────────
 interface InstalledRowProps {
   skill: InstalledSkill;
   first: boolean;
@@ -1823,7 +1848,8 @@ function InstalledRow({
       <span className="flex w-6 shrink-0 justify-center">
         <input
           type="checkbox"
-          // 勾选框一直显示，不等悬停（批量操作入口要看得见）
+          // The checkbox is always shown rather than on hover (the batch
+          // operation entry must be visible)
           className="ui-checkbox"
           aria-label={t("skillsPage.selectAria", { name: skill.name })}
           checked={checked}
@@ -1969,7 +1995,8 @@ function InstalledRow({
   );
 }
 
-// ─── 列头左侧的筛选按钮 ──────────────────────────────────────────────────
+// ─── Filter button to the left of the column header
+// ──────────────────────────────────────────────────
 function FilterMenu({
   label,
   active,
@@ -2033,7 +2060,8 @@ function FilterMenu({
   );
 }
 
-// ─── 多选条的「启用到 / 停用」应用菜单 ────────────────────────────────────
+// ─── The "启用到 / 停用" (Enable in / Disable) app menu of the multi-select bar
+// ────────────────────────────────────
 function AppMenuButton({
   label,
   ariaLabel,
@@ -2077,7 +2105,8 @@ function AppMenuButton({
   );
 }
 
-// ─── 仓库管理抽屉（打开时才挂载，避免进页面就去读仓库） ─────────────────────
+// ─── Repo management drawer (mounted only when open, to avoid reading repos on
+// entering the page) ─────────────────────
 function RepoManagerContainer({ onClose }: { onClose: () => void }) {
   const { data: repos = [] } = useSkillRepos();
   const { data: discoverable = [] } = useDiscoverableSkills();

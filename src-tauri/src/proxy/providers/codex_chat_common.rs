@@ -1,7 +1,9 @@
 use serde_json::{json, Map, Value};
 
-// 穷举上游可能的 reasoning 回传字段，优先级：reasoning_content > reasoning(字符串/对象) > reasoning_details。
-// 不依赖 provider meta 的 outputFormat 声明，因此对各家 Chat 兼容接口都能兜底提取。
+// Exhaust the reasoning fields an upstream might return, in priority order: reasoning_content >
+// reasoning (string/object) > reasoning_details. It does not depend on the outputFormat declared
+// in provider meta, so it works as a fallback extraction for every vendor's Chat-compatible
+// interface.
 pub(crate) fn extract_reasoning_field_text(value: &Value) -> Option<String> {
     for key in ["reasoning_content", "reasoning"] {
         if let Some(text) = value.get(key).and_then(|v| v.as_str()) {

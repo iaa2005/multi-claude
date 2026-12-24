@@ -15,7 +15,8 @@ export function useBackupManager() {
     queryFn: () => backupsApi.listDbBackups(),
   });
 
-  // 数据库备份增删也会改变「其他备份」总览里数据库那一行
+  // Adding or deleting a database backup also changes the database row in the
+  // "other backups" overview
   const refreshAll = async () => {
     await refetch();
     await queryClient.invalidateQueries({ queryKey: BACKUP_LOCATIONS_KEY });
@@ -78,7 +79,8 @@ export function useBackupLocations() {
     mutationFn: (id: string) => backupsApi.deleteBackupLocation(id),
     onSuccess: async (_freed, id) => {
       await queryClient.invalidateQueries({ queryKey: BACKUP_LOCATIONS_KEY });
-      // Skills 页的备份列表与这里删的是同一个目录
+      // The backup list on the Skills page and the one deleted here are the
+      // same directory
       if (id === "skills") {
         await queryClient.invalidateQueries({
           queryKey: ["skills", "backups"],

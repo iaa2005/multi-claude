@@ -35,7 +35,8 @@ context_window = 500000
     )
 }
 
-/// 切换时 `models.session_summary` 跟着目标模型表走（#7003），live 比行多这一行。
+/// On switching, `models.session_summary` follows the target model table (#7003), so live has this
+/// one line more than the row.
 fn with_session_summary(config: &str) -> String {
     config.replacen(
         "default = \"grok-4.5\"\n",
@@ -435,7 +436,7 @@ command = "say"
         );
     }
 
-    // v3.7.0+: 使用统一的 MCP 结构
+    // v3.7.0+: use the unified MCP structure
     config.mcp.servers = Some(HashMap::new());
     config.mcp.servers.as_mut().unwrap().insert(
         "echo-server".into(),
@@ -448,7 +449,7 @@ command = "say"
             }),
             apps: McpApps {
                 claude: false,
-                codex: true, // 启用 Codex
+                codex: true, // Enable Codex
                 gemini: false,
                 grokbuild: false,
                 opencode: false,
@@ -480,8 +481,9 @@ command = "say"
     );
 
     let config_text = std::fs::read_to_string(get_codex_config_path()).expect("read config.toml");
-    // 只替换关键字段：live 里用户的 MCP 原样留着，行里的 MCP 不投影；这张卡没有路由，
-    // Key 没有第三方地址可发，不写进 live。
+    // Replace only key fields: the user's MCP in live stays as is and the row's MCP is not
+    // projected; this card has no route, so there is no third-party address to send the key to
+    // and it isn't written into live.
     assert!(
         config_text.contains("[mcp_servers.legacy]"),
         "{config_text}"
@@ -630,7 +632,8 @@ fn switch_provider_updates_claude_live_and_state() {
     let legacy_provider = providers
         .get("old-provider")
         .expect("legacy provider still exists");
-    // 不再回填：用户在 live 里的改动留在 live，上一家的行不变。
+    // No more backfill: the user's changes in live stay in live, and the previous provider's row
+    // is unchanged.
     assert_eq!(
         legacy_provider.settings_config,
         json!({ "env": { "ANTHROPIC_API_KEY": "stale-key" } }),
@@ -653,8 +656,8 @@ fn switch_provider_updates_claude_live_and_state() {
         "new provider snapshot should retain fresh auth"
     );
 
-    // v3.7.0+ 使用 SQLite 数据库而非 config.json
-    // 验证数据已持久化到数据库
+    // v3.7.0+ uses a SQLite database rather than config.json
+    // Verify the data has been persisted to the database
     let home_dir = std::env::var("HOME").expect("HOME should be set by ensure_test_home");
     let db_path = std::path::Path::new(&home_dir)
         .join(".cc-switch")
@@ -664,7 +667,7 @@ fn switch_provider_updates_claude_live_and_state() {
         "switching provider should persist to cc-switch.db"
     );
 
-    // 验证当前供应商已更新
+    // Verify the current provider has been updated
     let current_id = app_state
         .db
         .get_current_provider(AppType::Claude.as_str())
@@ -716,9 +719,10 @@ fn switch_provider_codex_missing_auth_returns_error_and_keeps_state() {
         .db
         .get_current_provider(AppType::Codex.as_str())
         .expect("get current provider");
-    // 切换失败后，由于数据库操作是先设置再验证，current 可能已被设为 "invalid"
-    // 但由于 live 配置写入失败，状态应该回滚
-    // 注意：这个行为取决于 switch_provider 的具体实现
+    // After a failed switch, since the database operation sets first and then validates, current
+    // may already have been set to "invalid"; but because writing the live config failed, the
+    // state should be rolled back.
+    // Note: this behavior depends on the implementation of switch_provider
     assert!(
         current_id.is_none() || current_id.as_deref() == Some("invalid"),
         "current provider should remain empty or be the attempted id on failure, got: {current_id:?}"
@@ -731,7 +735,8 @@ fn import_refuses_live_config_under_proxy_takeover() {
     reset_test_fs();
     ensure_test_home();
 
-    // 接管态 Codex Live：auth 是 PROXY_MANAGED 占位符，不是用户真实配置
+    // Takeover-state Codex Live: auth is the PROXY_MANAGED placeholder, not the user's real
+    // config
     let auth = json!({"OPENAI_API_KEY": "PROXY_MANAGED"});
     let config = r#"model = "gpt-5"
 "#;

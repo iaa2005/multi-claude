@@ -16,7 +16,7 @@ import generic from "../../../fixtures/sessions/generic.messages.json";
 import opencode from "../../../fixtures/sessions/opencode.messages.json";
 import pi from "../../../fixtures/sessions/pi.messages.json";
 
-/** P0 契约 fixture（JSON import 会把字面量放宽成 string，这里统一断言回 SessionMessage[]） */
+/** P0 contract fixtures (JSON import widens literals to string, so assert back to SessionMessage[] uniformly here) */
 export const fixtures = {
   claude: claude as SessionMessage[],
   codex: codex as SessionMessage[],

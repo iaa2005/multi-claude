@@ -1,18 +1,20 @@
-//! Grok (xAI) 官方订阅额度查询
+//! Grok (xAI) official subscription quota query
 //!
-//! 读取 Grok CLI 的 OAuth 凭据（~/.grok/auth.json），调用 grok.com 的
-//! gRPC-web billing 端点查询 SuperGrok 订阅的 credit 用量。
+//! Reads the OAuth credentials of the Grok CLI (~/.grok/auth.json) and calls grok.com's gRPC-web
+//! billing endpoint to query the credit usage of the SuperGrok subscription.
 //!
-//! 实现移植自 CodexBar（steipete/CodexBar）的 Grok provider：
-//! - 凭据：`GrokAuth.swift` —— auth.json 是以 OIDC scope URL 为 key 的 map，
-//!   优先 SuperGrok 的 `https://auth.x.ai::<client-id>` 条目，回退 legacy
-//!   session 条目；`key` 字段即 Bearer token。
-//! - 查询：`GrokWebBillingFetcher.swift` —— POST 空 gRPC-web 帧到
-//!   `GetGrokCreditsConfig`，响应无公开 .proto，用通用 protobuf 扫描按
-//!   字段路径启发式提取已用百分比与重置时间。
-//! - token 刷新由 Grok CLI 自己负责（访问令牌约 6 小时过期，CLI 下次运行时
-//!   用 refresh_token 换新），本模块只读不刷新；过期但仍有 refresh_token 时
-//!   报“待刷新”，刷新令牌也没了才引导用户重新 `grok login`。
+//! The implementation is ported from the Grok provider of CodexBar (steipete/CodexBar):
+//! - Credentials: `GrokAuth.swift` -- auth.json is a map keyed by OIDC scope URL; the SuperGrok
+//!   entry `https://auth.x.ai::<client-id>` is preferred, falling back to the legacy session
+//!   entry; the `key` field is the Bearer token.
+//! - Query: `GrokWebBillingFetcher.swift` -- POST an empty gRPC-web frame to
+//!   `GetGrokCreditsConfig`; the response has no public .proto, so a generic protobuf scan
+//!   heuristically extracts the used percentage and reset time by field path.
+//! - Token refresh is the Grok CLI's own responsibility (the access token expires after about 6
+//!   hours, and the CLI gets a new one with refresh_token the next time it runs); this module only
+//!   reads and never refreshes. When expired but a refresh_token is still present it reports "待刷新"
+//!   (pending refresh), and only when the refresh token is gone too does it tell the user to run
+//!   `grok login` again.
 
 use std::collections::HashMap;
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -24,19 +26,20 @@ use crate::services::subscription::{
 const GROK_BILLING_ENDPOINT: &str =
     "https://grok.com/grok_api_v2.GrokBuildBilling/GetGrokCreditsConfig";
 
-/// SuperGrok（OIDC）条目的 scope 前缀
+/// Scope prefix of the SuperGrok (OIDC) entry
 const OIDC_SCOPE_PREFIX: &str = "https://auth.x.ai::";
-/// 旧版 `grok login` 的 session scope
+/// Session scope of the old `grok login`
 const LEGACY_SESSION_SCOPE: &str = "https://accounts.x.ai/sign-in";
 
 const RELOGIN_HINT: &str = "Please re-login with `grok login`.";
 
-// ── 凭据读取 ──────────────────────────────────────────────
+// ── Credential reading ──────────────────────────────────────────────
 
 /// (access_token, status, message)
 type GrokCredentials = (Option<String>, CredentialStatus, Option<String>);
 
-/// 读取 Grok CLI 的 OAuth 凭据（~/.grok/auth.json，目录可被设置覆盖）
+/// Read the OAuth credentials of the Grok CLI (~/.grok/auth.json; the directory can be overridden
+/// in settings)
 fn read_grok_credentials() -> GrokCredentials {
     let auth_path = crate::grok_config::get_grok_config_dir().join("auth.json");
 
@@ -58,7 +61,8 @@ fn read_grok_credentials() -> GrokCredentials {
     parse_grok_auth_json(&content)
 }
 
-/// 解析 auth.json：顶层是 scope → 条目的 map，选出首选条目并检查过期
+/// Parse auth.json: the top level is a scope → entry map; pick the preferred entry and check
+/// expiry
 fn parse_grok_auth_json(content: &str) -> GrokCredentials {
     let parsed: serde_json::Value = match serde_json::from_str(content) {
         Ok(v) => v,
@@ -93,7 +97,7 @@ fn parse_grok_auth_json(content: &str) -> GrokCredentials {
         }
     };
 
-    // select_preferred_entry 已保证 key 非空
+    // select_preferred_entry already guarantees that key is non-empty
     let access_token = entry
         .get("key")
         .and_then(|v| v.as_str())
@@ -102,8 +106,10 @@ fn parse_grok_auth_json(content: &str) -> GrokCredentials {
 
     if let Some(expires_at) = entry.get("expires_at").and_then(|v| v.as_str()) {
         if is_iso_expired(expires_at) {
-            // 访问令牌几小时一换，Grok 下次运行时用刷新令牌换新的并写回 auth.json；
-            // 刷新令牌被永久拒绝时 Grok 会把这条记录删掉，所以还在就不算登录过期。
+            // The access token is replaced every few hours, and Grok gets a new one with the
+            // refresh token the next time it runs and writes it back to auth.json; when the
+            // refresh token is permanently rejected Grok deletes the record, so as long as it is
+            // there the login does not count as expired.
             let refreshable = entry
                 .get("refresh_token")
                 .and_then(|v| v.as_str())
@@ -130,10 +136,10 @@ fn parse_grok_auth_json(content: &str) -> GrokCredentials {
     (Some(access_token), CredentialStatus::Valid, None)
 }
 
-/// 选择首选凭据条目：OIDC（SuperGrok）优先，legacy session 兜底。
+/// Pick the preferred credential entry: OIDC (SuperGrok) first, legacy session as fallback.
 ///
-/// 只接受 `key` 非空的条目——残缺的 OIDC 记录不能遮蔽健康的 legacy 条目
-/// （与 CodexBar `selectPreferredEntry` 一致）。
+/// Only entries with a non-empty `key` are accepted -- an incomplete OIDC record must not shadow a
+/// healthy legacy entry (consistent with CodexBar `selectPreferredEntry`).
 fn select_preferred_entry(
     root: &serde_json::Map<String, serde_json::Value>,
 ) -> Option<&serde_json::Map<String, serde_json::Value>> {
@@ -162,7 +168,8 @@ fn select_preferred_entry(
     oidc_candidate.or(legacy_candidate)
 }
 
-/// 判断 ISO 8601 时间串是否已过期；无法解析时不视为过期
+/// Decide whether an ISO 8601 time string has expired; not treated as expired when it cannot be
+/// parsed
 fn is_iso_expired(iso: &str) -> bool {
     let now_secs = SystemTime::now()
         .duration_since(UNIX_EPOCH)
@@ -178,14 +185,15 @@ fn is_iso_expired(iso: &str) -> bool {
     }
 }
 
-// ── gRPC-web 帧与 protobuf 解析 ──────────────────────────
+// ── gRPC-web frame and protobuf parsing ──────────────────────────
 
-/// protobuf 扫描收集到的字段（路径 = 从根到该字段的 field number 链）
+/// Fields collected by the protobuf scan (path = chain of field numbers from the root to the
+/// field)
 #[derive(Default)]
 struct ProtobufScan {
-    /// (path, float 值, 出现顺序)
+    /// (path, float value, order of appearance)
     fixed32_fields: Vec<(Vec<u64>, f32, usize)>,
-    /// (path, varint 值)
+    /// (path, varint value)
     varint_fields: Vec<(Vec<u64>, u64)>,
 }
 
@@ -204,10 +212,11 @@ fn read_varint(bytes: &[u8], index: &mut usize) -> Option<u64> {
     None
 }
 
-/// 递归扫描 protobuf 消息，收集 varint 与 fixed32 字段。
+/// Recursively scan a protobuf message, collecting varint and fixed32 fields.
 ///
-/// 无 .proto 定义，length-delimited 字段一律当嵌套消息试扫（深度 ≤4）；
-/// 无法解析的字节从字段起点 +1 重新同步。返回下一个 fixed32 序号。
+/// There is no .proto definition, so every length-delimited field is tried as a nested message
+/// (depth ≤4); bytes that cannot be parsed are resynchronized at +1 from the field start. Returns
+/// the next fixed32 sequence number.
 fn scan_protobuf(
     bytes: &[u8],
     depth: usize,
@@ -280,8 +289,8 @@ fn scan_protobuf(
     next_order
 }
 
-/// 拆出 gRPC-web data 帧（flags 高位 0x80 的 trailer 帧跳过）。
-/// 任一帧长度非法时返回空——调用方再按裸 protobuf 兜底。
+/// Split out gRPC-web data frames (trailer frames with the 0x80 high flag bit are skipped).
+/// Returns empty when any frame length is invalid -- the caller then falls back to bare protobuf.
 fn grpc_web_data_frames(data: &[u8]) -> Vec<&[u8]> {
     let mut frames = Vec::new();
     let mut index = 0;
@@ -309,7 +318,8 @@ fn grpc_web_data_frames(data: &[u8]) -> Vec<&[u8]> {
     frames
 }
 
-/// 响应体没有帧头时，看首字节是否像合法 protobuf tag（某些成功请求直接返回裸 protobuf）
+/// When the response body has no frame header, check whether the first byte looks like a valid
+/// protobuf tag (some successful requests return bare protobuf directly)
 fn looks_like_protobuf_payload(data: &[u8]) -> bool {
     match data.first() {
         Some(&first) => {
@@ -321,7 +331,7 @@ fn looks_like_protobuf_payload(data: &[u8]) -> bool {
     }
 }
 
-/// 从 trailer 帧（flags & 0x80）解析 `grpc-status` / `grpc-message` 等字段
+/// Parse fields such as `grpc-status` / `grpc-message` from the trailer frame (flags & 0x80)
 fn grpc_web_trailer_fields(data: &[u8]) -> HashMap<String, String> {
     let mut fields = HashMap::new();
     let mut index = 0;
@@ -352,15 +362,16 @@ fn grpc_web_trailer_fields(data: &[u8]) -> HashMap<String, String> {
     fields
 }
 
-/// gRPC message 使用 percent-encoding；解码失败的序列原样保留
+/// gRPC messages use percent-encoding; sequences that fail to decode are kept as is
 fn percent_decode(input: &str) -> String {
     let bytes = input.as_bytes();
     let mut out = Vec::with_capacity(bytes.len());
     let mut i = 0;
     while i < bytes.len() {
         if bytes[i] == b'%' && i + 2 < bytes.len() {
-            // 只切字节切片再校验 UTF-8：对 &str 按字节切片会在多字节字符
-            // 边界内 panic（trailer 内容由服务端控制，可含任意 UTF-8）
+            // Slice only the bytes and then validate UTF-8: slicing a &str by byte panics inside
+            // a multibyte character boundary (the trailer content is controlled by the server and
+            // may contain any UTF-8)
             if let Ok(hex) = std::str::from_utf8(&bytes[i + 1..i + 3]) {
                 if let Ok(b) = u8::from_str_radix(hex, 16) {
                     out.push(b);
@@ -375,22 +386,23 @@ fn percent_decode(input: &str) -> String {
     String::from_utf8_lossy(&out).into_owned()
 }
 
-/// 解析出的账单快照
+/// Parsed billing snapshot
 struct GrokBillingSnapshot {
     used_percent: f64,
-    /// Unix 秒
+    /// Unix seconds
     resets_at: Option<i64>,
 }
 
-/// 从响应体提取已用百分比与重置时间（CodexBar `parseGRPCWebResponse` 的移植）。
+/// Extract the used percentage and reset time from the response body (a port of CodexBar
+/// `parseGRPCWebResponse`).
 ///
-/// 启发式：
-/// - 百分比：wire-type 5 (float) 中路径末段为 1、值域 [0,100] 的字段，
-///   取路径最浅、出现最早的那个；
-/// - 重置时间：varint 中值落在合理 Unix 秒区间且晚于当前时刻的字段，
-///   优先精确路径 [1,5,1]，否则取最近的未来时间；
-/// - 零用量特判：proto3 会省略值为 0 的 percent 字段，此时若存在重置时间
-///   和用量周期标记（路径 [1,6,*] 或 [1,8,1]=1/2），按 0% 处理。
+/// Heuristics:
+/// - Percentage: among the wire-type 5 (float) fields whose path ends in 1 and whose value is in
+///   [0,100], take the one with the shallowest path that appears first;
+/// - Reset time: among the varint fields whose value falls in a reasonable Unix seconds range and
+///   is later than now, prefer the exact path [1,5,1], otherwise take the nearest future time;
+/// - Zero usage special case: proto3 omits a percent field with value 0; in that case, if there is
+///   a reset time and a usage period marker (path [1,6,*] or [1,8,1]=1/2), treat it as 0%.
 fn parse_billing_payload(data: &[u8], now_secs: i64) -> Result<GrokBillingSnapshot, String> {
     let mut payloads = grpc_web_data_frames(data);
     if payloads.is_empty() && looks_like_protobuf_payload(data) {
@@ -402,7 +414,8 @@ fn parse_billing_payload(data: &[u8], now_secs: i64) -> Result<GrokBillingSnapsh
 
     let mut scan = ProtobufScan::default();
     for payload in payloads {
-        // 与 CodexBar 一致：fixed32 序号在每个顶层 data 帧内独立从 0 计数
+        // Consistent with CodexBar: the fixed32 sequence number counts from 0 independently
+        // within each top-level data frame
         scan_protobuf(payload, 0, &[], 0, &mut scan);
     }
 
@@ -448,10 +461,10 @@ fn parse_billing_payload(data: &[u8], now_secs: i64) -> Result<GrokBillingSnapsh
     })
 }
 
-// ── API 查询 ──────────────────────────────────────────────
+// ── API query ──────────────────────────────────────────────
 
-/// 认证类失败（token 无效/过期）的 gRPC 状态判定，
-/// 移植自 CodexBar `GrokWebBillingError.isAuthenticationFailure`
+/// gRPC status check for authentication-type failures (invalid/expired token), ported from
+/// CodexBar `GrokWebBillingError.isAuthenticationFailure`
 fn is_grpc_auth_failure(status: i64, message: &str) -> bool {
     if status == 16 {
         return true;
@@ -469,7 +482,8 @@ fn is_grpc_auth_failure(status: i64, message: &str) -> bool {
                 || lower.contains("could not be validated")))
 }
 
-/// xAI 尚未提供团队主体的用量接口，识别其专属失败以给出可读提示
+/// xAI does not yet provide a usage endpoint for team principals; recognize its specific failure
+/// to give a readable hint
 fn is_team_billing_unavailable(status: i64, message: &str) -> bool {
     status == 9
         && matches!(
@@ -478,9 +492,9 @@ fn is_team_billing_unavailable(status: i64, message: &str) -> bool {
         )
 }
 
-/// 瞬时性 gRPC 状态：DEADLINE_EXCEEDED(4) / UNAVAILABLE(14)，以及带超时
-/// 文案的 CANCELLED(1)。语义上等价 HTTP 504/503，对齐 CodexBar `shouldRetry`
-/// 的 rpcFailed 分支
+/// Transient gRPC statuses: DEADLINE_EXCEEDED(4) / UNAVAILABLE(14), and CANCELLED(1) with a
+/// timeout message. Semantically equivalent to HTTP 504/503, matching the rpcFailed branch of
+/// CodexBar `shouldRetry`
 fn is_transient_grpc_status(status: i64, message: &str) -> bool {
     match status {
         4 | 14 => true,
@@ -492,13 +506,15 @@ fn is_transient_grpc_status(status: i64, message: &str) -> bool {
     }
 }
 
-/// 将非 0 的 gRPC 状态映射为失败。
+/// Map a non-zero gRPC status to a failure.
 ///
-/// 瞬时状态（超时/不可用）→ `Err`：前端 react-query retry + keep-last-good
-/// 保留上次成功值，托盘保留旧快照；折叠成 `Ok(success:false)` 会因错误文案
-/// 匹配不到前端 `isTransientUsageError` 的任何瞬时模式而被当确定性失败，
-/// 一次服务端抖动就清掉展示值与 lastGood 快照。其余状态 → 确定性失败快照。
-/// header（trailers-only 响应）与 body trailer 两条路径都必须走这里。
+/// Transient statuses (timeout/unavailable) → `Err`: frontend react-query retry + keep-last-good
+/// keeps the last successful value, and the tray keeps the old snapshot. Collapsing them into
+/// `Ok(success:false)` would get them treated as deterministic failures, because the error text
+/// matches none of the transient patterns of the frontend's `isTransientUsageError`, so one server
+/// hiccup would clear the displayed value and the lastGood snapshot. Other statuses →
+/// deterministic failure snapshot.
+/// Both the header (trailers-only response) and body trailer paths must go through here.
 fn grpc_status_failure(
     status: i64,
     message: &str,
@@ -513,7 +529,7 @@ fn grpc_status_failure(
     Ok(grpc_status_error(status, message, tool_label, relogin_hint))
 }
 
-/// 将非 0 的 gRPC 状态映射为确定性失败快照
+/// Map a non-zero gRPC status to a deterministic failure snapshot
 fn grpc_status_error(
     status: i64,
     message: &str,
@@ -541,8 +557,9 @@ fn grpc_status_error(
     )
 }
 
-/// 按重置时间距今的天数推断窗口 tier 名（CodexBar `primaryLabel` 的阈值）：
-/// 4–12 天 → 周窗口，20–45 天 → 月窗口，其余 → 通用 credit 额度
+/// Infer the window tier name from the number of days until the reset time (thresholds of CodexBar
+/// `primaryLabel`): 4–12 days → weekly window, 20–45 days → monthly window, the rest → generic
+/// credit quota
 fn tier_name_for_reset(resets_at: Option<i64>, now_secs: i64) -> &'static str {
     if let Some(ts) = resets_at {
         let days = ((ts - now_secs) as f64 / 86400.0).round() as i64;
@@ -556,17 +573,17 @@ fn tier_name_for_reset(resets_at: Option<i64>, now_secs: i64) -> &'static str {
     TIER_CREDITS
 }
 
-/// 查询 Grok 官方订阅额度
+/// Query the Grok official subscription quota
 ///
-/// 与 claude/codex/gemini 同一约定：瞬时传输失败返回 `Err`（前端 retry +
-/// 保留上次成功值），确定性失败返回 `Ok(success:false)`。
+/// Same contract as claude/codex/gemini: transient transport failures return `Err` (the frontend
+/// retries + keeps the last successful value), deterministic failures return `Ok(success:false)`.
 ///
-/// 参数化 `tool_label` / `relogin_hint` 让该函数可被两个调用点共用（与
-/// `query_codex_quota` 的双调用点设计一致）：
-/// - `"grokbuild"` + "grok login"（Grok CLI 凭据路径）
-/// - `"xai_oauth"` + "re-login via cc-switch"（cc-switch 自管 xAI OAuth 路径，
-///   见 `commands::xai_oauth::get_xai_oauth_quota`；两者是同一个 OAuth client，
-///   token 对 grok.com 账单端点等效）
+/// `tool_label` / `relogin_hint` are parameterized so that two call sites can share this function
+/// (consistent with the two-call-site design of `query_codex_quota`):
+/// - `"grokbuild"` + "grok login" (Grok CLI credential path)
+/// - `"xai_oauth"` + "re-login via cc-switch" (path of the xAI OAuth managed by cc-switch itself,
+///   see `commands::xai_oauth::get_xai_oauth_quota`; both are the same OAuth client, and the
+///   tokens are equivalent for the grok.com billing endpoint)
 pub(crate) async fn query_grok_quota(
     access_token: &str,
     tool_label: &str,
@@ -574,7 +591,7 @@ pub(crate) async fn query_grok_quota(
 ) -> Result<SubscriptionQuota, String> {
     let client = crate::proxy::http_client::get();
 
-    // 空 gRPC-web 帧：1 字节 flags + 4 字节大端长度 0
+    // Empty gRPC-web frame: 1 byte of flags + 4 bytes of big-endian length 0
     let resp = client
         .post(GROK_BILLING_ENDPOINT)
         .header("Authorization", format!("Bearer {access_token}"))
@@ -605,15 +622,17 @@ pub(crate) async fn query_grok_quota(
         ));
     }
 
-    // HTTP 408 与 grpc-status 4 同为服务端超时，以 Err 传播（前端 retry +
-    // keep-last-good）；折叠进下方通用分支会因前端 isTransientUsageError 只认
-    // 5xx/429 为瞬时而清掉 lastGood。CodexBar 的 shouldRetry 同样重试 408，
-    // 其余的 502/503/504 前端已按 5xx 识别为瞬时，维持 Ok(success:false)。
+    // HTTP 408, like grpc-status 4, is a server-side timeout and propagates as Err (frontend
+    // retry + keep-last-good); collapsing it into the generic branch below would clear lastGood,
+    // because the frontend's isTransientUsageError only recognizes 5xx/429 as transient.
+    // CodexBar's shouldRetry also retries 408; the others, 502/503/504, are already recognized by
+    // the frontend as transient via 5xx, so they stay Ok(success:false).
     if status == reqwest::StatusCode::REQUEST_TIMEOUT {
         return Err(format!("Transient HTTP failure (HTTP {status})"));
     }
 
-    // gRPC 错误可能在 HTTP 头里携带（trailers-only 响应），先于响应体检查
+    // A gRPC error may be carried in the HTTP headers (trailers-only response), so check before
+    // the response body
     let header_status = resp
         .headers()
         .get("grpc-status")
@@ -698,7 +717,8 @@ pub(crate) async fn query_grok_quota(
     })
 }
 
-/// grokbuild 的订阅额度入口（由 `subscription::get_subscription_quota` 分发）
+/// Subscription quota entry point of grokbuild (dispatched by
+/// `subscription::get_subscription_quota`)
 pub(crate) async fn get_grok_subscription_quota() -> Result<SubscriptionQuota, String> {
     let (token, status, message) = read_grok_credentials();
 
@@ -710,7 +730,7 @@ pub(crate) async fn get_grok_subscription_quota() -> Result<SubscriptionQuota, S
             message.unwrap_or_else(|| "Failed to parse Grok credentials".to_string()),
         )),
         CredentialStatus::Expired | CredentialStatus::RefreshPending => {
-            // 即使过期也尝试调用 API（时钟偏差时 token 可能仍有效）
+            // Try calling the API even if expired (the token may still be valid under clock skew)
             if let Some(ref token) = token {
                 let result = query_grok_quota(token, "grokbuild", RELOGIN_HINT).await?;
                 if result.success {
@@ -732,7 +752,7 @@ pub(crate) async fn get_grok_subscription_quota() -> Result<SubscriptionQuota, S
     }
 }
 
-// ── 辅助函数 ──────────────────────────────────────────────
+// ── Helper functions ──────────────────────────────────────────────
 
 fn now_secs() -> i64 {
     SystemTime::now()
@@ -752,7 +772,7 @@ fn now_millis() -> i64 {
 mod tests {
     use super::*;
 
-    // ── protobuf 构造辅助 ──
+    // ── protobuf construction helpers ──
 
     fn varint(mut value: u64) -> Vec<u8> {
         let mut out = Vec::new();
@@ -823,7 +843,7 @@ mod tests {
 
     #[test]
     fn prefers_shallowest_percent_candidate() {
-        // 深层 [1,2,1]=99.0 不应盖过浅层 [1,1]=25.0
+        // The deep [1,2,1]=99.0 should not override the shallow [1,1]=25.0
         let inner = [
             field_message(2, &field_float(1, 99.0)),
             field_float(1, 25.0),
@@ -838,7 +858,8 @@ mod tests {
 
     #[test]
     fn zero_usage_period_without_percent_field_reads_as_zero() {
-        // proto3 省略 0 值 percent：仅有 [1,5,1] 重置时间 + [1,6,1] 周期标记
+        // proto3 omits a percent with value 0: only the [1,5,1] reset time + the [1,6,1] period
+        // marker
         let reset_ts = (NOW + 7 * 86400) as u64;
         let inner = [
             field_message(5, &field_varint(1, reset_ts)),
@@ -878,9 +899,10 @@ mod tests {
     fn percent_decode_unescapes_grpc_message() {
         assert_eq!(percent_decode("no%20personal%20team"), "no personal team");
         assert_eq!(percent_decode("plain"), "plain");
-        // 非法序列原样保留
+        // Invalid sequences are kept as is
         assert_eq!(percent_decode("50%ZZ"), "50%ZZ");
-        // '%' + ASCII + 多字节字符：不得在字符边界内切片 panic
+        // '%' + ASCII + multibyte character: must not panic by slicing within a character
+        // boundary
         assert_eq!(percent_decode("bad%1é"), "bad%1é");
         assert_eq!(percent_decode("%1é"), "%1é");
     }
@@ -898,7 +920,7 @@ mod tests {
 
     #[test]
     fn auth_json_empty_oidc_key_falls_back_to_legacy() {
-        // 残缺 OIDC 记录不遮蔽健康的 legacy 条目
+        // An incomplete OIDC record does not shadow a healthy legacy entry
         let content = r#"{
             "https://auth.x.ai::client-id": {"key": ""},
             "https://accounts.x.ai/sign-in": {"key": "legacy-token"}
@@ -936,7 +958,7 @@ mod tests {
             parse_grok_auth_json(&content).1
         };
         assert!(matches!(status("rt"), CredentialStatus::RefreshPending));
-        // 空的刷新令牌换不了新令牌：真的要重新登录。
+        // An empty refresh token cannot get a new token: a re-login is really needed.
         assert!(matches!(status(""), CredentialStatus::Expired));
     }
 
@@ -972,24 +994,25 @@ mod tests {
 
     #[test]
     fn transient_grpc_statuses_propagate_as_err() {
-        // DEADLINE_EXCEEDED / UNAVAILABLE 无条件瞬时
+        // DEADLINE_EXCEEDED / UNAVAILABLE are unconditionally transient
         assert!(is_transient_grpc_status(4, ""));
         assert!(is_transient_grpc_status(14, ""));
-        // CANCELLED 仅在带超时文案时瞬时
+        // CANCELLED is transient only with a timeout message
         assert!(is_transient_grpc_status(1, "context deadline exceeded"));
         assert!(!is_transient_grpc_status(1, "cancelled by user"));
-        // 鉴权/团队/其他状态不属瞬时
+        // Authentication/team/other statuses are not transient
         assert!(!is_transient_grpc_status(16, ""));
         assert!(!is_transient_grpc_status(9, "no personal team"));
         assert!(!is_transient_grpc_status(13, "internal"));
 
-        // 瞬时 → Err（前端 retry + keep-last-good），确定性 → Ok(success:false)
+        // Transient → Err (frontend retry + keep-last-good), deterministic → Ok(success:false)
         assert!(grpc_status_failure(4, "deadline exceeded", "grokbuild", RELOGIN_HINT).is_err());
         assert!(grpc_status_failure(14, "unavailable", "grokbuild", RELOGIN_HINT).is_err());
         let determinate = grpc_status_failure(13, "internal", "grokbuild", RELOGIN_HINT)
             .expect("determinate is Ok");
         assert!(!determinate.success);
-        // tool_label 参数化：两条链路（CLI / cc-switch 自管 OAuth）标签正确落到快照
+        // tool_label parameterization: the labels of both paths (CLI / OAuth managed by cc-switch
+        // itself) land correctly in the snapshot
         let auth =
             grpc_status_failure(16, "", "xai_oauth", "re-login").expect("auth failure is Ok");
         assert!(matches!(auth.credential_status, CredentialStatus::Expired));

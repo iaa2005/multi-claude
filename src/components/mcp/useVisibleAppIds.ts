@@ -4,8 +4,9 @@ import { DEFAULT_VISIBLE_APPS } from "@/config/appConfig";
 import { useSettingsQuery } from "@/lib/query";
 
 /**
- * MCP / Skills 矩阵只列「应用」页里设为显示的应用。隐藏只影响界面，
- * 已经写进隐藏应用的配置照常保留、照常同步。
+ * The MCP / Skills matrix lists only apps set to visible on the "Apps" page.
+ * Hiding only affects the UI; config already written into hidden apps is kept
+ * and synced as usual.
  */
 export function useVisibleAppIds<T extends AppId>(appIds: readonly T[]): T[] {
   const { data: settings } = useSettingsQuery();

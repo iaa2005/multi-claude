@@ -20,13 +20,13 @@ const toolButton =
 export interface SessionImageLightboxProps {
   open: boolean;
   onOpenChange: (open: boolean) => void;
-  /** 已加载好的 Blob URL */
+  /** The already loaded Blob URL */
   url: string;
   alt: string;
   mediaType?: string;
 }
 
-/** 写剪贴板：浏览器普遍只收 image/png，其他格式先经 canvas 转一次 */
+/** Writing to the clipboard: browsers generally only accept image/png, so other formats are converted through canvas first */
 const copyImage = async (url: string) => {
   const blob = await fetch(url).then((response) => response.blob());
   let png = blob;
@@ -47,7 +47,9 @@ const copyImage = async (url: string) => {
 };
 
 /**
- * 图片灯箱：基于 Dialog（焦点陷阱、Esc 关闭），原图默认适应窗口，可切到 100% 原始大小并滚动查看。
+ * Image lightbox: based on Dialog (focus trap, Esc closes); the original fits
+ * the window by default and can be switched to 100% original size with
+ * scrolling.
  */
 export const SessionImageLightbox = memo(function SessionImageLightbox({
   open,

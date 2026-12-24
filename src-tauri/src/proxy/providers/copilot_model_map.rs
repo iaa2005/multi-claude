@@ -1,12 +1,14 @@
-//! GitHub Copilot 模型 ID 归一化与 live-list 解析
+//! GitHub Copilot model ID normalization and live-list resolution
 //!
-//! Copilot upstream 仅接受 dot 形式的 Claude 4.x 模型 ID（如 `claude-sonnet-4.6`），
-//! 而 Claude Code 客户端发出 dash 形式（如 `claude-sonnet-4-6`、`claude-sonnet-4-6[1m]`）。
-//! 不归一化会触发上游 400 `model_not_supported`。
+//! The Copilot upstream only accepts dot-form Claude 4.x model IDs (such as `claude-sonnet-4.6`),
+//! while the Claude Code client sends the dash form (such as `claude-sonnet-4-6`,
+//! `claude-sonnet-4-6[1m]`).
+//! Without normalization the upstream returns 400 `model_not_supported`.
 //!
-//! 仅做语法归一化不够：账号订阅级别可能不开放某个具体模型。
-//! `resolve_against_models` 用 `/models` live 列表做精确匹配，找不到时
-//! 按 family（haiku/sonnet/opus）+ 最高版本号 fallback。
+//! Syntactic normalization alone is not enough: the account's subscription level may not offer a
+//! particular model.
+//! `resolve_against_models` does an exact match against the live `/models` list and, when nothing
+//! is found, falls back by family (haiku/sonnet/opus) + highest version number.
 
 use super::copilot_auth::CopilotModel;
 use crate::provider::CodexCopilotApiFormat;
@@ -31,8 +33,9 @@ pub struct ResolvedCopilotModel {
     pub transport: Option<CopilotTransport>,
 }
 
-/// 归一化客户端 model ID 为 Copilot upstream 接受的形式。
-/// 返回 `None` 表示无需变换（已归一化、非 Claude 4.x 系列、或空输入）。
+/// Normalize a client model ID into the form accepted by the Copilot upstream.
+/// Returns `None` when no change is needed (already normalized, not in the Claude 4.x series, or
+/// empty input).
 pub(super) fn normalize_to_copilot_id(client_id: &str) -> Option<String> {
     let trimmed = client_id.trim();
     let bytes = trimmed.as_bytes();
@@ -43,7 +46,8 @@ pub(super) fn normalize_to_copilot_id(client_id: &str) -> Option<String> {
 
     let has_one_m_bracket = ends_with_ascii_ci(bytes, b"[1m]");
 
-    // Fast path: 已含点 + 不带 [1m] → 已归一化（绝大多数请求走这里）
+    // Fast path: already has a dot + no [1m] → already normalized (the vast majority of requests
+    // take this path)
     if trimmed.contains('.') && !has_one_m_bracket {
         return None;
     }
@@ -63,7 +67,7 @@ pub(super) fn normalize_to_copilot_id(client_id: &str) -> Option<String> {
     (candidate != trimmed).then_some(candidate)
 }
 
-/// 在请求体中应用 model ID 归一化。
+/// Apply model ID normalization in the request body.
 pub fn apply_copilot_model_normalization(mut body: Value) -> Value {
     let Some(orig) = body.get("model").and_then(|v| v.as_str()) else {
         return body;
@@ -103,8 +107,9 @@ fn strip_trailing_date(id: &str) -> &str {
     }
 }
 
-/// 把 `…-X-Y`（X、Y 都是纯数字的末两段）变成 `…-X.Y`。
-/// 返回 `None` 表示模式不匹配（保守策略避免误伤 `claude-3-5-sonnet` 等历史 ID）。
+/// Turn `…-X-Y` (X and Y being the last two segments, both purely numeric) into `…-X.Y`.
+/// Returns `None` when the pattern does not match (a conservative strategy that avoids wrongly
+/// affecting historical IDs such as `claude-3-5-sonnet`).
 fn dashes_to_dot_in_last_version(id: &str) -> Option<String> {
     let last_dash = id.rfind('-')?;
     let last_segment = &id[last_dash + 1..];
@@ -120,16 +125,17 @@ fn dashes_to_dot_in_last_version(id: &str) -> Option<String> {
     Some(format!("{head}.{last_segment}"))
 }
 
-/// 用 Copilot live 模型列表确认/降级 model ID。
+/// Confirm/downgrade a model ID using the Copilot live model list.
 ///
-/// 流程：
-/// 1. 先做语法归一化（dash→dot、`[1m]`→`-1m`）
-/// 2. 在 `models` 中精确匹配；找到则使用归一化后的 ID
-/// 3. 找不到时按 family（haiku/sonnet/opus）取最高版本号 fallback
-///    （优先保留 `-1m` 标志；都没有则取 base 版）
+/// Flow:
+/// 1. First apply syntactic normalization (dash→dot, `[1m]`→`-1m`)
+/// 2. Match exactly in `models`; if found, use the normalized ID
+/// 3. If not found, fall back to the highest version number within the family (haiku/sonnet/opus)
+///    (keep the `-1m` flag preferentially; if there is none, take the base version)
 ///
-/// 返回 `None` 表示无需变换或无可降级的 family 候选（保留原 ID 让上游决定，
-/// 让用户拿到明确的 `model_not_supported` 而非被静默替换）。
+/// Returns `None` when no change is needed or there is no family candidate to downgrade to (keep
+/// the original ID and let the upstream decide, so the user gets an explicit `model_not_supported`
+/// instead of a silent replacement).
 pub fn resolve_against_models(client_id: &str, models: &[CopilotModel]) -> Option<String> {
     match_copilot_model(client_id, models, None).and_then(|matched| matched.replacement_id)
 }
@@ -237,8 +243,8 @@ fn detect_family(id: &str) -> Option<&'static str> {
     }
 }
 
-/// 提取 family 后第一段 `MAJOR.MINOR` 版本号。
-/// 例：`claude-sonnet-4.6` → (4, 6)；`claude-sonnet-4.6-1m` → (4, 6)。
+/// Extract the first `MAJOR.MINOR` version number after the family.
+/// Example: `claude-sonnet-4.6` → (4, 6); `claude-sonnet-4.6-1m` → (4, 6).
 fn extract_major_minor(id: &str) -> Option<(u32, u32)> {
     let lower = id.to_ascii_lowercase();
     let family = detect_family(&lower)?;
@@ -322,8 +328,8 @@ mod tests {
 
     #[test]
     fn one_m_bracket_on_already_dotted() {
-        // claude-sonnet-4.6[1m] 走非 fast-path 分支（has_one_m_bracket=true），
-        // 应被改写为 -1m 形式
+        // claude-sonnet-4.6[1m] takes the non-fast-path branch (has_one_m_bracket=true) and
+        // should be rewritten to the -1m form
         assert_eq!(
             normalize_to_copilot_id("claude-sonnet-4.6[1m]"),
             Some("claude-sonnet-4.6-1m".to_string())
@@ -448,7 +454,7 @@ mod tests {
 
     #[test]
     fn resolve_falls_back_to_highest_family_version() {
-        // 用户请求 opus 4.8 但 Copilot 账号只有 opus 4.6
+        // The user requests opus 4.8 but the Copilot account only has opus 4.6
         let models = vec![
             model("claude-opus-4.5"),
             model("claude-opus-4.6"),
@@ -726,7 +732,7 @@ mod tests {
 
     #[test]
     fn resolve_falls_back_to_base_when_1m_unavailable() {
-        // 账号没开 -1m 变体时降级到 base
+        // Downgrade to base when the account has no -1m variant enabled
         let models = vec![model("claude-sonnet-4.6")];
         assert_eq!(
             resolve_against_models("claude-sonnet-4-6[1m]", &models),
@@ -736,7 +742,8 @@ mod tests {
 
     #[test]
     fn resolve_returns_none_when_family_absent() {
-        // 账号完全没有 opus 时不做强行替换，让上游报错
+        // When the account has no opus at all, do not force a replacement; let the upstream
+        // report the error
         let models = vec![model("claude-sonnet-4.6"), model("claude-haiku-4.5")];
         assert_eq!(resolve_against_models("claude-opus-4.6", &models), None);
     }

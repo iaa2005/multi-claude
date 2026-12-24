@@ -66,7 +66,7 @@ import {
   type ToolName,
 } from "./useToolManagement";
 
-/** 安装来源的显示名：只标认得出的，认不出（system）就不标，免得标错。 */
+/** Display name of the install source: label only the ones we recognize; leave unrecognized ones (system) unlabeled to avoid mislabeling. */
 const SOURCE_LABEL: Record<string, string> = {
   homebrew: "Homebrew",
   nvm: "npm",
@@ -93,7 +93,8 @@ const ROWS: Row[] = [
   ),
 ];
 
-// 表头和应用行共用列宽；操作列按当前可见按钮的最大宽度收缩。
+// The header and app rows share column widths; the action column shrinks to the
+// maximum width of the currently visible buttons.
 const APP_ROW_GRID =
   "grid grid-cols-[minmax(0,1fr)_168px_var(--apps-actions-width,0px)_56px] items-center gap-x-4";
 
@@ -110,8 +111,10 @@ function formatCheckedAt(timestamp: number, locale: string): string {
 }
 
 /**
- * 「应用」页（v7）：每个应用一行 = 安装状态 / 版本 + 安装 / 升级 / 卸载 + 在侧栏显示的开关。
- * 隐藏一个应用只影响界面（侧栏、MCP / Skills 的列、提示词和会话的下拉），配置照常同步。
+ * The "Apps" page (v7): one row per app = install status / version + install /
+ * upgrade / uninstall + a switch for showing in the sidebar. Hiding an app only
+ * affects the UI (sidebar, the MCP / Skills columns, the prompt and session
+ * dropdowns); config keeps syncing as usual.
  */
 export function AppsPage() {
   const { t, i18n } = useTranslation();
@@ -133,7 +136,9 @@ export function AppsPage() {
       table.style.setProperty("--apps-actions-width", `${width}px`);
     };
     updateActionWidth();
-    // 按钮增减、文案或字体变化时同步整列，避免各行自行收缩后版本列错位。
+    // Keep the whole column in sync when buttons are added or removed or text
+    // or fonts change, avoiding misaligned version columns after rows shrink on
+    // their own.
     if (typeof ResizeObserver === "undefined") return;
     const observer = new ResizeObserver(updateActionWidth);
     actions.forEach((action) => observer.observe(action));
@@ -148,7 +153,9 @@ export function AppsPage() {
   const [expanded, setExpanded] = useState<Partial<Record<ToolName, boolean>>>(
     {},
   );
-  // 「诊断安装冲突」（和升级后的自动补诊）有结果的行自动展开，否则点了诊断看起来没反应
+  // Rows with results from "Diagnose install conflicts" (and the automatic
+  // follow-up diagnosis after upgrade) expand automatically, otherwise clicking
+  // diagnose seems to do nothing
   const diagnosedTools = Object.keys(tools.toolDiagnostics) as ToolName[];
   useEffect(() => {
     if (diagnosedTools.length === 0) return;
@@ -188,7 +195,7 @@ export function AppsPage() {
 
   const setVisible = (app: AppId, visible: boolean) => {
     if (!settings) return;
-    // 至少留一个应用在侧栏
+    // Keep at least one app in the sidebar
     if (!visible && visibleCount <= 1) return;
     const next = { ...visibleApps, [app]: visible };
     const previous = settings.visibleApps;
@@ -541,7 +548,9 @@ function ToolRow({
     report?.installs.find((install) => install.is_path_default) ??
     report?.installs[0];
   const otherInstalls = (report?.installs.length ?? 0) - 1;
-  // 「诊断安装冲突」的结果优先（升级后会重新诊断），否则用打开页面时探测到的安装分布
+  // Results of "Diagnose install conflicts" take priority (rediagnosed after
+  // upgrade), otherwise use the install distribution probed when the page was
+  // opened
   const installs = tools.toolDiagnostics[tool] ?? report?.installs;
 
   const isVersionLoading =

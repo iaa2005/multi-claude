@@ -1,7 +1,8 @@
-//! Codex 第三方历史会话归桶迁移。
+//! Bucket migration for third-party Codex session history.
 //!
-//! 只迁移本机 `~/.codex` 历史数据；完成标记写入设备级 `settings.json`，
-//! 失败时不写标记，下一次启动自动重试。
+//! Only migrates the local `~/.codex` history data; the completion marker is written to the
+//! device-level `settings.json`. On failure no marker is written, and the next startup retries
+//! automatically.
 
 use crate::codex_config::{
     get_codex_config_dir, read_codex_config_text, CC_SWITCH_CODEX_MODEL_PROVIDER_ID,
@@ -29,14 +30,16 @@ use toml_edit::DocumentMut;
 
 pub(crate) const MIGRATION_NAME: &str = "codex-history-provider-migration-v1";
 pub(crate) const OFFICIAL_UNIFY_MIGRATION_NAME: &str = "codex-official-history-unify-v1";
-/// 还原操作自身的备份目录（与迁移备份分开，保持迁移账本目录纯净）。
+/// Backup directory of the restore operation itself (kept separate from migration backups so the
+/// migration ledger directory stays clean).
 pub(crate) const OFFICIAL_UNIFY_RESTORE_BACKUP_NAME: &str =
     "codex-official-history-unify-restore-v1";
-/// SQLite 变量上限保守值，IN 列表按此分块。
+/// Conservative SQLite variable limit; IN lists are chunked by this.
 const STATE_DB_ID_CHUNK: usize = 500;
 
-/// 串行化官方历史的迁移与还原：开启迁移（启动重试 + 设置保存后台任务）和
-/// 关闭还原可能在毫秒级先后被触发，对同一批 jsonl / state DB 双向改写。
+/// Serializes migration and restore of official history: enabling migration (startup retry + the
+/// background task after saving settings) and restore on disable can be triggered milliseconds
+/// apart, rewriting the same batch of jsonl / state DB in both directions.
 static CODEX_OFFICIAL_HISTORY_OP_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
 fn lock_codex_official_history_op() -> std::sync::MutexGuard<'static, ()> {
@@ -45,12 +48,14 @@ fn lock_codex_official_history_op() -> std::sync::MutexGuard<'static, ()> {
         .unwrap_or_else(|poisoned| poisoned.into_inner())
 }
 
-/// 用户在「备份与恢复」里删除迁移备份目录时拿同一把锁，避免抽掉正在写的备份。
+/// Take the same lock when the user deletes a migration backup directory under "Backup & Restore",
+/// so a backup being written is not pulled out from under it.
 pub(crate) fn lock_history_op_for_backup_cleanup() -> std::sync::MutexGuard<'static, ()> {
     lock_codex_official_history_op()
 }
-/// Codex 内建默认 provider id：config.toml 没有 `model_provider` 键时会话归入此桶。
-/// 官方订阅（ChatGPT OAuth / OpenAI API key）的历史会话都记录这个 id。
+/// Codex's built-in default provider id: sessions fall into this bucket when config.toml has no
+/// `model_provider` key. All historical sessions of the official subscription (ChatGPT OAuth /
+/// OpenAI API key) record this id.
 const OFFICIAL_OPENAI_CODEX_MODEL_PROVIDER_ID: &str = "openai";
 const LEGACY_CC_SWITCH_CODEX_MODEL_PROVIDER_ID: &str = "ccswitch";
 // If a Codex preset ever used a temporary routing key, keep that old key here
@@ -195,14 +200,17 @@ pub fn maybe_migrate_codex_provider_template_bucket(
     Ok(outcome)
 }
 
-/// 统一会话开关的存量迁移：把官方会话（内建 "openai" 桶）迁入共享 "custom" 桶。
+/// Migration of existing data for the unified session switch: moves official sessions (built-in
+/// "openai" bucket) into the shared "custom" bucket.
 ///
-/// 仅当用户在开启弹窗里勾选了"迁入既有官方会话"（`unify_codex_migrate_existing`）
-/// 且本轮未完成时执行；开关关闭时标记与勾选意愿都会被清除（见 `save_settings`），
-/// 重新开启并再次勾选即可补迁关闭期间产生的官方会话。
-/// custom 桶里官方与第三方会话无法区分，自动逻辑绝不反向搬回；
-/// 用户可在关闭开关时选择按备份账本精确还原（见 `restore_codex_official_history_from_backups`）。
-/// 迁移前 jsonl / state DB 均备份到 `~/.cc-switch/backups/codex-official-history-unify-v1/`。
+/// Runs only when the user ticked "migrate existing official sessions" in the enable dialog
+/// (`unify_codex_migrate_existing`) and this round has not completed; turning the switch off
+/// clears both the marker and the ticked intent (see `save_settings`), and re-enabling and ticking
+/// again migrates the official sessions created while it was off. Official and third-party
+/// sessions cannot be told apart inside the custom bucket, so automatic logic never moves anything
+/// back; when turning the switch off, the user can choose an exact restore based on the backup
+/// ledger (see `restore_codex_official_history_from_backups`). Before migration, jsonl / state DB
+/// are both backed up to `~/.cc-switch/backups/codex-official-history-unify-v1/`.
 pub fn maybe_migrate_codex_official_history_to_unified_bucket(
 ) -> Result<CodexHistoryProviderBucketMigrationOutcome, AppError> {
     if !crate::settings::unify_codex_session_history() {
@@ -219,8 +227,9 @@ pub fn maybe_migrate_codex_official_history_to_unified_bucket(
     }
     let _op_guard = lock_codex_official_history_op();
     let codex_dir = get_codex_config_dir();
-    // marker 绑定迁移时的 Codex 目录：切换 codex_config_dir 后旧 marker 不再
-    // 挡住新目录的迁移（迁移幂等，重跑无害）。
+    // The marker is bound to the Codex directory at migration time: after switching
+    // codex_config_dir, the old marker no longer blocks migration of the new directory (migration
+    // is idempotent, rerunning is harmless).
     let codex_dir_key = canonical_dir_string(&codex_dir);
     if crate::settings::is_codex_official_history_unify_migrated_for_dir(&codex_dir_key) {
         return Ok(CodexHistoryProviderBucketMigrationOutcome {
@@ -228,12 +237,13 @@ pub fn maybe_migrate_codex_official_history_to_unified_bucket(
             ..Default::default()
         });
     }
-    // live 必须已实际路由到共享 custom 桶才允许迁移：官方配置的注入可能被拒
-    // （已有显式 model_provider / 形态冲突的 custom 表，见
-    // `inject_codex_unified_session_bucket`），live 也可能还没按开关重写。
-    // 这些状态下新会话仍落 "openai" 桶，迁移只会把历史搬进当前 live 看不见的
-    // 桶里。开关与迁移意愿保持不动，待 live 真正统一后（下次切换 / 启动重试）
-    // 再迁。
+    // Migration is allowed only once live actually routes to the shared custom bucket: injecting
+    // the official config may be refused (an explicit model_provider already exists / a custom
+    // table with a conflicting shape, see `inject_codex_unified_session_bucket`), and live may
+    // not yet have been rewritten according to the switch. In these states new sessions still
+    // land in the "openai" bucket, so migrating would only move history into a bucket the current
+    // live config cannot see. Leave the switch and the migration intent untouched, and migrate
+    // once live is really unified (next switch / startup retry).
     if !codex_config_text_routes_custom(&read_codex_config_text().unwrap_or_default()) {
         return Ok(CodexHistoryProviderBucketMigrationOutcome {
             skipped_reason: Some("live_not_unified".to_string()),
@@ -248,7 +258,8 @@ pub fn maybe_migrate_codex_official_history_to_unified_bucket(
         migrate_codex_jsonl_files(&codex_dir, &source_provider_ids, &backup_root)?;
     let migrated_state_rows =
         migrate_codex_state_dbs(&codex_dir, &source_provider_ids, &backup_root)?;
-    // 备份代际记录来源目录，restore 据此只取当前目录的账本。
+    // The backup generation records its source directory, so restore only takes ledgers of the
+    // current directory.
     write_backup_generation_meta(&backup_root, &codex_dir_key)?;
 
     let outcome = CodexHistoryProviderBucketMigrationOutcome {
@@ -258,9 +269,11 @@ pub fn maybe_migrate_codex_official_history_to_unified_bucket(
         skipped_reason: None,
     };
 
-    // 条件写入在 settings 写锁内原子完成："迁移期间开关被关掉"时不写完成标记，
-    // 避免下一次开启被标记挡住而漏迁"关闭期间"新产生的 openai 桶会话。
-    // 与关闭路径（update_settings + 清标记）共用同一把锁，无检查-写入窗口。
+    // The conditional write completes atomically inside the settings write lock: if "the switch
+    // was turned off during migration", the completion marker is not written, so the next enable
+    // is not blocked by the marker and does not miss openai-bucket sessions created "while it was
+    // off". It shares the same lock with the disable path (update_settings + clearing the
+    // marker), so there is no check-then-write window.
     let marker_written = crate::settings::mark_codex_official_history_unify_migrated_if_enabled(
         CodexOfficialHistoryUnifyMigration {
             completed_at: Utc::now().to_rfc3339(),
@@ -280,8 +293,9 @@ pub fn maybe_migrate_codex_official_history_to_unified_bucket(
     Ok(outcome)
 }
 
-/// live config.toml 是否路由到共享 custom 桶（会话分桶只看这个实态：
-/// base_url / 接管与否都不影响 session_meta 记录的 model_provider）。
+/// Whether live config.toml routes to the shared custom bucket (session bucketing looks only at
+/// this actual state: base_url / takeover or not does not affect the model_provider recorded in
+/// session_meta).
 fn codex_config_text_routes_custom(config_text: &str) -> bool {
     config_text
         .parse::<DocumentMut>()
@@ -294,14 +308,20 @@ fn codex_config_text_routes_custom(config_text: &str) -> bool {
         .unwrap_or(false)
 }
 
-/// v3.17–v3.20 官方账号走本地路由时，会话记在 `cc-switch-official` 桶下；v4 起这张表
-/// 不再写、旧表被清理，这些会话恢复时报「Model provider `cc-switch-official` not found」
-/// （#7948）。它们用的是官方登录、表名本就是 "OpenAI"，迁回内置 "openai" 桶后能力不变，
-/// 且这个 id 永远能解析。统一会话开关开着时，随后的统一迁移会再把它们按正常流程搬进
-/// custom 桶（备份里记为 openai，关开关时可精确还原），所以这里不看开关。
+/// In v3.17–v3.20, when the official account went through local routing, sessions were recorded
+/// under the `cc-switch-official` bucket; since v4 this table is no longer written and the old
+/// table is cleaned up, so resuming these sessions reports "Model provider `cc-switch-official`
+/// not found" (#7948). They used the official login and the table name was already "OpenAI", so
+/// capabilities are unchanged after moving them back to the built-in "openai" bucket, and that id
+/// always resolves. When the unified session switch is on, the subsequent unify migration moves
+/// them again into the custom bucket through the normal flow (recorded as openai in the backup, so
+/// they can be restored exactly when the switch is turned off), which is why the switch is not
+/// checked here.
 ///
-/// config.toml 一个字节都不动。当前选路或某个 profile 仍选着这个 id（用户手动修过）时
-/// 不迁；state DB 打不开（WSL 路径）时不迁也不写标记，只改 jsonl 恢复时仍会报错。
+/// Not a single byte of config.toml is changed. No migration while the current routing or some
+/// profile still selects this id (the user fixed it by hand); when the state DB cannot be opened
+/// (WSL path), neither migrate nor write the marker, since resuming would still fail if only jsonl
+/// were changed.
 pub fn maybe_migrate_codex_legacy_official_history_to_openai_bucket(
 ) -> Result<CodexHistoryProviderBucketMigrationOutcome, AppError> {
     let _op_guard = lock_codex_official_history_op();
@@ -365,7 +385,8 @@ pub fn maybe_migrate_codex_legacy_official_history_to_openai_bucket(
     })
 }
 
-/// 顶层 `model_provider` 或任一 `[profiles.*]` 的 `model_provider` 是否选着 `provider_id`。
+/// Whether the top-level `model_provider` or the `model_provider` of any `[profiles.*]` selects
+/// `provider_id`.
 fn codex_config_selects_provider(config_text: &str, provider_id: &str) -> bool {
     let Ok(doc) = config_text.parse::<DocumentMut>() else {
         return false;
@@ -387,8 +408,9 @@ fn codex_config_selects_provider(config_text: &str, provider_id: &str) -> bool {
             })
 }
 
-/// 目录的规范化字符串形式，用作 marker / 备份代际的目录身份。
-/// canonicalize 失败（目录尚不存在等）时退回原始路径字符串。
+/// Normalized string form of a directory, used as the directory identity of markers / backup
+/// generations. Falls back to the raw path string when canonicalize fails (directory does not
+/// exist yet, etc.).
 fn canonical_dir_string(dir: &Path) -> String {
     fs::canonicalize(dir)
         .unwrap_or_else(|_| dir.to_path_buf())
@@ -396,8 +418,9 @@ fn canonical_dir_string(dir: &Path) -> String {
         .to_string()
 }
 
-/// 在备份代际根目录写入 meta.json，记录这批备份来自哪个 Codex 目录。
-/// 代际目录不存在（本轮没有任何文件被迁移）时跳过。
+/// Writes meta.json at the root of the backup generation, recording which Codex directory these
+/// backups came from. Skipped when the generation directory does not exist (no file was migrated
+/// this round).
 fn write_backup_generation_meta(backup_root: &Path, codex_dir_key: &str) -> Result<(), AppError> {
     if !backup_root.exists() {
         return Ok(());
@@ -415,17 +438,19 @@ pub struct CodexOfficialHistoryRestoreOutcome {
     pub skipped_reason: Option<String>,
 }
 
-/// 统一会话开关迁移备份的父目录（其下每次迁移一个时间戳代际目录）。
+/// Parent directory of unified session switch migration backups (one timestamped generation
+/// directory per migration underneath).
 fn official_history_unify_backup_parent() -> PathBuf {
     get_app_config_dir()
         .join("backups")
         .join(OFFICIAL_UNIFY_MIGRATION_NAME)
 }
 
-/// 是否存在可用于还原的迁移备份（给前端决定要不要显示"恢复备份"勾选）。
-/// 与 restore 的账本收集共用同一目录匹配口径：只认属于当前 Codex 目录的
-/// 代际，避免切换 codex_config_dir 后弹出注定空跑的勾选。
-/// 精确账本内容仍在真正还原时才解析。
+/// Whether a migration backup usable for restore exists (lets the frontend decide whether to show
+/// the "restore backup" checkbox). Uses the same directory matching rule as restore's ledger
+/// collection: only generations belonging to the current Codex directory count, so switching
+/// codex_config_dir does not surface a checkbox that is bound to do nothing. The exact ledger
+/// contents are still parsed only when actually restoring.
 pub fn has_codex_official_history_unify_backup() -> bool {
     has_official_history_unify_backup_for_dir(
         &official_history_unify_backup_parent(),
@@ -443,21 +468,25 @@ fn has_official_history_unify_backup_for_dir(ledger_parent: &Path, codex_dir_key
     })
 }
 
-/// 关闭统一会话开关时的可选还原：按迁移备份账本，把当时迁入共享 custom 桶的
-/// 官方会话精确翻回 "openai" 桶。
+/// Optional restore when turning off the unified session switch: based on the migration backup
+/// ledger, flips the official sessions that were moved into the shared custom bucket exactly back
+/// to the "openai" bucket.
 ///
-/// 备份是唯一可信的归属证据：备份里 model_provider=="openai" 的会话必定源自
-/// 官方桶。开启期间新产生的会话不在任何备份里，**永不触碰**——它们可能来自
-/// 第三方，方向无法判定（产品决策：宁可留在第三方历史）。
-/// 扫描全部备份代际取并集，多次开关循环后仍能还原早期迁入的会话；
-/// 还原前改动目标先备份到独立的 restore 目录（保持迁移账本目录纯净），
-/// 且只改写当前仍为 custom 的目标，重复执行无害。
+/// The backup is the only trustworthy proof of origin: a session with model_provider=="openai" in
+/// the backup necessarily came from the official bucket. Sessions created while the switch was on
+/// are not in any backup and are **never touched**; they may come from a third party and the
+/// direction cannot be determined (product decision: better to leave them in third-party history).
+/// Takes the union over all backup generations, so early migrated sessions can still be restored
+/// after several on/off cycles; targets are backed up to a separate restore directory before being
+/// changed (keeping the migration ledger directory clean), and only targets that are still custom
+/// are rewritten, so running it again is harmless.
 pub fn restore_codex_official_history_from_backups(
 ) -> Result<CodexOfficialHistoryRestoreOutcome, AppError> {
     let _op_guard = lock_codex_official_history_op();
-    // 开关已（重新）开启时拒绝还原：live 正路由 custom，把账本会话翻回
-    // openai 桶等于亲手制造分裂。覆盖"关闭保存成功后用户立刻重新开启，
-    // 还原排在重开迁移之后才拿到 op lock"的时序。
+    // Refuse to restore when the switch is already (re-)enabled: live is routing to custom, and
+    // flipping ledger sessions back to the openai bucket would create a split by our own hand.
+    // Covers the ordering where "the user re-enables right after the disable was saved
+    // successfully, and restore gets the op lock only after the re-enable migration".
     if crate::settings::unify_codex_session_history() {
         return Ok(CodexOfficialHistoryRestoreOutcome {
             skipped_reason: Some("unify_toggle_on".to_string()),
@@ -515,8 +544,9 @@ fn restore_codex_official_history_inner(
     }
 
     if restored_jsonl_files == 0 && restored_state_rows == 0 {
-        // 账本非空但没有任何"当前仍为 custom"的目标（如重复还原）：
-        // 以 reason 告知前端，避免误报"已还原 0 项"为成功。
+        // The ledger is non-empty but there is no target that is "still custom" (e.g. a repeated
+        // restore): tell the frontend via reason, so "0 items restored" is not misreported as
+        // success.
         return Ok(CodexOfficialHistoryRestoreOutcome {
             skipped_reason: Some("nothing_to_restore".to_string()),
             ..Default::default()
@@ -530,12 +560,13 @@ fn restore_codex_official_history_inner(
     })
 }
 
-/// 从备份代际收集官方会话账本：jsonl 备份里 session_meta 为 "openai" 的
-/// 会话 id + state DB 备份里 model_provider 为 "openai" 的 thread id。
-/// 只采纳 meta.json 目录与当前 Codex 目录一致的代际，避免切换
-/// codex_config_dir 后拿旧目录的账本作用到新目录。
-/// 还原操作自身的备份（restore 目录）天然不会混入：那些副本里的 id 都是
-/// custom，解析后贡献为空。
+/// Collects the official session ledger from the backup generations: session ids whose
+/// session_meta is "openai" in the jsonl backups + thread ids whose model_provider is "openai" in
+/// the state DB backups. Only generations whose meta.json directory matches the current Codex
+/// directory are accepted, so that after switching codex_config_dir the old directory's ledger is
+/// not applied to the new one. Backups made by the restore operation itself (restore directory)
+/// naturally do not get mixed in: the ids in those copies are all custom and contribute nothing
+/// after parsing.
 fn collect_official_ledger(
     ledger_parent: &Path,
     codex_dir_key: &str,
@@ -568,9 +599,10 @@ fn collect_official_ledger(
     Ok((session_ids, thread_ids))
 }
 
-/// 备份代际是否属于指定 Codex 目录。无 meta.json 或解析失败时宽容接受：
-/// 早期版本的备份没有 meta，而那个时期不存在切目录场景；误纳的代价也被
-/// "按会话 id 精确匹配 + 仅改写 custom"双重条件兜底。
+/// Whether a backup generation belongs to the given Codex directory. Accept leniently when there
+/// is no meta.json or parsing fails: backups from early versions have no meta, and directory
+/// switching did not exist then; the cost of a wrong inclusion is also covered by the double
+/// condition "exact match by session id + rewrite only custom".
 fn backup_generation_matches_dir(generation: &Path, codex_dir_key: &str) -> bool {
     let Ok(text) = fs::read_to_string(generation.join("meta.json")) else {
         return true;
@@ -1148,7 +1180,8 @@ fn rewrite_codex_session_file_lines(
     let metadata_before = fs::metadata(path).map_err(|e| AppError::io(path, e))?;
     let modified_before = metadata_before.modified().ok();
     let len_before = metadata_before.len();
-    // Codex 压缩过的 rollout（`.jsonl.zst`）解压后改写、再压回原形态
+    // Codex-compressed rollout (`.jsonl.zst`): decompress, rewrite, then compress back to the
+    // original form
     let content = codex_rollout_file::read_to_string(path).map_err(|e| AppError::io(path, e))?;
 
     let mut rewritten = String::with_capacity(content.len());
@@ -1472,7 +1505,7 @@ mod tests {
 
     #[test]
     fn detects_custom_routed_codex_config_for_unify_gate() {
-        // 注入产物（官方 + 统一开关）
+        // Injection output (official + unified switch)
         assert!(codex_config_text_routes_custom(
             r#"model_provider = "custom"
 
@@ -1483,7 +1516,7 @@ supports_websockets = true
 wire_api = "responses"
 "#
         ));
-        // 第三方供应商的常规 custom 路由（带 base_url）同样算已统一
+        // Regular custom routing of a third-party provider (with base_url) also counts as unified
         assert!(codex_config_text_routes_custom(
             r#"model_provider = "custom"
 
@@ -1492,7 +1525,8 @@ name = "AIHubMix"
 base_url = "https://aihubmix.example/v1"
 "#
         ));
-        // 注入被拒的形态：显式 openai 路由 / 无 model_provider（接管期间、空配置）
+        // Shapes where injection is refused: explicit openai route / no model_provider (during
+        // takeover, empty config)
         assert!(!codex_config_text_routes_custom(
             "model_provider = \"openai\"\n"
         ));
@@ -1824,7 +1858,7 @@ base_url = "https://proxy.example/v1"
             .join("jsonl/sessions/2026/06/12/official-sim.jsonl")
             .exists());
 
-        // 第二次执行应当无事可做（幂等）
+        // The second run should have nothing to do (idempotent)
         let rerun = migrate_codex_jsonl_files(&codex_dir, &source_provider_ids, &backup_root)
             .expect("rerun migrate jsonl");
         assert_eq!(rerun, 0);
@@ -1877,7 +1911,8 @@ base_url = "https://proxy.example/v1"
         let ledger_parent = dir.path().join("ledger");
         let restore_backup_root = dir.path().join("restore-backup");
 
-        // 备份账本：一个代际，jsonl 备份里 s1 是 openai；state 备份里 t1 是 openai
+        // Backup ledger: one generation, s1 is openai in the jsonl backup; t1 is openai in the
+        // state backup
         let generation = ledger_parent.join("20260612_010101");
         let backup_session_dir = generation.join("jsonl/sessions/2026/06/01");
         fs::create_dir_all(&backup_session_dir).expect("create backup session dir");
@@ -1898,8 +1933,8 @@ base_url = "https://proxy.example/v1"
             .expect("seed backup db");
         drop(backup_db);
 
-        // 当前数据：s1（账本内，custom）应还原；s2（开启期间新会话，不在账本）
-        // 与 s3（手工 relay）必须原样保留
+        // Current data: s1 (in the ledger, custom) should be restored; s2 (new session created
+        // while enabled, not in the ledger) and s3 (manual relay) must be kept as they are
         let session_dir = codex_dir.join("sessions/2026/06/01");
         fs::create_dir_all(&session_dir).expect("create session dir");
         let official_path = session_dir.join("official.jsonl");
@@ -1932,7 +1967,8 @@ base_url = "https://proxy.example/v1"
         .expect("seed state db");
         drop(conn);
 
-        // 代际 meta 指向当前 Codex 目录：精确匹配分支生效（而非无 meta 的宽容分支）
+        // The generation meta points to the current Codex directory: exercises the exact-match
+        // branch (not the lenient no-meta branch)
         fs::write(
             generation.join("meta.json"),
             serde_json::to_vec_pretty(&serde_json::json!({
@@ -1973,7 +2009,7 @@ base_url = "https://proxy.example/v1"
         assert_eq!(provider_of("t3"), "openai");
         drop(conn);
 
-        // 还原前的现场已备份到独立目录
+        // The pre-restore state has been backed up to a separate directory
         assert!(restore_backup_root
             .join("jsonl/sessions/2026/06/01/official.jsonl")
             .exists());
@@ -1982,7 +2018,7 @@ base_url = "https://proxy.example/v1"
             .join(CODEX_STATE_DB_FILENAME)
             .exists());
 
-        // 幂等：第二次还原无事可做
+        // Idempotent: a second restore has nothing to do
         let rerun = restore_codex_official_history_inner(
             &codex_dir,
             &ledger_parent,
@@ -2001,7 +2037,7 @@ base_url = "https://proxy.example/v1"
         let codex_dir = dir.path().join(".codex");
         let ledger_parent = dir.path().join("ledger");
 
-        // 账本代际属于另一个 Codex 目录
+        // The ledger generation belongs to another Codex directory
         let generation = ledger_parent.join("20260612_010101");
         let backup_session_dir = generation.join("jsonl/sessions/2026/06/01");
         fs::create_dir_all(&backup_session_dir).expect("create backup session dir");
@@ -2043,13 +2079,13 @@ base_url = "https://proxy.example/v1"
         let ledger_parent = dir.path().join("ledger");
         let codex_dir_key = "/current/codex-dir";
 
-        // 空父目录 / 父目录不存在：无备份
+        // Empty parent directory / parent directory missing: no backup
         assert!(!has_official_history_unify_backup_for_dir(
             &ledger_parent,
             codex_dir_key
         ));
 
-        // 只有其他目录的代际：不算有备份
+        // Only generations of other directories: does not count as having a backup
         let other = ledger_parent.join("20260612_010101");
         fs::create_dir_all(&other).expect("create generation");
         fs::write(
@@ -2062,14 +2098,14 @@ base_url = "https://proxy.example/v1"
             codex_dir_key
         ));
 
-        // 无 meta 的早期代际：宽容接受（与 restore 的账本口径一致）
+        // Early generation without meta: accept leniently (consistent with restore's ledger rule)
         fs::create_dir_all(ledger_parent.join("20260612_020202")).expect("create legacy gen");
         assert!(has_official_history_unify_backup_for_dir(
             &ledger_parent,
             codex_dir_key
         ));
 
-        // 精确匹配当前目录的代际
+        // Generation that exactly matches the current directory
         fs::remove_dir_all(ledger_parent.join("20260612_020202")).expect("remove legacy gen");
         let matched = ledger_parent.join("20260612_030303");
         fs::create_dir_all(&matched).expect("create matched gen");
@@ -2150,7 +2186,8 @@ base_url = "https://proxy.example/v1"
         .expect("rewrite");
 
         assert!(changed);
-        // 压缩会话的最后活跃时间取 mtime，改写不能让它变成「刚刚」
+        // The last-active time of a compressed session is taken from mtime; rewriting must not
+        // turn it into "just now"
         assert_eq!(
             fs::metadata(&path)
                 .expect("meta")
@@ -2369,7 +2406,8 @@ base_url = "https://proxy.example/v1"
         let env_sqlite_home = dir.path().join("env-sqlite-home");
         let config_sqlite_home = dir.path().join("config-sqlite-home");
         let _guard = EnvVarGuard::set("CODEX_SQLITE_HOME", &env_sqlite_home);
-        // TOML 字面量字符串(单引号)：Windows 路径含反斜杠，basic string 会解析失败。
+        // TOML literal string (single quotes): Windows paths contain backslashes, and a basic
+        // string would fail to parse.
         let config_text = format!("sqlite_home = '{}'\n", config_sqlite_home.display());
 
         let paths = codex_state_db_paths(&codex_dir, &config_text);
@@ -2860,7 +2898,8 @@ model_provider = "aihubmix"
         assert!(!ids.contains("my-local-relay"));
     }
 
-    /// 端到端测试用的隔离 HOME：MultiClaude 设置与 `~/.codex` 都落在临时目录。
+    /// Isolated HOME for end-to-end tests: MultiClaude settings and `~/.codex` both live in a temp
+    /// directory.
     struct IsolatedHome {
         dir: tempfile::TempDir,
         original_test_home: Option<OsString>,
@@ -2935,7 +2974,7 @@ model_provider = "aihubmix"
         let codex_dir = home.codex_dir();
         let session_dir = codex_dir.join("sessions/2026/09/01");
         fs::create_dir_all(&session_dir).expect("create session dir");
-        // 休眠 custom 表保持原样：迁移不碰 config.toml。
+        // The dormant custom table stays as is: migration does not touch config.toml.
         let config = "model = \"gpt-5.5\"\n\n[model_providers.custom]\nname = \"custom\"\nbase_url = \"http://127.0.0.1:15721/v1\"\nexperimental_bearer_token = \"PROXY_MANAGED\"\n";
         fs::write(codex_dir.join("config.toml"), config).expect("write config");
 
@@ -2975,7 +3014,7 @@ model_provider = "aihubmix"
 
         let plain_text = fs::read_to_string(&plain).expect("read plain");
         assert!(plain_text.contains("\"model_provider\":\"openai\""));
-        // 只改 session_meta，正文里出现的同名字符串不动。
+        // Only session_meta is changed; same-named strings appearing in the body are left alone.
         assert!(plain_text.contains(
             "{\"type\":\"response_item\",\"payload\":{\"text\":\"cc-switch-official\"}}"
         ));
@@ -3033,7 +3072,8 @@ model_provider = "aihubmix"
             Some("legacy_route_in_use")
         );
         assert_eq!(thread_provider(&state_db, "s1"), "cc-switch-official");
-        // 没写完成标记：用户把 profile 改掉后下次启动照常迁移。
+        // No completion marker written: after the user changes the profile, the next startup
+        // migrates as usual.
         assert!(
             !crate::settings::is_codex_legacy_official_history_bucket_migrated_for_dir(
                 &canonical_dir_string(&codex_dir)

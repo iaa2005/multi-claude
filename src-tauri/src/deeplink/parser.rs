@@ -68,8 +68,10 @@ pub fn parse_deeplink_url(url_str: &str) -> Result<DeepLinkImportRequest, AppErr
 }
 
 /// Parse provider deep link parameters
-/// 内置图标名的形状：小写字母、数字、`-`、`_`、`.`，不超过 64 个字符。
-/// 只看形状，不核对图标是否存在（前端找不到时显示首字母）。
+/// The shape of a built-in icon name: lowercase letters, digits, `-`, `_`, `.`, no more than 64
+/// characters.
+/// Only the shape is checked, not whether the icon exists (the frontend shows the initial letter
+/// when it cannot find it).
 fn is_builtin_icon_name(name: &str) -> bool {
     !name.is_empty()
         && name.len() <= 64
@@ -126,7 +128,7 @@ fn parse_provider_deeplink(
 
     // Extract optional fields
     let model = params.get("model").cloned();
-    // Pi 的节点没有模型就选不到任何模型（见 `provider::build_pi_settings`）
+    // A Pi node without a model cannot select any model (see `provider::build_pi_settings`)
     if app == "pi" && model.as_deref().is_none_or(|model| model.trim().is_empty()) {
         return Err(AppError::InvalidInput(
             "Pi providers need a model; add 'model' to the link".to_string(),
@@ -136,26 +138,31 @@ fn parse_provider_deeplink(
     let haiku_model = params.get("haikuModel").cloned();
     let sonnet_model = params.get("sonnetModel").cloned();
     let opus_model = params.get("opusModel").cloned();
-    // 在解析阶段就核对，用户当场看到「这个应用不支持这种接口」，而不是确认导入之后才失败
+    // Check during parsing, so the user sees "this app does not support this API" right away,
+    // instead of failing only after confirming the import
     let api_format = params.get("apiFormat").cloned();
     if let Some(ref format) = api_format {
         super::provider::check_api_format(&app, format)?;
     }
-    // icon 只收内置图标名。图片要走下载后重新编码的流程，不能借这个参数直接把
-    // data URI 之类的内容塞进库；不合格的值丢掉，退回首字母图标，不让整条链接失败
+    // icon only accepts built-in icon names. Images have to go through the
+    // download-then-re-encode flow; this parameter must not be used to stuff content such as a
+    // data URI directly into the database. An invalid value is dropped and falls back to the
+    // initial-letter icon, without failing the whole link
     let icon = params
         .get("icon")
         .map(|v| v.trim().to_lowercase())
         .filter(|v| is_builtin_icon_name(v));
-    // iconUrl 只在确认框里由专门的命令下载（见 `icon_fetch`）。形状不合格的地址同样丢掉，
-    // 不让整条链接失败
+    // iconUrl is only downloaded by a dedicated command in the confirmation dialog (see
+    // `icon_fetch`). An address with an invalid shape is likewise dropped, without failing the
+    // whole link
     let icon_url = params
         .get("iconUrl")
         .and_then(|v| super::icon_fetch::parse_icon_url(v))
         .map(|url| url.to_string());
     let config = params.get("config").cloned();
     let config_format = params.get("configFormat").cloned();
-    // 远程配置还没实现。在解析阶段就拒绝，用户当场看到原因，而不是确认导入之后才失败
+    // Remote config is not implemented yet. Reject it during parsing, so the user sees the reason
+    // right away instead of failing only after confirming the import
     if params.contains_key("configUrl") {
         return Err(AppError::InvalidInput(
             "'configUrl' is not supported yet; pass the config inline with 'config' (Base64)"
@@ -212,7 +219,8 @@ fn parse_provider_deeplink(
         usage_user_id,
         usage_auto_interval,
     };
-    // 累加式应用会把某些写法当成命令、环境变量或文件引用，解析阶段就拒绝
+    // Additive apps treat certain forms as commands, environment variable or file references;
+    // reject them during parsing
     if let Ok(app_type) = request
         .app
         .as_deref()

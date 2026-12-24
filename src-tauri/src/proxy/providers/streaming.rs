@@ -1,6 +1,6 @@
-//! 流式响应转换模块
+//! Streaming response conversion module
 //!
-//! 实现 OpenAI SSE → Anthropic SSE 格式转换
+//! Implements the OpenAI SSE → Anthropic SSE format conversion
 
 use super::inline_think::InlineThinkSplitter;
 use crate::proxy::sse::{strip_sse_field, take_sse_block};
@@ -10,7 +10,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::collections::{HashMap, HashSet};
 
-/// OpenAI 流式响应数据结构
+/// Data structures of the OpenAI streaming response
 #[derive(Debug, Deserialize)]
 struct OpenAIStreamChunk {
     #[serde(default)]
@@ -34,7 +34,7 @@ struct StreamChoice {
 struct Delta {
     #[serde(default)]
     content: Option<String>,
-    // OpenRouter/Kimi/其它 使用 reasoning，DeepSeek 使用 reasoning_content
+    // OpenRouter/Kimi/others use reasoning, DeepSeek uses reasoning_content
     #[serde(default, alias = "reasoning_content")]
     reasoning: Option<String>,
     #[serde(default)]
@@ -60,7 +60,7 @@ struct DeltaFunction {
     arguments: Option<String>,
 }
 
-/// OpenAI 流式响应的 usage 信息（完整版）
+/// Usage information of the OpenAI streaming response (complete version)
 #[derive(Debug, Deserialize)]
 struct Usage {
     #[serde(default)]
@@ -74,8 +74,8 @@ struct Usage {
     cache_read_input_tokens: Option<u32>,
     #[serde(default)]
     cache_creation_input_tokens: Option<u32>,
-    /// DeepSeek 风格文档化缓存命中字段（部分中转把标准字段硬编码为桩 0、
-    /// 真值只放这里，#8041）
+    /// DeepSeek-style documented cache hit field (some relays hard-code the standard fields to a
+    /// stub 0 and put the real value only here, #8041)
     #[serde(default)]
     prompt_cache_hit_tokens: Option<u32>,
 }
@@ -96,19 +96,21 @@ struct ToolBlockState {
     name: String,
     started: bool,
     pending_args: String,
-    /// 连续空白字符计数 — 用于检测 Copilot 无限换行 bug
-    /// 当 function call 参数中的连续空白字符达到阈值时，强制终止流
+    /// Consecutive whitespace character count — used to detect the Copilot infinite newline bug.
+    /// When the consecutive whitespace characters in function call arguments reach the threshold,
+    /// the stream is forcibly terminated
     consecutive_whitespace: usize,
-    /// 是否已因无限空白 bug 被中止
+    /// Whether it has been aborted because of the infinite whitespace bug
     aborted: bool,
 }
 
-/// 无限空白 bug 的连续空白字符阈值
+/// Consecutive whitespace character threshold for the infinite whitespace bug
 const INFINITE_WHITESPACE_THRESHOLD: usize = 500;
 
 fn build_anthropic_usage_json(usage: &Usage) -> Value {
-    // OpenAI prompt_tokens 含缓存，Anthropic input_tokens 不含，需减去 cache_read 与 cache_creation
-    // （三桶互斥，恒等 input + cache_read + cache_creation == prompt_tokens）。
+    // OpenAI prompt_tokens includes cache and Anthropic input_tokens does not, so cache_read and
+    // cache_creation must be subtracted (the three buckets are mutually exclusive, and input +
+    // cache_read + cache_creation == prompt_tokens always holds).
     let cached = extract_cache_read_tokens(usage).unwrap_or(0);
     let cache_creation = extract_cache_write_tokens(usage).unwrap_or(0);
     let input_tokens = usage
@@ -158,8 +160,9 @@ fn sse_event_string(event: Value) -> String {
     )
 }
 
-/// 生成一个 thinking/text 增量所需的 Anthropic SSE 事件序列
-/// （必要时先关闭当前块：content_block_stop? + content_block_start + content_block_delta）。
+/// Generate the Anthropic SSE event sequence needed for one thinking/text delta (closing the
+/// current block first if necessary: content_block_stop? + content_block_start +
+/// content_block_delta).
 fn non_tool_block_events(
     block_type: &'static str,
     delta: &str,
@@ -208,11 +211,13 @@ fn non_tool_block_events(
     events
 }
 
-/// 终止边界（[DONE] / 流末尾发终止事件前）为仍开着的块生成配对的
-/// content_block_stop：当前非工具块一个 + 所有仍开的工具块（按 index 排序）。
-/// finish_reason 正常到达时这些块已在该路径关闭，此处为空操作；
-/// finish 缺失或其后又来迟到增量时，靠这里补齐 Anthropic 协议要求的
-/// 「每个 content_block_start 都有配对 content_block_stop」不变量。
+/// At a terminating boundary ([DONE] / before emitting the terminal events at end of stream),
+/// generate the matching content_block_stop for blocks still open: one for the current non-tool
+/// block + all tool blocks still open (sorted by index).
+/// When finish_reason arrives normally, these blocks have already been closed on that path and
+/// this is a no-op; when finish is missing or late deltas arrive after it, this restores the
+/// Anthropic protocol invariant that "every content_block_start has a matching
+/// content_block_stop".
 fn open_block_stop_events(
     current_non_tool_block_index: &mut Option<u32>,
     current_non_tool_block_type: &mut Option<&'static str>,
@@ -238,7 +243,7 @@ fn open_block_stop_events(
     events
 }
 
-/// 创建 Anthropic SSE 流
+/// Create the Anthropic SSE stream
 pub fn create_anthropic_sse_stream<E: std::error::Error + Send + 'static>(
     stream: impl Stream<Item = Result<Bytes, E>> + Send + 'static,
 ) -> impl Stream<Item = Result<Bytes, std::io::Error>> + Send {
@@ -249,11 +254,13 @@ pub fn create_anthropic_sse_stream<E: std::error::Error + Send + 'static>(
         let mut current_model = None;
         let mut next_content_index: u32 = 0;
         let mut has_sent_message_start = false;
-        // 某些上游 provider（如 OpenRouter 的 kimi-k2.6）会在 tool_use 后发送多个
-        // 带 finish_reason 的 SSE chunk。Anthropic 协议要求每个消息流只能有一个
-        // message_delta，重复会导致 Claude Code abort 连接。因此需要：
-        // 1) has_emitted_message_delta: 去重，只处理第一个 finish_reason
-        // 2) pending_message_delta: 缓存延迟到 [DONE] 发送，确保 usage 完整
+        // Some upstream providers (such as kimi-k2.6 on OpenRouter) send several SSE chunks
+        // carrying finish_reason after tool_use. The Anthropic protocol requires exactly one
+        // message_delta per message stream; duplicates make Claude Code abort the connection.
+        // Therefore we need:
+        // 1) has_emitted_message_delta: deduplicate and handle only the first finish_reason
+        // 2) pending_message_delta: cache it and defer sending until [DONE], so that usage is
+        // complete
         let mut has_emitted_message_delta = false;
         let mut pending_message_delta: Option<(Option<String>, Option<Value>)> = None;
         let mut has_sent_message_stop = false;
@@ -282,8 +289,9 @@ pub fn create_anthropic_sse_stream<E: std::error::Error + Send + 'static>(
                                 if data.trim() == "[DONE]" {
                                     log::debug!("[Claude/OpenRouter] <<< OpenAI SSE: [DONE]");
 
-                                    // 流结束边界：冲刷 inline think 残留（幂等，通常已在前面的
-                                    // finish_reason 边界冲刷过）。
+                                    // End-of-stream boundary: flush the inline think leftovers
+                                    // (idempotent; usually already flushed at the earlier
+                                    // finish_reason boundary).
                                     let (thinking, text) = inline_think.flush();
                                     for (block_type, delta) in
                                         [("thinking", thinking), ("text", text)]
@@ -301,9 +309,10 @@ pub fn create_anthropic_sse_stream<E: std::error::Error + Send + 'static>(
                                         }
                                     }
 
-                                    // [DONE] 边界：补关仍开着的块。finish_reason 缺失
-                                    //（部分上游只发 [DONE]）或其后又来迟到增量重开了块时，
-                                    // 终止事件前必须有配对的 content_block_stop。
+                                    // [DONE] boundary: close blocks still open. When
+                                    // finish_reason is missing (some upstreams send only [DONE])
+                                    // or late deltas reopened a block after it, there must be a
+                                    // matching content_block_stop before the terminal events.
                                     for sse_data in open_block_stop_events(
                                         &mut current_non_tool_block_index,
                                         &mut current_non_tool_block_type,
@@ -312,7 +321,8 @@ pub fn create_anthropic_sse_stream<E: std::error::Error + Send + 'static>(
                                         yield Ok(Bytes::from(sse_data));
                                     }
 
-                                    // 流正常结束，发出缓存的 message_delta（含完整 usage）。
+                                    // The stream ended normally; emit the cached message_delta
+                                    // (with complete usage).
                                     if let Some((stop_reason, usage_json)) = pending_message_delta.take() {
                                         let event = build_message_delta_event(stop_reason, usage_json);
                                         let sse_data = format!("event: message_delta\ndata: {}\n\n",
@@ -390,12 +400,19 @@ pub fn create_anthropic_sse_stream<E: std::error::Error + Send + 'static>(
                                             has_sent_message_start = true;
                                         }
 
-                                        // 处理 reasoning（thinking）
-                                        // 某些上游始终填充 reasoning_content，输出正文时也带上空字符串。空值会匹配
-                                        // Some("") 进入本分支，与下方 content 分支轮流改写 current_non_tool_block_type，
-                                        // 导致单个 chunk 内 text/thinking 块被反复关闭重开，正文碎片化。
-                                        // 非流式路径 openai_to_anthropic 已对 reasoning_content 做同样的空值过滤，
-                                        // 此处与之保持一致（也与下方 content 分支的 !content.is_empty() 对称）。
+                                        // Handle reasoning (thinking)
+                                        // Some upstreams always populate reasoning_content,
+                                        // carrying an empty string even while emitting body text.
+                                        // An empty value would match Some("") and enter this
+                                        // branch, rewriting current_non_tool_block_type in turns
+                                        // with the content branch below, so that within a single
+                                        // chunk the text/thinking blocks are repeatedly closed
+                                        // and reopened and the body text is fragmented.
+                                        // The non-streaming path openai_to_anthropic already
+                                        // applies the same empty-value filter to
+                                        // reasoning_content, and this stays consistent with it
+                                        // (and also symmetric with !content.is_empty() in the
+                                        // content branch below).
                                         if let Some(reasoning) = choice
                                             .delta
                                             .reasoning
@@ -413,9 +430,11 @@ pub fn create_anthropic_sse_stream<E: std::error::Error + Send + 'static>(
                                             }
                                         }
 
-                                        // 处理文本内容。content 里流首内联的 <think>/<thinking>
-                                        // 块（DeepSeek 系、MiniMax M3 等 Chat 兼容上游）先剥离为
-                                        // thinking，剩余正文按原逻辑下发。
+                                        // Handle text content. A <think>/<thinking> block inlined
+                                        // at the start of the stream in content (Chat-compatible
+                                        // upstreams such as the DeepSeek family and MiniMax M3)
+                                        // is first stripped out as thinking, and the remaining
+                                        // body is emitted by the original logic.
                                         if let Some(content) = &choice.delta.content {
                                             if !content.is_empty() {
                                                 let (thinking, text) = inline_think.push(content);
@@ -437,12 +456,15 @@ pub fn create_anthropic_sse_stream<E: std::error::Error + Send + 'static>(
                                             }
                                         }
 
-                                        // 处理工具调用
+                                        // Handle tool calls
                                         if let Some(tool_calls) = &choice.delta.tool_calls {
                                             if !tool_calls.is_empty() {
-                                                // 工具调用边界：先冲刷 inline think 残留再关块。
-                                                // 拖到 finish_reason 才下发的话，这些内容会在
-                                                // 工具块打开之后才开块，顺序颠倒且块交叠。
+                                                // Tool call boundary: flush the inline think
+                                                // leftovers before closing blocks.
+                                                // If they were only emitted at finish_reason,
+                                                // this content would open its block after the
+                                                // tool block had been opened, reversing the order
+                                                // and overlapping blocks.
                                                 let (thinking, text) = inline_think.flush();
                                                 for (block_type, delta) in
                                                     [("thinking", thinking), ("text", text)]
@@ -496,7 +518,9 @@ pub fn create_anthropic_sse_stream<E: std::error::Error + Send + 'static>(
                                                                 }
                                                             });
 
-                                                        // 如果此 tool call 已被中止（无限空白 bug），跳过后续处理
+                                                        // If this tool call has already been
+                                                        // aborted (infinite whitespace bug), skip
+                                                        // the rest of the processing
                                                         if state.aborted {
                                                             continue;
                                                         }
@@ -529,7 +553,8 @@ pub fn create_anthropic_sse_stream<E: std::error::Error + Send + 'static>(
                                                             .as_ref()
                                                             .and_then(|f| f.arguments.clone());
                                                         let immediate_delta = if let Some(args) = args_delta {
-                                                            // 无限空白 bug 检测：跟踪连续空白字符
+                                                            // Infinite whitespace bug detection: track
+                                                            // consecutive whitespace characters
                                                             for ch in args.chars() {
                                                                 if ch.is_whitespace() {
                                                                     state.consecutive_whitespace += 1;
@@ -610,17 +635,21 @@ pub fn create_anthropic_sse_stream<E: std::error::Error + Send + 'static>(
                                             }
                                         }
 
-                                        // 处理 finish_reason。
-                                        // 注意：OpenRouter 某些 provider 会发送多个带 finish_reason 的 chunk
-                                        // （第一个 usage 为 null，后续才补全）。此处只做缓存，不立即发送，
-                                        // 等到 [DONE] 或流末尾再统一发出，确保 usage 完整且只发一次。
+                                        // Handle finish_reason.
+                                        // Note: some OpenRouter providers send several chunks
+                                        // carrying finish_reason (the first has null usage, and
+                                        // it is only filled in later). Here we only cache it
+                                        // without sending immediately, and emit it once at [DONE]
+                                        // or at end of stream, ensuring that usage is complete
+                                        // and sent only once.
                                         if let Some(finish_reason) = &choice.finish_reason {
                                             let stop_reason = map_stop_reason(Some(finish_reason));
                                             let usage_json =
                                                 chunk_usage_json.clone().or_else(|| latest_usage.clone());
 
                                             if has_emitted_message_delta {
-                                                // 更新缓存的 message_delta usage（如果有更完整的 usage）
+                                                // Update the usage of the cached message_delta
+                                                // (if there is more complete usage)
                                                 if let (Some((_, ref mut usage)), Some(uj)) = (&mut pending_message_delta, usage_json) {
                                                     *usage = Some(uj);
                                                 }
@@ -628,8 +657,9 @@ pub fn create_anthropic_sse_stream<E: std::error::Error + Send + 'static>(
                                             }
                                             has_emitted_message_delta = true;
 
-                                            // finish_reason 边界：冲刷 inline think 残留
-                                            // （未闭合的 think 块按思考内容下发），再统一关块。
+                                            // finish_reason boundary: flush the inline think
+                                            // leftovers (an unclosed think block is emitted as
+                                            // thinking content), then close all blocks together.
                                             let (thinking, text) = inline_think.flush();
                                             for (block_type, delta) in
                                                 [("thinking", thinking), ("text", text)]
@@ -736,7 +766,8 @@ pub fn create_anthropic_sse_stream<E: std::error::Error + Send + 'static>(
                                                 open_tool_block_indices.clear();
                                             }
 
-                                            // 缓存 message_delta，等到 [DONE] 时发送（以便收集完整的 usage）
+                                            // Cache message_delta and send it at [DONE] (to
+                                            // collect the complete usage)
                                             pending_message_delta = Some((stop_reason, usage_json));
                                         }
                                     }
@@ -748,8 +779,9 @@ pub fn create_anthropic_sse_stream<E: std::error::Error + Send + 'static>(
                 Err(e) => {
                     log::error!("Stream error: {e}");
                     stream_ended_with_error = true;
-                    // 错误路径同样冲刷 inline think 残留：先下发已收到的载荷，
-                    // 再以 error 事件收尾，不伪造成功终止事件。
+                    // The error path flushes the inline think leftovers too: first emit the
+                    // payload already received, then finish with an error event, without faking a
+                    // successful terminal event.
                     let (thinking, text) = inline_think.flush();
                     for (block_type, delta) in [("thinking", thinking), ("text", text)] {
                         if let Some(delta) = &delta {
@@ -779,8 +811,9 @@ pub fn create_anthropic_sse_stream<E: std::error::Error + Send + 'static>(
             }
         }
 
-        // 流自然结束（含上游截断、无 finish_reason/[DONE]）也冲刷 inline think
-        // 残留：已收到的内容必须下发，不得整段留在缓冲区丢弃。
+        // A natural end of stream (including upstream truncation with no finish_reason/[DONE])
+        // also flushes the inline think leftovers: content already received must be emitted and
+        // must not be left in the buffer and discarded as a whole.
         let (thinking, text) = inline_think.flush();
         for (block_type, delta) in [("thinking", thinking), ("text", text)] {
             if let Some(delta) = &delta {
@@ -796,14 +829,18 @@ pub fn create_anthropic_sse_stream<E: std::error::Error + Send + 'static>(
             }
         }
 
-        // 流自然结束但未收到 [DONE] 时，确保发送缓存的 message_delta 和 message_stop。
-        // 若上游已显式报错，则只保留 error 事件，避免把失败伪装成成功完成。
-        // 无 finish_reason 的纯截断不发终止事件（既有方向），也不在此补关块。
+        // When the stream ends naturally without receiving [DONE], make sure the cached
+        // message_delta and message_stop are sent.
+        // If the upstream has explicitly reported an error, keep only the error event, to avoid
+        // disguising a failure as a successful completion.
+        // A pure truncation without finish_reason sends no terminal events (the existing
+        // approach) and does not close blocks here either.
         if !stream_ended_with_error {
             let emitted_pending_message_delta = if let Some((stop_reason, usage_json)) =
                 pending_message_delta.take()
             {
-                // 发终止事件前补关仍开着的块（finish 处理完后又来迟到增量重开块的场景）。
+                // Close blocks still open before emitting the terminal events (the case where
+                // late deltas reopen a block after finish has been handled).
                 for sse_data in open_block_stop_events(
                     &mut current_non_tool_block_index,
                     &mut current_non_tool_block_type,
@@ -833,8 +870,9 @@ pub fn create_anthropic_sse_stream<E: std::error::Error + Send + 'static>(
 }
 
 /// Extract cache_read tokens from Usage, checking both direct field and nested details.
-/// 每环要求「存在且非 0」：显式 0 按未上报处理继续向后找（#8041：部分中转把
-/// 靠前字段硬编码为桩 0，真值只在低顺位字段）；全 0/缺失仍读 0。
+/// Each link requires "present and non-zero": an explicit 0 is treated as not reported and the
+/// search continues (#8041: some relays hard-code the earlier fields to a stub 0 and the real
+/// value is only in a lower-priority field); if all are 0/missing, the result is still 0.
 fn extract_cache_read_tokens(usage: &Usage) -> Option<u32> {
     fn provided_nonzero(value: Option<u32>) -> Option<u32> {
         value.filter(|&tokens| tokens > 0)
@@ -863,7 +901,7 @@ fn extract_cache_write_tokens(usage: &Usage) -> Option<u32> {
         .filter(|value| *value > 0)
 }
 
-/// 映射停止原因
+/// Map the stop reason
 fn map_stop_reason(finish_reason: Option<&str>) -> Option<String> {
     finish_reason.map(|r| {
         match r {
@@ -914,7 +952,8 @@ mod tests {
         event.get("type").and_then(|v| v.as_str())
     }
 
-    /// 收集某一类 content_block_delta 的文本字段并拼接，用于断言流式增量的最终内容。
+    /// Collect and concatenate the text field of one kind of content_block_delta, used to assert
+    /// the final content of the streamed deltas.
     fn collect_delta_text(events: &[Value], delta_type: &str, field: &str) -> String {
         events
             .iter()
@@ -1154,7 +1193,7 @@ mod tests {
 
     #[tokio::test]
     async fn test_streaming_chinese_split_across_chunks_no_replacement_chars() {
-        // "你好" split across two TCP chunks inside a streaming text delta.
+        // "你好" (hello) split across two TCP chunks inside a streaming text delta.
         // Before the fix, from_utf8_lossy would produce U+FFFD for each half.
         let full = concat!(
             "data: {\"id\":\"chatcmpl_3\",\"model\":\"gpt-4o\",\"choices\":[{\"delta\":{\"content\":\"你好\"}}]}\n\n",
@@ -1163,9 +1202,9 @@ mod tests {
         );
         let bytes = full.as_bytes();
 
-        // Find "你" in the byte stream and split inside it
+        // Find "你" (you) in the byte stream and split inside it
         let ni_start = bytes.windows(3).position(|w| w == "你".as_bytes()).unwrap();
-        let split_point = ni_start + 1; // split after first byte of "你"
+        let split_point = ni_start + 1; // split after first byte of "你" (you)
 
         let chunk1 = Bytes::from(bytes[..split_point].to_vec());
         let chunk2 = Bytes::from(bytes[split_point..].to_vec());
@@ -1298,8 +1337,9 @@ mod tests {
 
     #[tokio::test]
     async fn test_usage_chunk_subtracts_cache_read_and_creation_from_input() {
-        // prompt_tokens(1000) 含 cache_read(600) 与 cache_creation(300)；转 Anthropic 后
-        // input 应为 fresh，守恒：input(100) + cache_read(600) + cache_creation(300) == prompt(1000)。
+        // prompt_tokens(1000) includes cache_read(600) and cache_creation(300); after conversion
+        // to Anthropic, input should be fresh, with conservation: input(100) + cache_read(600) +
+        // cache_creation(300) == prompt(1000).
         let input = concat!(
             "data: {\"id\":\"chatcmpl_cc\",\"model\":\"glm-5.1\",\"choices\":[{\"delta\":{\"tool_calls\":[{\"index\":0,\"id\":\"tool-1\",\"type\":\"function\",\"function\":{\"name\":\"Bash\",\"arguments\":\"{\\\"command\\\":\\\"pwd\\\"}\"}}]}}]}\n\n",
             "data: {\"id\":\"chatcmpl_cc\",\"model\":\"glm-5.1\",\"choices\":[{\"delta\":{},\"finish_reason\":\"tool_calls\"}]}\n\n",
@@ -1336,9 +1376,10 @@ mod tests {
 
     #[tokio::test]
     async fn test_usage_chunk_stub_zero_cache_read_falls_through_to_deepseek_hit_tokens() {
-        // #8041 报告者 payload：中转把首环 cache_read_input_tokens 硬编码为桩 0，
-        // 真值只在 prompt_cache_hit_tokens。显式 0 按「未上报」处理继续向后找，
-        // 不能 Some(0) 短路候选链；cache_read 修正后 fresh input = 6650 - 6400 = 250。
+        // #8041 reporter's payload: the relay hard-codes the first link cache_read_input_tokens
+        // to a stub 0, and the real value is only in prompt_cache_hit_tokens. An explicit 0 is
+        // treated as "not reported" and the search continues; Some(0) must not short-circuit the
+        // candidate chain. With cache_read corrected, fresh input = 6650 - 6400 = 250.
         let input = concat!(
             "data: {\"id\":\"chatcmpl_stub0\",\"model\":\"glm-5.1\",\"choices\":[{\"delta\":{\"tool_calls\":[{\"index\":0,\"id\":\"tool-1\",\"type\":\"function\",\"function\":{\"name\":\"Bash\",\"arguments\":\"{\\\"command\\\":\\\"pwd\\\"}\"}}]}}]}\n\n",
             "data: {\"id\":\"chatcmpl_stub0\",\"model\":\"glm-5.1\",\"choices\":[{\"delta\":{},\"finish_reason\":\"tool_calls\"}]}\n\n",
@@ -1369,8 +1410,10 @@ mod tests {
 
     #[tokio::test]
     async fn test_usage_chunk_clamps_input_to_zero_when_cache_exceeds_prompt() {
-        // prompt(100) < cache_read(80)+cache_creation(50)=130：saturating 钳到 0，防下溢。
-        // 钉桩：阻止未来把 saturating_sub 误改成普通减法(debug panic / release wrap)。
+        // prompt(100) < cache_read(80)+cache_creation(50)=130: saturating clamps to 0, preventing
+        // underflow.
+        // A pinning test: stops a future change from mistakenly turning saturating_sub into plain
+        // subtraction (debug panic / release wrap).
         let input = concat!(
             "data: {\"id\":\"chatcmpl_uf\",\"model\":\"glm-5.1\",\"choices\":[{\"delta\":{\"tool_calls\":[{\"index\":0,\"id\":\"tool-1\",\"type\":\"function\",\"function\":{\"name\":\"Bash\",\"arguments\":\"{\\\"command\\\":\\\"pwd\\\"}\"}}]}}]}\n\n",
             "data: {\"id\":\"chatcmpl_uf\",\"model\":\"glm-5.1\",\"choices\":[{\"delta\":{},\"finish_reason\":\"tool_calls\"}]}\n\n",
@@ -1509,11 +1552,13 @@ mod tests {
 
     #[tokio::test]
     async fn test_empty_reasoning_alongside_content_does_not_fragment_blocks() {
-        // 回归：某些上游输出正文时仍会填充 reasoning_content 字段（值为空字符串）。
-        // 修复前 reasoning 分支无空值保护，空字符串会进入分支并与 content 分支轮流
-        // 改写 current_non_tool_block_type，使 text/thinking 块被反复关闭重开，正文
-        // 被切成多个碎片且夹带空 thinking 块。修复后应只有一个 text 块，且不产生
-        // 任何 thinking 块。
+        // Regression: some upstreams still populate the reasoning_content field (with an empty
+        // string) while emitting body text.
+        // Before the fix the reasoning branch had no empty-value guard, so the empty string
+        // entered the branch and rewrote current_non_tool_block_type in turns with the content
+        // branch, causing text/thinking blocks to be repeatedly closed and reopened, the body cut
+        // into many fragments with empty thinking blocks mixed in. After the fix there should be
+        // exactly one text block and no thinking block at all.
         let input = concat!(
             "data: {\"id\":\"chatcmpl_frag\",\"model\":\"gpt-4o\",\"choices\":[{\"delta\":{\"content\":\"某个历史\",\"reasoning_content\":\"\"}}]}\n\n",
             "data: {\"id\":\"chatcmpl_frag\",\"model\":\"gpt-4o\",\"choices\":[{\"delta\":{\"content\":\"？\",\"reasoning_content\":\"\"}}]}\n\n",
@@ -1523,7 +1568,8 @@ mod tests {
 
         let events = collect_anthropic_events(input).await;
 
-        // 锁死块的 index、类型与顺序：整条流只应有一个 text 块，位于 index 0。
+        // Lock down the block index, type and order: the whole stream should have only one text
+        // block, at index 0.
         let block_starts: Vec<(Option<u64>, &str)> = events
             .iter()
             .filter(|event| event_type(event) == Some("content_block_start"))
@@ -1544,7 +1590,7 @@ mod tests {
              chunks must append to a single text block"
         );
 
-        // 不应产生任何 thinking_delta（包括空的）
+        // No thinking_delta should be produced (including empty ones)
         let thinking: String = collect_delta_text(&events, "thinking_delta", "/delta/thinking");
         assert!(
             thinking.is_empty(),
@@ -1552,7 +1598,7 @@ mod tests {
             thinking
         );
 
-        // 所有 text_delta 应落在同一个块上，拼接后是完整句子
+        // All text_delta should land on the same block and concatenate into a complete sentence
         assert_eq!(
             collect_delta_text(&events, "text_delta", "/delta/text"),
             "某个历史？"
@@ -1561,8 +1607,9 @@ mod tests {
 
     #[tokio::test]
     async fn test_non_empty_reasoning_still_creates_thinking_block() {
-        // 保护性测试：确保上面的修复没有误伤——真正带内容的 reasoning 仍应产出
-        // thinking 块。断言同时锁死块的 index、类型、顺序与 thinking 内容。
+        // Protective test: make sure the fix above does not cause false positives -- reasoning
+        // that really has content should still produce a thinking block. The assertions also lock
+        // down the block index, type, order and thinking content.
         let input = concat!(
             "data: {\"id\":\"chatcmpl_think\",\"model\":\"glm-5.1\",\"choices\":[{\"delta\":{\"reasoning_content\":\"让我想想\"}}]}\n\n",
             "data: {\"id\":\"chatcmpl_think\",\"model\":\"glm-5.1\",\"choices\":[{\"delta\":{\"content\":\"答案是 42\"}}]}\n\n",
@@ -1603,9 +1650,11 @@ mod tests {
 
     #[tokio::test]
     async fn test_streaming_inline_thinking_split_across_chunks() {
-        // 回归（#7722）：DeepSeek 系 openai_chat 上游把思考内容以 <thinking>...</thinking>
-        // 内联进 content，且开闭标签会被 SSE chunk 边界任意切开。修复前整段连同标签
-        // 一起当正文（text 块）泄漏；修复后思考进 thinking 块，正文进 text 块。
+        // Regression (#7722): DeepSeek-family openai_chat upstreams inline thinking content into
+        // content as <thinking>...</thinking>, and the opening and closing tags can be cut
+        // arbitrarily by SSE chunk boundaries. Before the fix the whole thing, tags included,
+        // leaked as body text (a text block); after the fix the thinking goes into a thinking
+        // block and the body into a text block.
         let input = concat!(
             "data: {\"id\":\"chatcmpl_ith\",\"model\":\"deepseek-v4.1-flash\",\"choices\":[{\"delta\":{\"content\":\"<thi\"}}]}\n\n",
             "data: {\"id\":\"chatcmpl_ith\",\"model\":\"deepseek-v4.1-flash\",\"choices\":[{\"delta\":{\"content\":\"nking>tool call</thin\"}}]}\n\n",
@@ -1625,7 +1674,7 @@ mod tests {
             "日志很大。我先看当前配置。"
         );
 
-        // 块顺序：thinking 块在前、text 块在后，各恰好一个
+        // Block order: the thinking block first and the text block after, exactly one of each
         let block_types: Vec<&str> = events
             .iter()
             .filter(|event| event_type(event) == Some("content_block_start"))
@@ -1640,7 +1689,8 @@ mod tests {
 
     #[tokio::test]
     async fn test_streaming_inline_think_block_single_chunk() {
-        // <think> 变体（MiniMax M3 等）在单个 content 增量内完整出现时同样剥离。
+        // The <think> variant (MiniMax M3 and others) is stripped likewise when it appears
+        // complete within a single content delta.
         let input = concat!(
             "data: {\"id\":\"chatcmpl_ith1\",\"model\":\"minimax-m3\",\"choices\":[{\"delta\":{\"content\":\"<think>the ball costs 0.05</think>The ball is $0.05\"}}]}\n\n",
             "data: {\"id\":\"chatcmpl_ith1\",\"model\":\"minimax-m3\",\"choices\":[{\"delta\":{},\"finish_reason\":\"stop\"}]}\n\n",
@@ -1661,7 +1711,8 @@ mod tests {
 
     #[tokio::test]
     async fn test_streaming_unclosed_thinking_flushed_as_thinking() {
-        // 流结束时 <thinking> 未闭合：缓冲内容按思考内容下发，不再泄漏标签本体。
+        // <thinking> is not closed when the stream ends: the buffered content is emitted as
+        // thinking content and the tag itself no longer leaks.
         let input = concat!(
             "data: {\"id\":\"chatcmpl_ithu\",\"model\":\"deepseek-v4.1-flash\",\"choices\":[{\"delta\":{\"content\":\"<thinking>partial reasoning\"}}]}\n\n",
             "data: {\"id\":\"chatcmpl_ithu\",\"model\":\"deepseek-v4.1-flash\",\"choices\":[{\"delta\":{},\"finish_reason\":\"stop\"}]}\n\n",
@@ -1679,8 +1730,9 @@ mod tests {
 
     #[tokio::test]
     async fn test_streaming_prose_containing_thinking_tag_not_stripped() {
-        // 流首不是 <thinking> 的正文里出现 "<thinking>" 字样，保持原样不剥离
-        //（只识别流首块，与 Codex Chat 路径语义一致）。
+        // The text "<thinking>" appearing in a body that does not start with <thinking> stays as
+        // is, not stripped (only a block at the start of the stream is recognized, the same
+        // semantics as the Codex Chat path).
         let input = concat!(
             "data: {\"id\":\"chatcmpl_ithp\",\"model\":\"gpt-4o\",\"choices\":[{\"delta\":{\"content\":\"a <thinking> looks like \"}}]}\n\n",
             "data: {\"id\":\"chatcmpl_ithp\",\"model\":\"gpt-4o\",\"choices\":[{\"delta\":{\"content\":\"a tag in prose\"}}]}\n\n",
@@ -1702,8 +1754,10 @@ mod tests {
 
     #[tokio::test]
     async fn test_streaming_mismatched_think_tag_pairs_still_split() {
-        // 上游偶尔用不配对的标签收尾（<think> 开、</thinking> 闭）。
-        // 只认配对闭合会让整段连正文一起被当推理吞掉；取最早出现的任一闭合标签。
+        // Upstreams occasionally end with an unpaired tag (opened with <think>, closed with
+        // </thinking>).
+        // Accepting only the matching closer would swallow the whole thing, body text included,
+        // as reasoning; take whichever closing tag appears earliest.
         let input = concat!(
             "data: {\"id\":\"chatcmpl_ithm\",\"model\":\"deepseek-v4.1-flash\",\"choices\":[{\"delta\":{\"content\":\"<think>checking</thinking>Done\"}}]}\n\n",
             "data: {\"id\":\"chatcmpl_ithm\",\"model\":\"deepseek-v4.1-flash\",\"choices\":[{\"delta\":{},\"finish_reason\":\"stop\"}]}\n\n",
@@ -1729,7 +1783,7 @@ mod tests {
         )
     }
 
-    /// 转换流的单个 yield 即一条完整 SSE 事件，解析出 data JSON。
+    /// A single yield of the converted stream is one complete SSE event; parse out the data JSON.
     fn parse_event(chunk: &Bytes) -> Value {
         let text = String::from_utf8_lossy(chunk.as_ref());
         let data = text
@@ -1755,9 +1809,11 @@ mod tests {
 
     #[tokio::test]
     async fn review_progress_during_continuous_reasoning() {
-        // P1 回归：Reasoning 态必须逐增量下发思考内容。闭合标签迟迟未到时，
-        // 上游持续推送的每一条增量都应让转换流立即产生输出；修复前整段缓冲，
-        // 外层 failover 对转换后的 next() 计时会误判空闲并中断活跃流。
+        // P1 regression: the Reasoning state must emit thinking content delta by delta. While the
+        // closing tag has not arrived, every delta the upstream keeps pushing should make the
+        // converted stream produce output immediately; before the fix it was buffered in full,
+        // and the outer failover, timing next() on the converted stream, would wrongly judge it
+        // idle and interrupt an active stream.
         let (tx, mut rx) = tokio::sync::mpsc::channel::<Result<Bytes, std::io::Error>>(4);
         let upstream = async_stream::stream! {
             while let Some(item) = rx.recv().await {
@@ -1767,20 +1823,23 @@ mod tests {
         let converted = create_anthropic_sse_stream(upstream);
         tokio::pin!(converted);
 
-        // 流首开标签：确立 Reasoning 态，本身不产生输出。
+        // The opening tag at the start of the stream: establishes the Reasoning state and
+        // produces no output itself.
         tx.send(Ok(Bytes::from(content_chunk("progress", "<think>"))))
             .await
             .unwrap();
 
-        // 上游只发推理增量，闭合标签始终不到（模拟远超空闲阈值的长推理）。
+        // The upstream sends only reasoning deltas and the closing tag never arrives (simulating
+        // long reasoning far beyond the idle threshold).
         for i in 0..20u32 {
             let expected = format!("step {i} ");
             tx.send(Ok(Bytes::from(content_chunk("progress", &expected))))
                 .await
                 .unwrap();
 
-            // 每个增量都必须在宽裕时限内产生 thinking 输出：只验证"有进展"，
-            // 不测量时延，避免 Windows 定时器粒度导致的抖动。
+            // Every delta must produce thinking output within a generous time limit: only "there
+            // is progress" is verified, latency is not measured, to avoid flakiness from Windows
+            // timer granularity.
             loop {
                 let item =
                     tokio::time::timeout(std::time::Duration::from_secs(2), converted.next())
@@ -1803,7 +1862,8 @@ mod tests {
             }
         }
 
-        // 上游此后不再发送（闭合标签仍未来），转换流不得伪造成功终止事件。
+        // The upstream sends nothing more after this (the closing tag still has not come), and
+        // the converted stream must not fake a successful terminal event.
         drop(tx);
         let chunks: Vec<_> = converted.collect().await;
         let events: Vec<Value> = chunks
@@ -1820,15 +1880,17 @@ mod tests {
 
     #[tokio::test]
     async fn review_answer_independent_of_content_chunk_partition() {
-        // P2 回归：同一逻辑响应无论 SSE 怎么分块，正文输出必须逐字节一致。
-        // 修复前闭合标签与正文同增量时 trim_start_matches 会剥掉正文缩进，
-        // 闭合标签在增量末尾时却原样保留，答案随分块方式变化。
+        // P2 regression: the body output of the same logical response must be byte-for-byte
+        // identical however SSE chunks it.
+        // Before the fix, when the closing tag and the body were in the same delta,
+        // trim_start_matches stripped the body indentation, but when the closing tag was at the
+        // end of a delta it was kept as is, so the answer changed with the chunking.
         let thinking_expect = "reason";
         let answer_expect = "    return 42\n";
         let partitions: Vec<Vec<&str>> = vec![
-            vec!["<think>reason</think>    return 42\n"], // 旧实现在此剥掉缩进
-            vec!["<think>reason</think>", "    return 42\n"], // 旧实现在此保留缩进
-            vec!["<think>", "reason", "</th", "ink>", "    return 42\n"], // 闭合标签跨增量
+            vec!["<think>reason</think>    return 42\n"], // The old implementation stripped the indentation here
+            vec!["<think>reason</think>", "    return 42\n"], // The old implementation kept the indentation here
+            vec!["<think>", "reason", "</th", "ink>", "    return 42\n"], // Closing tag split across deltas
             vec!["<think>reason</think>    ", "return 42\n"],
         ];
 
@@ -1855,11 +1917,13 @@ mod tests {
 
     #[tokio::test]
     async fn review_eof_keeps_received_partial_payload() {
-        // P1 回归：未闭合推理在上游截断（无 finish_reason、无 [DONE]）直接 EOF 时，
-        // 已收到的内容必须下发。修复前缓冲整段丢弃，客户端只剩 message_start。
+        // P1 regression: when unclosed reasoning hits EOF directly through upstream truncation
+        // (no finish_reason, no [DONE]), the content already received must be emitted. Before the
+        // fix the whole buffer was discarded and the client was left with only message_start.
         let events = collect_events(vec![content_chunk("eof", "<think>partial reas</th")]).await;
 
-        // 已收到的载荷全部下发（含扣住待定的闭合标签短尾），分类为思考内容。
+        // All received payload is emitted (including the held-back, pending closing-tag short
+        // tail), classified as thinking content.
         assert_eq!(
             collect_delta_text(&events, "thinking_delta", "/delta/thinking"),
             "partial reas</th"
@@ -1867,7 +1931,7 @@ mod tests {
         assert!(events
             .iter()
             .any(|event| event_type(event) == Some("message_start")));
-        // 截断流不得伪造成功终止事件。
+        // A truncated stream must not fake a successful terminal event.
         assert!(!events
             .iter()
             .any(|event| event_type(event) == Some("message_delta")));
@@ -1878,8 +1942,8 @@ mod tests {
 
     #[tokio::test]
     async fn test_stream_error_keeps_received_partial_payload() {
-        // 错误路径同样冲刷残留：先下发已收到的载荷，再以 error 事件收尾，
-        // 不伪造成功终止事件。
+        // The error path flushes the leftovers too: first emit the payload already received, then
+        // finish with an error event, without faking a successful terminal event.
         let upstream = stream::iter(vec![
             Ok::<_, std::io::Error>(Bytes::from(content_chunk("err", "<think>partial reas</th"))),
             Err(std::io::Error::other("upstream disconnected")),
@@ -1906,7 +1970,7 @@ mod tests {
             .any(|event| event_type(event) == Some("message_stop")));
     }
 
-    /// content_block_start / content_block_stop 的先后顺序，形如 "start:0:text"。
+    /// The order of content_block_start / content_block_stop, in a form like "start:0:text".
     fn block_boundaries(events: &[Value]) -> Vec<String> {
         events
             .iter()
@@ -1929,9 +1993,10 @@ mod tests {
 
     #[tokio::test]
     async fn test_tool_call_flushes_held_content_before_the_tool_block_opens() {
-        // 状态机扣住的内容（纯空白、半截开标签、闭合标签短尾）必须在工具块打开之前
-        // 下发并关块。拖到 finish_reason 才冲刷的话，文本块会在工具块未关时开出，
-        // 而且排到工具块之后。
+        // Content held by the state machine (pure whitespace, a half opening tag, a closing-tag
+        // short tail) must be emitted and its block closed before the tool block opens. If it
+        // were only flushed at finish_reason, the text block would be opened while the tool block
+        // is not closed, and it would also be ordered after the tool block.
         let tool_call = "data: {\"id\":\"tool\",\"model\":\"m\",\"choices\":[{\"delta\":{\"tool_calls\":[{\"index\":0,\"id\":\"call_1\",\"type\":\"function\",\"function\":{\"name\":\"Bash\",\"arguments\":\"{}\"}}]}}]}\n\n";
         let finish = "data: {\"id\":\"tool\",\"model\":\"m\",\"choices\":[{\"delta\":{},\"finish_reason\":\"tool_calls\"}]}\n\ndata: [DONE]\n\n";
 
@@ -1973,7 +2038,8 @@ mod tests {
         }
     }
 
-    /// 断言第一个 index 为 N 的 content_block_stop 出现在第一个指定类型事件之前。
+    /// Assert that the first content_block_stop with index N appears before the first event of the
+    /// specified type.
     fn assert_block_stop_precedes_event(events: &[Value], index: u64, later_event: &str) {
         let stop_position = events
             .iter()
@@ -1994,9 +2060,10 @@ mod tests {
 
     #[tokio::test]
     async fn test_done_without_finish_reason_still_closes_open_text_block() {
-        // 上游不发 finish_reason、只发 [DONE] 时，finish 路径的关块逻辑不会执行，
-        // 仍开着的 text 块必须在 [DONE] 边界补配对的 content_block_stop——
-        // Anthropic 协议要求每个 start 都有 stop，否则客户端 SDK 丢弃未闭合块。
+        // When the upstream sends no finish_reason and only [DONE], the block-closing logic of
+        // the finish path does not run, and the text block still open must get its matching
+        // content_block_stop at the [DONE] boundary -- the Anthropic protocol requires a stop for
+        // every start, otherwise the client SDK discards the unclosed block.
         let input = concat!(
             "data: {\"id\":\"chatcmpl_nofin\",\"model\":\"deepseek-v4.1-flash\",\"choices\":[{\"delta\":{\"reasoning_content\":\"thinking hard\"}}]}\n\n",
             "data: {\"id\":\"chatcmpl_nofin\",\"model\":\"deepseek-v4.1-flash\",\"choices\":[{\"delta\":{\"content\":\"hello\"}}]}\n\n",
@@ -2029,8 +2096,9 @@ mod tests {
 
     #[tokio::test]
     async fn test_late_content_after_finish_reason_reopened_block_closed_at_done() {
-        // finish_reason 处理完之后上游又补了一条正文增量（部分中转的收尾形状）：
-        // 迟到增量会重开一个 text 块，[DONE] 边界必须把它关上，且先于终止事件。
+        // After finish_reason has been handled, the upstream adds one more body delta (the ending
+        // shape of some relays): the late delta reopens a text block, and the [DONE] boundary
+        // must close it, before the terminal events.
         let input = concat!(
             "data: {\"id\":\"chatcmpl_late\",\"model\":\"deepseek-v4.1-flash\",\"choices\":[{\"delta\":{\"reasoning_content\":\"plan\"}}]}\n\n",
             "data: {\"id\":\"chatcmpl_late\",\"model\":\"deepseek-v4.1-flash\",\"choices\":[{\"delta\":{\"content\":\"main text\"}}]}\n\n",
@@ -2062,8 +2130,9 @@ mod tests {
 
     #[tokio::test]
     async fn test_reasoning_then_text_with_finish_pairs_all_block_stops() {
-        // 常规形状（推理→正文→finish→[DONE]）本就双停；锁住配对不变量，
-        // 同时验证 [DONE] 边界补关不会在 finish 路径已关块后重复发 stop。
+        // The regular shape (reasoning→body→finish→[DONE]) already stops both blocks; this locks
+        // in the pairing invariant and also verifies that closing at the [DONE] boundary does not
+        // send a duplicate stop after the finish path has closed the blocks.
         let input = concat!(
             "data: {\"id\":\"chatcmpl_pair\",\"model\":\"deepseek-v4.1-flash\",\"choices\":[{\"delta\":{\"reasoning_content\":\"plan\"}}]}\n\n",
             "data: {\"id\":\"chatcmpl_pair\",\"model\":\"deepseek-v4.1-flash\",\"choices\":[{\"delta\":{\"content\":\"hello\"}}]}\n\n",
@@ -2088,7 +2157,8 @@ mod tests {
 
     #[tokio::test]
     async fn test_done_without_finish_reason_still_closes_open_tool_block() {
-        // 工具块同理：finish_reason 缺失时工具块也只能靠 [DONE] 边界补关。
+        // Tool blocks likewise: when finish_reason is missing, a tool block can also only be
+        // closed at the [DONE] boundary.
         let input = concat!(
             "data: {\"id\":\"chatcmpl_tool\",\"model\":\"m\",\"choices\":[{\"delta\":{\"tool_calls\":[{\"index\":0,\"id\":\"call_1\",\"type\":\"function\",\"function\":{\"name\":\"Bash\",\"arguments\":\"{}\"}}]}}]}\n\n",
             "data: [DONE]\n\n"

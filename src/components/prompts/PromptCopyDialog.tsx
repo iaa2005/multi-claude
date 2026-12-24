@@ -16,7 +16,7 @@ import { FieldError } from "./PromptFormPanel";
 
 interface PromptCopyDialogProps {
   prompt: Prompt;
-  /** 可以复制到的应用（已去掉当前应用） */
+  /** Apps that can be copied to (current app removed) */
   targets: AppId[];
   pending?: boolean;
   onCancel: () => void;
@@ -24,8 +24,10 @@ interface PromptCopyDialogProps {
 }
 
 /**
- * 复制到其他应用（Prompts.dc.html 第 446–480 行）：各自存成独立的一条、不启用。
- * 默认勾选没有同名条目的应用；Hermes 的 SOUL.md 是人设，编码规范之类复制过去多半不对，默认不勾。
+ * Copy to other apps (Prompts.dc.html lines 446–480): each saved as an
+ * independent entry, not enabled. By default check the apps without a
+ * same-named entry; Hermes's SOUL.md is a persona, and copying things like
+ * coding rules there is mostly wrong, so it is unchecked by default.
  */
 export function PromptCopyDialog({
   prompt,
@@ -62,8 +64,8 @@ export function PromptCopyDialog({
         ]),
       ),
     );
-    // sameName 依赖 lists，只在第一次读完时定默认勾选
-    // eslint-disable-next-line react-hooks/exhaustive-deps
+    // sameName depends on lists; set the default checks only the first time
+    // reading completes. eslint-disable-next-line react-hooks/exhaustive-deps
   }, [ready, picks, targets]);
 
   const picked = targets.filter((app) => picks?.[app]);

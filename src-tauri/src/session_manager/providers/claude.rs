@@ -32,7 +32,8 @@ use super::utils::{
 
 const PROVIDER_ID: &str = "claude";
 
-/// 会话页每次打开都会全量扫描；没变过的文件直接复用上次的解析结果。
+/// The session page does a full scan every time it is opened; files that have not changed reuse
+/// the previous parse result directly.
 static PARSE_CACHE: LazyLock<FileParseCache> = LazyLock::new(FileParseCache::new);
 
 pub fn scan_sessions() -> Vec<SessionMeta> {
@@ -82,8 +83,9 @@ fn parse_session(path: &Path) -> Option<SessionMeta> {
     scan_session_file(path).ok().flatten()
 }
 
-/// 列表扫描用：读不了（权限、文件被占用等）返回 `Err`，不进解析缓存、下轮重试；
-/// 读到了但不是会话返回 `Ok(None)`，可以缓存。
+/// For list scanning: unreadable (permissions, file in use etc.) returns `Err`, which does not
+/// enter the parse cache and is retried next round; read but not a session returns `Ok(None)`,
+/// which can be cached.
 fn scan_session_file(path: &Path) -> std::io::Result<Option<SessionMeta>> {
     if is_agent_session(path) {
         return Ok(None);
@@ -265,18 +267,21 @@ fn remove_path_if_exists(path: &Path) -> std::io::Result<()> {
     }
 }
 
-// ─── 会话正文解析（设计 §4.1）────────────────────────────────────────────
+// ─── Session body parsing (design §4.1) ────────────────────────────────────────────
 //
-// 逐行读取 JSONL，用借用型的轻量结构体反序列化（只取需要的字段，图片 base64、
-// 工具大输出等都只扫过不复制），再按记录类型转成结构化 blocks。大内容只放预览，
-// 全文给 `ContentRef::Jsonl`（行的字节区间 + JSON Pointer），由前端按需取。
+// Read the JSONL line by line, deserialize with lightweight borrowing structs (only the needed
+// fields; image base64, large tool output etc. are only scanned past without copying), then
+// convert into structured blocks by record type. Large content only gets a preview, with
+// `ContentRef::Jsonl` for the full text (byte range of the line + JSON Pointer), fetched by the
+// frontend on demand.
 
 pub fn load_messages(path: &Path) -> Result<Vec<SessionMessage>, String> {
     let file = File::open(path).map_err(|e| format!("Failed to open session file: {e}"))?;
     let mut lines = LineSpans::new(BufReader::with_capacity(256 * 1024, file));
     let mut builder = TranscriptBuilder::new(path.with_extension(""));
 
-    // 读错误（文件被截断/替换）时保留已解析部分，与旧实现跳过坏行的行为一致
+    // On a read error (file truncated/replaced), keep what has been parsed, consistent with the
+    // old implementation's behavior of skipping bad lines
     while let Ok(Some(span)) = lines.next_line() {
         if span.bytes.is_empty() {
             continue;
@@ -291,7 +296,8 @@ pub fn load_messages(path: &Path) -> Result<Vec<SessionMessage>, String> {
     Ok(builder.finish())
 }
 
-/// 解析中的消息；全部记录处理完后再统一投影出 `content`（结果记录会回填前面的 ToolCall）。
+/// Messages being parsed; after all records are processed, `content` is projected uniformly
+/// (result records backfill the earlier ToolCall).
 struct Draft {
     role: String,
     ts: Option<i64>,
@@ -299,12 +305,12 @@ struct Draft {
     injected: bool,
     blocks: Vec<SessionBlock>,
     meta: Option<MessageMeta>,
-    /// assistant 的 API `message.id`：Claude Code 把一次回复按内容块拆成多条记录，
-    /// 同 id 的相邻记录合并成一条消息
+    /// The assistant's API `message.id`: Claude Code splits one reply into multiple records by
+    /// content block, and adjacent records with the same id are merged into one message
     api_id: Option<String>,
 }
 
-/// 已见过的 tool_use 在 `drafts` 中的位置，供结果记录配对与回填。
+/// Position in `drafts` of the tool_use already seen, for result records to pair and backfill.
 struct CallSlot {
     draft: usize,
     block: usize,
@@ -313,11 +319,11 @@ struct CallSlot {
 }
 
 struct TranscriptBuilder {
-    /// 会话附属目录 `<sessionId>/`（tool-results 等落盘文件）
+    /// Session attachment directory `<sessionId>/` (files saved to disk such as tool-results)
     sidecar_dir: PathBuf,
     drafts: Vec<Draft>,
     calls: HashMap<String, CallSlot>,
-    /// pr-link 会在每轮结束时重复写入，同一个 URL 只出一次
+    /// pr-link is written again at the end of each turn; the same URL is output only once
     pr_urls: HashSet<String>,
 }
 
@@ -380,7 +386,7 @@ impl TranscriptBuilder {
                     self.push_assistant(role, message, uuid, thinking_ms, ts, line);
                 }
             }
-            // attachment、file-history-*、queue-operation、mode、custom-title 等：跳过
+            // attachment, file-history-*, queue-operation, mode, custom-title etc.: skipped
             _ => {}
         }
     }
@@ -447,7 +453,7 @@ impl TranscriptBuilder {
                     .unwrap_or("Conversation compacted");
                 self.push_event(ts, EventKind::Compaction, Some(text.to_string()), None);
             }
-            // 新版 Claude Code 把本地斜杠命令记成 system.local_command
+            // Newer Claude Code records local slash commands as system.local_command
             Some("local_command") => {
                 if let Some(content) = record.content.as_str() {
                     let uuid = record.uuid.as_str().map(str::to_string);
@@ -460,7 +466,7 @@ impl TranscriptBuilder {
                     );
                 }
             }
-            // turn_duration、api_error、informational、away_summary…：不展示
+            // turn_duration, api_error, informational, away_summary...: not shown
             _ => {}
         }
     }
@@ -480,8 +486,9 @@ impl TranscriptBuilder {
         self.push_event(ts, EventKind::PrLink, Some(text), Some(url.to_string()));
     }
 
-    /// `/compact` 之后的摘要记录：并入紧邻的 compact_boundary 事件，没有则单独成一条。
-    /// 摘要通常有数 KB，只放预览，全文按 `/message/content` 引用取。
+    /// Summary record after `/compact`: merged into the adjacent compact_boundary event, or its
+    /// own entry if there is none. The summary is usually several KB, so only a preview is shown,
+    /// and the full text is fetched through the `/message/content` reference.
     fn push_compact_summary(&mut self, content: RawContent<'_>, ts: Option<i64>, line: JsonlSpan) {
         let summary = content_text(&content);
         if summary.trim().is_empty() {
@@ -515,7 +522,7 @@ impl TranscriptBuilder {
         line: JsonlSpan,
     ) {
         let mut blocks = Vec::new();
-        // (块下标, tool_use id, 工具名)
+        // (block index, tool_use id, tool name)
         let mut calls: Vec<(usize, String, String)> = Vec::new();
         match message.content {
             RawContent::Text(text) => {
@@ -593,7 +600,7 @@ impl TranscriptBuilder {
         }
     }
 
-    // ── user（提问 / 工具结果 / 注入内容）──
+    // ── user (questions / tool results / injected content) ──
 
     fn push_user(
         &mut self,
@@ -617,7 +624,8 @@ impl TranscriptBuilder {
                             .is_some_and(|i| i.kind.as_str() == Some("tool_result"))
                     })
                     .count();
-                // 顶层 toolUseResult 只描述一个结果；多结果记录不知道属于谁，不用
+                // The top-level toolUseResult describes only one result; in records with multiple
+                // results it is unknown which one it belongs to, so it is not used
                 let tool_use_result = tool_use_result.filter(|_| result_count == 1);
                 for (i, item) in items.into_iter().enumerate() {
                     let Some(item) = item.0 else { continue };
@@ -655,8 +663,9 @@ impl TranscriptBuilder {
         self.push_user_texts(texts, results, images, uuid, ts);
     }
 
-    /// 按 §4.1 给用户文本归类：中断 / 斜杠命令 / `!` 命令 / 注入内容 / 普通提问。
-    /// `texts` 每项带上它在源记录里的引用，超长注入文本只放预览 + 引用。
+    /// Classify user text per §4.1: interrupt / slash command / `!` command / injected content /
+    /// ordinary question. Each item of `texts` carries its reference in the source record; very
+    /// long injected text only gets preview + reference.
     fn push_user_texts(
         &mut self,
         texts: Vec<(Cow<'_, str>, ContentRef)>,
@@ -690,7 +699,9 @@ impl TranscriptBuilder {
             } else if first.starts_with("<bash-input>") {
                 blocks.extend(user_bash_blocks(first, uuid.as_deref()));
             } else if is_injected_text(first) {
-                // 与工具结果同记录的注入文本直接丢弃；单独成条时整条标 injected、保留原文
+                // Injected text in the same record as tool results is dropped directly; when it
+                // is its own entry, the whole entry is marked injected and keeps the original
+                // text
                 if !has_results {
                     injected = true;
                     blocks.extend(injected_blocks(&texts));
@@ -704,7 +715,7 @@ impl TranscriptBuilder {
                 if !stripped.is_empty() {
                     blocks.extend(stripped.into_iter().map(SessionBlock::text));
                 } else if !has_results && images.is_empty() {
-                    // 全是 <system-reminder>：整条注入，保留原文
+                    // All <system-reminder>: injected as a whole, keep the original text
                     injected = true;
                     blocks.extend(injected_blocks(&texts));
                 }
@@ -762,7 +773,8 @@ impl TranscriptBuilder {
                 }
                 match texts.len() {
                     0 => (Cow::Borrowed(""), None),
-                    // 只有一段文本时直接指向字符串，P2 不用再拼接
+                    // With only one text segment, point straight at the string, so P2 does not
+                    // need to concatenate
                     1 => {
                         let (j, text) = texts.pop().expect("len checked");
                         (text, Some(format!("{base}/{j}/text")))
@@ -801,7 +813,8 @@ impl TranscriptBuilder {
 
         let slot = self.calls.get(&call_id);
         let is_shell = slot.is_some_and(|s| s.name == "Bash");
-        // 退出码与耗时只对 Bash 有意义（其余工具的「结果时间 - 调用时间」多是排队与思考时间）
+        // Exit code and duration are only meaningful for Bash (for other tools, "result time -
+        // call time" is mostly queueing and thinking time)
         let exit_code = parse_exit_code(&text).or_else(|| {
             let background = tool_use_result.is_some_and(|r| r.background_task_id.is_some());
             (is_shell && status == ToolStatus::Success && !background).then_some(0)
@@ -843,8 +856,9 @@ impl TranscriptBuilder {
         }
     }
 
-    /// 结果到来时回填对应 ToolCall：Edit/Write 用 `structuredPatch` 修正 diff，
-    /// 失败的改动去掉 diff；Agent 用实际模型补 detail。
+    /// Backfill the corresponding ToolCall when the result arrives: Edit/Write correct the diff
+    /// with `structuredPatch`, failed changes drop the diff; Agent fills in detail with the actual
+    /// model.
     fn backfill_call(&mut self, call_id: &str, status: ToolStatus, result: Option<&ToolUseResult>) {
         let Some(slot) = self.calls.get(call_id) else {
             return;
@@ -920,7 +934,8 @@ impl TranscriptBuilder {
         }
     }
 
-    /// `persistedOutputPath` 在会话附属目录内时，转成相对路径（`ContentRef::Sidecar`）。
+    /// When `persistedOutputPath` is inside the session attachment directory, convert it to a
+    /// relative path (`ContentRef::Sidecar`).
     fn sidecar_rel_path(&self, saved: &str) -> Option<String> {
         Path::new(saved)
             .strip_prefix(&self.sidecar_dir)
@@ -930,7 +945,7 @@ impl TranscriptBuilder {
     }
 }
 
-// ─── 块构造 ──────────────────────────────────────────────────────────────
+// ─── Block construction ──────────────────────────────────────────────────────────────
 
 const SYSTEM_REMINDER_OPEN: &str = "<system-reminder>";
 const SYSTEM_REMINDER_CLOSE: &str = "</system-reminder>";
@@ -983,7 +998,8 @@ fn tool_call_block(item: RawItem<'_>, index: usize, line: JsonlSpan) -> SessionB
         server: normalized.server,
         input_preview: p.text,
         input_total_len: p.total_len,
-        // 指向参数对象（不是字符串），取全文时由命令层序列化
+        // Points to the argument object (not a string); the command layer serializes it when the
+        // full text is fetched
         input_full: p
             .truncated
             .then(|| line.content_ref(format!("/message/content/{index}/input"))),
@@ -992,7 +1008,8 @@ fn tool_call_block(item: RawItem<'_>, index: usize, line: JsonlSpan) -> SessionB
     }
 }
 
-/// 按 §3.3 提炼 Claude 工具的 kind（Bash 细化为 search）、标题与次要信息。
+/// Extract the Claude tool's kind (Bash refined into search), title and secondary information per
+/// §3.3.
 fn claude_tool_title(
     raw_name: &str,
     normalized: &NormalizedTool,
@@ -1086,7 +1103,8 @@ fn claude_tool_title(
     }
 }
 
-/// 从工具参数估算的 diff；结果记录到来后用 `structuredPatch` 修正（见 `backfill_call`）。
+/// Diff estimated from tool arguments; corrected with `structuredPatch` when the result record
+/// arrives (see `backfill_call`).
 fn input_diff(raw_name: &str, input: &Value) -> Option<DiffSummary> {
     fn s<'v>(value: &'v Value, key: &str) -> &'v str {
         value.get(key).and_then(Value::as_str).unwrap_or_default()
@@ -1150,7 +1168,8 @@ fn image_ref(source: Option<&RawSource<'_>>, pointer: String, line: JsonlSpan) -
     })
 }
 
-/// 用户 `!cmd`：`<bash-input>cmd</bash-input><bash-stdout>…</bash-stdout><bash-stderr>…</bash-stderr>`
+/// User `!cmd`:
+/// `<bash-input>cmd</bash-input><bash-stdout>…</bash-stdout><bash-stderr>…</bash-stderr>`
 fn user_bash_blocks(text: &str, uuid: Option<&str>) -> Vec<SessionBlock> {
     let command = tag_content(text, "bash-input").unwrap_or_default();
     let id = format!("user-bash-{}", uuid.unwrap_or_default());
@@ -1182,7 +1201,7 @@ fn user_bash_blocks(text: &str, uuid: Option<&str>) -> Vec<SessionBlock> {
         let p = preview(&output);
         blocks.push(SessionBlock::ToolResult {
             call_id: id,
-            // 只有 stderr 不代表失败，状态未知
+            // Having only stderr does not mean failure; the status is unknown
             status: if stderr.is_empty() {
                 ToolStatus::Success
             } else {
@@ -1207,7 +1226,7 @@ fn message_meta(
     usage: Option<&Value>,
     stop_reason: &LStr<'_>,
 ) -> Option<MessageMeta> {
-    // 0 视为缺省，省掉序列化体积
+    // 0 is treated as absent, saving serialized size
     let tokens = |key: &str| {
         usage
             .and_then(|u| u.get(key))
@@ -1229,7 +1248,8 @@ fn message_meta(
     (meta != MessageMeta::default()).then_some(meta)
 }
 
-/// 同一回复拆成的多条记录：后到的非空字段覆盖先前的（usage 以最后一块为准）。
+/// Multiple records split from the same reply: later non-empty fields override earlier ones (usage
+/// follows the last block).
 fn merge_meta(target: &mut Option<MessageMeta>, next: Option<MessageMeta>) {
     let Some(next) = next else { return };
     let Some(current) = target.as_mut() else {
@@ -1253,9 +1273,10 @@ fn merge_meta(target: &mut Option<MessageMeta>, next: Option<MessageMeta>) {
     );
 }
 
-// ─── 文本规则 ────────────────────────────────────────────────────────────
+// ─── Text rules ────────────────────────────────────────────────────────────
 
-/// 去掉所有 `<system-reminder>…</system-reminder>` 片段；没有闭合标签时去到末尾。
+/// Remove all `<system-reminder>…</system-reminder>` fragments; without a closing tag, remove to
+/// the end.
 fn strip_system_reminders(text: &str) -> String {
     if !text.contains(SYSTEM_REMINDER_OPEN) {
         return text.to_string();
@@ -1274,7 +1295,7 @@ fn strip_system_reminders(text: &str) -> String {
     out.trim().to_string()
 }
 
-/// 系统/工具注入、不是用户亲手输入的文本。
+/// Text injected by the system/tools, not typed by the user.
 fn is_injected_text(text: &str) -> bool {
     text.contains("<local-command-caveat>")
         || text.starts_with("<local-command-stdout>")
@@ -1299,7 +1320,7 @@ fn slash_command(text: &str) -> Option<String> {
     })
 }
 
-/// 取 `<tag>…</tag>` 之间的内容（第一处）。
+/// Get the content between `<tag>…</tag>` (first occurrence).
 fn tag_content<'t>(text: &'t str, tag: &str) -> Option<&'t str> {
     let open = format!("<{tag}>");
     let close = format!("</{tag}>");
@@ -1308,7 +1329,7 @@ fn tag_content<'t>(text: &'t str, tag: &str) -> Option<&'t str> {
     Some(&text[start..end])
 }
 
-/// `Exit code N` 开头的工具输出（Claude Bash 失败时的格式）
+/// Tool output starting with `Exit code N` (the format when Claude Bash fails)
 fn parse_exit_code(text: &str) -> Option<i32> {
     let first = text.trim_start().lines().next()?;
     let rest = first.strip_prefix("Error: ").unwrap_or(first);
@@ -1339,10 +1360,12 @@ fn as_u64(value: &Value) -> Option<u64> {
         .or_else(|| value.as_f64().filter(|n| *n >= 0.0).map(|n| n as u64))
 }
 
-// ─── 原始记录（只声明用到的字段，其余由 serde 跳过）──────────────────────
+// ─── Raw records (only the fields used are declared, serde skips the rest)
+// ──────────────────────
 //
-// 所有字段都是「宽松」类型：类型不符时当作缺省而不是让整行解析失败；
-// 字符串尽量借用行缓冲区，图片 base64 等大字段不复制。
+// All fields are "lenient" types: a type mismatch is treated as absent instead of failing the
+// whole line; strings borrow the line buffer where possible, and large fields such as image
+// base64 are not copied.
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -1369,7 +1392,7 @@ struct RawRecord<'a> {
     thinking_duration_ms: Option<Value>,
     #[serde(default)]
     hook_errors: Option<Value>,
-    /// system 记录的正文（compact_boundary / local_command）
+    /// Body of system records (compact_boundary / local_command)
     #[serde(default, borrow)]
     content: LStr<'a>,
     #[serde(default, borrow)]
@@ -1394,7 +1417,7 @@ struct RawMessage<'a> {
     content: RawContent<'a>,
 }
 
-/// `message.content[]` 与 `tool_result.content[]` 的元素（字段取并集）
+/// Elements of `message.content[]` and `tool_result.content[]` (union of fields)
 #[derive(Deserialize)]
 struct RawItem<'a> {
     #[serde(rename = "type", default, borrow)]
@@ -1431,7 +1454,8 @@ struct RawSource<'a> {
     data: LStr<'a>,
 }
 
-/// 顶层 `toolUseResult`：只取回填需要的字段（stdout、file、originalFile 等大字段跳过）。
+/// Top-level `toolUseResult`: take only the fields needed for backfill (large fields such as
+/// stdout, file and originalFile are skipped).
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct ToolUseResult {
@@ -1451,7 +1475,7 @@ struct ToolUseResult {
     structured_patch: Option<PatchCounts>,
 }
 
-/// 宽松的借用字符串：非字符串值当作 `None`。
+/// Lenient borrowed string: non-string values are treated as `None`.
 #[derive(Default)]
 struct LStr<'a>(Option<Cow<'a, str>>);
 
@@ -1461,7 +1485,7 @@ impl LStr<'_> {
     }
 }
 
-/// 只接受对象的宽松包装：其他类型当作 `None`。
+/// Lenient wrapper that only accepts objects: other types are treated as `None`.
 struct Lenient<T>(Option<T>);
 
 impl<T> Default for Lenient<T> {
@@ -1470,7 +1494,7 @@ impl<T> Default for Lenient<T> {
     }
 }
 
-/// 字符串或块数组（`message.content` / `tool_result.content`）
+/// String or block array (`message.content` / `tool_result.content`)
 #[derive(Default)]
 enum RawContent<'a> {
     #[default]
@@ -1479,14 +1503,14 @@ enum RawContent<'a> {
     Items(Vec<Lenient<RawItem<'a>>>),
 }
 
-/// `structuredPatch` 里以 `+` / `-` 开头的行数
+/// Number of lines starting with `+` / `-` in `structuredPatch`
 #[derive(Clone, Copy, Default)]
 struct PatchCounts {
     added: u32,
     removed: u32,
 }
 
-/// 非预期类型的值整段跳过，返回 `$value`。
+/// Skip a value of unexpected type entirely and return `$value`.
 macro_rules! skip_other_values {
     ($value:expr) => {
         fn visit_bool<E: de::Error>(self, _: bool) -> Result<Self::Value, E> {
@@ -1510,7 +1534,7 @@ macro_rules! skip_other_values {
     };
 }
 
-/// 字符串值整段跳过，返回 `$value`。
+/// Skip a string value entirely and return `$value`.
 macro_rules! skip_str_values {
     ($value:expr) => {
         fn visit_str<E: de::Error>(self, _: &str) -> Result<Self::Value, E> {
@@ -1519,7 +1543,7 @@ macro_rules! skip_str_values {
     };
 }
 
-/// 数组 / 对象整段跳过，返回 `$value`。
+/// Skip an array / object entirely and return `$value`.
 macro_rules! skip_seq_values {
     ($value:expr) => {
         fn visit_seq<A: SeqAccess<'de>>(self, mut seq: A) -> Result<Self::Value, A::Error> {
@@ -1615,7 +1639,7 @@ impl<'de: 'a, 'a> Deserialize<'de> for RawContent<'a> {
 
 impl<'de> Deserialize<'de> for PatchCounts {
     fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-        /// hunk 对象：只看 `lines`
+        /// Hunk object: only look at `lines`
         struct Hunk;
         impl<'de> Visitor<'de> for Hunk {
             type Value = PatchCounts;
@@ -1638,7 +1662,7 @@ impl<'de> Deserialize<'de> for PatchCounts {
             skip_seq_values!(PatchCounts::default());
         }
 
-        /// `lines` 数组：按首字符计数
+        /// `lines` array: count by first character
         struct Lines;
         impl<'de> de::DeserializeSeed<'de> for Lines {
             type Value = PatchCounts;
@@ -1667,7 +1691,7 @@ impl<'de> Deserialize<'de> for PatchCounts {
             skip_map_values!(PatchCounts::default());
         }
 
-        /// 外层 hunk 数组：累加
+        /// Outer hunk array: accumulate
         struct Hunks;
         impl<'de> Visitor<'de> for Hunks {
             type Value = PatchCounts;
@@ -1784,7 +1808,8 @@ mod tests {
         assert!(msgs[0].content.contains("Please continue"));
     }
 
-    /// 审查 #7825 的复现：会话文件暂时读不了（权限），恢复后文件没变也要重新出现在列表里
+    /// Reproduction of review #7825: a session file temporarily unreadable (permissions) must
+    /// reappear in the list after recovery even though the file did not change
     #[cfg(unix)]
     #[test]
     fn scan_recovers_session_after_read_permission_returns() {
@@ -1804,7 +1829,8 @@ mod tests {
 
         std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o000)).expect("chmod");
         if std::fs::read(&path).is_ok() {
-            // 以 root 运行时权限不起作用，这个场景复现不了
+            // Permissions have no effect when running as root, so this scenario cannot be
+            // reproduced
             return;
         }
         assert!(cache.scan(vec![path.clone()], scan_session_file).is_empty());
@@ -1972,7 +1998,8 @@ mod transcript_tests {
     use serde_json::json;
     use tempfile::tempdir;
 
-    /// 把记录写成 JSONL 并解析；返回消息与每行的字节偏移（用来校验 ContentRef）。
+    /// Write records as JSONL and parse them; returns the messages and each line's byte offset
+    /// (used to verify ContentRef).
     fn parse_lines(lines: &[Value]) -> (tempfile::TempDir, PathBuf, Vec<SessionMessage>, Vec<u64>) {
         let temp = tempdir().expect("tempdir");
         let path = temp.path().join("session.jsonl");
@@ -2031,7 +2058,7 @@ mod transcript_tests {
                 "msg_2",
                 json!([{ "type": "thinking", "thinking": "x".repeat(500), "signature": "s" }]),
             ),
-            // 既无正文又无签名的 thinking 直接丢弃
+            // thinking with neither body nor signature is dropped directly
             assistant(
                 "a4",
                 "msg_3",
@@ -2145,7 +2172,8 @@ mod transcript_tests {
         };
         assert_eq!(*offset, offsets[2]);
         assert_eq!(pointer, "/message/content/0/content/1/source/data");
-        // 引用能回取：行区间可解析，pointer 指向 base64 原文
+        // The reference can be fetched back: the line range is parseable and the pointer points
+        // to the original base64
         let line: Value =
             serde_json::from_slice(&raw[*offset as usize..*offset as usize + *len as usize])
                 .unwrap();
@@ -2158,7 +2186,7 @@ mod transcript_tests {
             "不内联 base64"
         );
 
-        // 用户贴图
+        // Image pasted by the user
         assert_eq!(msgs[3].role, "user");
         assert_eq!(block_types(&msgs[3]), ["text", "image"]);
         assert_eq!(msgs[3].content, "看这张图\n\n[Image: image/png 3000]");
@@ -2463,11 +2491,13 @@ mod transcript_tests {
             "persistedOutputPath": format!("{temp_marker}/tool-results/toolu_b.txt")
         });
         let (temp, _p, msgs, offsets) = {
-            // persistedOutputPath 需要真实的附属目录前缀，先算出路径再替换
+            // persistedOutputPath needs the real attachment directory prefix, so compute the path
+            // first and then substitute
             let temp = tempdir().expect("tempdir");
             let path = temp.path().join("session.jsonl");
             let sidecar = path.with_extension("");
-            // 替换发生在序列化之后，路径要按 JSON 字符串转义（Windows 的反斜杠）
+            // The substitution happens after serialization, so the path must be escaped as a JSON
+            // string (backslashes on Windows)
             let sidecar_json = serde_json::to_string(&sidecar.to_string_lossy()).unwrap();
             let sidecar_json = &sidecar_json[1..sidecar_json.len() - 1];
             let lines = [
@@ -2571,8 +2601,9 @@ mod transcript_tests {
         );
     }
 
-    /// 与契约 fixture `tests/fixtures/sessions/claude.messages.json` 同构的会话：
-    /// 解析结果的「形状」（角色、轮次、注入标记、块类型/kind/status 与字段集合）必须一致。
+    /// A session with the same structure as the contract fixture
+    /// `tests/fixtures/sessions/claude.messages.json`: the "shape" of the parse result (roles,
+    /// turns, injection marks, block type/kind/status and field sets) must match.
     #[test]
     fn output_shape_matches_shared_fixture() {
         let fixture: Value = serde_json::from_str(include_str!(
@@ -2700,7 +2731,7 @@ mod transcript_tests {
             }),
             at(ai("u1c", "msg_j", json!([{ "type": "text", "text": "已新增 0.3.2 条目。" }]))),
         ];
-        // 噪声记录：应被跳过
+        // Noise records: should be skipped
         lines.insert(
             1,
             json!({ "type": "attachment", "attachment": { "type": "deferred_tools_delta" } }),
@@ -2715,7 +2746,8 @@ mod transcript_tests {
         std::fs::write(&path, body).unwrap();
         let parsed = serde_json::to_value(load_messages(&path).unwrap()).unwrap();
 
-        /// 形状：角色、轮次、注入标记、有无 id/meta，以及每个块的类型、判别值和字段集合
+        /// Shape: role, turn, injection mark, presence of id/meta, and each block's type,
+        /// discriminant values and field set
         fn shape(messages: &Value) -> Vec<Value> {
             messages
                 .as_array()
@@ -2754,7 +2786,7 @@ mod transcript_tests {
             assert_eq!(a, e, "第 {i} 条消息形状不一致");
         }
 
-        // 回填与配对
+        // Backfill and pairing
         let messages: Vec<SessionMessage> = serde_json::from_value(parsed).unwrap();
         let call_ids: HashSet<&str> = messages
             .iter()
@@ -2769,7 +2801,7 @@ mod transcript_tests {
                 assert!(call_ids.contains(call_id.as_str()), "{call_id} 未配对");
             }
         }
-        // 有 blocks 的消息不下发 content（前端从 blocks 推导）
+        // Messages with blocks do not send content (the frontend derives it from blocks)
         assert!(messages.iter().all(|m| m.content.is_empty()));
     }
 }

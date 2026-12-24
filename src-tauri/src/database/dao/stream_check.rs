@@ -1,6 +1,7 @@
-//! 连通检测日志 DAO
+//! Connectivity check log DAO
 //!
-//! 连通检测已不再写日志；`stream_check_logs` 表只为兼容旧库保留，这里只负责清理残留行。
+//! Connectivity checks no longer write logs; the `stream_check_logs` table is kept only for
+//! compatibility with old databases, and this only takes care of cleaning up leftover rows.
 
 use crate::database::{lock_conn, Database};
 use crate::error::AppError;

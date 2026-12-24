@@ -1,7 +1,7 @@
 import { toast } from "@/lib/toast";
 import type { ProviderEditorInactiveField } from "@/lib/api/providers";
 
-/** 点一个字段做什么：加入上方的编辑框，或复制它的值（可以照抄的 TOML）。 */
+/** What clicking a field does: add it to the editor above, or copy its value (TOML that can be copied as is). */
 export type InactiveFieldAction =
   | {
       kind: "add";
@@ -12,12 +12,12 @@ export type InactiveFieldAction =
 
 interface InactiveFieldsPanelProps {
   fields: ProviderEditorInactiveField[];
-  /** 面板上方的说明（已翻译）。 */
+  /** The note above the panel (already translated). */
   hint: string;
   action: InactiveFieldAction;
 }
 
-/** 供应商行里保存着、但不随切换生效的字段。 */
+/** Fields saved in the provider row that don't take effect with switching. */
 export function InactiveFieldsPanel({
   fields,
   hint,

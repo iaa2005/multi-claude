@@ -54,7 +54,8 @@ export function ToolUninstallConfirmDialog({
       (result) => {
         if (cancelled) return;
         setCandidates(result);
-        // 多处安装时不预选：「错装的那处」不一定是非默认那处，让用户自己挑。
+        // No preselection with multiple installs: "the wrongly installed one"
+        // is not necessarily the non-default one; let the user choose.
         if (result.length === 1 && result[0].plan) {
           setSelectedPath(result[0].path);
         }

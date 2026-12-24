@@ -21,7 +21,7 @@ export function AutoFailoverConfigPanel({
   const { data: config, isLoading, error } = useAppProxyConfig(appType);
   const updateConfig = useUpdateAppProxyConfig();
 
-  // 使用字符串状态以支持完全清空数字输入框
+  // Use string state to support fully clearing number inputs
   const [formData, setFormData] = useState({
     autoFailoverEnabled: false,
     maxRetries: "3",
@@ -31,7 +31,7 @@ export function AutoFailoverConfigPanel({
     circuitFailureThreshold: "5",
     circuitSuccessThreshold: "2",
     circuitTimeoutSeconds: "60",
-    circuitErrorRateThreshold: "50", // 存储百分比值
+    circuitErrorRateThreshold: "50", // Store percentage values
     circuitMinRequests: "10",
   });
 
@@ -56,15 +56,15 @@ export function AutoFailoverConfigPanel({
 
   const handleSave = async () => {
     if (!config) return;
-    // 解析数字，返回 NaN 表示无效输入
+    // Parse the number, returning NaN for invalid input
     const parseNum = (val: string) => {
       const trimmed = val.trim();
-      // 必须是纯数字
+      // Must be pure digits
       if (!/^-?\d+$/.test(trimmed)) return NaN;
       return parseInt(trimmed);
     };
 
-    // 定义各字段的有效范围
+    // Define the valid range of each field
     const ranges = {
       maxRetries: { min: 0, max: 10 },
       streamingFirstByteTimeout: { min: 1, max: 120 },
@@ -77,7 +77,7 @@ export function AutoFailoverConfigPanel({
       circuitMinRequests: { min: 5, max: 100 },
     };
 
-    // 解析原始值
+    // Parse the raw values
     const raw = {
       maxRetries: parseNum(formData.maxRetries),
       streamingFirstByteTimeout: parseNum(formData.streamingFirstByteTimeout),
@@ -90,7 +90,7 @@ export function AutoFailoverConfigPanel({
       circuitMinRequests: parseNum(formData.circuitMinRequests),
     };
 
-    // 校验是否超出范围（NaN 也视为无效）
+    // Check for out of range (NaN also counts as invalid)
     const errors: string[] = [];
     const checkRange = (
       value: number,
@@ -232,7 +232,7 @@ export function AutoFailoverConfigPanel({
           </AlertDescription>
         </Alert>
 
-        {/* 重试与超时配置 */}
+        {/* Retry and timeout config */}
         <div className="space-y-4 rounded-lg border border-white/10 bg-subtle p-4">
           <h4 className="text-sm font-semibold">
             {t("proxy.autoFailover.retrySettings", "重试与超时设置")}
@@ -290,7 +290,7 @@ export function AutoFailoverConfigPanel({
           </div>
         </div>
 
-        {/* 超时配置 */}
+        {/* Timeout config */}
         <div className="space-y-4 rounded-lg border border-white/10 bg-subtle p-4">
           <h4 className="text-sm font-semibold">
             {t("proxy.autoFailover.timeoutSettings", "超时配置")}
@@ -380,7 +380,7 @@ export function AutoFailoverConfigPanel({
           </div>
         </div>
 
-        {/* 熔断器配置 */}
+        {/* Circuit breaker config */}
         <div className="space-y-4 rounded-lg border border-white/10 bg-subtle p-4">
           <h4 className="text-sm font-semibold">
             {t("proxy.autoFailover.circuitBreakerSettings", "熔断器配置")}
@@ -494,7 +494,7 @@ export function AutoFailoverConfigPanel({
           </div>
         </div>
 
-        {/* 操作按钮 */}
+        {/* Action buttons */}
         <div className="flex justify-end gap-2 pt-2">
           <Button
             variant="neutral"

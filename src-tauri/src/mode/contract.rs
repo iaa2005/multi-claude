@@ -1,8 +1,11 @@
-//! 客户端契约：代理模式下写进客户端文件的内容。
+//! Client contract: what is written into client files in proxy mode.
 //!
-//! 契约由路由供应商和本地代理地址决定。代理内切换时，新路由的契约和当前的摘要相同，
-//! 客户端文件就不读也不写，只换代理的上游；不同（独有字段、模型别名的 1M 标记、显示名
-//! 不同，或代理地址变了）时，在同一个操作里先改写客户端，再发布路由。
+//! The contract is determined by the routed provider and the local proxy address. On a switch
+//! within proxy mode, if the new route's contract has the same digest as the current one, the
+//! client files are neither read nor written and only the proxy's upstream changes; if it differs
+//! (different exclusive fields, 1M marker on model aliases, display names, or a changed proxy
+//! address), the client is rewritten first and then the route is published, within the same
+//! operation.
 
 use crate::live::engine::sha256_hex;
 use serde_json::{json, Map, Value};
@@ -19,8 +22,9 @@ fn key_of(parts: &Value) -> String {
     sha256_hex(&serde_json::to_vec(parts).expect("contract parts serialize"))
 }
 
-/// Claude Code：契约就是代理投影里的关键字段和独有字段。顶层关键字段只有聚合模式才有
-/// （`modelPicker`），没有时不进摘要，路由模式的契约和原来逐字节一致。
+/// Claude Code: the contract is the key fields and exclusive fields in the proxy projection.
+/// Top-level key fields exist only in aggregation mode (`modelPicker`); when absent they are not
+/// part of the digest, so the routing-mode contract is byte-for-byte the same as before.
 pub fn claude(projection: &ClaudeProjection) -> Contract {
     let mut parts = json!({
         "app": "claude",
@@ -38,7 +42,8 @@ pub fn claude(projection: &ClaudeProjection) -> Contract {
     }
 }
 
-/// Gemini CLI：代理地址、占位 Key 和路由供应商的模型名（都在投影里）。
+/// Gemini CLI: proxy address, placeholder Key and the routed provider's model name (all in the
+/// projection).
 pub fn gemini(projection: &GeminiProjection) -> Contract {
     Contract {
         version: CONTRACT_VERSION,
@@ -51,8 +56,9 @@ pub fn gemini(projection: &GeminiProjection) -> Contract {
     }
 }
 
-/// Grok Build：路由供应商的整张模型表（地址、Key 已换成本地代理的）。模型表里其余的键
-/// （模型名、窗口、推理摘要等）不同，客户端就要跟着改。
+/// Grok Build: the routed provider's whole model table (address and Key already replaced with the
+/// local proxy's). If the other keys in the model table (model name, window, reasoning summary,
+/// etc.) differ, the client has to be changed too.
 pub fn grok(projection: &GrokProjection) -> Contract {
     Contract {
         version: CONTRACT_VERSION,

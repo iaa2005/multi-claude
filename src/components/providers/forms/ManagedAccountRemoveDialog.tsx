@@ -18,11 +18,11 @@ export type ManagedAccountRemoveTarget =
 
 interface ManagedAccountRemoveDialogProps {
   target: ManagedAccountRemoveTarget | null;
-  /** 服务名：GitHub Copilot / ChatGPT / xAI */
+  /** Service name: GitHub Copilot / ChatGPT / xAI */
   serviceName: string;
-  /** 在用要删的账号的供应商（findManagedAccountUsers 的结果） */
+  /** Providers using the account to be deleted (result of findManagedAccountUsers) */
   users: ManagedAccountUser[];
-  /** 删掉这一个之后还剩别的账号：跟着默认账号的供应商会改用新的默认账号 */
+  /** Other accounts remain after deleting this one: providers following the default account will switch to the new default account */
   othersRemain: boolean;
   pending?: boolean;
   onConfirm: () => void;
@@ -30,8 +30,10 @@ interface ManagedAccountRemoveDialogProps {
 }
 
 /**
- * 删除授权中心账号的确认框：写清哪些供应商会受影响（照会话删除确认框的写法）。
- * 登录凭据删了就没了，确认键用红底。
+ * Confirmation dialog for deleting an auth center account: states clearly which
+ * providers are affected (written like the session delete confirmation).
+ * The login credentials are gone once deleted, so the confirm button has a red
+ * background.
  */
 export function ManagedAccountRemoveDialog({
   target,
@@ -46,7 +48,8 @@ export function ManagedAccountRemoveDialog({
   const one = target?.kind === "one";
   const count = target?.kind === "all" ? target.accountIds.length : 1;
 
-  // 只删一个、且还剩别的账号时，跟着默认账号的供应商不会坏，而是换到新的默认账号
+  // When deleting only one and other accounts remain, providers following the
+  // default account don't break but move to the new default account
   const moved = one && othersRemain ? users.filter((u) => u.viaDefault) : [];
   const broken =
     one && othersRemain ? users.filter((u) => !u.viaDefault) : users;
@@ -197,7 +200,7 @@ export function ManagedAccountRemoveDialog({
   );
 }
 
-/** 账号行上的「N 个供应商在用」；没有供应商在用时不显示 */
+/** "In use by N providers" on the account row; not shown when no provider uses it */
 export function ManagedAccountUsage({
   users,
 }: {

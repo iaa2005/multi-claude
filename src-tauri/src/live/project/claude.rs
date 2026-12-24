@@ -1,7 +1,9 @@
-//! Claude Code 的直连投影：供应商行 → `settings.json` 的关键字段和独有字段。
+//! Claude Code's direct-mode projection: provider row -> key fields and exclusive fields of
+//! `settings.json`.
 //!
-//! 行里其余的键（旧版回填进来的插件、hooks，深链带进来的超时设置等）不投影：它们归
-//! 用户和客户端，新版只从 live 里读写它们。
+//! The other keys in the row (plugins and hooks backfilled by older versions, timeout settings
+//! brought in by deep links, etc.) are not projected: they belong to the user and the client, and
+//! the new version only reads and writes them from live.
 
 use std::path::Path;
 
@@ -12,25 +14,28 @@ use crate::live::patch::json::{ClearScope, JsonPatch};
 use crate::live::patch::{KeyPath, LiveWriteError};
 use crate::live::residue;
 
-/// 旧 Bedrock API Key 预设把 Key 写在顶层 `apiKey`，Claude Code 读的是这个变量。
+/// Old Bedrock API Key presets wrote the Key at the top-level `apiKey`; Claude Code reads this
+/// variable.
 const BEDROCK_BEARER_ENV: &str = "AWS_BEARER_TOKEN_BEDROCK";
 
-/// 一个供应商在 `settings.json` 里拥有的键。
+/// The keys a provider owns in `settings.json`.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct ClaudeProjection {
-    /// 顶层的关键字段（`model`、`apiKeyHelper` 等）。
+    /// Top-level key fields (`model`, `apiKeyHelper`, etc.).
     pub top: Map<String, Value>,
-    /// `env` 里的关键字段（地址、凭据、模型名、协议选择器）。
+    /// Key fields in `env` (address, credentials, model names, protocol selectors).
     pub env: Map<String, Value>,
-    /// `env` 里的供应商独有字段（兼容开关、窗口值）。
+    /// Provider-exclusive fields in `env` (compatibility switches, window values).
     pub exclusive: Map<String, Value>,
 }
 
 impl ClaudeProjection {
-    /// 从供应商行（或编辑器里的完整配置）取出关键字段和独有字段。
+    /// Extract the key fields and exclusive fields from a provider row (or the full configuration
+    /// in the editor).
     ///
-    /// 存量的 Bedrock API Key 行在这里转换：选了 Bedrock、顶层有 `apiKey` 时，投影成
-    /// `env.AWS_BEARER_TOKEN_BEDROCK`（`env` 里已有就以它为准），行本身不改写。
+    /// Existing Bedrock API Key rows are converted here: when Bedrock is selected and there is a
+    /// top-level `apiKey`, it is projected as `env.AWS_BEARER_TOKEN_BEDROCK` (if `env` already has
+    /// it, that one wins). The row itself is not rewritten.
     pub fn of(settings: &Value) -> Self {
         let mut projection = Self::default();
         if let Some(root) = settings.as_object() {
@@ -80,12 +85,15 @@ impl ClaudeProjection {
     }
 }
 
-/// 以 live 为底切到 `target`：
-/// - 关键字段：一律清空，再写 `target` 的；
-/// - 独有字段：先删 `prev` 带进来、而且值没被改过的，再写 `target` 的；
-/// - 残留清理：删掉旧版下发过的有害窗口值，`target` 自己要写的键除外。
+/// Switch to `target` using live as the base:
+/// - Key fields: always cleared, then `target`'s are written;
+/// - Exclusive fields: first remove those brought in by `prev` whose values have not been changed,
+///   then write `target`'s;
+/// - Leftover cleanup: remove harmful window values issued by older versions, except keys that
+///   `target` writes itself.
 ///
-/// `prev` 是 live 当前对应的供应商（直连指针指向的那家）；没有就只做残留清理。
+/// `prev` is the provider that live currently corresponds to (the one the direct-mode pointer
+/// points to); if there is none, only leftover cleanup is done.
 pub fn direct_patch(prev: Option<&ClaudeProjection>, target: &ClaudeProjection) -> JsonPatch {
     let env = KeyPath::new(&["env"]);
     let outgoing = prev
@@ -113,8 +121,8 @@ pub fn direct_patch(prev: Option<&ClaudeProjection>, target: &ClaudeProjection) 
     }
 }
 
-/// 在内存里算出「切到 `target` 之后 `settings.json` 会是什么样」，不写盘。
-/// 编辑器显示和切换用的是同一个补丁。
+/// Compute in memory what `settings.json` would look like after "switching to `target`", without
+/// writing to disk. The editor display and switching use the same patch.
 pub fn project_onto(
     path: &Path,
     live: &Value,
@@ -126,12 +134,14 @@ pub fn project_onto(
     Ok(doc)
 }
 
-/// 把关键字段和独有字段存回供应商行：行里这两类键换成 `projection` 的，其余内容原样
-/// 保留（降级后旧版会整份使用这些行）。
+/// Save the key fields and exclusive fields back into the provider row: these two kinds of keys in
+/// the row are replaced with those of `projection`, and all other content is kept as is (after a
+/// downgrade, older versions use these rows as a whole).
 ///
-/// 存量 Bedrock API Key 行（顶层 `apiKey`，`env` 里没有 `AWS_BEARER_TOKEN_BEDROCK`）的 Key
-/// 仍存回顶层：投影把它挪进了 `env`，编辑器显示的也是 `env` 里的，但旧版的代理只从顶层
-/// 读，存进 `env` 的话降级后代理模式就找不到 Key。
+/// For existing Bedrock API Key rows (top-level `apiKey`, no `AWS_BEARER_TOKEN_BEDROCK` in `env`),
+/// the Key is still saved back at the top level: the projection moved it into `env`, and the
+/// editor shows the one in `env`, but the old version's proxy reads only the top level, so if it
+/// were saved into `env`, proxy mode would not find the Key after a downgrade.
 pub fn store_into_row(row: &Value, projection: &ClaudeProjection) -> Value {
     let legacy = legacy_bedrock_shape(row, projection);
     let projection = legacy.as_ref().unwrap_or(projection);
@@ -163,7 +173,7 @@ pub fn store_into_row(row: &Value, projection: &ClaudeProjection) -> Value {
         .apply_to(Path::new("provider settings"), &mut row)
         .is_err()
     {
-        // 行里的 `env` 不是对象：整个换成投影出来的 env。
+        // The row's `env` is not an object: replace it entirely with the projected env.
         if let Some(root) = row.as_object_mut() {
             root.insert("env".to_string(), Value::Object(Map::new()));
         }
@@ -174,8 +184,9 @@ pub fn store_into_row(row: &Value, projection: &ClaudeProjection) -> Value {
     row
 }
 
-/// 行是存量 Bedrock API Key 的写法、存回的内容还是 Bedrock 带 Key 时，把 Key 放回顶层
-/// `apiKey`（投影的反向转换）。
+/// When the row uses the existing Bedrock API Key form and the saved-back content is still Bedrock
+/// with a Key, put the Key back at the top-level `apiKey` (the reverse of the projection
+/// conversion).
 fn legacy_bedrock_shape(row: &Value, projection: &ClaudeProjection) -> Option<ClaudeProjection> {
     let legacy_row = row.get("apiKey").is_some()
         && row
@@ -195,54 +206,63 @@ fn legacy_bedrock_shape(row: &Value, projection: &ClaudeProjection) -> Option<Cl
     Some(projection)
 }
 
-/// 代理模式下写进客户端的凭据占位符。旧版只认这个字面值来识别接管态，不能改。
+/// The credential placeholder written into the client in proxy mode. Older versions recognize the
+/// takeover state only by this literal value, so it cannot be changed.
 pub const PROXY_TOKEN_PLACEHOLDER: &str = "PROXY_MANAGED";
 
-/// 代理契约里的稳定模型别名：客户端只看到这几个名字，真实模型由代理映射。
+/// The stable model aliases in the proxy contract: the client only sees these names, and the proxy
+/// maps them to real models.
 ///
-/// Claude Code 按别名查自己的模型表决定思考参数：`claude-haiku-4-5` 被当成可关思考的旧
-/// 模型，haiku 档会发 `thinking: disabled`，强制思考的上游直接拒（#8118）。别名要跟上
-/// 当代模型。
+/// Claude Code looks up the alias in its own model table to decide thinking parameters:
+/// `claude-haiku-4-5` is treated as an old model whose thinking can be turned off, so the haiku
+/// tier sends `thinking: disabled`, which upstreams that force thinking reject outright (#8118).
+/// Aliases must keep up with current models.
 const PROXY_HAIKU_ALIAS: &str = "claude-haiku-5-5";
 const PROXY_SONNET_ALIAS: &str = "claude-sonnet-5";
 const PROXY_OPUS_ALIAS: &str = "claude-opus-5";
 const PROXY_FABLE_ALIAS: &str = "claude-fable-5";
-// 写给 Claude Code 时沿用文档示例的大写形式；解析侧大小写不敏感。
+// When writing to Claude Code, keep the uppercase form used in the documentation examples;
+// parsing is case-insensitive.
 pub(crate) const ONE_M_MARKER_FOR_CLIENT: &str = "[1M]";
 
-/// 代理契约里怎么写凭据。
+/// How credentials are written in the proxy contract.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ProxyAuth {
-    /// 路由供应商的行里有 `ANTHROPIC_AUTH_TOKEN` / `ANTHROPIC_API_KEY` 就沿用同名键写占位
-    /// 符，都没有就写 `ANTHROPIC_AUTH_TOKEN`。
+    /// If the routed provider's row has `ANTHROPIC_AUTH_TOKEN` / `ANTHROPIC_API_KEY`, write the
+    /// placeholder under the same key name; if it has neither, write `ANTHROPIC_AUTH_TOKEN`.
     FollowRow,
-    /// 托管账号（Copilot、Codex、xAI）：只写一个键，两个都在会触发 Claude Code 的
-    /// 「Both ANTHROPIC_AUTH_TOKEN and ANTHROPIC_API_KEY set」警告（#4919）。
-    /// - Codex 系要 `ANTHROPIC_AUTH_TOKEN`，缺了会弹登录提示（#3784）；
-    /// - Copilot 默认也用 `ANTHROPIC_AUTH_TOKEN`：`ANTHROPIC_API_KEY` 占位会触发自定义 key
-    ///   确认框，默认选项是拒绝，之后就是未登录；只有表单显式选了 `ANTHROPIC_API_KEY`
-    ///   才用它，避开和 /login 的 key 冲突（#1049）。
+    /// Managed accounts (Copilot, Codex, xAI): write only one key; having both triggers Claude
+    /// Code's "Both ANTHROPIC_AUTH_TOKEN and ANTHROPIC_API_KEY set" warning (#4919).
+    /// - The Codex family needs `ANTHROPIC_AUTH_TOKEN`; without it a sign-in prompt pops up
+    ///   (#3784);
+    /// - Copilot also uses `ANTHROPIC_AUTH_TOKEN` by default: an `ANTHROPIC_API_KEY` placeholder
+    ///   triggers the custom key confirmation dialog, whose default option is to reject, after
+    ///   which you are not signed in; it is used only when the form explicitly selects
+    ///   `ANTHROPIC_API_KEY`, to avoid conflicting with the /login key (#1049).
     Managed { auth_token: bool },
 }
 
-/// Stack 模式下 Claude Code 四档别名都指向的模型：默认那家列表里的第一个
-/// （`mode::stack::claude_route_default`）。
+/// In Stack mode, the model that all four of Claude Code's tier aliases point to: the first one in
+/// the default provider's list (`mode::stack::claude_route_default`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct StackRoleModel<'a> {
-    /// 发布给客户端的 Stack id，1M 模型带 `[1M]`。
+    /// The Stack id published to the client; 1M models carry `[1M]`.
     pub id: &'a str,
-    /// 模型自己的显示名（不带供应商名）。
+    /// The model's own display name (without the provider name).
     pub name: &'a str,
 }
 
-/// 代理契约：代理模式下 `settings.json` 的关键字段和独有字段。
+/// Proxy contract: the key fields and exclusive fields of `settings.json` in proxy mode.
 ///
-/// - 关键字段：本地代理地址、占位凭据、按角色写的模型；其余关键字段（协议选择器、云凭据、
-///   `/model` 的选择等）一律清空，否则 Claude Code 会绕过代理；
-///   - 路由模式（`stack_default` 为 `None`）：稳定的 `claude-*` 别名，显示名跟着路由供应商，
-///     真实模型由代理映射；
-///   - Stack 模式：四档都写 `stack_default` 的 Stack id，请求直达默认那家的这个模型；
-/// - 独有字段：路由供应商的。它们在客户端发请求时生效，代理不能替它补上。
+/// - Key fields: local proxy address, placeholder credentials, models written per role; all other
+///   key fields (protocol selectors, cloud credentials, the `/model` selection, etc.) are always
+///   cleared, otherwise Claude Code would bypass the proxy;
+///   - Routing mode (`stack_default` is `None`): stable `claude-*` aliases, with display names
+///     following the routed provider; the proxy maps the real models;
+///   - Stack mode: all four tiers are written with the Stack id of `stack_default`, so requests go
+///     straight to this model of the default provider;
+/// - Exclusive fields: those of the routed provider. They take effect when the client sends
+///   requests, and the proxy cannot add them on its behalf.
 pub fn proxy_projection(
     route: &ClaudeProjection,
     proxy_url: &str,
@@ -291,12 +311,13 @@ pub fn proxy_projection(
     }
 }
 
-/// 按角色写的模型别名和显示名。
+/// Model aliases and display names written per role.
 ///
-/// 回落顺序：haiku 用自己的、再用 `ANTHROPIC_SMALL_FAST_MODEL`、再用 `ANTHROPIC_MODEL`；
-/// sonnet、opus 用自己的、再用 `ANTHROPIC_MODEL`、再用 `ANTHROPIC_SMALL_FAST_MODEL`；
-/// fable 没配就不写（映射侧会 fable→opus 降级，和官方一致）。上游模型带 1M 标记时，
-/// 别名也带上，Claude Code 才按 1M 计算窗口。
+/// Fallback order: haiku uses its own, then `ANTHROPIC_SMALL_FAST_MODEL`, then `ANTHROPIC_MODEL`;
+/// sonnet and opus use their own, then `ANTHROPIC_MODEL`, then `ANTHROPIC_SMALL_FAST_MODEL`; fable
+/// is not written if not configured (the mapping side downgrades fable->opus, same as official).
+/// When the upstream model carries the 1M marker, the alias carries it too, so that Claude Code
+/// computes the window as 1M.
 fn proxy_model_fields(env: &Map<String, Value>) -> Vec<(&'static str, String)> {
     let default_model = env_string(env, "ANTHROPIC_MODEL");
     let small_fast_model = env_string(env, "ANTHROPIC_SMALL_FAST_MODEL");
@@ -368,9 +389,10 @@ fn proxy_model_fields(env: &Map<String, Value>) -> Vec<(&'static str, String)> {
     fields
 }
 
-/// Stack 模式的四档：都写同一个 Stack id，显示名也一样。haiku 档不带 1M 标记（和路由契约
-/// 一样，haiku 别名不写 1M；去掉标记的 id 解析到同一个模型）。不写
-/// `CLAUDE_CODE_SUBAGENT_MODEL`：子代理跟随主模型，也就是用户在 `/model` 里选的。
+/// The four tiers in Stack mode: all are written with the same Stack id and the same display name.
+/// The haiku tier has no 1M marker (same as the routing contract, where the haiku alias is written
+/// without 1M; the id without the marker resolves to the same model). `CLAUDE_CODE_SUBAGENT_MODEL`
+/// is not written: subagents follow the main model, i.e. the one the user selected in `/model`.
 fn stack_model_fields(model: StackRoleModel<'_>) -> Vec<(&'static str, String)> {
     let haiku = model
         .id
@@ -515,7 +537,7 @@ mod tests {
             json!("fresh")
         );
 
-        // 没选 Bedrock 时顶层 apiKey 原样投影。
+        // When Bedrock is not selected, the top-level apiKey is projected as is.
         let plain = json!({ "apiKey": "k" });
         assert_eq!(ClaudeProjection::of(&plain).top["apiKey"], json!("k"));
     }
@@ -564,7 +586,7 @@ mod tests {
             json!({ "env": {} })
         );
 
-        // 用户在 live 里把它改成了 0：不是 MultiClaude 写的，保留。
+        // The user changed it to 0 in live: not written by MultiClaude, so keep it.
         let edited = json!({ "env": { "CLAUDE_CODE_DISABLE_ARTIFACT": "0" } });
         assert_eq!(
             project(&edited, Some(&kimi()), &official),
@@ -574,9 +596,11 @@ mod tests {
 
     #[test]
     fn gateway_compat_switches_reach_settings_json() {
-        // 回归：auto mode 的服务端分类器只有官方端点支持，网关场景的供应商行要带
-        // `CLAUDE_CODE_AUTO_MODE_SERVER=0`（官方文档给代理、网关的兼容选项）。
-        // 它此前不在独有字段清单里，行里写了也到不了 settings.json。
+        // Regression: auto mode's server-side classifier is supported only by the official
+        // endpoint, so provider rows for gateway scenarios must carry
+        // `CLAUDE_CODE_AUTO_MODE_SERVER=0` (the compatibility option the official docs give for
+        // proxies and gateways). It was not previously in the exclusive fields list, so even when
+        // written in the row it never reached settings.json.
         let gateway = json!({ "env": {
             "ANTHROPIC_BASE_URL": "https://gw.example",
             "ANTHROPIC_AUTH_TOKEN": "sk-gw",
@@ -589,7 +613,8 @@ mod tests {
         let out = project(&live, Some(&kimi()), &gateway);
         assert_eq!(out["env"]["CLAUDE_CODE_AUTO_MODE_SERVER"], json!("0"));
 
-        // 切回不带它的官方端点：值没被改过，跟着上一家走。
+        // Switching back to an official endpoint that does not carry it: the value was not
+        // changed, so it goes away with the previous provider.
         let live = json!({ "env": {
             "ANTHROPIC_BASE_URL": "https://gw.example",
             "ANTHROPIC_AUTH_TOKEN": "sk-gw",
@@ -604,7 +629,8 @@ mod tests {
 
     #[test]
     fn residue_goes_but_the_targets_own_value_stays_in_place() {
-        // 旧版给 Kimi 注入的 262144，上一家行里没有：残留清理兜住。
+        // 262144, injected into Kimi by older versions, is not in the previous provider's row:
+        // leftover cleanup catches it.
         let live = json!({ "env": {
             "CLAUDE_CODE_MAX_CONTEXT_TOKENS": "262144",
             "CLAUDE_CODE_AUTO_COMPACT_WINDOW": 262144,
@@ -616,7 +642,8 @@ mod tests {
             json!({ "env": { "DEBUG": "1" } })
         );
 
-        // 切入千问：它自己要写 983616，不能被残留清理删掉，也不挪位置。
+        // Switching to Qwen: it writes 983616 itself, so leftover cleanup must not delete it, and
+        // it is not moved either.
         let live = json!({ "env": {
             "CLAUDE_CODE_MAX_CONTEXT_TOKENS": "983616",
             "DEBUG": "1"
@@ -685,7 +712,7 @@ mod tests {
         assert_eq!(projected.env[BEDROCK_BEARER_ENV], "old-key");
         assert_eq!(store_into_row(&row, &projected), row, "round trip");
 
-        // 编辑器里改了 Key：新值还存回顶层。
+        // The Key was changed in the editor: the new value is still saved back at the top level.
         let mut edited = projected.clone();
         edited
             .env
@@ -694,7 +721,8 @@ mod tests {
         assert_eq!(stored["apiKey"], "new-key");
         assert!(stored["env"].get(BEDROCK_BEARER_ENV).is_none());
 
-        // 删了 Key、不再用 Bedrock、或者行本来就是 env 写法：按投影存。
+        // The Key was deleted, Bedrock is no longer used, or the row was already in env form:
+        // save according to the projection.
         let mut removed = projected.clone();
         removed.env.shift_remove(BEDROCK_BEARER_ENV);
         assert!(store_into_row(&row, &removed).get("apiKey").is_none());
@@ -752,7 +780,8 @@ mod tests {
         assert_eq!(env("CLAUDE_CODE_SUBAGENT_MODEL"), None);
         assert_eq!(env("ANTHROPIC_AUTH_TOKEN"), Some(PROXY_TOKEN_PLACEHOLDER));
 
-        // 路由模式照旧写 `claude-*` 别名和行里的子代理模型。
+        // Routing mode still writes the `claude-*` aliases and the subagent model from the row,
+        // as before.
         let routed = proxy_projection(&route, "http://127.0.0.1:15721", ProxyAuth::FollowRow, None);
         assert_eq!(
             routed.env["ANTHROPIC_DEFAULT_SONNET_MODEL"],

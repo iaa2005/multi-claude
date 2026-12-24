@@ -39,7 +39,7 @@ export interface PromptMoreItem {
   key: string;
   label: ReactNode;
   onSelect: () => void;
-  /** 不能点时写原因（菜单里的原因写成看得见的第二行） */
+  /** When not clickable, state the reason (the reason in menus is written as a visible second line) */
   reason?: string;
 }
 
@@ -47,14 +47,14 @@ interface PromptPageFrameProps {
   app: AppId;
   apps: AppId[];
   onAppChange: (app: AppId) => void;
-  /** 有未保存的抽屉 / 正在写入时不能换应用 */
+  /** Cannot switch apps while there is an unsaved drawer / writing is in progress */
   appSwitchDisabled?: boolean;
-  /** 当前应用的条数（列表里现成的，不另外查） */
+  /** Entry count of the current app (already available from the list, not queried separately) */
   count: number;
   help: { title: string; text: string };
   primary?: { label: string; onClick: () => void; disabled?: boolean } | null;
   moreItems: PromptMoreItem[];
-  /** 应用下拉右边的附加控件（Pi 的三段分段） */
+  /** Extra control on the right of the app dropdown (Pi's three-way segment) */
   segments?: ReactNode;
   target?: { label: string; path: string; meta?: string } | null;
   search?: {
@@ -62,7 +62,7 @@ interface PromptPageFrameProps {
     onChange: (value: string) => void;
     placeholder: string;
     ariaLabel: string;
-    /** 搜索时读给屏幕阅读器的结果数 */
+    /** Number of results read to screen readers when searching */
     resultCount?: number;
     width?: number;
   } | null;
@@ -70,7 +70,7 @@ interface PromptPageFrameProps {
   children: ReactNode;
 }
 
-/** 提示词全局页的页头 + 工具行（Prompts.dc.html 第 48–137 行）。 */
+/** Header + toolbar of the global prompt page (Prompts.dc.html lines 48–137). */
 export function PromptPageFrame({
   app,
   apps,
@@ -233,7 +233,8 @@ function PromptAppPicker({
 }) {
   const { t } = useTranslation();
   const [open, setOpen] = useState(false);
-  // 弹层里每个应用的条数：打开时才读，读的是和应用页页头入口同一份缓存
+  // Entry count per app in the popover: read only when opened, using the same
+  // cache as the header entry of the app page
   const counts = useQueries({
     queries: apps.map((id) => ({
       queryKey: promptKeys.list(id),

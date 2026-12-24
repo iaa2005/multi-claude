@@ -11,8 +11,9 @@ import {
 import { cn } from "@/lib/utils";
 
 /**
- * 通知条（v7 AUTHORING「通知条」）：圆角 10，左侧 16px 图标，不用左边框强调色。
- * 应用页的通知槽（NoticeSlot）里排成一列，按严重程度从上到下。
+ * Notice bar (v7 AUTHORING "通知条" (Notice bar)): radius 10, a 16px icon on the
+ * left, no left border accent color. Stacked in one column in the app page's
+ * notice slot (NoticeSlot), top to bottom by severity.
  */
 export type NoticeTone =
   | "neutral"
@@ -45,13 +46,13 @@ const TONE: Record<
 export interface NoticeProps {
   tone?: NoticeTone;
   icon?: LucideIcon;
-  /** 第一行，13px */
+  /** First line, 13px */
   title: React.ReactNode;
-  /** 第二行，12px --text-2 */
+  /** Second line, 12px --text-2 */
   children?: React.ReactNode;
-  /** 右侧按钮（用 Button size="compact"） */
+  /** Button on the right (use Button size="compact") */
   actions?: React.ReactNode;
-  /** 可关闭时传；关闭按钮的无障碍名字 */
+  /** Pass when closable; the accessible name of the close button */
   onDismiss?: () => void;
   dismissLabel?: string;
   className?: string;
@@ -73,7 +74,8 @@ export function Notice({
     <div
       className={cn(
         "flex gap-2.5 rounded-panel py-2.5 pe-3.5 ps-[19px] text-body text-fg-1",
-        // 只有一行时整行上下居中；有第二行时图标对齐第一行
+        // With only one line, the whole row is vertically centered; with a
+        // second line, the icon aligns with the first line
         children ? "items-start" : "items-center",
         style.box,
         className,
@@ -110,8 +112,9 @@ export function Notice({
 }
 
 /**
- * 通知槽：一直渲染的 role="status" 容器（R4），操作后出现的提示放进来才会被读出。
- * 页面一打开就在的提示不要用 role="alert"。
+ * Notice slot: an always-rendered role="status" container (R4), so that hints
+ * appearing after an action are read out when put in. Don't use role="alert"
+ * for hints present as soon as the page opens.
  */
 export function NoticeSlot({
   children,

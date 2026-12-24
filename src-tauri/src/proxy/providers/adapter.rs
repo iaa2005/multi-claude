@@ -1,29 +1,30 @@
 //! Provider Adapter Trait
 //!
-//! 定义供应商适配器的统一接口，抽象不同上游供应商的处理逻辑。
+//! Defines a unified interface for provider adapters, abstracting the handling logic of different
+//! upstream providers.
 
 use super::auth::AuthInfo;
 use crate::provider::Provider;
 use crate::proxy::error::ProxyError;
 use serde_json::Value;
 
-/// 供应商适配器 Trait
+/// Provider adapter trait
 ///
-/// 所有供应商适配器都需要实现此 trait，提供统一的接口来处理：
-/// - URL 构建
-/// - 认证信息提取和头部注入
-/// - 请求/响应格式转换（可选）
+/// All provider adapters need to implement this trait, providing a unified interface to handle:
+/// - URL building
+/// - Extracting auth info and injecting headers
+/// - Request/response format conversion (optional)
 pub trait ProviderAdapter: Send + Sync {
-    /// 适配器名称（用于日志和调试）
+    /// Adapter name (for logs and debugging)
     fn name(&self) -> &'static str;
 
-    /// 从 Provider 配置中提取 base_url
+    /// Extract base_url from the Provider config
     fn extract_base_url(&self, provider: &Provider) -> Result<String, ProxyError>;
 
-    /// 从 Provider 配置中提取认证信息
+    /// Extract auth info from the Provider config
     fn extract_auth(&self, provider: &Provider) -> Option<AuthInfo>;
 
-    /// 构建请求 URL
+    /// Build the request URL
     fn build_url(&self, base_url: &str, endpoint: &str) -> String;
 
     /// Return auth headers as `(name, value)` pairs.
@@ -39,17 +40,17 @@ pub trait ProviderAdapter: Send + Sync {
         auth: &AuthInfo,
     ) -> Result<Vec<(http::HeaderName, http::HeaderValue)>, ProxyError>;
 
-    /// 是否需要格式转换
+    /// Whether format conversion is needed
     fn needs_transform(&self, _provider: &Provider) -> bool {
         false
     }
 
-    /// 转换请求体
+    /// Convert the request body
     fn transform_request(&self, body: Value, _provider: &Provider) -> Result<Value, ProxyError> {
         Ok(body)
     }
 
-    /// 转换响应体
+    /// Convert the response body
     #[allow(dead_code)]
     fn transform_response(&self, body: Value) -> Result<Value, ProxyError> {
         Ok(body)

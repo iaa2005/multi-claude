@@ -2,8 +2,10 @@ import { releaseUrl } from "@/config/project";
 import { compareVersions } from "@/lib/version";
 
 /**
- * 更新摘要：每个版本一份 `src/whats-new/<version>.json`，构建时打进安装包。
- * 新版安装包天然带着它自己和之前所有版本的摘要，弹窗不联网。格式见同目录 README。
+ * Update summaries: one `src/whats-new/<version>.json` per version, packed into
+ * the installer at build time. A new installer naturally carries the summaries
+ * of itself and all previous versions, so the popup needs no network. See the
+ * README in the same directory for the format.
  */
 
 export const WHATS_NEW_ITEM_TYPES = ["new", "fix", "improve"] as const;
@@ -19,7 +21,7 @@ export type WhatsNewItem = { type: WhatsNewItemType } & Record<
 
 export interface WhatsNewEntry {
   version: string;
-  /** 空数组 = 这一版不弹窗（纯构建、CI 之类的版本） */
+  /** Empty array = no popup for this version (pure build, CI-type versions) */
   items: WhatsNewItem[];
 }
 
@@ -28,12 +30,12 @@ const modules = import.meta.glob<WhatsNewEntry>("../whats-new/*.json", {
   import: "default",
 });
 
-/** 所有版本的摘要，新到旧 */
+/** Summaries of all versions, newest to oldest */
 export const WHATS_NEW_ENTRIES: WhatsNewEntry[] = Object.values(modules).sort(
   (a, b) => compareVersions(b.version, a.version),
 );
 
-/** 当前版本比记录的已看版本新（或从没记录过）：需要处理一次 */
+/** The current version is newer than the recorded seen version (or nothing was ever recorded): needs handling once */
 export function isNewerThanSeen(
   current: string,
   seen: string | undefined,
@@ -42,8 +44,10 @@ export function isNewerThanSeen(
 }
 
 /**
- * 启动弹窗要显示的版本：`(seen, current]` 里有内容的版本，新到旧。
- * 没有记录（从还没有这个功能的版本升上来）时不知道起点，只显示当前版本。
+ * Versions to show in the startup popup: versions with content in `(seen,
+ * current]`, newest to oldest. With no record (upgraded from a version without
+ * this feature) the starting point is unknown, so show only the current
+ * version.
  */
 export function entriesSince(
   entries: WhatsNewEntry[],
@@ -60,7 +64,7 @@ export function entriesSince(
   });
 }
 
-/** 关于页手动查看：不超过当前版本、有内容的版本，新到旧 */
+/** Manual viewing on the about page: versions not exceeding the current one and having content, newest to oldest */
 export function entriesUpTo(
   entries: WhatsNewEntry[],
   current: string,
@@ -72,8 +76,9 @@ export function entriesUpTo(
 }
 
 /**
- * 看过之后要记下的版本：只往高记。降级后不把记录改低，
- * 再升回来时看过的版本不会重复出现。
+ * The version to record after viewing: only record upward. Do not lower the
+ * record after a downgrade, so versions already seen do not reappear when
+ * upgrading again.
  */
 export function markSeen(
   seen: string | undefined,
@@ -89,7 +94,7 @@ export function resolveWhatsNewLanguage(language: string): WhatsNewLanguage {
     : "en";
 }
 
-/** MultiClaude 的更新日志就是 GitHub Releases：不带版本是列表页，带版本是那个 tag 的页面。 */
+/** MultiClaude's changelog is GitHub Releases: without a version it is the list page, with a version it is the page of that tag. */
 export function changelogUrl(
   _language: WhatsNewLanguage,
   version?: string,

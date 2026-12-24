@@ -65,12 +65,12 @@ pub enum ProxyError {
     #[error("超时: {0}")]
     Timeout(String),
 
-    /// 流式响应空闲超时
+    /// Streaming response idle timeout
     #[allow(dead_code)]
     #[error("流式响应空闲超时: {0}秒无数据")]
     StreamIdleTimeout(u64),
 
-    /// 认证错误
+    /// Auth error
     #[error("认证失败: {0}")]
     AuthError(String),
 
@@ -89,13 +89,14 @@ impl IntoResponse for ProxyError {
                 let http_status =
                     StatusCode::from_u16(*upstream_status).unwrap_or(StatusCode::BAD_GATEWAY);
 
-                // 尝试解析上游响应体为 JSON，如果失败则包装为字符串
+                // Try to parse the upstream response body as JSON; wrap it as a string if that
+                // fails
                 let error_body = if let Some(body_str) = upstream_body {
                     if let Ok(json_body) = serde_json::from_str::<serde_json::Value>(body_str) {
-                        // 上游返回的是 JSON，直接透传
+                        // The upstream returned JSON; pass it through directly
                         json_body
                     } else {
-                        // 上游返回的不是 JSON，包装为错误消息
+                        // The upstream returned non-JSON; wrap it as an error message
                         json!({
                             "error": {
                                 "message": body_str,
@@ -180,18 +181,18 @@ impl IntoResponse for ProxyError {
     }
 }
 
-/// 错误分类
+/// Error classification
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ErrorCategory {
-    /// 可重试错误（网络问题、5xx）
-    Retryable, // 网络超时、5xx 错误
-    /// 不可重试错误（4xx、认证失败）
-    NonRetryable, // 认证失败、参数错误、4xx 错误
+    /// Retryable errors (network problems, 5xx)
+    Retryable, // Network timeouts, 5xx errors
+    /// Non-retryable errors (4xx, auth failure)
+    NonRetryable, // Auth failure, bad parameters, 4xx errors
     #[allow(dead_code)]
-    ClientAbort, // 客户端主动中断
+    ClientAbort, // Client aborted
 }
 
-/// 判断错误是否可重试
+/// Determine whether the error is retryable
 #[allow(dead_code)]
 pub fn categorize_error(error: &reqwest::Error) -> ErrorCategory {
     if error.is_timeout() || error.is_connect() {

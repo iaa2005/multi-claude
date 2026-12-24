@@ -15,11 +15,13 @@ function deepCloneFallback<T>(value: T): T {
 
   const cloned = {} as T;
   Object.keys(value).forEach((key) => {
-    // `cloned["__proto__"] = …` 走的是 setter，会替换 cloned 自己的原型而不是
-    // 新增一个自有属性。这不会污染全局 `Object.prototype`（已实测），但会让克隆体
-    // 凭空读得到源对象里那些键，是个难查的幽灵属性。`structuredClone` 把
-    // `__proto__` 当普通数据键原样保留，两条路径的行为因此不一致——跳过它，
-    // 让 fallback 与主路径对齐。
+    // `cloned["__proto__"] = …` goes through the setter and replaces cloned's
+    // own prototype instead of adding an own property. This doesn't pollute the
+    // global `Object.prototype` (verified), but it lets the clone read those
+    // keys of the source object out of nowhere, a ghost property that is hard
+    // to track down. `structuredClone` keeps `__proto__` as is as an ordinary
+    // data key, so the two paths behave inconsistently: skip it to make the
+    // fallback match the main path.
     if (key === "__proto__") return;
     cloned[key as keyof T] = deepCloneFallback(value[key as keyof T]);
   });

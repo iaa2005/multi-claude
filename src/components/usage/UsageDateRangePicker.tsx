@@ -121,7 +121,8 @@ export function UsageDateRangePicker({
   const prevMonthLabel = t("usage.prevMonth", { defaultValue: "上个月" });
   const nextMonthLabel = t("usage.nextMonth", { defaultValue: "下个月" });
   const [activeField, setActiveField] = useState<DraftField>("start");
-  // 「全部」的起点是 0，日历草稿改从结束日往前 30 天开始，避免跳到 1970 年
+  // The start of 「全部」 (All) is 0, so the calendar draft starts 30 days before
+  // the end date instead, to avoid jumping to 1970
   const resolvedRange = useMemo(
     () => resolveCalendarRange(selection),
     [selection],
@@ -444,7 +445,7 @@ export function UsageDateRangePicker({
                   <ChevronLeft className="h-3.5 w-3.5" />
                 </Button>
               </HoverTip>
-              {/* 点月份标题跳回本月：动作不在字面上，用 HoverTip 说明 */}
+              {/* Clicking the month title jumps back to the current month: the action is not evident from the text, so it is explained with HoverTip */}
               <HoverTip
                 content={t("usage.presetToday", { defaultValue: "当天" })}
               >

@@ -1,12 +1,16 @@
-//! 供应商的自定义图标。
+//! Custom icons for providers.
 //!
-//! `providers.icon` 原本只存内置图标名，用户上传的图片也存在这一列：前端把图片缩成
-//! 小尺寸 PNG，以 `data:image/png;base64,…` 的形式写进来，随行数据一起同步、复制。
-//! 原始文件（SVG、带 EXIF 的 JPEG 等）不进库。保存时用 [`validate_icon`] 完整解码一遍；
-//! SQL 导入和云同步不经过保存，由 [`strip_invalid_custom_icons`] 在暂存库里清理
-//! （`providers` 表、settings 里的统一供应商 JSON 和「我的图标」库都要清）。
-//! 「我的图标」是用户上传过的图片，存在 settings 的 `custom_icons` 键下，供选择器复用。
-//! 前端渲染时另有一道同样的长度、宽高检查兜底（`src/utils/customIcon.ts`）。
+//! `providers.icon` originally stored only built-in icon names, and user-uploaded images go into
+//! the same column: the frontend shrinks the image to a small PNG and writes it as
+//! `data:image/png;base64,…`, so it syncs and copies along with the row data.
+//! The original files (SVG, JPEG with EXIF, etc.) don't go into the database. On save,
+//! [`validate_icon`] fully decodes it once; SQL import and cloud sync don't go through saving, so
+//! [`strip_invalid_custom_icons`] cleans them in the staging database (the `providers` table, the
+//! universal provider JSON in settings and the "My icons" library all need cleaning).
+//! "My icons" are images the user has uploaded before, stored under the `custom_icons` key in
+//! settings for the picker to reuse.
+//! When rendering, the frontend has another check of the same length, width and height as a safety
+//! net (`src/utils/customIcon.ts`).
 
 use std::io::Cursor;
 
@@ -16,28 +20,34 @@ use rusqlite::{params, Connection, OptionalExtension};
 use crate::database::{CustomIconEntry, Database, CUSTOM_ICONS_KEY};
 use crate::error::AppError;
 
-/// 自定义图标的前缀，和前端 `src/utils/customIcon.ts` 的 `CUSTOM_ICON_PREFIX` 一致。
+/// Prefix of custom icons, matching `CUSTOM_ICON_PREFIX` in the frontend
+/// `src/utils/customIcon.ts`.
 pub const CUSTOM_ICON_PREFIX: &str = "data:image/png;base64,";
 
-/// 整个 data URI 的长度上限，和前端的 `MAX_CUSTOM_ICON_LENGTH` 一致。
-/// 前端输出 96×96 的 PNG，最坏情况（不可压缩）base64 后约 50 KB。
+/// Length limit of the whole data URI, matching the frontend's `MAX_CUSTOM_ICON_LENGTH`.
+/// The frontend outputs a 96×96 PNG, which in the worst case (incompressible) is about 50 KB after
+/// base64.
 pub const MAX_CUSTOM_ICON_LENGTH: usize = 64 * 1024;
 
-/// PNG 宽高上限，和前端的 `MAX_CUSTOM_ICON_DIMENSION` 一致。前端只输出 96×96，留出余量即可。
+/// PNG width/height limit, matching the frontend's `MAX_CUSTOM_ICON_DIMENSION`. The frontend only
+/// outputs 96×96, so just leave some headroom.
 const MAX_CUSTOM_ICON_DIMENSION: u32 = 256;
 
-/// 解码时允许分配的内存：256×256 的 16 位 RGBA 是 512 KiB，留一倍余量
+/// Memory allowed to be allocated while decoding: 256×256 16-bit RGBA is 512 KiB, with double the
+/// headroom
 const DECODE_LIMIT_BYTES: usize = 1024 * 1024;
 
-/// 是不是自定义图标（任何 `data:` 开头的值都算，交给 [`validate_icon`] 判断是否合法）。
+/// Whether it is a custom icon (any value starting with `data:` counts; [`validate_icon`] decides
+/// whether it is valid).
 pub fn is_custom_icon(icon: &str) -> bool {
     icon.starts_with("data:")
 }
 
-/// 保存供应商前校验 `icon`。
+/// Validate `icon` before saving a provider.
 ///
-/// 只管 `data:` 开头的值；其余字符串照旧当图标名放行（找不到对应内置图标时前端显示首字母），
-/// 否则库里已有的旧值会让用户连编辑都保存不了。
+/// Only handles values starting with `data:`; other strings are let through as icon names as
+/// before (the frontend shows the first letter when there is no matching built-in icon), otherwise
+/// old values already in the database would keep users from even saving edits.
 pub fn validate_icon(icon: Option<&str>) -> Result<(), AppError> {
     match icon {
         Some(icon) if is_custom_icon(icon) && !is_valid_custom_icon(icon) => {
@@ -51,7 +61,8 @@ pub fn validate_icon(icon: Option<&str>) -> Result<(), AppError> {
     }
 }
 
-/// 完整解码一遍：签名、块校验和、像素数据都要完好，宽高在上限内，解码内存有上限。
+/// Fully decode once: signature, chunk checksums and pixel data must all be intact, width and
+/// height within limits, and decoding memory bounded.
 fn is_valid_custom_icon(icon: &str) -> bool {
     if icon.len() > MAX_CUSTOM_ICON_LENGTH {
         return false;
@@ -72,7 +83,7 @@ fn is_valid_custom_icon(icon: &str) -> bool {
         return false;
     };
     let (width, height) = reader.info().size();
-    // 先看宽高再分配像素缓冲区
+    // Check width and height before allocating the pixel buffer
     if width == 0
         || height == 0
         || width > MAX_CUSTOM_ICON_DIMENSION
@@ -87,12 +98,14 @@ fn is_valid_custom_icon(icon: &str) -> bool {
     reader.next_frame(&mut buf).is_ok() && reader.finish().is_ok()
 }
 
-/// SQL 导入、云同步在替换主库前调用：把暂存库里不合格的自定义图标清空（退回首字母），
-/// 其余数据原样保留，不让一个坏图标挡住整份备份。返回清掉的个数。
+/// Called by SQL import and cloud sync before replacing the main database: clear the invalid
+/// custom icons in the staging database (falling back to the first letter), keeping the rest of
+/// the data as is, so one bad icon doesn't block the whole backup. Returns the number cleared.
 ///
-/// 图标存在三处：`providers.icon` 列、settings 表 `universal_providers` 键下的 JSON
-/// （统一供应商，同步到应用时会原样复制给子供应商），以及 `custom_icons` 键下的图标库
-/// （选中后原样写进供应商）。三处都要清。
+/// Icons live in three places: the `providers.icon` column, the JSON under the
+/// `universal_providers` key of the settings table (universal providers, copied as is to child
+/// providers when synced to apps), and the icon library under the `custom_icons` key (written into
+/// a provider as is once selected). All three need cleaning.
 pub fn strip_invalid_custom_icons(conn: &Connection) -> Result<usize, AppError> {
     let db_err = |e: rusqlite::Error| AppError::Database(e.to_string());
 
@@ -129,8 +142,9 @@ pub fn strip_invalid_custom_icons(conn: &Connection) -> Result<usize, AppError> 
     Ok(stripped)
 }
 
-/// 按 JSON 原样改写，不经过 `UniversalProvider` 结构体：较新版本写进来的未知字段要保留。
-/// JSON 解析不了就不动，交给读取它的地方报错。
+/// Rewrite the JSON as is, without going through the `UniversalProvider` struct: unknown fields
+/// written by newer versions must be preserved.
+/// If the JSON can't be parsed, leave it alone and let whoever reads it report the error.
 fn strip_invalid_universal_icons(conn: &Connection) -> Result<usize, AppError> {
     let db_err = |e: rusqlite::Error| AppError::Database(e.to_string());
     let raw: Option<String> = conn
@@ -175,8 +189,9 @@ fn strip_invalid_universal_icons(conn: &Connection) -> Result<usize, AppError> {
     Ok(stripped)
 }
 
-/// 图标库里 `data` 不是合格自定义图标的条目整条删掉。和统一供应商一样按 JSON 改写，
-/// 保留其余条目的未知字段；数组解析不了就不动（读取时按空库处理）。
+/// Delete entries in the icon library whose `data` is not a valid custom icon entirely. As with
+/// universal providers, rewrite as JSON and keep the unknown fields of the remaining entries; if
+/// the array can't be parsed, leave it alone (it is treated as an empty library when read).
 fn strip_invalid_library_icons(conn: &Connection) -> Result<usize, AppError> {
     let db_err = |e: rusqlite::Error| AppError::Database(e.to_string());
     let raw: Option<String> = conn
@@ -214,16 +229,17 @@ fn strip_invalid_library_icons(conn: &Connection) -> Result<usize, AppError> {
     Ok(stripped)
 }
 
-// --- 我的图标（图标库） ---
+// --- My icons (icon library) ---
 
-/// 图标库条目数上限：每张 96×96 的 PNG 一般几 KB，最坏不到 64 KiB，整个库都存在一个
-/// settings 值里，打开选择器时一次读出
+/// Limit on the number of icon library entries: each 96×96 PNG is usually a few KB, under 64 KiB
+/// at worst, and the whole library lives in one settings value, read at once when the picker opens
 pub const MAX_LIBRARY_ICONS: usize = 100;
 
-/// 名称长度上限（按字符数）
+/// Name length limit (in characters)
 pub const MAX_LIBRARY_NAME_CHARS: usize = 64;
 
-/// [`add_library_icon`] 的结果：同一张图已经在库里时返回原条目，`existed` 为 true
+/// Result of [`add_library_icon`]: when the same image is already in the library, the original
+/// entry is returned and `existed` is true
 #[derive(Debug, Clone, serde::Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AddLibraryIconResult {
@@ -262,8 +278,9 @@ pub fn list_library_icons(db: &Database) -> Result<Vec<CustomIconEntry>, AppErro
     db.get_custom_icons()
 }
 
-/// 存进图标库，新的排在最前面。图片和供应商保存时一样完整校验；同一张图已经在库里时
-/// 不重复存，返回原条目（名称不改）。
+/// Store into the icon library, newest first. The image is fully validated just as when saving a
+/// provider; if the same image is already in the library it isn't stored again and the original
+/// entry is returned (name unchanged).
 pub fn add_library_icon(
     db: &Database,
     name: &str,
@@ -323,8 +340,9 @@ pub fn rename_library_icon(
     Ok(renamed)
 }
 
-/// 只删图标库里的条目，已经选了这张图的供应商自己存着图片，不受影响。
-/// 条目已经不在（比如另一台设备删了又同步过来）时什么都不做。
+/// Only delete the icon library entry; providers that already picked this image store it
+/// themselves and are unaffected.
+/// If the entry no longer exists (e.g. another device deleted it and it synced over), do nothing.
 pub fn delete_library_icon(db: &Database, id: &str) -> Result<(), AppError> {
     let mut icons = db.get_custom_icons()?;
     let before = icons.len();
@@ -339,7 +357,7 @@ pub fn delete_library_icon(db: &Database, id: &str) -> Result<(), AppError> {
 mod tests {
     use super::*;
 
-    /// 用真正的编码器生成一张 PNG
+    /// Generate a PNG with a real encoder
     fn encode_png(width: u32, height: u32) -> Vec<u8> {
         let mut out = Vec::new();
         {
@@ -364,7 +382,8 @@ mod tests {
     fn accepts_builtin_names_and_empty() {
         assert!(validate_icon(None).is_ok());
         assert!(validate_icon(Some("claude")).is_ok());
-        // 库里可能有旧版深链接写进来的任意字符串，编辑时不能因此保存失败
+        // The database may contain arbitrary strings written by older deep links, and editing
+        // must not fail to save because of them
         assert!(validate_icon(Some("https://example.com/logo.png")).is_ok());
     }
 
@@ -376,13 +395,13 @@ mod tests {
     #[test]
     fn rejects_truncated_or_header_only_png() {
         let png = encode_png(96, 96);
-        // 只有签名 + IHDR，没有像素数据
+        // Only signature + IHDR, no pixel data
         assert!(validate_icon(Some(&data_uri(&png[..33]))).is_err());
-        // 像素数据截了一半
+        // Pixel data cut off halfway
         assert!(validate_icon(Some(&data_uri(&png[..png.len() / 2]))).is_err());
-        // 缺 IEND
+        // Missing IEND
         assert!(validate_icon(Some(&data_uri(&png[..png.len() - 12]))).is_err());
-        // 改坏一个字节，块校验和对不上
+        // Corrupt one byte, so the chunk checksum no longer matches
         let mut corrupted = png.clone();
         let mid = corrupted.len() / 2;
         corrupted[mid] ^= 0xff;
@@ -532,7 +551,7 @@ mod tests {
         assert!(!added.existed);
         assert_eq!(added.icon.name, "Relay");
 
-        // 同一张图不重复存，名称也不改
+        // The same image isn't stored twice, and the name isn't changed either
         let again = add_library_icon(&db, "Other", &first).unwrap();
         assert!(again.existed);
         assert_eq!(again.icon.id, added.icon.id);

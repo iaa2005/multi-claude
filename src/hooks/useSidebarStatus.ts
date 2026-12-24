@@ -15,9 +15,9 @@ import type { AppMode } from "@/types/proxy";
 
 export interface AppNavStatus {
   mode: AppMode;
-  /** Claude Desktop 的当前供应商走模型映射（需要路由服务） */
+  /** Claude Desktop's current provider uses model mapping (needs the routing service) */
   mapping: boolean;
-  /** 需要处理：在路由 / 聚合 / 映射，但路由服务没在运行 */
+  /** Needs attention: in routing / aggregation / mapping, but the routing service isn't running */
   alert: boolean;
 }
 
@@ -29,11 +29,13 @@ const MANAGED_AUTH_PROVIDERS: ManagedAuthProvider[] = [
 ];
 
 /**
- * 侧栏需要的状态：每个应用的模式标签和提醒、今日花费、授权中心是否有账号要重新登录。
+ * State the sidebar needs: each app's mode label and alerts, today's spend, and
+ * whether any account in the auth center needs to log in again.
  */
 export function useSidebarStatus() {
   const { data: proxyStatus } = useProxyStatusQuery();
-  // 和应用页的模式行同一份数据（["providers", app, "mode"]），进出模式时一起刷新
+  // Same data as the mode row of the app page (["providers", app, "mode"]),
+  // refreshed together on entering and leaving a mode
   const modeQueries = useQueries({
     queries: PROXY_APP_IDS.map((app) => ({
       queryKey: ["providers", app, "mode"],
@@ -91,7 +93,7 @@ export function useSidebarStatus() {
           mode !== "direct" && proxyStatus !== undefined && !serviceRunning,
       };
     };
-    // modes 是每次渲染新建的数组，用 modeKey 判断变化
+    // modes is a new array on every render; use modeKey to detect changes
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [desktopMapping, proxyStatus, serviceRunning, modeKey]);
 

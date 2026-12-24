@@ -8,7 +8,7 @@ import { extractErrorMessage } from "@/utils/errorUtils";
 import type { PromptMoreItem } from "./PromptPageFrame";
 import { copyText, promptFileName, showPromptToast } from "./promptUtils";
 
-/** 提示词页公用：目标文件位置、写完刷新别处的缓存、复制到其他应用。 */
+/** Common to the prompt page: target file location, refreshing other caches after writing, copying to other apps. */
 export function usePromptPageCommon(appId: AppId) {
   const { t } = useTranslation();
   const queryClient = useQueryClient();
@@ -54,7 +54,7 @@ export function usePromptPageCommon(appId: AppId) {
   return { location, fileName, displayPath, invalidate, moreItems };
 }
 
-/** 启用 / 停用后 toast 的第二行：Hermes 写会话何时生效，Pi 写 /reload。 */
+/** Second line of the toast after enable / disable: Hermes says when the session takes effect, Pi says /reload. */
 export function toggleEffectText(
   t: (key: string) => string,
   appId: AppId,

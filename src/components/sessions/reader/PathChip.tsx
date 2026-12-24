@@ -11,13 +11,13 @@ import { highlightText } from "../utils";
 
 const MAX_DISPLAY_LENGTH = 48;
 
-/** 把 `file://` URL 转成本地路径；不是 file URL 时原样返回 */
+/** Convert a `file://` URL to a local path; returned as is when not a file URL */
 export const fileUrlToPath = (value: string) => {
   if (!/^file:\/\//i.test(value)) return value;
   try {
     const url = new URL(value);
     const pathname = decodeURIComponent(url.pathname);
-    // file:///C:/foo → /C:/foo，去掉盘符前多余的斜杠
+    // file:///C:/foo → /C:/foo, remove the extra slash before the drive letter
     const local = /^\/[A-Za-z]:[\\/]/.test(pathname)
       ? pathname.slice(1)
       : pathname;
@@ -28,8 +28,9 @@ export const fileUrlToPath = (value: string) => {
 };
 
 /**
- * 缩短显示用路径：位于 projectDir 下时显示相对路径，位于用户目录下时
- * 换成 `~`，仍然过长则只保留最后三段。
+ * Shorten a path for display: show a relative path when under projectDir,
+ * replace with `~` when under the user directory, and if still too long keep
+ * only the last three segments.
  */
 export const shortenPath = (path: string, projectDir?: string) => {
   const normalized = path.replace(/\\/g, "/");
@@ -51,27 +52,27 @@ export const shortenPath = (path: string, projectDir?: string) => {
   return segments.length > 3 ? `…/${segments.slice(-3).join("/")}` : display;
 };
 
-/** 默认的「在 Finder 中显示」：调用后端 `reveal_session_path` 命令 */
+/** Default "Reveal in Finder": calls the backend `reveal_session_path` command */
 export const revealSessionPath = async (path: string) => {
   await invoke("reveal_session_path", { path });
 };
 
 export interface PathChipProps {
-  /** 本地绝对路径（`file://` URL 也可，会自动转换） */
+  /** Local absolute path (a `file://` URL also works and is converted automatically) */
   path: string;
-  /** 会话所在项目目录，用来把路径显示成相对路径 */
+  /** Project directory of the session, used to show the path as a relative path */
   projectDir?: string;
-  /** 自定义显示内容；不传时显示缩短后的路径 */
+  /** Custom display content; show the shortened path when not passed */
   label?: ReactNode;
   searchQuery?: string;
-  /** 自定义「在 Finder 中显示」；不传时调用 `reveal_session_path` */
+  /** Custom "Reveal in Finder"; calls `reveal_session_path` when not passed */
   onReveal?: (path: string) => void;
   className?: string;
 }
 
 /**
- * 本地路径胶囊：显示缩短后的路径，悬停看全路径，点击复制，旁边的按钮在
- * Finder 中显示。不做任何文件读取。
+ * Local path chip: shows the shortened path, hover shows the full path, click
+ * copies, and the button beside it reveals it in Finder. No files are read.
  */
 export const PathChip = memo(function PathChip({
   path,

@@ -16,8 +16,8 @@ interface UseProviderCategoryProps {
 }
 
 /**
- * 管理供应商类别状态
- * 根据选择的预设自动更新类别
+ * Manage the provider category state.
+ * Automatically updates the category according to the selected preset
  */
 export function useProviderCategory({
   appId,
@@ -26,12 +26,12 @@ export function useProviderCategory({
   initialCategory,
 }: UseProviderCategoryProps) {
   const [category, setCategory] = useState<ProviderCategory | undefined>(
-    // 编辑模式：使用 initialCategory
+    // Edit mode: use initialCategory
     isEditMode ? initialCategory : undefined,
   );
 
   useEffect(() => {
-    // 编辑模式：只在初始化时设置，后续不自动更新
+    // Edit mode: only set at initialization, no automatic updates afterwards
     if (isEditMode) {
       setCategory(initialCategory);
       return;
@@ -44,7 +44,7 @@ export function useProviderCategory({
 
     if (!selectedPresetId) return;
 
-    // 从预设 ID 提取索引
+    // Extract the index from the preset ID
     const match = selectedPresetId.match(
       /^(claude|codex|gemini|opencode|openclaw|hermes)-(\d+)$/,
     );

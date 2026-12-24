@@ -1,14 +1,14 @@
-//! Thinking 优化器
+//! Thinking optimizer
 
 use super::types::OptimizerConfig;
 use serde_json::{json, Value};
 
-/// 根据模型类型自动优化 thinking 配置
+/// Automatically optimizes the thinking configuration according to the model type
 ///
-/// 三路径分发：
-/// - skip: haiku 模型直接跳过
+/// Three-path dispatch:
+/// - skip: haiku models are skipped outright
 /// - adaptive: current adaptive-thinking Claude models use adaptive thinking
-/// - legacy: 其他模型注入 enabled thinking + budget_tokens
+/// - legacy: other models get enabled thinking + budget_tokens injected
 pub fn optimize(body: &mut Value, config: &OptimizerConfig) {
     if !config.thinking_optimizer {
         return;
@@ -118,7 +118,7 @@ fn normalize_model_name(model: &str) -> String {
     model.trim().to_ascii_lowercase().replace(['.', '_'], "-")
 }
 
-/// 追加 beta 标识到 anthropic_beta 数组（去重）
+/// Append a beta identifier to the anthropic_beta array (deduplicated)
 fn append_beta(body: &mut Value, beta: &str) {
     match body.get_mut("anthropic_beta") {
         Some(Value::Array(arr)) => {

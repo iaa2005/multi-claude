@@ -3,8 +3,9 @@ import type { McpServerSpec } from "@/types";
 import { normalizeTomlText } from "@/utils/textNormalization";
 
 /**
- * MCP 抽屉的草稿：表单和 JSON 两边共用的一份数据（画板 Mcp.dc.html 的 draftOf / specOf）。
- * 纯函数，不碰界面和 i18n；出错时返回错误码，由组件翻译。
+ * Draft of the MCP drawer: one piece of data shared by the form and JSON
+ * (draftOf / specOf of artboard Mcp.dc.html). Pure functions, no UI or i18n; on
+ * error return an error code translated by the component.
  */
 
 export type McpTransport = "stdio" | "http" | "sse";
@@ -22,11 +23,11 @@ export interface McpDraftConnection {
   cwd: string;
   url: string;
   headers: KeyValueRow[];
-  /** 表单不认识的字段，保存时原样保留 */
+  /** Fields the form does not know are preserved as is on save */
   extra: Record<string, unknown>;
 }
 
-/** JSON 里看不到真实的 env / headers 值，用这个占位 */
+/** JSON does not show real env / headers values; use this placeholder */
 export const SECRET_MASK = "••••••••";
 
 const KNOWN_FIELDS = new Set([
@@ -68,7 +69,7 @@ export function transportOf(spec: McpServerSpec | undefined): McpTransport {
   return "stdio";
 }
 
-/** 列表第二行：stdio 显示命令 + 参数，http/sse 显示去掉协议头的 URL。永不含 env / headers。 */
+/** Second line of the list: stdio shows command + arguments, http/sse shows the URL without the protocol. Never contains env / headers. */
 export function summaryOf(spec: McpServerSpec | undefined): string {
   if (!spec) return "";
   if (transportOf(spec) !== "stdio") {
@@ -98,7 +99,7 @@ export function connectionOf(
   };
 }
 
-/** 草稿 → McpServerSpec。mask=true 时把 env / headers 的值换成占位符（只用于 JSON 显示）。 */
+/** Draft → McpServerSpec. With mask=true, replace env / headers values with placeholders (only for JSON display). */
 export function specOf(conn: McpDraftConnection, mask = false): McpServerSpec {
   const spec: McpServerSpec = {};
   if (conn.transport === "stdio") {
@@ -140,7 +141,8 @@ export function secretCountOf(conn: McpDraftConnection): number {
   return rows.filter((row) => row.key.trim()).length;
 }
 
-// ─── 写法归一（OpenCode local/remote、streamable-http、http_headers） ─────────
+// ─── Format normalization (OpenCode local/remote, streamable-http,
+// http_headers) ─────────
 function fromOpenCode(value: Record<string, unknown>): McpServerSpec {
   if (
     value.type === "remote" ||
@@ -209,7 +211,8 @@ function entriesOf(map: Record<string, unknown>) {
     }));
 }
 
-// ─── 粘贴识别 ────────────────────────────────────────────────────────────
+// ─── Paste recognition
+// ────────────────────────────────────────────────────────────
 export type PasteFormat =
   | "mcpServers"
   | "opencode"
@@ -219,7 +222,7 @@ export type PasteFormat =
   | "named";
 
 export interface PastedServer {
-  /** 单个服务器对象没有名称时为空 */
+  /** Empty when a single server object has no name */
   name: string;
   spec: McpServerSpec;
 }
@@ -260,9 +263,10 @@ function recognizeObject(obj: Record<string, unknown>): PasteResult {
 }
 
 /**
- * 识别粘贴进来的 MCP 配置：单个服务器对象、"名称": {…}、{"mcpServers": {…}}、
- * Codex 的 [mcp_servers.名称]（TOML）或 mcp_servers（JSON）、OpenCode 的 mcp.local / remote。
- * 空文本返回 null。
+ * Recognize a pasted MCP config: a single server object, "名称": {…} ("name":
+ * {…}), {"mcpServers": {…}}, Codex's [mcp_servers.名称] (name) (TOML) or
+ * mcp_servers (JSON), OpenCode's mcp.local / remote. Returns null for empty
+ * text.
  */
 export function recognizePaste(text: string): PasteResult | null {
   const trimmed = text.trim();
@@ -296,11 +300,11 @@ export function recognizePaste(text: string): PasteResult | null {
   return recognizeObject(parsed);
 }
 
-// ─── JSON 页签的文字 → spec ─────────────────────────────────────────────
+// ─── Text of the JSON tab → spec ─────────────────────────────────────────────
 export type JsonParseError =
   | { kind: "syntax"; line: number | null }
   | { kind: "notObject" }
-  /** 值还是占位符，但草稿里没有这个键的原值可换回（改了键名、或新加的键） */
+  /** The value is still the placeholder, but the draft has no original value of this key to swap back (the key was renamed, or newly added) */
   | { kind: "maskedUnknown"; field: "env" | "headers"; key: string };
 
 export type JsonParseResult =
@@ -317,8 +321,11 @@ function lineOfError(error: unknown, text: string): number | null {
 }
 
 /**
- * 解析 JSON 页签；占位符的值换回草稿里的原值。原值按键名找：改了键名、或新加的键
- * 还留着占位符，就没有原值可换，不能悄悄存成空串（凭据会丢），报错让用户填真实值。
+ * Parse the JSON tab; swap placeholder values back to the originals in the
+ * draft. Originals are looked up by key name: if a renamed or newly added key
+ * still has the placeholder, there is no original to swap, and it must not be
+ * silently saved as an empty string (the credential would be lost), so report
+ * an error asking the user to fill in the real value.
  */
 export function parseJsonText(
   text: string,
@@ -353,7 +360,7 @@ export function parseJsonText(
   return { ok: true, spec: normalizeSpec(parsed) };
 }
 
-// ─── 校验 ──────────────────────────────────────────────────────────────
+// ─── Validation ──────────────────────────────────────────────────────────────
 export type McpFieldError =
   | "nameRequired"
   | "nameSpaces"

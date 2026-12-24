@@ -225,9 +225,11 @@ export const piModelCatalog = {
       maxTokens: 16_384,
     },
   },
-  // 2026-10-14 按 dev.meta.ai/docs/models.md 核对：窗口 1048576、常开思考；
-  // 平台还收 video/audio/pdf，Pi 只取 text+image。最大输出取官方 OpenCode
-  // 配置的 limit.output（dev.meta.ai/docs/coding-agents.md）
+  // Checked against dev.meta.ai/docs/models.md on 2026-10-14: window 1048576,
+  // thinking always on;
+  // the platform also accepts video/audio/pdf, but Pi takes only text+image.
+  // The maximum output is taken from limit.output in the official OpenCode
+  // config (dev.meta.ai/docs/coding-agents.md)
   "meta/muse-wonder-1.0": {
     capabilities: {
       name: "Muse Wonder 1.0",
@@ -426,7 +428,8 @@ export const piModelCatalog = {
       maxTokens: 128_000,
     },
   },
-  // 开源权重模型，窗口与最大输出取 console.groq.com/docs/models（2026-10-14）
+  // Open-weights model; window and maximum output are taken from
+  // console.groq.com/docs/models (2026-10-14)
   "openai/gpt-oss-120b": {
     capabilities: {
       name: "GPT-OSS 120B",
@@ -513,7 +516,8 @@ export const piModelCatalog = {
       name: "Qwen3.8 Max",
       reasoning: true,
       input: ["text", "image"],
-      // 983_616 而非 1M：QwenCloud 官方 Codex catalog 与 OpenClaw 配置同值
+      // 983_616 rather than 1M: same value as in QwenCloud's official Codex
+      // catalog and OpenClaw config
       contextWindow: 983_616,
       maxTokens: 131_072,
     },
@@ -522,7 +526,8 @@ export const piModelCatalog = {
     capabilities: {
       name: "Qwen3.8 Flash",
       reasoning: true,
-      // 官方 Codex catalog 未单列 flash 的输入模态，按同族 3.8-max 处理
+      // The official Codex catalog doesn't list flash's input modalities
+      // separately, so treat it like 3.8-max of the same family
       input: ["text", "image"],
       contextWindow: 983_616,
       maxTokens: 131_072,

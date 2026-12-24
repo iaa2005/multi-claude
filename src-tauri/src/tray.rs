@@ -1,12 +1,15 @@
-//! 托盘菜单（v7）
+//! Tray menu (v7)
 //!
-//! 结构：问题区（出问题才有）→ 反馈行（托盘里刚做完要重启才生效的操作）→ 打开 MultiClaude →
-//! 切换式应用的子菜单（Claude Code、Claude Desktop、Codex、Gemini CLI、Grok Build；在「应用」页
-//! 隐藏的不列）→ 轻量模式 → 打开官方网站 / 退出 MultiClaude。累加式应用（OpenCode / OpenClaw /
-//! Hermes / Pi / MiniMax Code）不进托盘；托盘里不切模式、不启停路由服务。
+//! Structure: problem area (only when something is wrong) → feedback row (an operation just done
+//! in the tray that only takes effect after a restart) → Open MultiClaude → submenus of switching
+//! apps (Claude Code, Claude Desktop, Codex, Gemini CLI, Grok Build; those hidden on the "应用"
+//! (Apps) page are not listed) → lightweight mode → open the official website / quit MultiClaude.
+//! Additive apps (OpenCode / OpenClaw / Hermes / Pi / MiniMax Code) do not appear in the tray; the
+//! tray does not switch modes or start/stop the routing service.
 //!
-//! 分三层：`collect_*` 从数据库和设备状态读出快照，`build_menu_model` 把快照变成纯数据的菜单
-//! 模型（单测覆盖这一层），`attach_*` 把模型挂到 Tauri 原生菜单上。
+//! Three layers: `collect_*` reads a snapshot from the database and device state,
+//! `build_menu_model` turns the snapshot into a pure-data menu model (unit tests cover this
+//! layer), and `attach_*` hangs the model on Tauri's native menu.
 
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -28,12 +31,14 @@ use crate::services::usage_cache::UsageCache;
 use crate::store::AppState;
 
 const TEMPLATE_TYPE_OFFICIAL_SUBSCRIPTION: &str = "official_subscription";
-/// Copilot 用量结果的单位（`commands::provider` 的 `COPILOT_UNIT_PREMIUM`）：高级请求次数。
+/// Unit of the Copilot usage result (`COPILOT_UNIT_PREMIUM` of `commands::provider`): number of
+/// premium requests.
 const COPILOT_UNIT_PREMIUM: &str = "requests";
 
 pub const TRAY_ID: &str = "cc-switch";
 
-/// 进托盘的应用，顺序和侧栏一致。累加式应用没有「当前供应商」，不进托盘。
+/// Apps that appear in the tray, in the same order as the sidebar. Additive apps have no "current
+/// provider" and do not appear in the tray.
 pub const TRAY_APPS: [AppType; 6] = [
     AppType::Claude,
     AppType::ClaudeDesktop,
@@ -43,7 +48,8 @@ pub const TRAY_APPS: [AppType; 6] = [
     AppType::GrokBuild,
 ];
 
-/// 应用全称（产品名，不翻译）。用全称是为了把 Claude Code 和 Claude Desktop 分开。
+/// App full name (product name, not translated). The full name is used to tell Claude Code and
+/// Claude Desktop apart.
 fn app_display_name(app: &AppType) -> &'static str {
     match app {
         AppType::Claude => "Claude Code",
@@ -60,33 +66,39 @@ fn app_display_name(app: &AppType) -> &'static str {
     }
 }
 
-/// 问题区最多几行，再多写「还有 N 个问题」。
+/// Maximum rows in the problem area; beyond that write "还有 N 个问题" (N more problems).
 const MAX_PROBLEM_ROWS: usize = 2;
-/// 原生菜单不会自己截断，名字太长会把整个菜单撑宽。
+/// Native menus don't truncate by themselves, and a too-long name would widen the whole menu.
 const MAX_NAME_CHARS: usize = 32;
-/// 问题区里切换失败的原因最多几个字。
+/// Maximum characters of the switch failure reason in the problem area.
 const MAX_REASON_CHARS: usize = 60;
-/// 额度剩余不到这个百分比算「快用完」（和前端 `quotaRules.WARN_BELOW_PERCENT` 一致）。
+/// Remaining quota below this percentage counts as "running low" (consistent with the frontend
+/// `quotaRules.WARN_BELOW_PERCENT`).
 const WARN_BELOW_PERCENT: f64 = 20.0;
 
-/// 每个应用行的子菜单句柄，额度更新时就地改标题而不是整菜单重建（整建会关掉 macOS 上
-/// 正开着的菜单）。`create_tray_menu` 每次重建都整表覆盖写入。
+/// Submenu handles of each app row; on quota updates the titles are changed in place instead of
+/// rebuilding the whole menu (a full rebuild closes the menu currently open on macOS).
+/// `create_tray_menu` overwrites the whole table on every rebuild.
 static TRAY_SECTION_SUBMENUS: Lazy<Mutex<HashMap<AppType, Submenu<tauri::Wry>>>> =
     Lazy::new(|| Mutex::new(HashMap::new()));
 
-// ─── 文案 ────────────────────────────────────────────────────────────────────
+// ─── Texts ────────────────────────────────────────────────────────────────────
 
-/// 托盘菜单文本（四语）。托盘文案不走前端的 i18n JSON；和界面同义的词照抄前端的译法。
+/// Tray menu texts (four languages). Tray texts do not go through the frontend's i18n JSON; for
+/// words with the same meaning as in the UI, copy the frontend translations.
 ///
-/// 模板占位：`{app}` `{name}` `{port}` `{mode}` `{reason}` `{count}` `{value}` `{when}`；
-/// 档名用 `{label}`，中文模板用 `{labelSp}`（档名以字母数字结尾时自动补一个空格）。
+/// Template placeholders: `{app}` `{name}` `{port}` `{mode}` `{reason}` `{count}` `{value}`
+/// `{when}`; tier names use `{label}`, and Chinese templates use `{labelSp}` (a space is added
+/// automatically when the tier name ends with a letter or digit).
 #[derive(Clone, Copy)]
 pub struct TrayTexts {
     pub show_main: &'static str,
     pub open_website: &'static str,
     pub lightweight_mode: &'static str,
     pub quit: &'static str,
-    /// 有应用在用路由服务时的「退出」：写明后果（客户端指回直连、路由服务停止，下次打开自动接回）。
+    /// "退出" (Quit) when some app is using the routing service: states the consequence (the client
+    /// is pointed back to direct, the routing service stops, and it is reconnected automatically
+    /// on the next open).
     pub quit_stops_routing: &'static str,
     pub projects_label: &'static str,
     pub no_project_label: &'static str,
@@ -94,7 +106,7 @@ pub struct TrayTexts {
     pub header_route: &'static str,
     pub header_failover: &'static str,
     pub header_stack: &'static str,
-    /// 聚合子菜单标题，写出默认那家：`{name}`
+    /// Aggregation submenu title, naming the default provider: `{name}`
     pub header_stack_default: &'static str,
     pub failover_note: &'static str,
     pub mode_route: &'static str,
@@ -112,13 +124,14 @@ pub struct TrayTexts {
     pub problem_switch_failed: &'static str,
     pub problem_more: &'static str,
     pub desktop_unavailable: &'static str,
-    /// 出问题时托盘图标的悬停提示：`{problem}` 是问题区第一条
+    /// Tooltip of the tray icon when something is wrong: `{problem}` is the first entry of the
+    /// problem area
     pub tooltip_problem: &'static str,
-    /// 反馈行（灰字）：直连切换 / Claude Desktop 切换，`{app}` `{name}`
+    /// Feedback row (grey text): direct switch / Claude Desktop switch, `{app}` `{name}`
     pub feedback_switched: &'static str,
-    /// 反馈行：聚合换默认
+    /// Feedback row: aggregation default changed
     pub feedback_stack_default: &'static str,
-    /// 反馈行：应用项目
+    /// Feedback row: project applied
     pub feedback_profile: &'static str,
     pub tier_five_hour: &'static str,
     pub tier_weekly: &'static str,
@@ -142,19 +155,20 @@ pub struct TrayTexts {
     pub quota_failed_token_refresh_pending: &'static str,
     pub reset_on_date: &'static str,
     pub reset_at_time: &'static str,
-    /// chrono 格式串：重置日期
+    /// chrono format string: reset date
     pub date_format: &'static str,
-    /// 按档的额度写已用百分比（设置里「额度显示」选了已用）；不是文案，跟着文案一起传下去
+    /// Write the used percentage for per-tier quota ("used" was chosen for "额度显示" (quota display)
+    /// in settings); not a text, passed along with the texts
     pub quota_used: bool,
 }
 
-/// 将系统区域标识映射为托盘支持的语言码。
+/// Map the system locale identifier to a language code the tray supports.
 ///
-/// 镜像前端 `i18n/getInitialLanguage` 的判定顺序，确保首次安装
-/// （`settings.language` 尚未写入）时托盘语言与界面语言一致：
-/// 繁中系统（zh-TW/HK/MO/Hant）→ `zh-TW`，其余 zh → `zh`，
-/// 日文 → `ja`，土耳其文 → `tr`，英文 → `en`，其他语言回退到 `en`，
-/// 区域为空时回退到 `zh`（与前端默认一致）。
+/// Mirrors the decision order of the frontend `i18n/getInitialLanguage`, so that on first install
+/// (`settings.language` not yet written) the tray language matches the UI language: Traditional
+/// Chinese systems (zh-TW/HK/MO/Hant) → `zh-TW`, other zh → `zh`, Japanese → `ja`, Turkish → `tr`,
+/// English → `en`, other languages fall back to `en`, and an empty locale falls back to `zh`
+/// (consistent with the frontend default).
 fn map_locale_to_tray_language(locale: &str) -> &'static str {
     let locale = locale.to_lowercase();
     if locale == "zh" {
@@ -178,7 +192,8 @@ fn map_locale_to_tray_language(locale: &str) -> &'static str {
     }
 }
 
-/// 读取系统区域并映射为托盘语言码；取不到区域时回退到 `zh`。
+/// Read the system locale and map it to a tray language code; fall back to `zh` when the locale
+/// cannot be obtained.
 fn detect_system_tray_language() -> &'static str {
     sys_locale::get_locale()
         .as_deref()
@@ -306,8 +321,9 @@ impl TrayTexts {
                 texts.date_format = "%d.%m";
                 texts
             }
-            // 土耳其语是社区翻译：从英文起步再覆盖已翻译的项，之后新增的托盘项
-            // 在有人翻译前显示英文，而不是让所有改托盘的提交都必须补土耳其语。
+            // Turkish is a community translation: start from English and override the translated
+            // items, so tray items added later show English until someone translates them,
+            // instead of requiring every commit that changes the tray to add Turkish.
             "tr" => {
                 let mut texts = Self::from_language("en");
                 texts.show_main = "MultiClaude'ı aç";
@@ -547,7 +563,8 @@ impl TrayTexts {
         }
     }
 
-    /// 按设置里的语言取文案；没设过语言（首次安装）时按系统区域，而不是固定简体。
+    /// Pick texts by the language in settings; when no language has been set (first install), use
+    /// the system locale instead of always Simplified Chinese.
     fn current() -> Self {
         let settings = crate::settings::get_settings();
         let language = match settings.language.as_deref() {
@@ -561,7 +578,7 @@ impl TrayTexts {
     }
 }
 
-/// 按占位符填模板。
+/// Fill the template by placeholders.
 fn fill(template: &str, values: &[(&str, &str)]) -> String {
     let mut text = template.to_string();
     for (key, value) in values {
@@ -570,7 +587,8 @@ fn fill(template: &str, values: &[(&str, &str)]) -> String {
     text
 }
 
-/// 中文里档名以字母数字结尾（「Pro」「每周 Opus」）时，和后面的「剩余」隔一个空格。
+/// In Chinese, when a tier name ends with a letter or digit ("Pro", "每周 Opus" (weekly Opus)),
+/// separate it from the following "剩余" (remaining) with a space.
 fn fill_label(template: &str, label: &str, extra: &[(&str, &str)]) -> String {
     let label_sp = if label.ends_with(|c: char| c.is_ascii_alphanumeric()) {
         format!("{label} ")
@@ -592,10 +610,12 @@ fn truncate_chars(text: &str, max: usize) -> String {
     out
 }
 
-// ─── 额度文字（和供应商卡片同一套：按设置写剩余或已用，快用完 / 已用完才多说一句）────────────
+// ─── Quota texts (the same set as the provider cards: remaining or used according to settings,
+// with an extra phrase only when running low / used up) ────────────
 
-/// 托盘里合并的档：周限额的几个别名取最高利用率，Fable 单列；月窗口里 Codex 免费版的 30 天
-/// 窗口也算（#3651）。
+/// Tiers merged in the tray: the highest utilization among the aliases of the weekly limit, with
+/// Fable listed separately; in the monthly window, the 30-day window of the Codex free plan also
+/// counts (#3651).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum TierGroup {
     FiveHour,
@@ -652,19 +672,21 @@ fn tier_label(texts: &TrayTexts, group: TierGroup, tier_name: &str) -> &'static 
 #[derive(Debug, Clone, PartialEq)]
 struct QuotaLine {
     text: String,
-    /// 剩余百分比；余额没有总额时是 `INFINITY`，套餐过期是负数。
+    /// Remaining percentage; `INFINITY` when the balance has no total, negative when the plan has
+    /// expired.
     left: f64,
-    /// 档名（重置说明用；余额等没有档名）。
+    /// Tier name (used for the reset description; balances etc. have no tier name).
     label: Option<&'static str>,
     resets_at: Option<String>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum QuotaFailure {
-    /// 没有更具体的原因（脚本结果只有成功 / 失败）。
+    /// No more specific reason (the script result only has success / failure).
     Other,
     LoginExpired,
-    /// 访问令牌过期、刷新令牌还在：客户端下次运行时自己会换新的。
+    /// The access token has expired and the refresh token is still there: the client will get a
+    /// new one itself on its next run.
     TokenRefreshPending,
 }
 
@@ -704,7 +726,8 @@ fn tier_line(
     }
 }
 
-/// 已知档位按组合并成额度行（每组取利用率最高的那档）。
+/// Known tiers are merged by group into quota rows (the tier with the highest utilization in each
+/// group).
 fn grouped_tier_lines(texts: &TrayTexts, entries: &[TierEntry<'_>]) -> Vec<QuotaLine> {
     let mut lines = Vec::new();
     for &(group, names) in TIER_GROUPS {
@@ -738,7 +761,8 @@ fn format_subscription_quota(
 ) -> Option<QuotaView> {
     use crate::services::subscription::CredentialStatus;
     if !quota.success {
-        // 没有凭据 / 凭据读不懂时不说话（和卡片一致）。
+        // Say nothing when there are no credentials / the credentials can't be read (consistent
+        // with the cards).
         return match quota.credential_status {
             CredentialStatus::NotFound | CredentialStatus::ParseError => None,
             CredentialStatus::Expired => Some(QuotaView::Failed(QuotaFailure::LoginExpired)),
@@ -768,7 +792,8 @@ fn tier_pct(data: &crate::provider::UsageData) -> Option<f64> {
     }
 }
 
-/// 脚本结果里 `extra` 带的重置时间：Token Plan 是 JSON 的 `resetsAt`，官方订阅是原样的时间串。
+/// Reset time carried in `extra` of the script result: for Token Plan it is `resetsAt` in JSON;
+/// for official subscriptions it is the raw time string.
 fn resets_at_from_extra(extra: Option<&str>) -> Option<String> {
     let extra = extra?.trim();
     if extra.starts_with('{') {
@@ -790,7 +815,8 @@ fn amount(value: f64, unit: Option<&str>) -> String {
     }
 }
 
-/// 不认识档名的一条脚本结果（余额、Copilot、自定义脚本），照卡片 `UsageFooter.planLine`。
+/// A script result with an unrecognized tier name (balance, Copilot, custom script), following the
+/// card's `UsageFooter.planLine`.
 fn plan_line(texts: &TrayTexts, data: &crate::provider::UsageData) -> Option<QuotaLine> {
     if data.is_valid == Some(false) {
         return Some(QuotaLine {
@@ -811,7 +837,8 @@ fn plan_line(texts: &TrayTexts, data: &crate::provider::UsageData) -> Option<Quo
         }
     }
     if let Some(remaining) = data.remaining {
-        // 余额不提示「快用完」，只有用完才算（和卡片 `quotaRules.balanceLine` 一致）
+        // Balances do not warn "running low"; only being used up counts (consistent with the
+        // card's `quotaRules.balanceLine`)
         let left = if remaining <= 0.0 { 0.0 } else { f64::INFINITY };
         let text = if remaining <= 0.0 {
             texts.balance_used_up.to_string()
@@ -841,8 +868,9 @@ fn format_script_result(
         return Some(QuotaView::Failed(QuotaFailure::Other));
     }
     let data = result.data.as_ref()?;
-    // commands::provider 的 token_plan / official_subscription 分支把每档扁平化成一条
-    // UsageData（plan_name 是档名），按档名恢复成档位；其余（余额、Copilot、自定义脚本）一条一行。
+    // The token_plan / official_subscription branches of commands::provider flatten each tier
+    // into one UsageData (plan_name is the tier name), restored to tiers by tier name; the rest
+    // (balance, Copilot, custom scripts) get one row each.
     let entries: Vec<TierEntry<'_>> = data
         .iter()
         .filter_map(|d| {
@@ -873,8 +901,10 @@ fn worst_left(lines: &[QuotaLine]) -> f64 {
         .fold(f64::INFINITY, f64::min)
 }
 
-/// 应用行标题里的额度：`(文字, 快用完)`。每档都写（#8011：只留剩余最少的两档时，
-/// 5 小时 / 周 / 月三档的 5 小时几乎总被挤掉）。查询失败时标题不写额度，原因写在子菜单里。
+/// Quota in the app row title: `(text, running low)`. Every tier is written (#8011: when only the
+/// two tiers with the least remaining were kept, the 5-hour of the 5-hour / week / month tiers was
+/// almost always squeezed out). When a query fails, the title has no quota and the reason is
+/// written in the submenu.
 fn quota_title(view: &QuotaView) -> Option<(String, bool)> {
     let QuotaView::Lines(lines) = view else {
         return None;
@@ -885,11 +915,12 @@ fn quota_title(view: &QuotaView) -> Option<(String, bool)> {
         .collect::<Vec<_>>()
         .join(" · ");
     let worst = worst_left(lines);
-    // 用完时额度本身写「已用完」，不再加「快用完」。
+    // When used up, the quota itself reads "已用完" (used up), without adding "快用完" (running low).
     Some((text, worst > 0.0 && worst < WARN_BELOW_PERCENT))
 }
 
-/// 子菜单里的额度说明行：没查到写原因；快用完 / 已用完且知道重置时间时写什么时候重置。
+/// Quota description row in the submenu: write the reason when nothing was fetched; when running
+/// low / used up and the reset time is known, write when it resets.
 fn quota_note(
     texts: &TrayTexts,
     view: &QuotaView,
@@ -965,7 +996,8 @@ fn provider_uses_official_subscription(provider: &Provider) -> bool {
 #[derive(Debug, PartialEq, Eq)]
 enum TrayUsageSource {
     ManagedCodex(String),
-    /// 客户端自己登录的官方订阅：和供应商卡片读写同一份应用级订阅缓存。
+    /// The official subscription the client signed into itself: reads and writes the same
+    /// app-level subscription cache as the provider cards.
     Subscription,
     Script,
 }
@@ -985,7 +1017,8 @@ fn tray_usage_source(app_type: &AppType, provider: &Provider) -> Option<TrayUsag
             return enabled.then_some(TrayUsageSource::ManagedCodex(account_id));
         }
     }
-    // xAI OAuth 的额度属于绑定的 SuperGrok 账号，不是所在应用的客户端登录，仍走脚本路径。
+    // The quota of xAI OAuth belongs to the bound SuperGrok account, not the client login of the
+    // app it is in, so it still goes through the script path.
     if provider_uses_official_subscription(provider) && !provider.is_xai_oauth() {
         return Some(TrayUsageSource::Subscription);
     }
@@ -995,8 +1028,9 @@ fn tray_usage_source(app_type: &AppType, provider: &Provider) -> Option<TrayUsag
     .then_some(TrayUsageSource::Script)
 }
 
-/// 在用的那家的额度。🔴 #7267：托管 Codex 账号卡按账号取，缓存缺失时**不能**回落到应用级
-/// 订阅缓存或供应商级脚本缓存。
+/// The quota of the provider in use. 🔴 #7267: managed Codex account cards are looked up by
+/// account, and on a cache miss must **not** fall back to the app-level subscription cache or the
+/// provider-level script cache.
 fn usage_view(
     usage_cache: &UsageCache,
     texts: &TrayTexts,
@@ -1004,8 +1038,9 @@ fn usage_view(
     provider: &Provider,
     provider_id: &str,
 ) -> Option<QuotaView> {
-    // 当前脚本是否启用：禁用/删除时不再沿用旧 UsageCache 结果，
-    // 并顺手 invalidate，防止后续重建继续命中过期数据。
+    // Whether the current script is enabled: when disabled/deleted, no longer reuse the old
+    // UsageCache result, and invalidate it too, to prevent later rebuilds from hitting stale
+    // data.
     let source = tray_usage_source(app_type, provider);
     if let Some(TrayUsageSource::ManagedCodex(account_id)) = &source {
         // No fallback: a missing account snapshot must not display another
@@ -1015,18 +1050,21 @@ fn usage_view(
             .flatten();
     }
     if source == Some(TrayUsageSource::Subscription) {
-        // 只读订阅缓存：卡片查到的和托盘悬停查到的都写在这里，两边不会各说各的。
+        // Read-only subscription cache: what the cards fetch and what tray hover fetches are both
+        // written here, so the two never disagree.
         return usage_cache
             .with_subscription(app_type, |quota| format_subscription_quota(texts, quota))
             .flatten();
     }
-    // 在用的不是客户端自己的订阅：应用级订阅缓存是别家留下的，不能沿用。
+    // The one in use is not the client's own subscription: the app-level subscription cache was
+    // left by another provider and cannot be reused.
     usage_cache.invalidate_subscription(app_type);
     if source.is_none() {
         usage_cache.invalidate_script(app_type, provider_id);
         return None;
     }
-    // 脚本缓存（Copilot/coding_plan/balance/自定义脚本），借用访问避免克隆整条 UsageResult。
+    // Script cache (Copilot/coding_plan/balance/custom script), accessed by borrowing to avoid
+    // cloning the whole UsageResult.
     usage_cache
         .with_script(app_type, provider_id, |result| {
             format_script_result(texts, result)
@@ -1034,23 +1072,27 @@ fn usage_view(
         .flatten()
 }
 
-// ─── 「需要路由」判定（镜像前端 `providerNeedsRouting`）──────────────────────────────
+// ─── "Needs routing" check (mirrors the frontend `providerNeedsRouting`)
+// ──────────────────────────────
 
 const MANAGED_OAUTH_PROVIDER_TYPES: &[&str] = &["github_copilot", "codex_oauth", "xai_oauth"];
 
-/// 官方账号卡（同前端 `isOfficialAccount`）：Codex 早期绑定托管账号的官方卡没有 category，按身份认。
+/// Official account card (same as the frontend `isOfficialAccount`): Codex's early official cards
+/// bound to managed accounts have no category and are recognized by identity.
 fn is_official_account(app: &AppType, provider: &Provider) -> bool {
     provider.category.as_deref() == Some("official")
         || (*app == AppType::Codex && crate::proxy::providers::is_codex_official_provider(provider))
 }
 
-/// 官方订阅不经过路由（Codex 官方卡除外）：路由 / 聚合下不能选。
+/// Official subscriptions don't go through routing (except Codex official cards): they cannot be
+/// selected under routing / aggregation.
 fn blocked_from_routing(app: &AppType, provider: &Provider) -> bool {
     is_official_account(app, provider)
         && !crate::services::provider::official_provider_supports_proxy_takeover(app, provider)
 }
 
-/// Codex / Grok Build 配置里当前供应商的 `wire_api`；TOML 读不懂时退回唯一的一条赋值。
+/// `wire_api` of the current provider in the Codex / Grok Build configuration; when the TOML can't
+/// be read, fall back to the only assignment.
 fn codex_wire_api(config_text: &str) -> Option<String> {
     if let Ok(doc) = config_text.parse::<toml::Value>() {
         if let Some(active) = doc.get("model_provider").and_then(|v| v.as_str()) {
@@ -1098,8 +1140,9 @@ fn is_chat_or_anthropic_wire_api(value: &str) -> bool {
     )
 }
 
-/// 这家在这个应用下必须经过路由服务才能用（直连写进去也用不了）。和前端
-/// `providerNeedsRouting`（`src/utils/providerCapabilities.ts`）是同一条规则，改一边要改另一边。
+/// This provider can only be used in this app through the routing service (writing it directly
+/// doesn't work either). The same rule as the frontend `providerNeedsRouting`
+/// (`src/utils/providerCapabilities.ts`); changing one requires changing the other.
 pub(crate) fn provider_needs_routing(app: &AppType, provider: &Provider) -> bool {
     if is_official_account(app, provider) {
         return false;
@@ -1137,17 +1180,17 @@ pub(crate) fn provider_needs_routing(app: &AppType, provider: &Provider) -> bool
     }
 }
 
-// ─── 快照 ────────────────────────────────────────────────────────────────────
+// ─── Snapshot ────────────────────────────────────────────────────────────────────
 
-/// 应用子菜单的样子。
+/// What an app submenu looks like.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum TrayMode {
     Direct,
     Route,
-    /// 路由 + 自动故障转移：子菜单只读（#6022）。
+    /// Routing + automatic failover: the submenu is read-only (#6022).
     Failover,
     Stack,
-    /// Claude Desktop 没有模式 tab。
+    /// Claude Desktop has no mode tab.
     Desktop,
 }
 
@@ -1155,7 +1198,7 @@ enum TrayMode {
 struct ProviderEntry {
     id: String,
     name: String,
-    /// 同名时补在名字后面的区分词（备注或网址）。
+    /// Distinguishing word appended after the name for duplicates (note or URL).
     hint: Option<String>,
     needs_routing: bool,
     official: bool,
@@ -1165,7 +1208,7 @@ struct ProviderEntry {
 #[derive(Debug, Clone, PartialEq)]
 struct ProfileSection {
     scope: &'static str,
-    /// (id, 名字)
+    /// (id, name)
     items: Vec<(String, String)>,
     current: Option<String>,
 }
@@ -1174,16 +1217,16 @@ struct ProfileSection {
 struct AppSnapshot {
     app: AppType,
     mode: TrayMode,
-    /// 按供应商页的顺序（sort_index → created_at → name）。
+    /// In the order of the provider page (sort_index → created_at → name).
     providers: Vec<ProviderEntry>,
-    /// 在用的那家（`provider_for(InUse)`）。
+    /// The provider in use (`provider_for(InUse)`).
     current_id: Option<String>,
-    /// 故障转移队列（按优先级）。
+    /// Failover queue (by priority).
     queue: Vec<String>,
-    /// 聚合名单。
+    /// Aggregation member list.
     stack_members: Vec<String>,
     quota: Option<QuotaView>,
-    /// 路由服务该在跑却没在跑。
+    /// The routing service should be running but isn't.
     service_down: bool,
     needs_attention: bool,
     profiles: Option<ProfileSection>,
@@ -1195,7 +1238,8 @@ impl AppSnapshot {
         self.providers.iter().find(|p| p.id == id)
     }
 
-    /// 这个应用现在靠路由服务：路由 / 聚合中，或 Desktop 在用模型映射卡。
+    /// This app now relies on the routing service: in routing / aggregation, or Desktop using a
+    /// model mapping card.
     fn uses_service(&self) -> bool {
         match self.mode {
             TrayMode::Route | TrayMode::Failover | TrayMode::Stack => true,
@@ -1207,15 +1251,15 @@ impl AppSnapshot {
 
 #[derive(Debug, Clone, PartialEq)]
 enum TrayProblem {
-    /// 路由服务没在跑，但有应用在用它。
+    /// The routing service is not running, but some app is using it.
     ServiceDown { port: u16 },
-    /// 启动时没能接上路由 / 聚合，已退回直连。
+    /// Failed to set up routing / aggregation at startup and fell back to direct.
     AttachFailed { app: AppType, stack: bool },
-    /// 托盘里的切换没成功。
+    /// A switch in the tray did not succeed.
     SwitchFailed { app: AppType, reason: String },
 }
 
-/// 对供应商列表排序：sort_index → created_at → name
+/// Sort the provider list: sort_index → created_at → name
 fn sort_providers(providers: &indexmap::IndexMap<String, Provider>) -> Vec<(&String, &Provider)> {
     let mut sorted: Vec<_> = providers.iter().collect();
     sorted.sort_by(|(_, a), (_, b)| {
@@ -1300,7 +1344,8 @@ fn collect_app_snapshot(
         .into_iter()
         .map(|(_, provider)| provider_entry(app, provider))
         .collect();
-    // 代理模式下是代理路由到的那家（含故障转移切过去的）。
+    // In proxy mode, it is the provider the proxy routes to (including one switched to by
+    // failover).
     let current_id = crate::mode::current::provider_for(
         &app_state.db,
         app,
@@ -1368,22 +1413,25 @@ fn collect_app_snapshot(
     Ok(snapshot)
 }
 
-// ─── 问题区的状态 ─────────────────────────────────────────────────────────────
+// ─── Problem area state ─────────────────────────────────────────────────────────────
 
-/// 启动流程（接上路由、拉起 Desktop 映射服务）走完之前不报「路由服务没在跑」：那时它本来就还没起来。
+/// Don't report "routing service not running" before the startup process (setting up routing,
+/// launching the Desktop mapping service) finishes: at that point it hasn't started yet anyway.
 static STARTUP_SETTLED: AtomicBool = AtomicBool::new(false);
-/// 启动时没能接上、已退回直连的应用（托盘自己留一份，界面照样取走它的那份）。
+/// Apps that could not be set up at startup and fell back to direct (the tray keeps its own copy;
+/// the UI still takes its copy as before).
 static ATTACH_FAILURES: Lazy<Mutex<Vec<(AppType, bool)>>> = Lazy::new(|| Mutex::new(Vec::new()));
 
-/// 托盘里切换失败的应用。规格 5.5：处理掉才消失（同一应用之后切换成功、或打开过它的页面），
-/// 不按时间过期。
+/// Apps whose switch failed in the tray. Spec 5.5: they disappear only once dealt with (a later
+/// successful switch of the same app, or its page having been opened), not expiring by time.
 struct SwitchFailure {
     app: AppType,
     reason: String,
 }
 
 static SWITCH_FAILURES: Lazy<Mutex<Vec<SwitchFailure>>> = Lazy::new(|| Mutex::new(Vec::new()));
-/// 上一次建菜单时菜单上会自己过时的那部分，悬停图标 / 路由服务启停时比一下，变了才重建。
+/// The parts of the menu that go stale by themselves as of the last build; compared when hovering
+/// the icon / starting or stopping the routing service, and rebuild only if changed.
 static LAST_STATUS: Lazy<Mutex<MenuStatus>> = Lazy::new(|| Mutex::new(MenuStatus::default()));
 
 fn lock<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
@@ -1392,7 +1440,8 @@ fn lock<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
         .unwrap_or_else(|poisoned| poisoned.into_inner())
 }
 
-/// 启动流程走完：记下启动时退回直连的应用，重建一次菜单。
+/// Startup process finished: record the apps that fell back to direct at startup and rebuild the
+/// menu once.
 pub fn mark_startup_settled(app: &tauri::AppHandle) {
     {
         let mut failures = lock(&ATTACH_FAILURES);
@@ -1408,7 +1457,7 @@ pub fn mark_startup_settled(app: &tauri::AppHandle) {
     refresh_tray_menu(app);
 }
 
-/// 清掉某个应用的问题行，返回有没有清掉东西。
+/// Clear an app's problem rows, returning whether anything was cleared.
 fn clear_app_problems(app: &AppType) -> bool {
     let mut attach = lock(&ATTACH_FAILURES);
     let mut switch = lock(&SWITCH_FAILURES);
@@ -1418,7 +1467,8 @@ fn clear_app_problems(app: &AppType) -> bool {
     attach.len() + switch.len() != before
 }
 
-/// 主界面打开了某个应用的页面：这个应用的问题行算处理过了（规格 5.5「打开过对应页面」）。
+/// The main UI opened an app's page: this app's problem rows count as handled (spec 5.5, "opened
+/// the corresponding page").
 #[tauri::command]
 pub fn tray_app_page_seen(app: tauri::AppHandle, app_type: String) {
     let Ok(app_type) = app_type.parse::<AppType>() else {
@@ -1445,7 +1495,8 @@ fn service_running(app_state: &AppState) -> Option<bool> {
     app_state.proxy_service.running_now()
 }
 
-/// 问题列表。`modes` 是可见应用现在的模式（重新进入路由的应用不再报「退回直连」）。
+/// Problem list. `modes` is the current modes of the visible apps (apps that have re-entered
+/// routing are no longer reported as "fell back to direct").
 fn collect_problems(
     service_down_port: Option<u16>,
     visible: &[(AppType, bool)],
@@ -1456,7 +1507,7 @@ fn collect_problems(
     }
     {
         let mut failures = lock(&ATTACH_FAILURES);
-        // 已经重新进入路由 / 聚合的应用不再报。
+        // Apps that have re-entered routing / aggregation are no longer reported.
         failures.retain(|(app, _)| {
             visible
                 .iter()
@@ -1486,7 +1537,8 @@ fn collect_problems(
     problems
 }
 
-/// 受影响的应用行尾写「需要处理」（这时不写额度，保持短）。
+/// Affected app rows end with "需要处理" (needs attention) (no quota is written then, to keep it
+/// short).
 fn mark_attention(snapshots: &mut [AppSnapshot], problems: &[TrayProblem]) {
     for snapshot in snapshots.iter_mut() {
         snapshot.needs_attention = snapshot.service_down
@@ -1496,34 +1548,36 @@ fn mark_attention(snapshots: &mut [AppSnapshot], problems: &[TrayProblem]) {
     }
 }
 
-// ─── 反馈行 ───────────────────────────────────────────────────────────────────
+// ─── Feedback row ───────────────────────────────────────────────────────────────────
 
-/// 反馈行显示多久（Linux 没有点击事件，只按时间）。
+/// How long the feedback row is shown (Linux has no click events, so only by time).
 const FEEDBACK_TTL: std::time::Duration = std::time::Duration::from_secs(2 * 60);
 
-/// 托盘里做完一个要重启才生效（或应用了项目）的操作后，下次打开菜单时最上面那行灰字。
-/// 存结构不存文字：语言改了照样按新语言写。
+/// After an operation in the tray that needs a restart to take effect (or that applied a project),
+/// the grey line at the top the next time the menu is opened. Store the structure, not the text:
+/// it is written in the new language after a language change.
 #[derive(Debug, Clone, PartialEq)]
 enum TrayFeedback {
-    /// Codex / Gemini CLI / Grok Build 直连切换，或 Claude Desktop 切换。
+    /// Codex / Gemini CLI / Grok Build direct switch, or Claude Desktop switch.
     Switched { app: AppType, name: String },
-    /// 聚合换默认：发布给客户端的模型列表跟着变。
+    /// Aggregation default changed: the model list published to the client changes with it.
     StackDefault { app: AppType, name: String },
-    /// 应用项目：同时改了供应商、MCP、Skills、提示词。
+    /// Project applied: provider, MCP, Skills and prompts were changed at the same time.
     ProfileApplied { app: AppType, name: String },
 }
 
 struct FeedbackRecord {
     feedback: TrayFeedback,
     at: std::time::Instant,
-    /// 已经在打开的菜单里显示过一次（点过托盘图标）。
+    /// Already shown once in an opened menu (the tray icon was clicked).
     seen: bool,
 }
 
 static FEEDBACK: Lazy<Mutex<Option<FeedbackRecord>>> = Lazy::new(|| Mutex::new(None));
 
-/// 切换成功后要不要说一句：客户端只在启动时读配置的才说；Claude Code 直连、路由 / 故障转移
-/// 换一家立即生效，不说。
+/// Whether to say something after a successful switch: only for clients that read configuration
+/// only at startup; Claude Code direct, and switching providers under routing / failover, take
+/// effect immediately, so say nothing.
 fn switch_feedback(app: &AppType, mode: TrayMode, name: String) -> Option<TrayFeedback> {
     match mode {
         TrayMode::Desktop => Some(TrayFeedback::Switched {
@@ -1546,15 +1600,17 @@ fn switch_feedback(app: &AppType, mode: TrayMode, name: String) -> Option<TrayFe
     }
 }
 
-/// 记下最近一次托盘操作的结果（覆盖上一条）。调用方随后会重建菜单。
+/// Record the result of the latest tray operation (overwriting the previous one). The caller then
+/// rebuilds the menu.
 fn record_feedback(app: &tauri::AppHandle, feedback: TrayFeedback) {
     *lock(&FEEDBACK) = Some(FeedbackRecord {
         feedback,
         at: std::time::Instant::now(),
         seen: false,
     });
-    // Linux 没有悬停 / 点击事件，到点了自己重建一次把它拿掉。其它平台在悬停图标时就会重建，
-    // 不在这里定时重建，免得把正开着的菜单关掉。
+    // Linux has no hover / click events, so rebuild once when the time is up to take it away.
+    // Other platforms rebuild when the icon is hovered, so no timed rebuild here, to avoid
+    // closing a menu that is open.
     #[cfg(target_os = "linux")]
     {
         let app = app.clone();
@@ -1567,7 +1623,7 @@ fn record_feedback(app: &tauri::AppHandle, feedback: TrayFeedback) {
     let _ = app;
 }
 
-/// 现在该显示的反馈：没过期、也还没在打开的菜单里显示过。
+/// The feedback that should be shown now: not expired and not yet shown in an opened menu.
 fn current_feedback() -> Option<TrayFeedback> {
     let mut record = lock(&FEEDBACK);
     if record
@@ -1579,8 +1635,9 @@ fn current_feedback() -> Option<TrayFeedback> {
     record.as_ref().map(|r| r.feedback.clone())
 }
 
-/// 点了托盘图标：这次弹出的菜单里已经有反馈行了，算显示过；下次重建（悬停图标时）就拿掉。
-/// 只算会弹出菜单的点击：Windows 左键是打开主界面，不算。
+/// The tray icon was clicked: if the menu popping up this time already has the feedback row, count
+/// it as shown; it is taken away on the next rebuild (when hovering the icon). Only clicks that
+/// pop up the menu count: a Windows left click opens the main UI and does not count.
 pub fn note_tray_click(button: tauri::tray::MouseButton) {
     let opens_menu = match button {
         tauri::tray::MouseButton::Right => true,
@@ -1609,7 +1666,8 @@ fn feedback_text(texts: &TrayTexts, feedback: &TrayFeedback) -> String {
     )
 }
 
-/// 菜单上会自己过时的那部分：问题区、反馈行、「退出」写不写后果。
+/// The parts of the menu that go stale by themselves: the problem area, the feedback row, and
+/// whether "退出" (Quit) states the consequence.
 #[derive(Debug, Clone, Default, PartialEq)]
 struct MenuStatus {
     problems: Vec<TrayProblem>,
@@ -1617,7 +1675,7 @@ struct MenuStatus {
     routing_in_use: bool,
 }
 
-// ─── 菜单模型（纯数据）────────────────────────────────────────────────────────
+// ─── Menu model (pure data) ────────────────────────────────────────────────────────
 
 #[derive(Debug, Clone, PartialEq)]
 enum TrayEntry {
@@ -1635,7 +1693,7 @@ enum TrayEntry {
     Submenu {
         id: String,
         text: String,
-        /// 应用行：额度更新时按它就地改标题。
+        /// App row: on quota updates, its title is changed in place according to this.
         app: Option<AppType>,
         children: Vec<TrayEntry>,
     },
@@ -1710,7 +1768,8 @@ fn problem_id(problem: &TrayProblem) -> String {
     }
 }
 
-/// 应用行标题：`<应用全称> · [模式词 · ]<在用供应商>[ · <额度>][ · 快用完][ · 需要处理]`。
+/// App row title: `<app full name> · [mode word · ]<provider in use>[ · <quota>][ · running low][
+/// · needs attention]`.
 fn app_row_title(texts: &TrayTexts, snapshot: &AppSnapshot) -> String {
     let mut parts: Vec<String> = vec![app_display_name(&snapshot.app).to_string()];
     let current = snapshot.current();
@@ -1739,7 +1798,8 @@ fn app_row_title(texts: &TrayTexts, snapshot: &AppSnapshot) -> String {
     parts.join(" · ")
 }
 
-/// 列出来的几家的显示名：截断，同名的补备注 / 网址，再不行补序号。
+/// Display names of the listed providers: truncated; duplicates get a note / URL appended, or
+/// failing that a sequence number.
 fn display_names(providers: &[&ProviderEntry]) -> Vec<String> {
     providers
         .iter()
@@ -1779,7 +1839,8 @@ fn provider_rows(texts: &TrayTexts, snapshot: &AppSnapshot) -> Vec<TrayEntry> {
                 .zip(names)
                 .map(|(p, name)| {
                     if p.needs_routing {
-                        // 直连下不能直接切：打开应用页，弹和主界面同一个「需要路由」对话框。
+                        // Cannot switch directly under direct mode: open the app page and show
+                        // the same "需要路由" (needs routing) dialog as the main UI.
                         TrayEntry::item(
                             format!("nav:needs:{}:{}", app.as_str(), p.id),
                             format!("{name}{}", texts.needs_routing_suffix),
@@ -1809,7 +1870,8 @@ fn provider_rows(texts: &TrayTexts, snapshot: &AppSnapshot) -> Vec<TrayEntry> {
                 .collect()
         }
         TrayMode::Failover => {
-            // 只读：只列队列，勾 = 现在路由到的那家；托盘不再悄悄关掉故障转移（#6022）。
+            // Read-only: only lists the queue, with the check mark on the one currently routed
+            // to; the tray no longer silently turns failover off (#6022).
             let listed: Vec<&ProviderEntry> = snapshot
                 .queue
                 .iter()
@@ -1837,7 +1899,8 @@ fn provider_rows(texts: &TrayTexts, snapshot: &AppSnapshot) -> Vec<TrayEntry> {
             rows
         }
         TrayMode::Stack => {
-            // 只列名单里的成员和能做默认的官方卡（Codex 官方卡不能加入聚合，但能做默认）；点一家 = 设为默认。
+            // Lists only the members and the official cards that can be default (Codex official
+            // cards cannot join aggregation but can be default); clicking one = set as default.
             let listed: Vec<&ProviderEntry> = snapshot
                 .providers
                 .iter()
@@ -1887,7 +1950,8 @@ fn app_children(
         TrayMode::Direct => Some(texts.header_direct.to_string()),
         TrayMode::Route => Some(texts.header_route.to_string()),
         TrayMode::Failover => Some(texts.header_failover.to_string()),
-        // 聚合：标题写出默认那家（勾着的就是它）；还没有默认时退回泛称。
+        // Aggregation: the title names the default provider (the checked one); fall back to a
+        // generic name when there is no default yet.
         TrayMode::Stack => Some(match snapshot.current() {
             Some(current) => fill(
                 texts.header_stack_default,
@@ -1915,7 +1979,7 @@ fn app_children(
 
     children.extend(provider_rows(texts, snapshot));
 
-    // 额度说明行：可点（打开应用页），文字才是正常对比度。
+    // Quota description row: clickable (opens the app page), so the text has normal contrast.
     if let Some(note) = snapshot
         .quota
         .as_ref()
@@ -2006,7 +2070,8 @@ fn build_menu_model(
             ));
         }
     }
-    // 反馈行：灰字、不可点，只说一句结果（文案同主界面 toast）。
+    // Feedback row: grey text, not clickable, just states the result (same wording as the main UI
+    // toast).
     if let Some(feedback) = &status.feedback {
         menu.push(TrayEntry::label(
             "info:feedback",
@@ -2017,7 +2082,8 @@ fn build_menu_model(
         menu.push(TrayEntry::Separator);
     }
 
-    // 窗口找不回来时托盘是唯一入口，「打开 MultiClaude」一直放在最上面。
+    // The tray is the only entry point when the window can't be brought back, so "打开 MultiClaude"
+    // (Open MultiClaude) is always at the top.
     menu.push(TrayEntry::item("show_main", texts.show_main));
     menu.push(TrayEntry::Separator);
 
@@ -2034,9 +2100,11 @@ fn build_menu_model(
     ));
     menu.push(TrayEntry::Separator);
     menu.push(TrayEntry::item("open_website", texts.open_website));
-    // 不换成系统自带的 quit：它不经过 app.exit(0) 的退出流程，客户端指回直连、停服务只能在
-    // RunEvent::Exit 里限时补做（见 lib.rs 的 cleanup_before_system_exit）。
-    // 有应用在用路由服务时把这个后果写在「退出」上（后果不进说明，写在按钮文字里）。
+    // Not replaced by the system's built-in quit: that does not go through the app.exit(0) exit
+    // flow, so pointing clients back to direct and stopping the service could only be done with a
+    // time limit in RunEvent::Exit (see cleanup_before_system_exit in lib.rs). When some app is
+    // using the routing service, state this consequence on "退出" (Quit) (the consequence goes into
+    // the button text, not into an explanation).
     menu.push(TrayEntry::item(
         "quit",
         if status.routing_in_use {
@@ -2048,7 +2116,7 @@ fn build_menu_model(
     menu
 }
 
-// ─── 读状态 → 模型 ─────────────────────────────────────────────────────────────
+// ─── Read state → model ─────────────────────────────────────────────────────────────
 
 struct TrayModel {
     entries: Vec<TrayEntry>,
@@ -2113,15 +2181,16 @@ fn collect_model(app_state: &AppState, texts: &TrayTexts) -> Result<TrayModel, A
     Ok(TrayModel { entries, status })
 }
 
-/// 退出会让它们断开的情况：路由服务在跑，且有应用在路由 / 聚合模式，或 Claude Desktop 在用
-/// 模型映射卡（和 `controller::stop_server_if_unused` 的「在用」同一口径，隐藏的应用也算）。
+/// Cases where quitting would disconnect them: the routing service is running and some app is in
+/// routing / aggregation mode, or Claude Desktop is using a model mapping card (the same "in use"
+/// rule as `controller::stop_server_if_unused`; hidden apps count too).
 fn routing_in_use(app_state: &AppState) -> bool {
     app_state.proxy_service.running_now() == Some(true)
         && (crate::mode::current::proxy_flags(crate::mode::controller::PROXY_APPS).contains(&true)
             || crate::claude_desktop_config::current_provider_uses_proxy(&app_state.db))
 }
 
-// ─── 模型 → Tauri 菜单 ─────────────────────────────────────────────────────────
+// ─── Model → Tauri menu ─────────────────────────────────────────────────────────
 
 fn menu_error(e: impl std::fmt::Display) -> AppError {
     AppError::Message(format!("创建托盘菜单失败: {e}"))
@@ -2169,7 +2238,7 @@ fn attach_entry(
     }))
 }
 
-/// 创建动态托盘菜单
+/// Create the dynamic tray menu
 pub fn create_tray_menu(
     app: &tauri::AppHandle,
     app_state: &AppState,
@@ -2193,18 +2262,22 @@ pub fn create_tray_menu(
     Ok(menu)
 }
 
-// ─── 图标圆点和悬停提示 ───────────────────────────────────────────────────────
+// ─── Icon dot and tooltip ───────────────────────────────────────────────────────
 
-/// 悬停提示最多几个字（Windows 的提示缓冲区是 128 个 UTF-16 单元，超了会被截掉结尾的 0）。
+/// Maximum characters of the tooltip (the Windows tooltip buffer is 128 UTF-16 units; beyond that
+/// the trailing 0 is cut off).
 const MAX_TOOLTIP_CHARS: usize = 100;
-/// 圆点颜色（彩色图标用，同画板 `--sys-dot`）。
+/// Dot color (for color icons, the same as `--sys-dot` in the design board).
 const PROBLEM_DOT_RGB: [u8; 3] = [0xF7, 0x63, 0x0C];
-/// 圆点半径、连同外圈透明边的半径（占图标边长的比例，照画板 24px 图标上 3.3 / 5.1 的圆）。
+/// Radius of the dot, and radius including the transparent ring around it (as a fraction of the
+/// icon side, following the 3.3 / 5.1 circles on the 24px icon in the design board).
 const DOT_RADIUS: f32 = 0.15;
 const DOT_RING_RADIUS: f32 = 0.21;
 
-/// 托盘平时的图标和它是不是 macOS 模板图：macOS 用单色模板图（跟随菜单栏深浅色），读不到时
-/// 和其它平台一样用应用图标。读一次缓存起来，出问题 / 恢复时在它上面加减圆点。
+/// The tray's normal icon and whether it is a macOS template image: macOS uses a monochrome
+/// template image (following the menu bar's light/dark), and if it can't be read, the app icon is
+/// used as on other platforms. Read once and cached; the dot is added or removed on top of it when
+/// something goes wrong / recovers.
 pub fn base_tray_icon(app: &tauri::AppHandle) -> Option<(Image<'static>, bool)> {
     static BASE: OnceLock<Option<(Image<'static>, bool)>> = OnceLock::new();
     BASE.get_or_init(|| {
@@ -2231,8 +2304,10 @@ pub fn base_tray_icon(app: &tauri::AppHandle) -> Option<(Image<'static>, bool)> 
     .clone()
 }
 
-/// 出问题时的图标：右下角一个实心圆点，圆点外挖一圈透明边和图形隔开。模板图只看不透明度，
-/// 圆点画成黑色、由系统按菜单栏深浅色着色（单色，靠形状区分）；彩色图画橙点。
+/// Icon when something is wrong: a solid dot in the bottom right corner, with a transparent ring
+/// cut around it to separate it from the graphic. A template image only looks at opacity, so the
+/// dot is drawn black and tinted by the system according to the menu bar's light/dark (monochrome,
+/// distinguished by shape); color images draw an orange dot.
 fn icon_with_problem_dot(icon: &Image<'_>, template: bool) -> Image<'static> {
     let (width, height) = (icon.width(), icon.height());
     let mut rgba = icon.rgba().to_vec();
@@ -2250,7 +2325,7 @@ fn icon_with_problem_dot(icon: &Image<'_>, template: bool) -> Image<'static> {
         for x in x0..width {
             let (dx, dy) = (x as f32 + 0.5 - cx, y as f32 + 0.5 - cy);
             let distance = (dx * dx + dy * dy).sqrt();
-            // 边缘各留半个像素做抗锯齿。
+            // Leave half a pixel on each edge for anti-aliasing.
             let cut = (ring_radius + 0.5 - distance).clamp(0.0, 1.0);
             if cut <= 0.0 {
                 continue;
@@ -2258,7 +2333,8 @@ fn icon_with_problem_dot(icon: &Image<'_>, template: bool) -> Image<'static> {
             let i = ((y * width + x) * 4) as usize;
             let fill = (dot_radius + 0.5 - distance).clamp(0.0, 1.0);
             if fill > 0.0 {
-                // 圆点（含边缘）整个落在透明圈里，底下原本的像素已经挖掉了。
+                // The dot (including its edge) falls entirely within the transparent ring, where
+                // the original pixels underneath have already been cut out.
                 rgba[i..i + 3].copy_from_slice(&color);
                 rgba[i + 3] = (255.0 * fill).round() as u8;
             } else {
@@ -2269,7 +2345,8 @@ fn icon_with_problem_dot(icon: &Image<'_>, template: bool) -> Image<'static> {
     Image::new_owned(rgba, width, height)
 }
 
-/// 悬停提示：平时 `MultiClaude`，出问题时 `MultiClaude · 需要处理：<问题区第一条>`。额度不算问题。
+/// Tooltip: normally `MultiClaude`, and when something is wrong `MultiClaude · 需要处理：<问题区第一条>`
+/// (needs attention: first entry of the problem area). Quota does not count as a problem.
 fn tray_tooltip(texts: &TrayTexts, problems: &[TrayProblem]) -> String {
     match problems.first() {
         None => "MultiClaude".to_string(),
@@ -2283,19 +2360,23 @@ fn tray_tooltip(texts: &TrayTexts, problems: &[TrayProblem]) -> String {
     }
 }
 
-/// 现在托盘上的（有没有圆点，悬停提示）；`None` = 托盘图标还没建好，还是建图标时的样子。
+/// What is currently on the tray (whether there is a dot, tooltip); `None` = the tray icon has not
+/// been built yet, still as it was when the icon was created.
 static APPLIED_INDICATOR: Lazy<Mutex<Option<(bool, String)>>> = Lazy::new(|| Mutex::new(None));
 
-/// 问题区有内容时托盘图标加圆点、悬停提示写第一条问题；问题都消失后换回原图标和提示。只在
-/// 变了时才动（Linux 每次换图标都要写临时文件）。
+/// When the problem area has content, add a dot to the tray icon and write the first problem in
+/// the tooltip; restore the original icon and tooltip when all problems are gone. Act only on
+/// change (on Linux every icon change writes a temporary file).
 fn update_problem_indicator(app: &tauri::AppHandle, texts: &TrayTexts, problems: &[TrayProblem]) {
-    // 启动时第一次建菜单那会儿托盘图标还没建，等下一次重建。
+    // When the menu is first built at startup, the tray icon doesn't exist yet; wait for the next
+    // rebuild.
     let Some(tray) = app.tray_by_id(TRAY_ID) else {
         return;
     };
     let has_dot = !problems.is_empty();
     let tooltip = tray_tooltip(texts, problems);
-    // 只在锁里比对和记账：换图标要回主线程执行，不能拿着锁等。
+    // Only compare and bookkeep inside the lock: changing the icon must run on the main thread
+    // and can't wait while holding the lock.
     let icon_changed = {
         let mut applied = lock(&APPLIED_INDICATOR);
         if applied.as_ref() == Some(&(has_dot, tooltip.clone())) {
@@ -2315,7 +2396,8 @@ fn update_problem_indicator(app: &tauri::AppHandle, texts: &TrayTexts, problems:
             if let Err(e) = tray.set_icon(Some(icon)) {
                 log::warn!("[Tray] 更新托盘图标失败: {e}");
             }
-            // macOS 上 set_icon 会把模板标记清掉，要再设一次，否则深色菜单栏里是黑图标。
+            // On macOS set_icon clears the template flag, so it must be set again, otherwise the
+            // icon is black in a dark menu bar.
             if template {
                 if let Err(e) = tray.set_icon_as_template(true) {
                     log::warn!("[Tray] 恢复模板图标标记失败: {e}");
@@ -2323,16 +2405,18 @@ fn update_problem_indicator(app: &tauri::AppHandle, texts: &TrayTexts, problems:
             }
         }
     }
-    // Linux（AppIndicator）不显示悬停提示，设了也无害。
+    // Linux (AppIndicator) does not show tooltips; setting it is harmless.
     if let Err(e) = tray.set_tooltip(Some(&tooltip)) {
         log::warn!("[Tray] 更新托盘悬停提示失败: {e}");
     }
 }
 
-/// 就地更新各应用行的标题（额度变化时走这条），避免 `set_menu` 关掉用户正开着的菜单。
-/// 句柄由上一次 `create_tray_menu` 填充；为空（从未构建过菜单）时无事发生。
+/// Update the titles of the app rows in place (the path taken on quota changes), to avoid
+/// `set_menu` closing a menu the user has open. The handles are filled by the last
+/// `create_tray_menu`; when empty (the menu was never built) nothing happens.
 fn update_tray_usage_labels(app: &tauri::AppHandle) {
-    // Linux（AppIndicator）上 `Submenu::set_text` 不稳，标题会变空（#3385）：一律整菜单重建。
+    // On Linux (AppIndicator), `Submenu::set_text` is unreliable and titles become blank (#3385):
+    // always rebuild the whole menu.
     #[cfg(target_os = "linux")]
     {
         refresh_tray_menu(app);
@@ -2346,7 +2430,8 @@ fn update_tray_usage_labels(app: &tauri::AppHandle) {
         let Ok((snapshots, _)) = collect_snapshots(app_state.inner(), &texts) else {
             return;
         };
-        // 先拷出句柄再改标题：`set_text` 要回主线程执行，不能拿着锁等。
+        // Copy the handles out before changing titles: `set_text` must run on the main thread and
+        // can't wait while holding the lock.
         let handles = lock(&TRAY_SECTION_SUBMENUS).clone();
         for snapshot in &snapshots {
             let Some(submenu) = handles.get(&snapshot.app) else {
@@ -2377,8 +2462,9 @@ pub fn refresh_tray_menu(app: &tauri::AppHandle) {
     }
 }
 
-/// 悬停到托盘图标时：问题区该出现 / 该消失了（路由服务停了、又起来了）、反馈行显示过了或到点了，
-/// 就重建菜单。只在变了时重建，菜单还没打开，不会被关掉。
+/// When hovering over the tray icon: if the problem area should appear / disappear (the routing
+/// service stopped, then started again), or the feedback row has been shown or has expired,
+/// rebuild the menu. Rebuild only on change; the menu is not open yet, so it won't be closed.
 pub fn refresh_tray_if_problems_changed(app: &tauri::AppHandle) {
     static LAST_CHECK: Mutex<Option<std::time::Instant>> = Mutex::new(None);
     {
@@ -2391,8 +2477,9 @@ pub fn refresh_tray_if_problems_changed(app: &tauri::AppHandle) {
     schedule_tray_status_check(app);
 }
 
-/// 路由服务启动 / 停止之后：圆点、问题区、「退出」的后果可能要跟着变。在后台线程比对，
-/// 变了才重建（调用方可能在异步任务里，也可能正等着主线程）。
+/// After the routing service starts / stops: the dot, problem area and the consequence on "退出"
+/// (Quit) may need to change. Compare on a background thread and rebuild only if changed (the
+/// caller may be in an async task, or may be waiting for the main thread).
 pub fn schedule_tray_status_check(app: &tauri::AppHandle) {
     let app = app.clone();
     tauri::async_runtime::spawn_blocking(move || refresh_tray_if_status_changed(&app));
@@ -2411,18 +2498,18 @@ fn refresh_tray_if_status_changed(app: &tauri::AppHandle) {
     }
 }
 
-// ─── 点击 ────────────────────────────────────────────────────────────────────
+// ─── Clicks ────────────────────────────────────────────────────────────────────
 
-/// 托盘让主界面去的地方（`tray-navigate` 事件 + `take_tray_navigation` 命令）。
+/// Where the tray makes the main UI go (`tray-navigate` event + `take_tray_navigation` command).
 #[derive(Debug, Clone, Default, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct TrayNavigation {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub app: Option<String>,
-    /// 设置分组（`routing`）
+    /// Settings group (`routing`)
     #[serde(skip_serializing_if = "Option::is_none")]
     pub section: Option<String>,
-    /// `needsRoute`：弹「需要路由」对话框；`add`：开始添加供应商
+    /// `needsRoute`: show the "需要路由" (needs routing) dialog; `add`: start adding a provider
     #[serde(skip_serializing_if = "Option::is_none")]
     pub intent: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -2435,11 +2522,12 @@ impl TrayNavigation {
     }
 }
 
-/// 等主界面来取的导航：轻量模式下窗口是新建的，事件发出去时前端可能还没开始监听。
+/// Navigation waiting for the main UI to take: in lightweight mode the window is newly created,
+/// and the frontend may not be listening yet when the event is emitted.
 static PENDING_NAVIGATION: Lazy<Mutex<Option<TrayNavigation>>> = Lazy::new(|| Mutex::new(None));
 
-/// 解析 `nav:…` 菜单 id：`nav:main`、`nav:settings:<分组>`、`nav:app:<应用>[:…]`、
-/// `nav:add:<应用>`、`nav:needs:<应用>:<供应商 id>`。
+/// Parse `nav:…` menu ids: `nav:main`, `nav:settings:<group>`, `nav:app:<app>[:…]`,
+/// `nav:add:<app>`, `nav:needs:<app>:<provider id>`.
 fn parse_nav_id(id: &str) -> Option<TrayNavigation> {
     let rest = id.strip_prefix("nav:")?;
     let mut parts = rest.splitn(3, ':');
@@ -2477,7 +2565,7 @@ fn parse_nav_id(id: &str) -> Option<TrayNavigation> {
     })
 }
 
-/// 主界面取走托盘留下的导航（取一次就清空）。
+/// The main UI takes the navigation left by the tray (cleared once taken).
 #[tauri::command]
 pub fn take_tray_navigation() -> Option<TrayNavigation> {
     lock(&PENDING_NAVIGATION).take()
@@ -2489,7 +2577,7 @@ fn navigate(app: &tauri::AppHandle, navigation: TrayNavigation) {
         .as_deref()
         .and_then(|value| value.parse::<AppType>().ok())
     {
-        // 打开过对应页面，这个应用的问题行就算看过了。
+        // Once the corresponding page has been opened, this app's problem rows count as seen.
         clear_app_problems(&app_type);
     }
     let pending = !navigation.is_empty();
@@ -2505,7 +2593,7 @@ fn navigate(app: &tauri::AppHandle, navigation: TrayNavigation) {
     refresh_tray_menu(app);
 }
 
-/// 显示并聚焦主窗口；轻量模式下重建窗口。
+/// Show and focus the main window; rebuild the window in lightweight mode.
 pub fn show_main_window(app: &tauri::AppHandle) {
     if let Some(window) = app.get_webview_window("main") {
         #[cfg(target_os = "windows")]
@@ -2530,11 +2618,11 @@ pub fn show_main_window(app: &tauri::AppHandle) {
     }
 }
 
-/// 处理项目 Profile 托盘事件，返回是否已处理
+/// Handle project Profile tray events, returning whether it was handled
 ///
-/// 事件 id 形如 `profile_<scope>_<uuid>`（同一项目在各应用子菜单里各有一项，
-/// 应用时只作用于该分组）；`profile_none_<scope>` 表示某分组"不使用项目"
-/// （只清该分组标记，不动配置）。
+/// Event ids look like `profile_<scope>_<uuid>` (the same project has one item in each app submenu
+/// and, when applied, affects only that group); `profile_none_<scope>` means "no project" for a
+/// group (only clears that group's marker, without changing configuration).
 pub fn handle_profile_tray_event(app: &tauri::AppHandle, event_id: &str) -> bool {
     let Some(suffix) = event_id.strip_prefix("profile_") else {
         return false;
@@ -2550,7 +2638,8 @@ pub fn handle_profile_tray_event(app: &tauri::AppHandle, event_id: &str) -> bool
                 log::error!("清除当前项目失败: {e}");
             }
         }
-        // 通知主窗口刷新（profileId=null 表示该分组已清除当前项目）
+        // Notify the main window to refresh (profileId=null means the current project of that
+        // group has been cleared)
         if let Err(e) = app.emit(
             "profile-applied",
             serde_json::json!({ "profileId": null, "scope": scope.as_str() }),
@@ -2561,7 +2650,8 @@ pub fn handle_profile_tray_event(app: &tauri::AppHandle, event_id: &str) -> bool
         return true;
     }
 
-    // scope 是固定枚举字符串（不含下划线），uuid 只含连字符，首个下划线即分界
+    // scope is a fixed enum string (without underscores) and uuid contains only hyphens, so the
+    // first underscore is the boundary
     let Some((scope_str, profile_id)) = suffix.split_once('_') else {
         log::error!("无法解析项目托盘事件: {event_id}");
         return true;
@@ -2588,7 +2678,8 @@ pub fn handle_profile_tray_event(app: &tauri::AppHandle, event_id: &str) -> bool
                 for app_type in scope.apps() {
                     clear_app_problems(app_type);
                 }
-                // 应用项目会同时改供应商、MCP、Skills、提示词，值得说一声。
+                // Applying a project changes provider, MCP, Skills and prompts at the same time,
+                // which is worth mentioning.
                 let profile_name = app_state
                     .db
                     .get_profile(&profile_id)
@@ -2624,7 +2715,7 @@ pub fn handle_profile_tray_event(app: &tauri::AppHandle, event_id: &str) -> bool
     true
 }
 
-/// 处理供应商托盘事件（`prov:<应用>:<供应商 id>`）
+/// Handle provider tray events (`prov:<app>:<provider id>`)
 pub fn handle_provider_tray_event(app: &tauri::AppHandle, event_id: &str) -> bool {
     let Some(rest) = event_id.strip_prefix("prov:") else {
         return false;
@@ -2653,8 +2744,9 @@ pub fn handle_provider_tray_event(app: &tauri::AppHandle, event_id: &str) -> boo
                 }
                 emit_switched(&app_handle, &app_type, &provider_id);
                 if app_type == AppType::ClaudeDesktop {
-                    // 换上模型映射卡要把路由服务拉起来、换走时别人不用就停掉（同主界面
-                    // `switch_provider`），对齐之后再重建一次。
+                    // Switching to a model mapping card requires starting the routing service,
+                    // and switching away stops it if nobody else uses it (same as the main UI
+                    // `switch_provider`); after aligning, rebuild once more.
                     let handle = app_handle.clone();
                     tauri::async_runtime::spawn(async move {
                         if let Some(state) = handle.try_state::<AppState>() {
@@ -2686,23 +2778,25 @@ pub fn handle_provider_tray_event(app: &tauri::AppHandle, event_id: &str) -> boo
                 record_switch_failure(&app_type, e.to_string());
             }
         }
-        // 打勾项点了会自己翻转勾选：成功、没动、失败都要按实际状态重建。
+        // A checkable item flips its own check state when clicked: success, no change and failure
+        // must all rebuild according to the actual state.
         refresh_tray_menu(&app_handle);
     });
     true
 }
 
 enum ClickOutcome {
-    /// 切过去了；`mode` 是点击时的模式，决定要不要出反馈行。
+    /// Switched over; `mode` is the mode at click time and decides whether to show a feedback row.
     Switched { mode: TrayMode, name: String },
-    /// 已经在用 / 故障转移开着（只读）：什么都不做。
+    /// Already in use / failover is on (read-only): do nothing.
     Unchanged,
-    /// 直连下点了需要路由的那家：不直接切。
+    /// Clicked a provider that needs routing under direct mode: don't switch directly.
     NeedsRoute,
 }
 
-/// 点一家供应商：切换照旧走 `ProviderService::switch`（里面先拿切换锁再看模式）。不再先关掉
-/// 自动故障转移（#6022）；点已勾着的那家不再写一次客户端文件。
+/// Clicking a provider: switching still goes through `ProviderService::switch` (which takes the
+/// switch lock before looking at the mode). It no longer turns off automatic failover first
+/// (#6022); clicking the already checked one doesn't write the client files again.
 fn handle_provider_click(
     app: &tauri::AppHandle,
     app_type: &AppType,
@@ -2781,7 +2875,7 @@ pub fn apply_tray_policy(app: &tauri::AppHandle, dock_visible: bool) {
     }
 }
 
-/// 处理托盘菜单事件
+/// Handle tray menu events
 pub fn handle_tray_menu_event(app: &tauri::AppHandle, event_id: &str) {
     log::info!("处理托盘菜单事件: {event_id}");
 
@@ -2821,14 +2915,15 @@ pub fn handle_tray_menu_event(app: &tauri::AppHandle, event_id: &str) {
     }
 }
 
-// ─── 额度刷新 ─────────────────────────────────────────────────────────────────
+// ─── Quota refresh ─────────────────────────────────────────────────────────────────
 
 static LAST_TRAY_USAGE_REFRESH: Mutex<Option<std::time::Instant>> = Mutex::new(None);
 const MIN_TRAY_USAGE_REFRESH_INTERVAL: std::time::Duration = std::time::Duration::from_secs(10);
 
-/// 合并多次快速触发的"usage 标题软更新"：批量刷新期间多个 usage 命令
-/// 同时成功时，只会产生一次就地 `set_text` 批量调用。走软更新而不是
-/// `refresh_tray_menu` 整建，避免用户打开中的菜单被 macOS 系统关闭。
+/// Merge multiple rapidly triggered "soft updates of usage titles": when multiple usage commands
+/// succeed at once during a batch refresh, only one in-place batch of `set_text` calls is made.
+/// Soft updates are used instead of a full `refresh_tray_menu` rebuild, to avoid the macOS system
+/// closing the menu the user has open.
 static TRAY_REBUILD_SCHEDULED: AtomicBool = AtomicBool::new(false);
 
 pub fn schedule_tray_refresh(app: &tauri::AppHandle) {
@@ -2837,22 +2932,23 @@ pub fn schedule_tray_refresh(app: &tauri::AppHandle) {
     }
     let app = app.clone();
     tauri::async_runtime::spawn_blocking(move || {
-        // 50ms 合窗：让同一轮 React Query / 托盘批量刷新触发的多个写入
-        // 共享一次标题更新。
+        // 50ms merge window: lets multiple writes triggered by the same round of React Query /
+        // tray batch refresh share one title update.
         std::thread::sleep(std::time::Duration::from_millis(50));
         TRAY_REBUILD_SCHEDULED.store(false, Ordering::Release);
         update_tray_usage_labels(&app);
     });
 }
 
-/// 并行刷新每个可见应用"在用的那家"的用量；成功 / 失败结果都通过各
-/// command 的 write-through 逻辑写入 `UsageCache`，单次标题更新由
-/// `schedule_tray_refresh` 做合并。内部 10 秒节流防止鼠标悬停反复进出时
-/// 雪崩请求；互斥锁被毒化时以上次状态为准继续推进，不会永久阻塞。
+/// Refresh in parallel the usage of "the provider in use" for each visible app; success / failure
+/// results are both written to `UsageCache` through each command's write-through logic, and the
+/// single title update is merged by `schedule_tray_refresh`. An internal 10-second throttle
+/// prevents a request avalanche when the mouse repeatedly hovers in and out; when the mutex is
+/// poisoned, proceed with the last state so it never blocks permanently.
 ///
-/// 刷新面与 `usage_view` 的展示面严格对齐 —— 每次悬停最多发
-/// `TRAY_APPS.len()` 个用量查询；按供应商用量开关查询，Codex 托管账号
-/// 未保存开关时与卡片一致默认启用。
+/// The refresh surface matches the display surface of `usage_view` exactly: at most
+/// `TRAY_APPS.len()` usage queries per hover; queries follow each provider's usage switch, and
+/// Codex managed accounts with no saved switch are enabled by default, as on the cards.
 pub(crate) async fn refresh_all_usage_in_tray(app: &tauri::AppHandle) {
     use crate::commands::CopilotAuthState;
     use futures::future::join_all;
@@ -2872,8 +2968,9 @@ pub(crate) async fn refresh_all_usage_in_tray(app: &tauri::AppHandle) {
         return;
     };
 
-    // 与 `create_tray_menu` 保持一致：用户隐藏的 app 不参与外部 API 查询，
-    // 避免在未使用的 app 上浪费请求、撞 rate limit 或反复触发鉴权失败日志。
+    // Consistent with `create_tray_menu`: apps hidden by the user don't take part in external API
+    // queries, to avoid wasting requests, hitting rate limits or repeatedly triggering auth
+    // failure logs on unused apps.
     let visible_apps = crate::settings::get_settings()
         .visible_apps
         .unwrap_or_default();
@@ -2888,7 +2985,8 @@ pub(crate) async fn refresh_all_usage_in_tray(app: &tauri::AppHandle) {
         let app_type_str = app_type.as_str();
         let log_name = app_display_name(app_type);
 
-        // 解析在用的那家；未设置 / 出错都静默跳过，与 create_tray_menu 的行为保持一致。
+        // Resolve the provider in use; skip silently when unset / on error, consistent with the
+        // behavior of create_tray_menu.
         let current_id = match crate::mode::current::provider_for(
             &app_state.db,
             app_type,
@@ -2901,8 +2999,8 @@ pub(crate) async fn refresh_all_usage_in_tray(app: &tauri::AppHandle) {
                 continue;
             }
         };
-        // 只需当前 provider —— by-id 查询避免把整个 app 的 provider 列表加载
-        // 进内存（每次悬停的热路径）。
+        // Only the current provider is needed: a by-id query avoids loading the whole app's
+        // provider list into memory (the hot path on every hover).
         let current = match app_state.db.get_provider_by_id(&current_id, app_type_str) {
             Ok(Some(p)) => p,
             Ok(None) => continue,
@@ -2981,7 +3079,7 @@ mod tests {
         chrono::Local::now()
     }
 
-    // ─── 基础 ───
+    // ─── Basics ───
 
     #[test]
     fn tray_id_is_unique_to_app() {
@@ -3049,7 +3147,8 @@ mod tests {
 
     #[test]
     fn locale_unknown_falls_back_to_en() {
-        // 与前端 getInitialLanguage 保持一致：认不出的语言用英文，区域为空才用默认的 zh。
+        // Consistent with the frontend getInitialLanguage: unrecognized languages use English,
+        // and only an empty locale uses the default zh.
         for locale in ["de-DE", "fr", "ko-KR"] {
             assert_eq!(
                 map_locale_to_tray_language(locale),
@@ -3078,7 +3177,8 @@ mod tests {
         let ja = TrayTexts::from_language("ja");
         assert_eq!(ja.mode_route, "ルーティング");
         for texts in [zh, tw, en, ja] {
-            // 托盘不用 emoji 表达状态（Windows 菜单里彩色 emoji 会变成单色轮廓）。
+            // The tray doesn't use emoji to express state (colored emoji turn into monochrome
+            // outlines in Windows menus).
             for text in [
                 texts.almost_out,
                 texts.needs_attention,
@@ -3089,7 +3189,7 @@ mod tests {
         }
     }
 
-    // ─── 额度文字 ───
+    // ─── Quota texts ───
 
     fn make_quota(tool: &str, success: bool, tiers: Vec<QuotaTier>) -> SubscriptionQuota {
         SubscriptionQuota {
@@ -3178,12 +3278,12 @@ mod tests {
             true,
             vec![tier(TIER_FIVE_HOUR, 31.0), tier(TIER_SEVEN_DAY, 95.0)],
         );
-        // 「快用完」仍按剩余判断
+        // "快用完" (running low) is still judged by the remaining amount
         assert_eq!(
             title(format_subscription_quota(&used(zh()), &quota)),
             Some(("5 小时已用 31% · 每周已用 95%".to_string(), true))
         );
-        // 用完照旧写「已用完」
+        // When used up, still write "已用完" (used up)
         assert_eq!(
             sub_title(
                 &used(zh()),
@@ -3213,7 +3313,8 @@ mod tests {
         };
         assert_eq!(at(80.0), ("5 小时剩余 20%".to_string(), false));
         assert_eq!(at(85.0), ("5 小时剩余 15%".to_string(), true));
-        // 用完时额度本身写「已用完」，不再加「快用完」。
+        // When used up, the quota itself reads "已用完" (used up), without adding "快用完" (running
+        // low).
         assert_eq!(at(100.0), ("5 小时已用完".to_string(), false));
     }
 
@@ -3370,7 +3471,7 @@ mod tests {
 
         let failed = format_script_result(&zh(), &usage_result(false, vec![]));
         assert_eq!(failed, Some(QuotaView::Failed(QuotaFailure::Other)));
-        // 查询失败时标题不写额度，原因写在子菜单里。
+        // When a query fails, the title has no quota and the reason is written in the submenu.
         assert_eq!(title(failed.clone()), None);
         assert_eq!(
             quota_note(&zh(), &failed.unwrap(), now()).as_deref(),
@@ -3394,7 +3495,7 @@ mod tests {
             quota_note(&zh(), &view, now()).as_deref(),
             Some("额度没查到：令牌待刷新")
         );
-        // 没有凭据时不说话。
+        // Say nothing when there are no credentials.
         let missing =
             SubscriptionQuota::error("claude", CredentialStatus::NotFound, "missing".to_string());
         assert_eq!(format_subscription_quota(&zh(), &missing), None);
@@ -3426,7 +3527,7 @@ mod tests {
         assert_eq!(quota_note(&zh(), &calm.unwrap(), now()), None);
     }
 
-    // ─── 🔴 #7267：托管 Codex 账号卡按账号取额度 ───
+    // ─── 🔴 #7267: managed Codex account cards get quota by account ───
 
     fn codex_provider(account_id: Option<&str>, enabled: Option<bool>) -> Provider {
         serde_json::from_value(serde_json::json!({
@@ -3596,7 +3697,7 @@ mod tests {
         );
         let view = || usage_view(&cache, &en(), &AppType::Claude, &native, &native.id);
 
-        // 脚本缓存里的同供应商结果不能盖住订阅缓存。
+        // Same-provider results in the script cache must not override the subscription cache.
         cache.put_script(
             AppType::Claude,
             native.id.clone(),
@@ -3624,7 +3725,8 @@ mod tests {
             Some("5-hour 75% left")
         );
 
-        // xAI OAuth 的额度属于绑定的 SuperGrok 账号：仍走脚本路径，也不沿用应用级订阅缓存。
+        // The quota of xAI OAuth belongs to the bound SuperGrok account: it still goes through
+        // the script path and doesn't reuse the app-level subscription cache either.
         let mut xai = codex_provider(None, Some(true));
         xai.meta.as_mut().unwrap().provider_type = Some("xai_oauth".to_string());
         assert_eq!(
@@ -3637,7 +3739,7 @@ mod tests {
         );
     }
 
-    // ─── 「需要路由」判定（和前端 providerNeedsRouting 对照）───
+    // ─── "Needs routing" check (compare with the frontend providerNeedsRouting) ───
 
     fn provider(meta: serde_json::Value, settings: serde_json::Value) -> Provider {
         serde_json::from_value(serde_json::json!({
@@ -3710,7 +3812,7 @@ mod tests {
             &desktop_mapping
         ));
 
-        // 官方卡永远不算。
+        // Official cards never count.
         let mut official = copilot.clone();
         official.category = Some("official".to_string());
         assert!(!provider_needs_routing(&AppType::Claude, &official));
@@ -3728,7 +3830,7 @@ mod tests {
         );
     }
 
-    // ─── 菜单模型 ───
+    // ─── Menu model ───
 
     fn entry(id: &str, name: &str) -> ProviderEntry {
         ProviderEntry {
@@ -4059,7 +4161,8 @@ mod tests {
 
     #[test]
     fn app_row_title_writes_every_tier_including_the_roomy_five_hour_one() {
-        // #8011：火山三档里 5 小时剩得最多，只留剩余最少两档时它总被挤掉。
+        // #8011: of the three Volcengine tiers, the 5-hour one has the most remaining, so when
+        // only the two tiers with the least remaining were kept it was always squeezed out.
         let mut app = snapshot(
             AppType::Claude,
             TrayMode::Direct,
@@ -4226,7 +4329,8 @@ mod tests {
             let i = ((y * size + x) * 4) as usize;
             image.rgba()[i..i + 4].to_vec()
         };
-        // 整张图都是不透明白色，方便看哪里被挖掉、哪里画了点。
+        // The whole image is opaque white, to make it easy to see where it was cut out and where
+        // the dot was drawn.
         let base = Image::new_owned(vec![255; (size * size * 4) as usize], size, size);
 
         let colored = icon_with_problem_dot(&base, false);
@@ -4235,17 +4339,17 @@ mod tests {
             pixel(&colored, dot_center, dot_center),
             vec![0xF7, 0x63, 0x0C, 255]
         );
-        // 圆点和圈之间是透明的。
+        // It is transparent between the dot and the ring.
         let ring = dot_center - (size as f32 * (DOT_RADIUS + DOT_RING_RADIUS) / 2.0) as u32;
         assert_eq!(pixel(&colored, ring, dot_center)[3], 0);
-        // 左上角不动。
+        // The top left corner is unchanged.
         assert_eq!(pixel(&colored, 2, 2), vec![255, 255, 255, 255]);
 
         let template = icon_with_problem_dot(&base, true);
         assert_eq!(pixel(&template, dot_center, dot_center), vec![0, 0, 0, 255]);
         assert_eq!(pixel(&template, 2, 2), vec![255, 255, 255, 255]);
 
-        // 尺寸对不上的图原样返回，不越界。
+        // Images whose size doesn't match are returned as is, without going out of bounds.
         let broken = Image::new_owned(vec![1, 2, 3], 4, 4);
         assert_eq!(icon_with_problem_dot(&broken, false).rgba(), &[1, 2, 3]);
     }
@@ -4261,7 +4365,7 @@ mod tests {
                     name: name()
                 })
             );
-            // 路由 / 故障转移换一家立即生效。
+            // Switching providers under routing / failover takes effect immediately.
             assert_eq!(switch_feedback(&app, TrayMode::Route, name()), None);
             assert_eq!(switch_feedback(&app, TrayMode::Failover, name()), None);
         }
@@ -4355,7 +4459,8 @@ mod tests {
         };
         record(std::time::Instant::now());
         assert!(current_feedback().is_some());
-        // 中键不弹菜单；右键弹菜单 = 这次菜单里已经显示过。
+        // Middle click does not pop up the menu; right click popping up the menu = already shown
+        // in this menu.
         note_tray_click(tauri::tray::MouseButton::Middle);
         assert!(current_feedback().is_some());
         note_tray_click(tauri::tray::MouseButton::Right);
@@ -4368,7 +4473,7 @@ mod tests {
         }
     }
 
-    // ─── 托盘 → 主界面 ───
+    // ─── Tray → main UI ───
 
     #[test]
     fn nav_ids_parse_into_navigation_requests() {
@@ -4422,7 +4527,7 @@ mod tests {
         record_switch_failure(&AppType::Codex, "boom".to_string());
         let visible = [(AppType::Claude, true), (AppType::Codex, true)];
         assert_eq!(collect_problems(None, &visible).len(), 2);
-        // Claude Code 重新进入路由：「退回直连」的问题行消失。
+        // Claude Code re-enters routing: the "退回直连" (fell back to direct) problem row disappears.
         let rerouted = [(AppType::Claude, false), (AppType::Codex, true)];
         assert_eq!(
             collect_problems(Some(15721), &rerouted),

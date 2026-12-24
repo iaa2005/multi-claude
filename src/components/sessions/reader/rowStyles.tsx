@@ -6,14 +6,15 @@ import { formatCost, formatDuration, formatTokens } from "./toolSummary";
 import { useReaderT } from "./i18n";
 
 /**
- * 阅读页各行共用的样式片段：统一行高 32、glyph 列宽 16、状态色语义（§6.6「统一的部分」）。
+ * Style snippets shared by the reader page rows: uniform row height 32, glyph
+ * column width 16, status color semantics (§6.6 "统一的部分" (the unified part)).
  */
 
-/** 可展开的一行：步骤、思考、折叠摘要 */
+/** Expandable rows: steps, thinking, collapsed summary */
 export const ROW_BUTTON =
   "group/row flex h-8 w-full min-w-0 items-center gap-2 rounded-control px-1.5 text-left text-caption transition-colors hover:bg-subtle focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring";
 
-/** 不可展开的一行（redacted 思考等） */
+/** Non-expandable rows (redacted thinking, etc.) */
 export const ROW_STATIC =
   "flex h-8 w-full min-w-0 items-center gap-2 px-1.5 text-caption";
 
@@ -25,7 +26,7 @@ export const TONE_CLASS: Record<StatusTone, string> = {
   neutral: "text-fg-2",
 };
 
-/** 行首符号列：固定宽度保证各行标题对齐；符号只是装饰，读屏靠文字 */
+/** Leading symbol column: fixed width to keep row titles aligned; the symbols are decoration only, screen readers rely on text */
 export const GlyphCell = ({
   glyph,
   className,
@@ -50,7 +51,7 @@ const Dot = () => (
   </span>
 );
 
-/** 步骤元信息：exit N · 12s · 88 行 / +3 −1 · 28.5k tok · $0.012（tabular-nums） */
+/** Step meta: exit N · 12s · "88 行" (88 lines) / +3 −1 · 28.5k tok · $0.012 (tabular-nums) */
 export const StepMetaText = memo(function StepMetaText({
   meta,
   className,
@@ -111,6 +112,6 @@ export const StepMetaText = memo(function StepMetaText({
   );
 });
 
-/** 去掉 Codex reasoning 摘要里的 `**粗体**` 标记 */
+/** Remove the `**粗体**` (bold) markers in Codex reasoning summaries */
 export const stripBold = (text: string) =>
   text.replace(/\*\*(.+?)\*\*/g, "$1").trim();

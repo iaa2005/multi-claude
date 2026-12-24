@@ -41,13 +41,13 @@ export function PricingEditModal({
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
 
-    // 验证模型 ID
+    // Validate the model ID
     if (isNew && !formData.modelId.trim()) {
       toast.error(t("usage.modelIdRequired", "模型 ID 不能为空"));
       return;
     }
 
-    // 验证非负数
+    // Validate non-negative numbers
     const values = [
       formData.inputCost,
       formData.outputCost,

@@ -16,9 +16,10 @@ use crate::services::sync_protocol::{
 
 /// Maximum number of entries allowed in a zip archive.
 ///
-/// skills.zip 打包的是用户已安装的全部技能，单个大型技能（如 ppt-master，13k+ 文件）
-/// 就能超过原来的 10_000；与 `services/skill.rs` 的 `MAX_ARCHIVE_ENTRIES` 保持一致，
-/// 否则技能装得上、同步却恢复不了。字节上限 `MAX_SYNC_ARTIFACT_BYTES` 仍然兜底。
+/// skills.zip packs all the skills the user has installed, and a single large skill (such as
+/// ppt-master, 13k+ files) can exceed the former 10_000; keep this consistent with
+/// `MAX_ARCHIVE_ENTRIES` in `services/skill.rs`, otherwise a skill can be installed but sync
+/// cannot restore it. The byte limit `MAX_SYNC_ARTIFACT_BYTES` remains the safety net.
 const MAX_EXTRACT_ENTRIES: usize = 30_000;
 
 pub(crate) struct SkillsBackup {

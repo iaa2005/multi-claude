@@ -1,7 +1,8 @@
 /**
- * 全局出站代理设置组件
+ * Global outbound proxy settings component
  *
- * 提供配置全局代理的输入界面，支持用户名密码认证。
+ * Provides the UI to configure the global proxy, with username/password
+ * authentication support.
  */
 
 import { useState, useEffect, useMemo } from "react";
@@ -18,7 +19,7 @@ import {
   type DetectedProxy,
 } from "@/hooks/useGlobalProxy";
 
-/** 从完整 URL 提取认证信息 */
+/** Extract auth info from the full URL */
 function extractAuth(url: string): {
   baseUrl: string;
   username: string;
@@ -30,7 +31,7 @@ function extractAuth(url: string): {
     const parsed = new URL(url);
     const username = decodeURIComponent(parsed.username || "");
     const password = decodeURIComponent(parsed.password || "");
-    // 移除认证信息，获取基础 URL
+    // Remove the auth info and get the base URL
     parsed.username = "";
     parsed.password = "";
     return { baseUrl: parsed.toString(), username, password };
@@ -39,7 +40,7 @@ function extractAuth(url: string): {
   }
 }
 
-/** 将认证信息合并到 URL */
+/** Merge the auth info into the URL */
 function mergeAuth(
   baseUrl: string,
   username: string,
@@ -50,15 +51,17 @@ function mergeAuth(
 
   try {
     const parsed = new URL(baseUrl);
-    // URL 对象的 username/password setter 会自动进行 percent-encoding
-    // 不要使用 encodeURIComponent，否则会导致双重编码
+    // The username/password setters of the URL object percent-encode
+    // automatically; don't use encodeURIComponent, otherwise it would be double
+    // encoded
     parsed.username = username.trim();
     if (password) {
       parsed.password = password;
     }
     return parsed.toString();
   } catch {
-    // URL 解析失败，尝试手动插入（此时需要手动编码）
+    // URL parsing failed, try inserting manually (manual encoding is needed
+    // then)
     const match = baseUrl.match(/^(\w+:\/\/)(.+)$/);
     if (match) {
       const auth = password
@@ -84,13 +87,13 @@ export function GlobalProxySettings() {
   const [dirty, setDirty] = useState(false);
   const [detected, setDetected] = useState<DetectedProxy[]>([]);
 
-  // 计算完整 URL（含认证信息）
+  // Compute the full URL (with auth info)
   const fullUrl = useMemo(
     () => mergeAuth(url, username, password),
     [url, username, password],
   );
 
-  // 同步远程配置
+  // Sync remote config
   useEffect(() => {
     if (savedUrl !== undefined) {
       const { baseUrl, username: u, password: p } = extractAuth(savedUrl || "");
@@ -139,7 +142,7 @@ export function GlobalProxySettings() {
     }
   };
 
-  // 只在首次加载且无数据时显示加载状态
+  // Show the loading state only on first load with no data
   if (isLoading && savedUrl === undefined) {
     return (
       <div className="flex items-center justify-center p-4">
@@ -150,10 +153,10 @@ export function GlobalProxySettings() {
 
   return (
     <div className="space-y-3">
-      {/* 描述 */}
+      {/* Description */}
       <p className="text-sm text-fg-2">{t("settings.globalProxy.hint")}</p>
 
-      {/* 代理地址输入框和按钮 */}
+      {/* Proxy address input and buttons */}
       <div className="flex gap-2">
         <Input
           placeholder="http://127.0.0.1:7890 / socks5://127.0.0.1:1080"
@@ -218,7 +221,7 @@ export function GlobalProxySettings() {
         </Button>
       </div>
 
-      {/* 认证信息：用户名 + 密码（可选） */}
+      {/* Auth info: username + password (optional) */}
       <div className="flex gap-2">
         <Input
           placeholder={t("settings.globalProxy.username")}
@@ -259,7 +262,7 @@ export function GlobalProxySettings() {
         </div>
       </div>
 
-      {/* 扫描结果 */}
+      {/* Scan results */}
       {detected.length > 0 && (
         <div className="flex flex-wrap gap-2">
           {detected.map((p) => (

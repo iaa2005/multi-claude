@@ -8,14 +8,17 @@ import {
   rebaseOpenClawSuggestedDefaults,
 } from "@/config/openclawProviderPresets";
 
-// 千帆 Token Plan 个人版（2026-07-13 起替代 Coding Plan 发售；存量 Coding
-// Plan 可用至到期，旧预设保留并存）。Codex 侧口径由 codexChatProviderPresets
-// 与 codexReasoningLevelPresets 两个测试锁定，此处覆盖其余五应用。
+// Qianfan Token Plan personal edition (sold from 2026-07-13 in place of Coding
+// Plan; existing Coding Plans remain usable until expiry, and the old preset is
+// kept alongside). The Codex-side rules are locked by the two tests
+// codexChatProviderPresets and codexReasoningLevelPresets; this one covers the
+// other five apps.
 const PRESET_NAME = "Baidu Qianfan Token Plan";
 const OPENAI_BASE = "https://qianfan.baidubce.com/v2/tokenplan/personal";
 const ANTHROPIC_BASE =
   "https://qianfan.baidubce.com/anthropic/tokenplan/personal";
-// 阵容=Token Plan 主文档（2026-08-14 版）；ernie-5.1 官方标注 8/20 下线不收
+// Lineup = the main Token Plan document (2026-08-14 edition); ernie-5.1 is
+// officially marked for retirement on 8/20, so not included
 const MODEL_IDS = [
   "deepseek-v4-pro",
   "deepseek-v4-flash",
@@ -32,7 +35,8 @@ describe("Baidu Qianfan Token Plan presets", () => {
 
     const env = (preset?.settingsConfig as { env: Record<string, string> }).env;
     expect(env.ANTHROPIC_BASE_URL).toBe(ANTHROPIC_BASE);
-    // 官方 Claude Code 接入页（2026-07-30 版）全角色 deepseek-v4-pro
+    // The official Claude Code integration page (2026-07-30 edition) uses
+    // deepseek-v4-pro for all roles
     for (const key of [
       "ANTHROPIC_MODEL",
       "ANTHROPIC_DEFAULT_HAIKU_MODEL",
@@ -89,8 +93,10 @@ describe("Baidu Qianfan Token Plan presets", () => {
     expect(preset?.settingsConfig.baseUrl).toBe(OPENAI_BASE);
     expect(preset?.settingsConfig.api).toBe("openai-completions");
 
-    // 模型条目=官方 OpenClaw 接入页（2026-07-22 版）原样。窗口 98304 是官方
-    // 钦定的 OpenClaw 口径，≠平台模型列表页 1M——勿按平台口径"修正"
+    // Model entries = exactly as on the official OpenClaw integration page
+    // (2026-07-22 edition). The window 98304 is the officially prescribed
+    // OpenClaw value, ≠ the 1M of the platform model list page. Don't "correct"
+    // it by the platform value
     const model = preset?.settingsConfig.models?.[0];
     expect(model?.id).toBe("deepseek-v4-pro");
     expect(model?.contextWindow).toBe(98304);

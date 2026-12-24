@@ -299,7 +299,7 @@ describe("SettingsPage", () => {
     const { rerenderWith } = renderSettingsPage({ section: "appConfig" });
 
     expect(screen.getByText("codex-auth-settings")).toBeInTheDocument();
-    // 没改过目录：没有保存按钮
+    // Directory not changed: no save button
     expect(
       screen.queryByRole("button", { name: "common.save" }),
     ).not.toBeInTheDocument();
@@ -453,7 +453,8 @@ describe("SettingsPage", () => {
             ),
           ).toBe(true);
         }
-        // 浏览器处理用户输入后的位置，后续动画帧不得把它拉回定位轨迹。
+        // The position after the browser handles user input must not be pulled
+        // back to the positioning trajectory by later animation frames.
         scrollContainer.scrollTop = 27;
         advanceFrames(12);
         expect(scrollContainer.scrollTop).toBe(27);

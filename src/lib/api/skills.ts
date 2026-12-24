@@ -15,7 +15,7 @@ export type AppType =
   | "pi"
   | "mcode";
 
-/** Skill 应用启用状态 */
+/** Per-app enabled state of a Skill */
 export interface SkillApps {
   claude: boolean;
   "claude-desktop"?: boolean;
@@ -30,7 +30,7 @@ export interface SkillApps {
   mcode?: boolean;
 }
 
-/** 已安装的 Skill（v3.10.0+ 统一结构） */
+/** Installed Skill (unified structure since v3.10.0+) */
 export interface InstalledSkill {
   id: string;
   name: string;
@@ -59,7 +59,7 @@ export interface SkillBackupEntry {
   skill: InstalledSkill;
 }
 
-/** 可发现的 Skill（来自仓库） */
+/** Discoverable Skill (from a repository) */
 export interface DiscoverableSkill {
   key: string;
   name: string;
@@ -71,7 +71,7 @@ export interface DiscoverableSkill {
   repoBranch: string;
 }
 
-/** 未管理的 Skill（用于导入） */
+/** Unmanaged Skill (for import) */
 export interface UnmanagedSkill {
   directory: string;
   name: string;
@@ -80,13 +80,13 @@ export interface UnmanagedSkill {
   path: string;
 }
 
-/** 导入已有 Skill 时提交的应用启用状态 */
+/** App enabled state submitted when importing an existing Skill */
 export interface ImportSkillSelection {
   directory: string;
   apps: SkillApps;
 }
 
-/** 技能对象（兼容旧 API） */
+/** Skill object (compatible with the old API) */
 export interface Skill {
   key: string;
   name: string;
@@ -99,7 +99,7 @@ export interface Skill {
   repoBranch?: string;
 }
 
-/** Skill 更新信息 */
+/** Skill update info */
 export interface SkillUpdateInfo {
   id: string;
   name: string;
@@ -107,58 +107,58 @@ export interface SkillUpdateInfo {
   remoteHash: string;
 }
 
-/** 没有读到的仓库（发现、检查更新时逐仓库报告） */
+/** Repository that could not be read (reported per repository during discovery and update check) */
 export interface SkillRepoFailure {
   owner: string;
   name: string;
   branch: string;
-  /** 原始错误；下载类错误是结构化 JSON，用 formatSkillError / skillErrorReason 解析 */
+  /** Raw error; download errors are structured JSON, parsed with formatSkillError / skillErrorReason */
   error: string;
 }
 
-/** 发现结果：读到的 Skill + 没读到的仓库 */
+/** Discovery result: Skills read + repositories not read */
 export interface SkillDiscoveryResult {
   skills: DiscoverableSkill[];
   failures: SkillRepoFailure[];
 }
 
-/** 检查更新结果：可更新的 Skill + 没读到的仓库 */
+/** Update check result: updatable Skills + repositories not read */
 export interface SkillUpdateCheckResult {
   updates: SkillUpdateInfo[];
   failures: SkillRepoFailure[];
 }
 
-/** ZIP 里因目录名已被占用而跳过的 Skill（#3749） */
+/** Skills in the ZIP skipped because the directory name is already taken (#3749) */
 export interface ZipSkippedSkill {
   directory: string;
   existingId: string;
   existingName: string;
 }
 
-/** 从 ZIP 安装的结果 */
+/** Result of installing from a ZIP */
 export interface ZipInstallResult {
   installed: InstalledSkill[];
   skipped: ZipSkippedSkill[];
 }
 
-/** 「立即重新同步」里单个应用的结果 */
+/** Result of a single app in "立即重新同步" (Resync now) */
 export interface SkillAppSyncOutcome {
   app: AppType;
   ok: boolean;
-  /** 整个应用没同步 */
+  /** The whole app was not synced */
   error?: string;
-  /** 应用同步了，但这些 Skill 失败 */
+  /** The app was synced, but these Skills failed */
   failedSkills: Array<{ directory: string; error: string }>;
 }
 
-/** 存储位置迁移结果 */
+/** Storage location migration result */
 export interface MigrationResult {
   migratedCount: number;
   skippedCount: number;
   errors: string[];
 }
 
-/** skills.sh 可发现的技能 */
+/** Discoverable skill on skills.sh */
 export interface SkillsShDiscoverableSkill {
   key: string;
   name: string;
@@ -170,14 +170,14 @@ export interface SkillsShDiscoverableSkill {
   readmeUrl?: string;
 }
 
-/** skills.sh 搜索结果 */
+/** skills.sh search results */
 export interface SkillsShSearchResult {
   skills: SkillsShDiscoverableSkill[];
   totalCount: number;
   query: string;
 }
 
-/** 仓库配置 */
+/** Repository config */
 export interface SkillRepo {
   owner: string;
   name: string;
@@ -188,24 +188,24 @@ export interface SkillRepo {
 // ========== API ==========
 
 export const skillsApi = {
-  // ========== 统一管理 API (v3.10.0+) ==========
+  // ========== Unified management API (v3.10.0+) ==========
 
-  /** 获取所有已安装的 Skills */
+  /** Get all installed Skills */
   async getInstalled(): Promise<InstalledSkill[]> {
     return await invoke("get_installed_skills");
   },
 
-  /** 获取可恢复的 Skill 备份列表 */
+  /** Get the list of restorable Skill backups */
   async getBackups(): Promise<SkillBackupEntry[]> {
     return await invoke("get_skill_backups");
   },
 
-  /** 删除 Skill 备份 */
+  /** Delete a Skill backup */
   async deleteBackup(backupId: string): Promise<boolean> {
     return await invoke("delete_skill_backup", { backupId });
   },
 
-  /** 安装 Skill（统一安装） */
+  /** Install a Skill (unified install) */
   async installUnified(
     skill: DiscoverableSkill,
     currentApp: AppId,
@@ -213,12 +213,12 @@ export const skillsApi = {
     return await invoke("install_skill_unified", { skill, currentApp });
   },
 
-  /** 卸载 Skill（统一卸载） */
+  /** Uninstall a Skill (unified uninstall) */
   async uninstallUnified(id: string): Promise<SkillUninstallResult> {
     return await invoke("uninstall_skill_unified", { id });
   },
 
-  /** 从备份恢复 Skill */
+  /** Restore a Skill from backup */
   async restoreBackup(
     backupId: string,
     currentApp: AppId,
@@ -226,61 +226,61 @@ export const skillsApi = {
     return await invoke("restore_skill_backup", { backupId, currentApp });
   },
 
-  /** 切换 Skill 的应用启用状态 */
+  /** Toggle a Skill's per-app enabled state */
   async toggleApp(id: string, app: AppId, enabled: boolean): Promise<boolean> {
     return await invoke("toggle_skill_app", { id, app, enabled });
   },
 
-  /** 扫描未管理的 Skills */
+  /** Scan for unmanaged Skills */
   async scanUnmanaged(): Promise<UnmanagedSkill[]> {
     return await invoke("scan_unmanaged_skills");
   },
 
-  /** 从应用目录导入 Skills */
+  /** Import Skills from app directories */
   async importFromApps(
     imports: ImportSkillSelection[],
   ): Promise<InstalledSkill[]> {
     return await invoke("import_skills_from_apps", { imports });
   },
 
-  /** 发现可安装的 Skills（从仓库获取），附带没读到的仓库 */
+  /** Discover installable Skills (fetched from repositories), along with repositories not read */
   async discoverAvailable(): Promise<SkillDiscoveryResult> {
     return await invoke("discover_available_skills");
   },
 
-  /** 检查 Skills 更新，附带没读到的仓库 */
+  /** Check for Skills updates, along with repositories not read */
   async checkUpdates(): Promise<SkillUpdateCheckResult> {
     return await invoke("check_skill_updates");
   },
 
-  /** 立即重新同步：按开关和当前同步方式把 Skill 重新投影到各应用目录 */
+  /** Resync now: re-project Skills into each app directory according to the switches and current sync method */
   async resyncToApps(): Promise<SkillAppSyncOutcome[]> {
     return await invoke("resync_skills_to_apps");
   },
 
-  /** 更新单个 Skill */
+  /** Update a single Skill */
   async updateSkill(id: string): Promise<InstalledSkill> {
     return await invoke("update_skill", { id });
   },
 
-  /** 迁移 Skill 存储位置 */
+  /** Migrate the Skill storage location */
   async migrateStorage(
     target: "cc_switch" | "unified",
   ): Promise<MigrationResult> {
     return await invoke("migrate_skill_storage", { target });
   },
 
-  /** MultiClaude 目录下放 Skill 主副本的路径（改过配置目录就是改后的） */
+  /** Path under the MultiClaude directory holding the master copies of Skills (the changed one if the config directory was changed) */
   async getCcSwitchSkillsDir(): Promise<string> {
     return await invoke("get_cc_switch_skills_dir");
   },
 
-  /** 在文件管理器里打开 MultiClaude 目录下的 Skills 目录 */
+  /** Open the Skills directory under the MultiClaude directory in the file manager */
   async openCcSwitchSkillsDir(): Promise<void> {
     await invoke("open_cc_switch_skills_dir");
   },
 
-  /** 搜索 skills.sh 公共目录 */
+  /** Search the skills.sh public directory */
   async searchSkillsSh(
     query: string,
     limit: number,
@@ -289,9 +289,9 @@ export const skillsApi = {
     return await invoke("search_skills_sh", { query, limit, offset });
   },
 
-  // ========== 兼容旧 API ==========
+  // ========== Compatibility with the old API ==========
 
-  /** 获取技能列表（兼容旧 API） */
+  /** Get the skill list (compatible with the old API) */
   async getAll(app: AppId = "claude"): Promise<Skill[]> {
     if (app === "claude") {
       return await invoke("get_skills");
@@ -299,7 +299,7 @@ export const skillsApi = {
     return await invoke("get_skills_for_app", { app });
   },
 
-  /** 安装技能（兼容旧 API） */
+  /** Install a skill (compatible with the old API) */
   async install(directory: string, app: AppId = "claude"): Promise<boolean> {
     if (app === "claude") {
       return await invoke("install_skill", { directory });
@@ -307,7 +307,7 @@ export const skillsApi = {
     return await invoke("install_skill_for_app", { app, directory });
   },
 
-  /** 卸载技能（兼容旧 API） */
+  /** Uninstall a skill (compatible with the old API) */
   async uninstall(
     directory: string,
     app: AppId = "claude",
@@ -318,31 +318,31 @@ export const skillsApi = {
     return await invoke("uninstall_skill_for_app", { app, directory });
   },
 
-  // ========== 仓库管理 ==========
+  // ========== Repository management ==========
 
-  /** 获取仓库列表 */
+  /** Get the repository list */
   async getRepos(): Promise<SkillRepo[]> {
     return await invoke("get_skill_repos");
   },
 
-  /** 添加仓库 */
+  /** Add a repository */
   async addRepo(repo: SkillRepo): Promise<boolean> {
     return await invoke("add_skill_repo", { repo });
   },
 
-  /** 删除仓库 */
+  /** Delete a repository */
   async removeRepo(owner: string, name: string): Promise<boolean> {
     return await invoke("remove_skill_repo", { owner, name });
   },
 
-  // ========== ZIP 安装 ==========
+  // ========== ZIP install ==========
 
-  /** 打开 ZIP 文件选择对话框 */
+  /** Open the ZIP file selection dialog */
   async openZipFileDialog(): Promise<string | null> {
     return await invoke("open_zip_file_dialog");
   },
 
-  /** 从 ZIP 文件安装 Skills */
+  /** Install Skills from a ZIP file */
   async installFromZip(
     filePath: string,
     currentApp: AppId,

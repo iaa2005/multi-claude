@@ -21,8 +21,9 @@ vi.mock("@/lib/api/model-fetch", () => ({
   showFetchModelsError: modelFetchApiMock.showFetchModelsError,
 }));
 
-// 上游 v4.0.0 起 CodexFormFields 内部使用 useModelMetadataFill（依赖
-// QueryClientProvider）；本文件只测 model fetch 行为，mock 成 no-op 即可。
+// Since upstream v4.0.0, CodexFormFields uses useModelMetadataFill internally
+// (depends on QueryClientProvider); this file only tests model fetch behavior,
+// so mocking it as a no-op is enough.
 vi.mock("@/hooks/useModelMetadataFill", () => ({
   useModelMetadataFill: () => () => {},
 }));
@@ -129,7 +130,8 @@ describe("CodexFormFields model fetch identity", () => {
   it("修改 Header 覆盖后清空已取到的模型列表", async () => {
     renderCodexForm();
 
-    // Header 覆盖已有初值，高级区自动展开，textarea 可直接编辑
+    // Header override has an initial value, the advanced section expands
+    // automatically and the textarea can be edited directly
     await fetchAndSettleModels([{ id: "model-a", ownedBy: "vendor" }]);
     expect(
       screen.getByRole("button", { name: "Select model" }),
@@ -162,8 +164,10 @@ describe("CodexFormFields model fetch identity", () => {
 
     changeHeadersOverride('{"X-Tenant": "tenant-2"}');
 
-    // 旧身份的响应此时才落地。先正向等待响应链走完（按钮恢复可用），
-    // 再断言模型未上榜——否则否定断言会在响应落地前抢先通过。
+    // The response of the old identity only lands now. First wait positively
+    // for the response chain to finish (the button becomes usable again), then
+    // assert the model isn't listed: otherwise the negative assertion would
+    // pass early, before the response lands.
     resolveFetch([{ id: "stale-model", ownedBy: "vendor" }]);
 
     const fetchButton = screen.getByRole("button", {

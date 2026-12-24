@@ -26,7 +26,7 @@ interface UsageHeroProps {
   providerName?: string;
   model?: string;
   refreshIntervalMs: number;
-  /** 窄容器下指标卡排成两列 */
+  /** Metric cards are arranged in two columns in narrow containers */
   compact?: boolean;
 }
 
@@ -146,8 +146,9 @@ function MiniMetric({
 }
 
 /**
- * 指标区（v7 S6）：默认 4 张卡——总成本、总请求数、真实消耗 Tokens、缓存命中率；
- * 「更多指标」展开新增输入 / Output / 创建 / 命中。
+ * Metrics area (v7 S6): 4 cards by default: total cost, total requests, real
+ * consumed Tokens, cache hit rate; "More metrics" expands new input / Output /
+ * creation / hit.
  */
 export function UsageHero({
   range,

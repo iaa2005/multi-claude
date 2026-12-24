@@ -1,49 +1,50 @@
-//! Thinking Signature 整流器
+//! Thinking Signature rectifier
 //!
-//! 用于自动修复 Anthropic API 中因签名校验失败导致的请求错误。
-//! 当上游 API 返回签名相关错误时，系统会自动移除有问题的签名字段并重试请求。
+//! Automatically fixes request errors caused by signature verification failures in the Anthropic
+//! API. When the upstream API returns a signature-related error, the system removes the
+//! problematic signature fields automatically and retries the request.
 
 use super::types::RectifierConfig;
 use serde_json::Value;
 
-/// 整流结果
+/// Rectification result
 #[derive(Debug, Clone, Default)]
 pub struct RectifyResult {
-    /// 是否应用了整流
+    /// Whether rectification was applied
     pub applied: bool,
-    /// 移除的 thinking block 数量
+    /// Number of thinking blocks removed
     pub removed_thinking_blocks: usize,
-    /// 移除的 redacted_thinking block 数量
+    /// Number of redacted_thinking blocks removed
     pub removed_redacted_thinking_blocks: usize,
-    /// 移除的 signature 字段数量
+    /// Number of signature fields removed
     pub removed_signature_fields: usize,
 }
 
-/// 检测是否需要触发 thinking 签名整流器
+/// Detect whether the thinking signature rectifier needs to be triggered
 ///
-/// 返回 `true` 表示需要触发整流器，`false` 表示不需要。
-/// 会检查配置开关。
+/// Returns `true` if the rectifier needs to be triggered, `false` if not. Checks the configuration
+/// switches.
 pub fn should_rectify_thinking_signature(
     error_message: Option<&str>,
     config: &RectifierConfig,
 ) -> bool {
-    // 检查总开关
+    // Check the master switch
     if !config.enabled {
         return false;
     }
-    // 检查子开关
+    // Check the sub-switch
     if !config.request_thinking_signature {
         return false;
     }
 
-    // 检测错误类型
+    // Detect the error type
     let Some(msg) = error_message else {
         return false;
     };
     let lower = msg.to_lowercase();
 
-    // 场景1: thinking block 中的签名无效
-    // 错误示例: "Invalid 'signature' in 'thinking' block"
+    // Scenario 1: invalid signature in a thinking block
+    // Example error: "Invalid 'signature' in 'thinking' block"
     if lower.contains("invalid")
         && lower.contains("signature")
         && lower.contains("thinking")
@@ -52,23 +53,23 @@ pub fn should_rectify_thinking_signature(
         return true;
     }
 
-    // 场景1b: Gemini/第三方渠道返回 "Thought signature is not valid"
-    // 错误示例: "Unable to submit request because Thought signature is not valid"
+    // Scenario 1b: Gemini/third-party channels return "Thought signature is not valid"
+    // Example error: "Unable to submit request because Thought signature is not valid"
     if lower.contains("thought signature")
         && (lower.contains("not valid") || lower.contains("invalid"))
     {
         return true;
     }
 
-    // 场景2: assistant 消息必须以 thinking block 开头
-    // 错误示例: "must start with a thinking block"
+    // Scenario 2: an assistant message must start with a thinking block
+    // Example error: "must start with a thinking block"
     if lower.contains("must start with a thinking block") {
         return true;
     }
 
-    // 场景3: expected thinking or redacted_thinking, found tool_use
-    // 与 CCH 对齐：要求明确包含 tool_use，避免过宽匹配。
-    // 错误示例: "Expected `thinking` or `redacted_thinking`, but found `tool_use`"
+    // Scenario 3: expected thinking or redacted_thinking, found tool_use
+    // Match CCH: require tool_use to be explicitly included, to avoid an overly broad match.
+    // Example error: "Expected `thinking` or `redacted_thinking`, but found `tool_use`"
     if lower.contains("expected")
         && (lower.contains("thinking") || lower.contains("redacted_thinking"))
         && lower.contains("found")
@@ -77,27 +78,27 @@ pub fn should_rectify_thinking_signature(
         return true;
     }
 
-    // 场景4: signature 字段必需但缺失
-    // 错误示例: "signature: Field required"
+    // Scenario 4: the signature field is required but missing
+    // Example error: "signature: Field required"
     if lower.contains("signature") && lower.contains("field required") {
         return true;
     }
 
-    // 场景5: signature 字段不被接受（第三方渠道）
-    // 错误示例: "xxx.signature: Extra inputs are not permitted"
+    // Scenario 5: the signature field is not accepted (third-party channels)
+    // Example error: "xxx.signature: Extra inputs are not permitted"
     if lower.contains("signature") && lower.contains("extra inputs are not permitted") {
         return true;
     }
 
-    // 场景6: thinking/redacted_thinking 块被修改
-    // 错误示例: "thinking or redacted_thinking blocks ... cannot be modified"
+    // Scenario 6: thinking/redacted_thinking blocks were modified
+    // Example error: "thinking or redacted_thinking blocks ... cannot be modified"
     if (lower.contains("thinking") || lower.contains("redacted_thinking"))
         && lower.contains("cannot be modified")
     {
         return true;
     }
 
-    // 场景7: 非法请求（与 CCH 对齐，按 invalid request 统一兜底）
+    // Scenario 7: illegal request (match CCH, handled uniformly as the invalid request fallback)
     if lower.contains("非法请求")
         || lower.contains("illegal request")
         || lower.contains("invalid request")
@@ -108,13 +109,13 @@ pub fn should_rectify_thinking_signature(
     false
 }
 
-/// 对 Anthropic 请求体做最小侵入整流
+/// Perform minimally invasive rectification on an Anthropic request body
 ///
-/// - 移除 messages[*].content 中的 thinking/redacted_thinking block
-/// - 移除非 thinking block 上遗留的 signature 字段
-/// - 特定条件下删除顶层 thinking 字段
+/// - Remove thinking/redacted_thinking blocks from messages[*].content
+/// - Remove signature fields left on non-thinking blocks
+/// - Delete the top-level thinking field under specific conditions
 ///
-/// 注意：该函数会原地修改 body 对象
+/// Note: this function modifies the body object in place
 pub fn rectify_anthropic_request(body: &mut Value) -> RectifyResult {
     let mut result = RectifyResult::default();
 
@@ -123,7 +124,7 @@ pub fn rectify_anthropic_request(body: &mut Value) -> RectifyResult {
         None => return result,
     };
 
-    // 遍历所有消息
+    // Iterate over all messages
     for msg in messages.iter_mut() {
         let content = match msg.get_mut("content").and_then(|c| c.as_array_mut()) {
             Some(c) => c,
@@ -150,7 +151,7 @@ pub fn rectify_anthropic_request(body: &mut Value) -> RectifyResult {
                 _ => {}
             }
 
-            // 移除非 thinking block 上的 signature 字段
+            // Remove signature fields from non-thinking blocks
             if block.get("signature").is_some() {
                 let mut block_clone = block.clone();
                 if let Some(obj) = block_clone.as_object_mut() {
@@ -171,7 +172,8 @@ pub fn rectify_anthropic_request(body: &mut Value) -> RectifyResult {
         }
     }
 
-    // 兜底处理：thinking 启用 + 工具调用链路中最后一条 assistant 消息未以 thinking 开头
+    // Fallback handling: thinking is enabled and the last assistant message in the tool-call
+    // chain does not start with thinking
     let messages_snapshot: Vec<Value> = body
         .get("messages")
         .and_then(|m| m.as_array())
@@ -188,22 +190,22 @@ pub fn rectify_anthropic_request(body: &mut Value) -> RectifyResult {
     result
 }
 
-/// 判断是否需要删除顶层 thinking 字段
+/// Decide whether the top-level thinking field needs to be deleted
 fn should_remove_top_level_thinking(body: &Value, messages: &[Value]) -> bool {
-    // 检查 thinking 是否启用
+    // Check whether thinking is enabled
     let thinking_type = body
         .get("thinking")
         .and_then(|t| t.get("type"))
         .and_then(|t| t.as_str());
 
-    // 与 CCH 对齐：仅 type=enabled 视为开启
+    // Match CCH: only type=enabled counts as on
     let thinking_enabled = thinking_type == Some("enabled");
 
     if !thinking_enabled {
         return false;
     }
 
-    // 找到最后一条 assistant 消息
+    // Find the last assistant message
     let last_assistant = messages
         .iter()
         .rev()
@@ -217,7 +219,7 @@ fn should_remove_top_level_thinking(body: &Value, messages: &[Value]) -> bool {
         _ => return false,
     };
 
-    // 检查首块是否为 thinking/redacted_thinking
+    // Check whether the first block is thinking/redacted_thinking
     let first_block_type = last_assistant_content
         .first()
         .and_then(|b| b.get("type"))
@@ -230,13 +232,13 @@ fn should_remove_top_level_thinking(body: &Value, messages: &[Value]) -> bool {
         return false;
     }
 
-    // 检查是否存在 tool_use
+    // Check whether there is a tool_use
     last_assistant_content
         .iter()
         .any(|b| b.get("type").and_then(|t| t.as_str()) == Some("tool_use"))
 }
 
-/// 与 CCH 对齐：请求前不做 thinking type 主动改写。
+/// Match CCH: do not proactively rewrite the thinking type before the request.
 pub fn normalize_thinking_type(body: Value) -> Value {
     body
 }
@@ -276,7 +278,7 @@ mod tests {
         }
     }
 
-    // ==================== should_rectify_thinking_signature 测试 ====================
+    // ==================== should_rectify_thinking_signature tests ====================
 
     #[test]
     fn test_detect_invalid_signature() {
@@ -306,7 +308,7 @@ mod tests {
 
     #[test]
     fn test_detect_invalid_signature_nested_json() {
-        // 测试嵌套 JSON 格式的错误消息（第三方渠道常见格式）
+        // Test error messages in nested JSON format (a common third-party channel format)
         let nested_error = r#"{"error":{"message":"{\"type\":\"error\",\"error\":{\"type\":\"invalid_request_error\",\"message\":\"***.content.0: Invalid `signature` in `thinking` block\"},\"request_id\":\"req_xxx\"}"}}"#;
         assert!(should_rectify_thinking_signature(
             Some(nested_error),
@@ -362,12 +364,12 @@ mod tests {
 
     #[test]
     fn test_detect_signature_field_required() {
-        // 场景4: signature 字段缺失
+        // Scenario 4: the signature field is missing
         assert!(should_rectify_thinking_signature(
             Some("***.***.***.***.***.signature: Field required"),
             &enabled_config()
         ));
-        // 嵌套 JSON 格式
+        // Nested JSON format
         let nested_error = r#"{"error":{"type":"<nil>","message":"{\"type\":\"error\",\"error\":{\"type\":\"invalid_request_error\",\"message\":\"***.***.***.***.***.signature: Field required\"},\"request_id\":\"req_xxx\"}"}}"#;
         assert!(should_rectify_thinking_signature(
             Some(nested_error),
@@ -377,7 +379,7 @@ mod tests {
 
     #[test]
     fn test_disabled_config() {
-        // 即使错误匹配，配置关闭时也不触发
+        // Even if the error matches, do not trigger when the configuration is off
         assert!(!should_rectify_thinking_signature(
             Some("Invalid `signature` in `thinking` block"),
             &disabled_config()
@@ -386,14 +388,14 @@ mod tests {
 
     #[test]
     fn test_master_disabled() {
-        // 总开关关闭时，即使子开关开启也不触发
+        // With the master switch off, do not trigger even if the sub-switch is on
         assert!(!should_rectify_thinking_signature(
             Some("Invalid `signature` in `thinking` block"),
             &master_disabled_config()
         ));
     }
 
-    // ==================== rectify_anthropic_request 测试 ====================
+    // ==================== rectify_anthropic_request tests ====================
 
     #[test]
     fn test_rectify_removes_thinking_blocks() {
@@ -486,19 +488,21 @@ mod tests {
 
         let result = rectify_anthropic_request(&mut body);
 
-        // thinking block 被移除，但顶层 thinking 不应被移除（因为原本有 thinking 前缀）
+        // The thinking block is removed, but the top-level thinking should not be (because there
+        // was originally a thinking prefix)
         assert!(result.applied);
         assert_eq!(result.removed_thinking_blocks, 1);
-        // 注意：由于 thinking block 被移除后，首块变成了 tool_use，
-        // 此时会触发删除顶层 thinking 的逻辑
-        // 这是预期行为：整流后如果仍然不符合要求，就删除顶层 thinking
+        // Note: because the first block becomes tool_use after the thinking block is removed, the
+        // logic that deletes the top-level thinking is triggered here
+        // This is expected: if the request still does not meet the requirements after
+        // rectification, delete the top-level thinking
     }
 
-    // ==================== 新增错误场景检测测试 ====================
+    // ==================== Detection tests for new error scenarios ====================
 
     #[test]
     fn test_detect_signature_extra_inputs() {
-        // 场景5: signature 字段不被接受
+        // Scenario 5: the signature field is not accepted
         assert!(should_rectify_thinking_signature(
             Some("xxx.signature: Extra inputs are not permitted"),
             &enabled_config()
@@ -507,7 +511,7 @@ mod tests {
 
     #[test]
     fn test_detect_thinking_cannot_be_modified() {
-        // 场景6: thinking blocks cannot be modified
+        // Scenario 6: thinking blocks cannot be modified
         assert!(should_rectify_thinking_signature(
             Some("thinking or redacted_thinking blocks in the response cannot be modified"),
             &enabled_config()
@@ -516,7 +520,7 @@ mod tests {
 
     #[test]
     fn test_detect_invalid_request() {
-        // 场景7: 非法请求（与 CCH 对齐，统一触发）
+        // Scenario 7: illegal request (match CCH, always triggers)
         assert!(should_rectify_thinking_signature(
             Some("非法请求：thinking signature 不合法"),
             &enabled_config()
@@ -533,14 +537,14 @@ mod tests {
 
     #[test]
     fn test_do_not_detect_thinking_type_tag_mismatch() {
-        // 与 CCH 对齐：adaptive tag mismatch 不触发签名整流器
+        // Match CCH: adaptive tag mismatch does not trigger the signature rectifier
         assert!(!should_rectify_thinking_signature(
             Some("Input tag 'adaptive' found using 'type' does not match expected tags"),
             &enabled_config()
         ));
     }
 
-    // ==================== adaptive thinking type 测试 ====================
+    // ==================== adaptive thinking type tests ====================
 
     #[test]
     fn test_rectify_keeps_adaptive_when_no_legacy_blocks() {
@@ -597,7 +601,8 @@ mod tests {
 
     #[test]
     fn test_rectify_removes_top_level_thinking_adaptive() {
-        // 顶层 thinking 仅在 type=enabled 且 tool_use 场景才会删除，adaptive 不删除
+        // The top-level thinking is deleted only for type=enabled with a tool_use scenario;
+        // adaptive is not deleted
         let mut body = json!({
             "model": "claude-test",
             "thinking": { "type": "adaptive" },
@@ -643,7 +648,7 @@ mod tests {
         assert_eq!(body["thinking"]["type"], "adaptive");
     }
 
-    // ==================== normalize_thinking_type 测试 ====================
+    // ==================== normalize_thinking_type tests ====================
 
     #[test]
     fn test_normalize_thinking_type_adaptive_unchanged() {

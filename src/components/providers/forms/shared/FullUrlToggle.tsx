@@ -7,14 +7,16 @@ import { cn } from "@/lib/utils";
 interface FullUrlToggleProps {
   checked: boolean;
   onCheckedChange: (value: boolean) => void;
-  /** 上游格式为 Gemini Native 时，路由对完整 URL 另有一套规范化规则。 */
+  /** When the upstream format is Gemini Native, routing has a separate normalization rule for full URLs. */
   geminiNative?: boolean;
   className?: string;
 }
 
 /**
- * 「完整 URL」开关（Claude Code、Codex、Grok Build 的高级选项共用）。
- * 只对端点路径不标准的网关有用，只在路由、聚合下生效；说明全在「?」里。
+ * The "Full URL" switch (shared by the advanced options of Claude Code, Codex
+ * and Grok Build).
+ * Only useful for gateways with non-standard endpoint paths and only takes
+ * effect under routing and aggregation; the explanation is all in the "?".
  */
 export function FullUrlToggle({
   checked,

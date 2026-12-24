@@ -27,18 +27,20 @@ import opencode from "../fixtures/sessions/opencode.messages.json";
 import pi from "../fixtures/sessions/pi.messages.json";
 
 /**
- * tests/fixtures/sessions/*.messages.json 是后端解析结果的契约样例（Rust 侧在
- * session_manager/model.rs 里做往返校验）。JSON import 会把字面量放宽成 string，
- * 没法直接 `satisfies SessionMessage[]`，所以这里用一份运行时 schema 校验，
- * schema 本身通过 `satisfies Spec<T>` 与 src/types.ts 绑定：类型增删字段或改变
- * 可选性时，这里会编译失败。
+ * tests/fixtures/sessions/*.messages.json are contract samples of the backend
+ * parse results (the Rust side does round-trip validation in
+ * session_manager/model.rs). JSON import widens literals to string, so
+ * `satisfies SessionMessage[]` can't be used directly; instead a runtime schema
+ * check is used here, and the schema itself is bound to src/types.ts through
+ * `satisfies Spec<T>`: when a type adds or removes fields or changes
+ * optionality, compilation fails here.
  */
 
-// ─── 运行时 schema ────────────────────────────────────────────────────────
+// ─── Runtime schema ────────────────────────────────────────────────────────
 
 type Check = (value: unknown, path: string, errors: string[]) => void;
 type Field<Required extends boolean> = { required: Required; check: Check };
-/** 每个键都必须声明，且必填/可选与类型一致 */
+/** Every key must be declared, and required/optional must match the type */
 type Spec<T> = {
   [K in keyof T]-?: undefined extends T[K] ? Field<false> : Field<true>;
 };
@@ -64,7 +66,7 @@ const num: Check = (v, p, e) => {
 const bool: Check = (v, p, e) => {
   if (typeof v !== "boolean") fail(e, p, "应为 boolean");
 };
-/** 可选布尔字段只在为 true 时出现（后端 skip_serializing_if = Not::not） */
+/** Optional boolean fields only appear when true (backend skip_serializing_if = Not::not) */
 const trueOnly: Check = (v, p, e) => {
   if (v !== true) fail(e, p, "省略或为 true");
 };
@@ -78,7 +80,7 @@ const arrayOf =
   (item: Check, { nonEmpty = false } = {}): Check =>
   (v, p, e) => {
     if (!Array.isArray(v)) return fail(e, p, "应为数组");
-    // 后端对空数组 skip_serializing_if = Vec::is_empty
+    // The backend skips empty arrays with skip_serializing_if = Vec::is_empty
     if (nonEmpty && v.length === 0) fail(e, p, "空数组应省略");
     v.forEach((x, i) => item(x, `${p}[${i}]`, e));
   };
@@ -97,7 +99,7 @@ function object<T>(spec: Spec<T>): Check {
         if (field.required) fail(e, `${p}.${key}`, "缺少必填字段");
         continue;
       }
-      // 后端对 None 一律省略，不会出现 null
+      // The backend always omits None; null never appears
       if (rec[key] === null) {
         fail(e, `${p}.${key}`, "不应为 null（应省略）");
         continue;
@@ -107,7 +109,7 @@ function object<T>(spec: Spec<T>): Check {
   };
 }
 
-/** 判别联合：按 tag 字段选 schema；`cases` 的键必须覆盖联合的全部 tag 值 */
+/** Discriminated union: choose the schema by the tag field; the keys of `cases` must cover all tag values of the union */
 function tagged<U, Tag extends keyof U & string>(
   tag: Tag,
   cases: { [K in U[Tag] & string]: Check },
@@ -121,7 +123,7 @@ function tagged<U, Tag extends keyof U & string>(
   };
 }
 
-/** 列出联合类型的全部取值；少列会编译失败 */
+/** List all values of the union type; listing fewer fails to compile */
 const allOf =
   <T extends string>() =>
   <L extends readonly T[]>(
@@ -318,7 +320,8 @@ const sessionMessage = object<SessionMessage>({
   meta: opt(messageMeta),
 });
 
-// ─── 契约规则（与 Rust providers/blocks.rs 常量一致） ──────────────────────
+// ─── Contract rules (matching the constants in Rust providers/blocks.rs)
+// ──────────────────────
 
 const PREVIEW_LINES = 12;
 const PREVIEW_CHARS = 1200;
@@ -327,7 +330,7 @@ const THINKING_PREVIEW_CHARS = 400;
 const TITLE_CHARS = 200;
 
 const charCount = (s: string) => Array.from(s).length;
-/** 与 Rust `str::lines().count()` 一致：末尾换行不额外计一行 */
+/** Matches Rust `str::lines().count()`: a trailing newline doesn't count as an extra line */
 const lineCount = (s: string) =>
   s === "" ? 0 : s.replace(/\r?\n$/, "").split("\n").length;
 
@@ -381,7 +384,8 @@ describe("session reader fixtures", () => {
               );
             calls.set(block.id, { turnId: message.turnId, index });
           }
-          // callId 为空串表示源数据没有配对信息（Grok Build），按孤儿结果处理
+          // An empty callId means the source data has no pairing info (Grok
+          // Build); treat it as an orphan result
           if (block.type === "tool_result" && block.callId !== "") {
             const call = calls.get(block.callId);
             if (!call) {
@@ -479,7 +483,8 @@ describe("session reader fixtures", () => {
       "inline",
       "local_file",
     ]);
-    // 每份 fixture 至少有一条注入消息或事件之外的真人提问
+    // Each fixture has at least one real user question besides injected
+    // messages or events
     for (const [name, raw] of Object.entries(fixtures)) {
       const questions = asMessages(raw).filter(
         (m) => m.role === "user" && !m.injected,

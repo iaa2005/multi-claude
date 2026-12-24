@@ -1,4 +1,4 @@
-//! 使用统计相关命令
+//! Commands related to usage statistics
 
 use crate::error::AppError;
 use crate::services::model_pricing::{ModelPricingInfo, ModelsDevSyncConfig, ModelsDevSyncState};
@@ -6,8 +6,9 @@ use crate::services::usage_stats::*;
 use crate::store::AppState;
 use tauri::State;
 
-/// 统计查询放到阻塞线程池里跑：同步命令在 Tauri 2 里跑在主线程上，
-/// 大范围（如「全部」）的聚合扫描会让整个窗口卡住。
+/// Run statistics queries on the blocking thread pool: synchronous commands run on the main thread
+/// in Tauri 2, and a large-range aggregation scan (such as "全部" (All)) would freeze the whole
+/// window.
 async fn run_db_query<T, F>(state: &State<'_, AppState>, query: F) -> Result<T, AppError>
 where
     T: Send + 'static,
@@ -19,7 +20,7 @@ where
         .map_err(|error| AppError::Message(format!("用量查询任务失败: {error}")))?
 }
 
-/// 获取使用量汇总
+/// Get the usage summary
 #[tauri::command]
 pub async fn get_usage_summary(
     state: State<'_, AppState>,
@@ -41,7 +42,7 @@ pub async fn get_usage_summary(
     .await
 }
 
-/// 获取单个会话的使用量汇总（会话阅读页头部）
+/// Get the usage summary of a single session (header of the session reading page)
 #[tauri::command]
 pub async fn get_session_usage_summary(
     state: State<'_, AppState>,
@@ -54,7 +55,7 @@ pub async fn get_session_usage_summary(
     .await
 }
 
-/// 获取按 app_type 拆分的使用量汇总
+/// Get the usage summary split by app_type
 #[tauri::command]
 pub async fn get_usage_summary_by_app(
     state: State<'_, AppState>,
@@ -74,7 +75,7 @@ pub async fn get_usage_summary_by_app(
     .await
 }
 
-/// 获取每日趋势
+/// Get daily trends
 #[tauri::command]
 pub async fn get_usage_trends(
     state: State<'_, AppState>,
@@ -96,7 +97,7 @@ pub async fn get_usage_trends(
     .await
 }
 
-/// 获取最早有用量记录的日期（本地 `YYYY-MM-DD`），没有记录时为 null
+/// Get the earliest date with usage records (local `YYYY-MM-DD`), null when there are no records
 #[tauri::command]
 pub async fn get_usage_first_date(
     state: State<'_, AppState>,
@@ -114,7 +115,7 @@ pub async fn get_usage_first_date(
     .await
 }
 
-/// 获取 Provider 统计
+/// Get Provider statistics
 #[tauri::command]
 pub async fn get_provider_stats(
     state: State<'_, AppState>,
@@ -136,7 +137,7 @@ pub async fn get_provider_stats(
     .await
 }
 
-/// 获取模型统计
+/// Get model statistics
 #[tauri::command]
 pub async fn get_model_stats(
     state: State<'_, AppState>,
@@ -158,7 +159,7 @@ pub async fn get_model_stats(
     .await
 }
 
-/// 获取请求日志列表
+/// Get the request log list
 #[tauri::command]
 pub async fn get_request_logs(
     state: State<'_, AppState>,
@@ -172,7 +173,7 @@ pub async fn get_request_logs(
     .await
 }
 
-/// 获取单个请求详情
+/// Get the details of a single request
 #[tauri::command]
 pub async fn get_request_detail(
     state: State<'_, AppState>,
@@ -181,7 +182,7 @@ pub async fn get_request_detail(
     run_db_query(&state, move |db| db.get_request_detail(&request_id)).await
 }
 
-/// 获取模型定价列表
+/// Get the model pricing list
 #[tauri::command]
 pub fn get_model_pricing(state: State<'_, AppState>) -> Result<Vec<ModelPricingInfo>, AppError> {
     log::info!("获取模型定价列表");
@@ -191,7 +192,7 @@ pub fn get_model_pricing(state: State<'_, AppState>) -> Result<Vec<ModelPricingI
     let db = state.db.clone();
     let conn = crate::database::lock_conn!(db.conn);
 
-    // 检查表是否存在
+    // Check whether the table exists
     let table_exists: bool = conn
         .query_row(
             "SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name='model_pricing'",
@@ -232,7 +233,7 @@ pub fn get_model_pricing(state: State<'_, AppState>) -> Result<Vec<ModelPricingI
     Ok(pricing)
 }
 
-/// 更新模型定价
+/// Update model pricing
 #[tauri::command]
 pub fn update_model_pricing(
     state: State<'_, AppState>,
@@ -257,7 +258,7 @@ pub fn update_model_pricing(
     Ok(())
 }
 
-/// 批量更新模型定价（models.dev 自动同步仅触发一次历史成本回填）
+/// Bulk update model pricing (the models.dev auto sync triggers only one historical cost backfill)
 #[tauri::command]
 pub fn update_model_pricing_batch(
     state: State<'_, AppState>,
@@ -290,7 +291,7 @@ pub fn record_models_dev_sync_result(
     crate::services::model_pricing::record_models_dev_sync_result(&state.db, synced_at, error)
 }
 
-/// 检查 Provider 使用限额
+/// Check the Provider usage limit
 #[tauri::command]
 pub fn check_provider_limits(
     state: State<'_, AppState>,
@@ -300,7 +301,7 @@ pub fn check_provider_limits(
     state.db.check_provider_limits(&provider_id, &app_type)
 }
 
-/// 删除模型定价
+/// Delete model pricing
 #[tauri::command]
 pub fn delete_model_pricing(state: State<'_, AppState>, model_id: String) -> Result<(), AppError> {
     crate::services::model_pricing::delete_model_pricing(&state.db, &model_id)?;
@@ -308,7 +309,7 @@ pub fn delete_model_pricing(state: State<'_, AppState>, model_id: String) -> Res
     Ok(())
 }
 
-/// 手动触发会话日志同步
+/// Manually trigger session log sync
 #[tauri::command]
 pub async fn sync_session_usage(
     state: State<'_, AppState>,
@@ -324,15 +325,16 @@ pub async fn sync_session_usage(
     .map_err(|error| AppError::Message(format!("会话用量同步任务失败: {error}")))
 }
 
-/// 会话日志扫描（后台定时或手动同步）最近一次完成的时间，毫秒时间戳；
-/// 本次启动后还没扫过时为 `null`。
+/// Time of the last completed session log scan (periodic background or manual sync), as a
+/// millisecond timestamp; `null` if no scan has happened since this launch.
 #[tauri::command]
 pub fn get_session_usage_last_sync() -> Option<i64> {
     crate::services::session_usage::last_sync_completed_at()
 }
 
-/// Codex reset 成功后，无论重导是否导入新行或返回错误，都必须通知前端刷新。
-/// 调用方应只在 reset 成功后调用，避免把未发生的数据变更误报为重建完成。
+/// After a successful Codex reset, the frontend must be told to refresh, whether or not the
+/// reimport brought in new rows or returned an error. Callers should call it only after a
+/// successful reset, to avoid reporting data changes that never happened as a completed rebuild.
 fn finish_codex_rebuild(
     result: Result<crate::services::session_usage::SessionSyncResult, AppError>,
 ) -> Result<crate::services::session_usage::SessionSyncResult, AppError> {
@@ -340,8 +342,9 @@ fn finish_codex_rebuild(
     result
 }
 
-/// 备份数据库后，仅重建 Codex session 用量。锁覆盖 backup → reset → import
-/// 整个序列，避免后台同步在清理和重导之间插入数据。
+/// After backing up the database, rebuild only the Codex session usage. The lock covers the whole
+/// backup → reset → import sequence, so background sync can't insert data between cleanup and
+/// reimport.
 #[tauri::command]
 pub async fn rebuild_codex_usage(
     state: State<'_, AppState>,
@@ -360,7 +363,7 @@ pub async fn rebuild_codex_usage(
     .map_err(|error| AppError::Message(format!("Codex 用量重建任务失败: {error}")))?
 }
 
-/// 获取数据来源分布
+/// Get the data source distribution
 #[tauri::command]
 pub fn get_usage_data_sources(
     state: State<'_, AppState>,

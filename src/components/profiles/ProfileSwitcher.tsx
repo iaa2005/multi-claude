@@ -54,12 +54,14 @@ interface ProfileSwitcherProps {
 }
 
 /**
- * 项目 Profile 切换器（header 左侧入口）
+ * Project Profile switcher (entry on the left of the header)
  *
- * 项目列表全应用共享（用户拥有的项目就那几个），但切换按分组进行：
- * Claude 组（Claude Code 的供应商/MCP/Skills/记忆文件 + Claude Desktop
- * 的供应商）与 Codex 组各自指向自己的当前项目、只应用组内快照。
- * 与侧栏的应用列表（只切换查看的应用）语义不同。
+ * The project list is shared across all apps (users own just those few
+ * projects), but switching is done by group: the Claude group (Claude Code's
+ * provider/MCP/Skills/memory files + Claude Desktop's provider) and the Codex
+ * group each point to their own current project and apply only the in-group
+ * snapshot. Semantically different from the app list in the sidebar (which only
+ * switches the viewed app).
  */
 export function ProfileSwitcher({ activeApp }: ProfileSwitcherProps) {
   const { t } = useTranslation();
@@ -73,8 +75,9 @@ export function ProfileSwitcher({ activeApp }: ProfileSwitcherProps) {
   const clearMutation = useClearProfileMutation();
   const createMutation = useCreateProfileMutation();
 
-  // Profile 仅作用于受支持的应用——在其他应用的标签页展示会误导用户
-  // 以为当前应用也被切换了，因此只在有所属分组的应用页面渲染
+  // Profile applies only to supported apps: showing it on other apps' tabs
+  // would mislead the user into thinking the current app was switched too, so
+  // it is rendered only on app pages that belong to a group
   const scope = APP_PROFILE_SCOPE[activeApp];
   if (!scope) {
     return null;

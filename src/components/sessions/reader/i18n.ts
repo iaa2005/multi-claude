@@ -3,9 +3,10 @@ import { useTranslation } from "react-i18next";
 import type { Translate } from "./toolSummary";
 
 /**
- * 阅读页文案（`sessionManager.reader.*`）。
- * 这里的简体中文是各 key 的 defaultValue：语言包缺 key（含单测）时仍有可读文案。
- * 四套语言包里的取值以 src/i18n/locales/*.json 为准。
+ * Reader page copy (`sessionManager.reader.*`). The Simplified Chinese here is
+ * the defaultValue of each key: there is still readable copy when a language
+ * pack lacks a key (including unit tests). The values in the four language
+ * packs follow src/i18n/locales/*.json.
  */
 export const READER_I18N_PREFIX = "sessionManager.reader.";
 
@@ -120,15 +121,17 @@ export const READER_DEFAULTS: Record<string, string> = {
   collapseContent: "收起",
 };
 
-/** 完整 key → defaultValue（formatStepTitle 等纯函数传进来的是完整 key） */
+/** Full key → defaultValue (pure functions such as formatStepTitle pass full keys in) */
 const defaultFor = (key: string) =>
   key.startsWith(READER_I18N_PREFIX)
     ? READER_DEFAULTS[key.slice(READER_I18N_PREFIX.length)]
     : undefined;
 
 /**
- * 阅读页的翻译函数：`rt("status.error")` 取 `sessionManager.reader.status.error`；
- * 以 `sessionManager.` 开头的完整 key 原样使用。自动带上中文 defaultValue。
+ * Translation function of the reader page: `rt("status.error")` takes
+ * `sessionManager.reader.status.error`; full keys starting with
+ * `sessionManager.` are used as is. Automatically includes the Chinese
+ * defaultValue.
  */
 export const useReaderT = (): Translate => {
   const { t } = useTranslation();

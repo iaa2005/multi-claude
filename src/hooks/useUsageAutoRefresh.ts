@@ -10,7 +10,7 @@ interface UsageAutoRefreshOptions {
   paused?: boolean;
 }
 
-/** 页面刷新统一走「扫描会话 → 重取统计」，避免短间隔只读到旧的数据库内容。 */
+/** Page refresh always goes through "scan sessions → refetch statistics", so that short intervals don't just read old database content. */
 export function useUsageAutoRefresh({
   refreshIntervalMs,
   sessionAutoSyncEnabled,
@@ -20,7 +20,8 @@ export function useUsageAutoRefresh({
   const pendingSync = useRef<Promise<SessionSyncResult> | null>(null);
   const refreshing = useRef(false);
 
-  // 手动同步复用尚未完成的静默扫描；慢扫描不会在后端互斥锁前排队累积。
+  // Manual sync reuses a silent scan that hasn't finished; slow scans don't
+  // pile up queued in front of the backend mutex.
   const syncSessionUsage = useCallback(() => {
     if (!pendingSync.current) {
       pendingSync.current = usageApi.syncSessionUsage().finally(() => {
@@ -35,7 +36,9 @@ export function useUsageAutoRefresh({
     let disposed = false;
 
     const refresh = async () => {
-      // 与原查询轮询保持一致：隐藏窗口不额外扫描，后台的 60 秒扫描仍独立运行。
+      // Consistent with the previous query polling: a hidden window does no
+      // extra scans, and the 60 second background scan still runs
+      // independently.
       if (
         !focusManager.isFocused() ||
         refreshing.current ||
@@ -55,7 +58,8 @@ export function useUsageAutoRefresh({
               );
             }
           } catch (error) {
-            // 扫描失败也要更新已经入库的路由用量；下一轮继续重试，不弹提示。
+            // A failed scan must still update the routing usage already in the
+            // database; the next round retries, without a popup.
             console.warn("[UsageDashboard] Session auto-sync failed", error);
           }
         }

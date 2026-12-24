@@ -1,7 +1,7 @@
 /**
- * 从各种错误对象中提取错误信息
- * @param error 错误对象
- * @returns 提取的错误信息字符串
+ * Extract the error message from various error objects
+ * @param error error object
+ * @returns the extracted error message string
  */
 export const extractErrorMessage = (error: unknown): string => {
   if (!error) return "";
@@ -60,9 +60,12 @@ export const translatePiProviderMutationError = (
 };
 
 /**
- * 将已知的 MCP 相关后端错误（通常为中文硬编码）映射为 i18n 文案
- * 采用包含式匹配，尽量稳健地覆盖不同上下文的相似消息。
- * 若无法识别，返回空字符串以便调用方回退到原始 detail 或默认 i18n。
+ * Map known MCP-related backend errors (usually hardcoded Chinese) to i18n
+ * text.
+ * Uses contains-style matching to cover similar messages in different contexts
+ * as robustly as possible.
+ * If unrecognized, return an empty string so the caller can fall back to the
+ * raw detail or the default i18n.
  */
 export const translateMcpBackendError = (
   message: string,
@@ -71,7 +74,7 @@ export const translateMcpBackendError = (
   if (!message) return "";
   const msg = String(message).trim();
 
-  // 基础字段与结构校验相关
+  // Related to basic field and structure validation
   if (msg.includes("MCP 服务器 ID 不能为空")) {
     return t("mcp.error.idRequired");
   }
@@ -81,7 +84,7 @@ export const translateMcpBackendError = (
     msg.includes("MCP 服务器条目缺少 server 字段") ||
     msg.includes("MCP 服务器 server 字段必须为 JSON 对象") ||
     msg.includes("MCP 服务器连接定义必须为 JSON 对象") ||
-    msg.includes("MCP 服务器 '" /* 不是对象 */) ||
+    msg.includes("MCP 服务器 '" /* Not an object */) ||
     msg.includes("不是对象") ||
     msg.includes("服务器配置必须是对象") ||
     msg.includes("MCP 服务器 name 必须为字符串") ||
@@ -97,7 +100,7 @@ export const translateMcpBackendError = (
     return t("mcp.error.jsonInvalid");
   }
 
-  // 必填字段
+  // Required fields
   if (
     msg.includes("stdio 类型的 MCP 服务器缺少 command 字段") ||
     msg.includes("必须包含 command 字段")
@@ -113,7 +116,7 @@ export const translateMcpBackendError = (
     return t("mcp.wizard.urlRequired");
   }
 
-  // 文件解析/序列化
+  // File parsing/serialization
   if (
     msg.includes("解析 ~/.claude.json 失败") ||
     msg.includes("解析 config.toml 失败") ||

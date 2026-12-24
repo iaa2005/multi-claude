@@ -1,4 +1,4 @@
-// 使用统计相关类型定义
+// Type definitions related to usage statistics
 
 export interface TokenUsage {
   inputTokens: number;
@@ -14,7 +14,7 @@ export interface RequestLog {
   appType: string;
   model: string;
   requestModel?: string;
-  /** 写入时实际用于计价的模型名；路由接管 + request 计价模式下可能与 model 不同 */
+  /** Model name actually used for pricing at write time; under routing takeover + request pricing mode it may differ from model */
   pricingModel?: string;
   costMultiplier: string;
   inputTokens: number;
@@ -28,7 +28,7 @@ export interface RequestLog {
   totalCostUsd: string;
   isStreaming: boolean;
   latencyMs: number;
-  /** 路由服务记的是精确首字；会话日志导入的是按时间戳推出来的估算值（看 dataSource） */
+  /** What the routing service records is the exact first token; what is imported from session logs is an estimate derived from timestamps (see dataSource) */
   firstTokenMs?: number;
   durationMs?: number;
   statusCode: number;
@@ -117,39 +117,39 @@ export interface ProviderStats {
   appType: string;
   providerName: string;
   requestCount: number;
-  /** 真实消耗 Tokens（新增输入 + 输出 + 缓存写入 + 缓存命中），与指标卡同口径 */
+  /** Real tokens consumed (new input + output + cache write + cache hit), same definition as the metric cards */
   totalTokens: number;
   totalCost: string;
   successRate: number;
   avgLatencyMs: number;
-  /** 速度分子：有首字、输出 ≥ 100 token 的明细请求的输出之和（日汇总不计） */
+  /** Speed numerator: sum of output of detail requests that have a first token and output ≥ 100 tokens (daily aggregates don't count) */
   speedOutputTokens?: number;
-  /** 速度分母：同一批请求的（耗时 − 首字）之和，毫秒 */
+  /** Speed denominator: sum of (duration − first token) of the same batch of requests, in milliseconds */
   speedGenerationMs?: number;
-  /** 估算速度分子：会话日志导入、有估算耗时、输出 ≥ 200 token 的请求的输出之和 */
+  /** Estimated speed numerator: sum of output of requests imported from session logs that have an estimated duration and output ≥ 200 tokens */
   estSpeedOutputTokens?: number;
-  /** 估算速度分母：同一批请求的估算耗时（含首字等待）之和，毫秒 */
+  /** Estimated speed denominator: sum of the estimated durations (including the first-token wait) of the same batch of requests, in milliseconds */
   estSpeedDurationMs?: number;
-  /** 首字时间中位数（毫秒）：经路由服务、成功的流式明细请求；没有时为 null */
+  /** Median time to first token (milliseconds): successful streaming detail requests through the routing service; null when there are none */
   firstTokenMedianMs?: number | null;
-  /** 估算首字中位数（毫秒）：会话日志导入、按时间戳推出了首字的请求；没有精确值时才显示，带 ≈ */
+  /** Median estimated first token (milliseconds): requests imported from session logs whose first token was derived from timestamps; shown only when there is no exact value, with ≈ */
   estFirstTokenMedianMs?: number | null;
 }
 
 export interface ModelStats {
   model: string;
   requestCount: number;
-  /** 真实消耗 Tokens（新增输入 + 输出 + 缓存写入 + 缓存命中），与指标卡同口径 */
+  /** Real tokens consumed (new input + output + cache write + cache hit), same definition as the metric cards */
   totalTokens: number;
   totalCost: string;
   avgCostPerRequest: string;
   successRate: number;
-  /** 速度分子分母，口径同 ProviderStats 的四个速度字段 */
+  /** Speed numerator and denominator, same definition as the four speed fields of ProviderStats */
   speedOutputTokens?: number;
   speedGenerationMs?: number;
   estSpeedOutputTokens?: number;
   estSpeedDurationMs?: number;
-  /** 首字时间中位数，口径同 ProviderStats 的那两个字段 */
+  /** Median time to first token, same definition as those two fields of ProviderStats */
   firstTokenMedianMs?: number | null;
   estFirstTokenMedianMs?: number | null;
 }
@@ -164,12 +164,14 @@ export interface LogFilters {
 }
 
 /**
- * Dashboard 顶栏的全局筛选维度，作用于 Hero / 趋势图 / 三个统计 Tab。
+ * Global filter dimensions of the Dashboard top bar, applied to the Hero /
+ * trend chart / three statistics tabs.
  *
- * - `providerName` 按展示名精确匹配（与 Provider 统计列表同口径，含
- *   "Claude (Session)" 等会话占位名）；
- * - `model` 按「有效计价模型」匹配（pricing_model 优先、回落 model，
- *   与模型统计的分组口径一致）。
+ * - `providerName` matches exactly by display name (same definition as the
+ *   Provider statistics list, including session placeholder names such as
+ *   "Claude (Session)");
+ * - `model` matches by the "effective pricing model" (pricing_model first,
+ *   falling back to model, consistent with the grouping of model statistics).
  */
 export interface UsageScopeFilters {
   appType?: string;

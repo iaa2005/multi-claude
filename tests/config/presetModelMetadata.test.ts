@@ -46,7 +46,8 @@ describe("preset model metadata sources", () => {
   });
 
   it("keeps a partner's own window over the vendor default", () => {
-    // FluxA 转售的百度国际 team 部署：glm-5.2 是 500K，不是原厂的 1M。
+    // The Baidu international team deployment resold by FluxA: glm-5.2 is 500K,
+    // not the original vendor's 1M.
     const modelsDev: ModelsDevResponse = {
       zhipuai: {
         api: "https://open.bigmodel.cn/api/paas/v4",

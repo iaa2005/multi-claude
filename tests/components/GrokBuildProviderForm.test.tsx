@@ -32,7 +32,7 @@ describe("GrokBuildProviderForm", () => {
       />,
     );
 
-    // 国产官方直连（cn_official）不在 Grok Build 预设列表里
+    // Chinese official direct (cn_official) isn't in the Grok Build preset list
     expect(screen.queryByRole("button", { name: /BytePlus/ })).toBeNull();
     expect(screen.queryByRole("button", { name: /Kimi/ })).toBeNull();
 
@@ -127,7 +127,8 @@ describe("GrokBuildProviderForm", () => {
     expect(container.querySelector("#grokbuild-context-window")).toHaveValue(
       500000,
     );
-    // 默认的 Responses 格式不再把高级区自动展开。
+    // The default Responses format no longer expands the advanced section
+    // automatically.
     expect(screen.queryByText("上游格式")).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: /高级选项/ }));
     expect(screen.getByText("上游格式")).toBeInTheDocument();
@@ -242,8 +243,10 @@ context_window = 250000
     expect(onSubmit.mock.calls[0][0].meta.custom_endpoints).toBeUndefined();
   });
 
-  // #6427 复用 Codex 表单时把 Codex 专属文案原样带进了 Grok Build 表单。
-  // 按 appId 分流后，Grok 表单不得再出现 Codex 字样或不适用条款（模型映射）。
+  // #6427 reused the Codex form and carried Codex-specific text into the Grok
+  // Build form as is.
+  // After splitting by appId, the Grok form must no longer show the word Codex
+  // or inapplicable clauses (model mapping).
   it("uses Grok-specific copy for the model field and collapsed advanced section", async () => {
     const user = userEvent.setup();
     const configToml = `[models]
@@ -277,10 +280,13 @@ context_window = 500000
     expect(modelInput?.placeholder).toBe("例如: grok-4.5");
     expect(screen.getByText(/Grok Build 默认请求的模型/)).toBeInTheDocument();
     expect(screen.queryByText(/Codex 默认请求的模型/)).toBeNull();
-    // Grok 没有模型映射目录，不应出现"映射第一行"条款
+    // Grok has no model mapping catalog, so the "map the first row" clause
+    // shouldn't appear
     expect(screen.queryByText(/映射第一行/)).toBeNull();
 
-    // Chat 格式且无已配置高级值时高级区默认折叠，折叠时不再挂说明小字
+    // With Chat format and no configured advanced values, the advanced section
+    // is collapsed by default, and no explanatory small text hangs there while
+    // collapsed
     expect(screen.queryByText(/思考能力与自定义 User-Agent/)).toBeNull();
 
     await user.click(screen.getByRole("button", { name: /高级选项/ }));
@@ -317,7 +323,9 @@ context_window = 500000
       />,
     );
 
-    // 说明在「?」里（读屏副本一直在页面上），页面上只留超限会 400 的提醒。
+    // The explanation is in the "?" (the screen reader copy is always on the
+    // page); the page only keeps the reminder that exceeding the limit returns
+    // 400.
     expect(screen.getByText(/^默认上限 8192，长回答/)).toBeInTheDocument();
     expect(screen.queryByText(/^Codex 不带输出上限/)).toBeNull();
     expect(

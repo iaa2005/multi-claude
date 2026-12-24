@@ -85,8 +85,9 @@ export function resolveCodexOfficialIdentity(
 }
 
 /**
- * 官方账号卡（对应后端 `codex_direct::is_official`）：Codex 早期绑定托管账号的官方卡
- * 没有 category，按身份认。
+ * Official account card (matching the backend `codex_direct::is_official`):
+ * Codex official cards bound to a managed account early on have no category,
+ * recognized by identity.
  */
 export function isOfficialAccount(
   appId: AppId,
@@ -99,8 +100,10 @@ export function isOfficialAccount(
 }
 
 /**
- * 能进故障转移队列（对应后端 `provider_router::provider_supports_failover`）：
- * Codex 官方账号卡靠客户端自己的登录走路由，不能和别家轮换。
+ * Can enter the failover queue (matching the backend
+ * `provider_router::provider_supports_failover`):
+ * the Codex official account card routes using the client's own login and can't
+ * rotate with others.
  */
 export function supportsFailover(
   appId: AppId,
@@ -126,17 +129,24 @@ export function supportsOfficialProxyTakeover(
 }
 
 /**
- * 供应商在指定应用下是否必须开启路由接管才能正常工作（badge 与切换警告共用的权威谓词）。
+ * Whether a provider under the given app must have routing takeover on to work
+ * properly (the authoritative predicate shared by the badge and the switch
+ * warning).
  *
- * 权威信号是 `providerType`：托管 OAuth 供应商的凭据由本地代理按请求注入
- * （见 `forwarder.rs`，注入发生在转发路径上，请求必须经过代理 = 接管当前应用），
- * 且后端按 providerType 强制托管认证/格式而**无视 apiFormat**。因此 apiFormat
- * 只是可能被用户改动或旧数据缺省的次要信号，OAuth 供应商一律以 providerType 判定。
+ * The authoritative signal is `providerType`: the credentials of managed OAuth
+ * providers are injected per request by the local proxy (see `forwarder.rs`;
+ * injection happens on the forwarding path, so requests must go through the
+ * proxy = take over the current app), and the backend forces managed
+ * auth/format by providerType **ignoring apiFormat**. So apiFormat is only a
+ * secondary signal that the user may have changed or old data may omit, and
+ * OAuth providers are always judged by providerType.
  *
- * - Claude Desktop 的普通供应商按 direct/proxy 模式判定；托管 OAuth 没有
- *   direct 逃生口（后端同样拒绝），始终需要本地路由。
- * - claude / codex / grokbuild 的托管 OAuth 同样恒需路由；非 OAuth 则按
- *   各自原生格式及完整 URL 模式判断是否需要本地处理。
+ * - Ordinary Claude Desktop providers are judged by direct/proxy mode; managed
+ *   OAuth has no direct escape hatch (the backend rejects it too) and always
+ *   needs local routing.
+ * - Managed OAuth of claude / codex / grokbuild likewise always needs routing;
+ *   non-OAuth ones are judged by their native format and full-URL mode as to
+ *   whether local handling is needed.
  */
 export function providerNeedsRouting(
   appId: AppId,
@@ -146,7 +156,8 @@ export function providerNeedsRouting(
 
   const isManagedOAuth = isOAuthProviderType(provider.meta?.providerType);
 
-  // Desktop 普通供应商由表单模式决定；托管 OAuth 的 token 只能由代理注入。
+  // Ordinary Desktop providers are decided by the form's mode; managed OAuth
+  // tokens can only be injected by the proxy.
   if (appId === "claude-desktop") {
     return isManagedOAuth || provider.meta?.claudeDesktopMode === "proxy";
   }
@@ -155,18 +166,21 @@ export function providerNeedsRouting(
     return false;
   }
 
-  // 托管 OAuth：凭据由代理注入，与 apiFormat 无关，必须接管。
+  // Managed OAuth: credentials are injected by the proxy, independent of
+  // apiFormat, takeover is mandatory.
   if (isManagedOAuth) return true;
 
   if (appId === "claude") {
     const fmt = provider.meta?.apiFormat;
-    // Claude 原生是 Anthropic 格式，任何非 anthropic 格式都需要代理转换。
+    // Claude is natively the Anthropic format; any non-anthropic format needs
+    // proxy conversion.
     return provider.meta?.isFullUrl === true || (!!fmt && fmt !== "anthropic");
   }
 
   if (appId === "codex" || appId === "grokbuild") {
     const fmt = provider.meta?.apiFormat;
-    // Codex 原生是 Responses，仅 Chat / Anthropic 需要转换（Responses 直连）。
+    // Codex is natively Responses; only Chat / Anthropic need conversion
+    // (Responses connects directly).
     if (
       provider.meta?.isFullUrl === true ||
       fmt === "openai_chat" ||

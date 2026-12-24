@@ -47,7 +47,8 @@ export function resolveUsageRange(
         startDate: getPresetLookbackStart(selection.preset, nowMs),
         endDate,
       };
-    // 全部：从最早的记录算起，汇总和明细表按全量统计
+    // All: counting from the earliest record, with summary and detail tables
+    // computed over the full set
     case "all":
       return { startDate: 0, endDate };
     case "custom": {

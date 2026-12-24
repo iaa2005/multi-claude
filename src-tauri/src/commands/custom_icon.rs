@@ -1,4 +1,4 @@
-//! 「我的图标」：用户上传过的自定义图标库
+//! "My icons": the library of custom icons uploaded by the user
 
 use tauri::State;
 

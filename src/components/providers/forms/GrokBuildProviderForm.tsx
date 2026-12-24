@@ -57,8 +57,9 @@ import { GROKBUILD_OFFICIAL_PROVIDER_ID } from "@/utils/providerCapabilities";
 
 type GrokBuildProviderFormProps = Omit<ProviderFormProps, "appId">;
 
-// 预设列表见 grokBuildProviderPresets.ts：独立维护（与 Codex 预设无联动），
-// 不含官方 / OAuth / 国产官方直连 / 纯开源托管站，默认模型为 Grok 系。
+// For the preset list see grokBuildProviderPresets.ts: maintained independently
+// (not linked to Codex presets), without official / OAuth / Chinese official
+// direct / pure open-source hosting sites, with Grok models as the default.
 const grokPresetEntries: Array<{
   id: string;
   preset: GrokBuildProviderPreset;
@@ -115,8 +116,10 @@ export function GrokBuildProviderForm({
     initialConfigText ?? buildGrokBuildConfig(initialConfig),
   );
 
-  // 新增：预设或模板投影到当前 config.toml 上显示。每次重置显示内容都要重新投影（或作废
-  // 投影），否则保存时三方比较的底和显示内容对不上。
+  // Adding: the preset or template projected onto the current config.toml for
+  // display. Every reset of the displayed content must reproject (or invalidate
+  // the projection), otherwise the base of the three-way comparison at save
+  // doesn't match the displayed content.
   const { projectDraft, clearDraftProjection } = useDraftEditorProjection(
     "grokbuild",
     onEditorBaseChange,
@@ -127,7 +130,7 @@ export function GrokBuildProviderForm({
     );
   useEffect(() => {
     if (!initialData) projectGrokDraft(rawConfig);
-    // 只在打开时投影一次：之后的投影跟着预设切换走。
+    // Project only once when opened: later projections follow preset switching.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
   const [apiFormat, setApiFormat] = useState<CodexApiFormat>(
@@ -196,7 +199,8 @@ export function GrokBuildProviderForm({
   });
   const { isSubmitting } = form.formState;
   const websiteUrl = form.watch("websiteUrl") ?? "";
-  // 「获取 API Key」优先用预设的 apiKeyUrl（带推广参数），与 useApiKeyLink 一致
+  // "Get API Key" prefers the preset's apiKeyUrl (with referral parameters),
+  // consistent with useApiKeyLink
   const apiKeyLinkUrl =
     grokPresetEntries.find((entry) => entry.id === selectedPresetId)?.preset
       .apiKeyUrl || websiteUrl;
@@ -205,7 +209,8 @@ export function GrokBuildProviderForm({
     onSubmittingChange?.(isSubmitting);
   }, [isSubmitting, onSubmittingChange]);
 
-  // Grok Build 预设已不含 cn_official（国产官方直连无法在 Grok CLI 使用）
+  // Grok Build presets no longer contain cn_official (Chinese official direct
+  // connections can't be used in the Grok CLI)
   const presetCategoryLabels = useMemo(
     () => ({
       official: t("providerForm.categoryOfficial", { defaultValue: "官方" }),
@@ -258,7 +263,8 @@ export function GrokBuildProviderForm({
     }
 
     if (presetId === GROKBUILD_OFFICIAL_PROVIDER_ID) {
-      // 官方登录：无 API Key / 地址 / 模型表可填，提交走 ensure seed 流程
+      // Official login: there is no API Key / address / model table to fill in,
+      // and submit goes through the ensure seed flow
       form.setValue("name", grokBuildOfficialPreset.name);
       form.setValue("websiteUrl", grokBuildOfficialPreset.websiteUrl);
       form.setValue("icon", grokBuildOfficialPreset.icon ?? "");
@@ -328,8 +334,10 @@ export function GrokBuildProviderForm({
   const handleSubmit = async (values: ProviderFormData) => {
     const name = values.name.trim();
 
-    // 官方条目：config 快照原样透传（新增时为空），不做自定义模型字段校验，
-    // 也不重建 config —— 新增走 ensure seed，编辑只允许改名称/图标等元信息。
+    // Official entry: the config snapshot is passed through as is (empty when
+    // adding), custom model fields aren't validated and the config isn't
+    // rebuilt: adding goes through ensure seed, and editing only allows
+    // changing metadata such as name/icon.
     if (category === "official") {
       await onSubmit({
         ...values,

@@ -5,10 +5,10 @@ use tauri_plugin_store::StoreExt;
 
 use crate::error::AppError;
 
-/// Store 中的键名
+/// Key names in the Store
 const STORE_KEY_APP_CONFIG_DIR: &str = "app_config_dir_override";
 
-/// 缓存当前的 app_config_dir 覆盖路径，避免存储 AppHandle
+/// Cache the current app_config_dir override path, to avoid storing the AppHandle
 static APP_CONFIG_DIR_OVERRIDE: OnceLock<RwLock<Option<PathBuf>>> = OnceLock::new();
 
 fn override_cache() -> &'static RwLock<Option<PathBuf>> {
@@ -21,7 +21,7 @@ fn update_cached_override(value: Option<PathBuf>) {
     }
 }
 
-/// 获取缓存中的 app_config_dir 覆盖路径
+/// Get the cached app_config_dir override path
 pub fn get_app_config_dir_override() -> Option<PathBuf> {
     override_cache().read().ok()?.clone()
 }
@@ -63,14 +63,14 @@ fn read_override_from_store(app: &tauri::AppHandle) -> Option<PathBuf> {
     }
 }
 
-/// 从 Store 刷新 app_config_dir 覆盖值并更新缓存
+/// Refresh the app_config_dir override from the Store and update the cache
 pub fn refresh_app_config_dir_override(app: &tauri::AppHandle) -> Option<PathBuf> {
     let value = read_override_from_store(app);
     update_cached_override(value.clone());
     value
 }
 
-/// 写入 app_config_dir 到 Tauri Store
+/// Write app_config_dir to the Tauri Store
 pub fn set_app_config_dir_to_store(
     app: &tauri::AppHandle,
     path: Option<&str>,
@@ -105,7 +105,7 @@ pub fn set_app_config_dir_to_store(
     Ok(())
 }
 
-/// 解析路径，支持 ~ 开头的相对路径
+/// Resolve a path, supporting relative paths that start with ~
 fn resolve_path(raw: &str) -> PathBuf {
     if raw == "~" {
         if let Some(home) = dirs::home_dir() {
@@ -124,10 +124,11 @@ fn resolve_path(raw: &str) -> PathBuf {
     PathBuf::from(raw)
 }
 
-/// 从旧的 settings.json 迁移 app_config_dir 到 Store
+/// Migrate app_config_dir from the old settings.json to the Store
 pub fn migrate_app_config_dir_from_settings(app: &tauri::AppHandle) -> Result<(), AppError> {
-    // app_config_dir 已从 settings.json 移除，此函数保留但不再执行迁移
-    // 如果用户在旧版本设置过 app_config_dir，需要在 Store 中手动配置
+    // app_config_dir has been removed from settings.json; this function is kept but no longer
+    // migrates anything. A user who set app_config_dir in an old version needs to configure it in
+    // the Store manually.
     log::info!("app_config_dir 迁移功能已移除，请在设置中重新配置");
 
     let _ = refresh_app_config_dir_override(app);

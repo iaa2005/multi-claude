@@ -17,9 +17,9 @@ import { promptMenuContentClass, promptMenuItemClass } from "./PromptPageFrame";
 interface PromptListItemProps {
   id: string;
   prompt: Prompt;
-  /** 启用中的那条：常驻浅底 +「已启用」徽标，按钮变「停用」 */
+  /** The enabled one: persistent light background + "已启用" (Enabled) badge, and the button becomes "停用" (Disable) */
   active: boolean;
-  /** 第二行：说明（没有就用正文第一行）· 大小 · 更新时间 */
+  /** Second line: description (or the first line of the body) · size · update time */
   detail: string;
   first: boolean;
   disabled?: boolean;
@@ -28,11 +28,11 @@ interface PromptListItemProps {
   onDelete: (id: string) => void;
   onCopyToApps?: (id: string) => void;
   onCopyContent?: (id: string) => void;
-  /** 删除不能用时的原因（启用中的不能删） */
+  /** Reason delete is unavailable (the enabled one cannot be deleted) */
   deleteBlockedReason?: string;
 }
 
-/** 提示库的一行（高 60）：点行打开编辑抽屉，右边是启用 / 停用、编辑、⋯。 */
+/** One row of the prompt library (height 60): clicking the row opens the edit drawer; on the right are enable / disable, edit, ⋯. */
 const PromptListItem: React.FC<PromptListItemProps> = ({
   id,
   prompt,

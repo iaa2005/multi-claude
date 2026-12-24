@@ -116,10 +116,10 @@ describe("session utils", () => {
     const older = new Date(thisYear - 1, 11, 30, 23, 10).getTime();
 
     expect(formatMessageTime(undefined)).toBe("");
-    // 今年：带月日和时分，不带年份
+    // This year: with month, day and time, without the year
     expect(formatMessageTime(recent)).toMatch(/15/);
     expect(formatMessageTime(recent)).not.toContain(String(thisYear));
-    // 往年：带上年份
+    // Earlier years: with the year
     expect(formatMessageTime(older)).toContain(String(thisYear - 1));
     expect(formatMessageTime(older)).toMatch(/30/);
   });

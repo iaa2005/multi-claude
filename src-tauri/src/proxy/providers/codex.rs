@@ -1,9 +1,9 @@
 //! Codex (OpenAI) Provider Adapter
 //!
-//! 仅透传模式，支持直连 OpenAI API
+//! Pass-through mode only, supports connecting directly to the OpenAI API
 //!
-//! ## 客户端检测
-//! 支持检测官方 Codex 客户端 (codex_vscode, codex_cli_rs)
+//! ## Client detection
+//! Supports detecting the official Codex clients (codex_vscode, codex_cli_rs)
 
 use super::{AuthInfo, AuthStrategy, ProviderAdapter};
 use crate::provider::{CodexChatReasoningConfig, Provider};
@@ -14,12 +14,12 @@ use std::collections::HashSet;
 use std::sync::LazyLock;
 use toml::Value as TomlValue;
 
-/// 官方 Codex 客户端 User-Agent 正则
+/// User-Agent regex of the official Codex clients
 #[allow(dead_code)]
 static CODEX_CLIENT_REGEX: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"^(codex_vscode|codex_cli_rs)/[\d.]+").unwrap());
 
-/// Codex 适配器
+/// Codex adapter
 pub struct CodexAdapter;
 
 /// Whether this Codex provider's real upstream should be called through
@@ -247,11 +247,14 @@ fn provider_is_xai_native_responses(provider: &Provider) -> bool {
         .is_some_and(|url| url.contains("api.x.ai"))
 }
 
-/// 原生 Responses 透传的响应要不要补迟到的函数调用参数（见 `responses_late_arguments`）：
-/// 官方以外的上游都补。触发条件是协议违规本身（结束事件参数为空、增量排在后面，实测
-/// MiniMax），不按厂商名：转发 MiniMax 原生流的中转站同样会带过来。顺序正常的流原样放行。
+/// Whether the response of a native Responses pass-through needs late function call arguments
+/// filled in (see `responses_late_arguments`): it is done for every upstream except official ones.
+/// The trigger is the protocol violation itself (empty arguments in the done event with the deltas
+/// arriving after it, observed with MiniMax), not the vendor name: a relay forwarding MiniMax's
+/// native stream carries it over too. Streams in the normal order are let through unchanged.
 ///
-/// 只在转 Chat / 转 Anthropic / xAI 改写之外的原生透传分支里调用。
+/// Called only in the native pass-through branch, outside conversion to Chat / to Anthropic / the
+/// xAI rewrite.
 pub fn provider_needs_responses_late_arguments_repair(provider: &Provider) -> bool {
     !is_codex_official_provider(provider)
 }
@@ -532,9 +535,11 @@ pub fn apply_codex_upstream_model(provider: &Provider, body: &mut JsonValue) -> 
     Some(upstream_model)
 }
 
-/// Stack 请求的上游拒收 Codex 的托管 `web_search`：按这家的地址和模型品牌判断，和它做
-/// 路由时写 `web_search = "disabled"` 的依据相同（归一化后的配置，旧形态的行也认得出
-/// 地址）；另看这次请求的模型：行里配了多个模型时，选中的不一定是行的 `model`。
+/// The upstream of a Stack request rejects Codex's hosted `web_search`: decided by this provider's
+/// address and model brand, on the same basis as writing `web_search = "disabled"` when it is used
+/// for routing (the normalized config, so the address is recognized even in rows of the old
+/// shape); the model of this request is also considered: when a row configures several models, the
+/// selected one is not necessarily the row's `model`.
 pub fn codex_stack_upstream_rejects_web_search(
     provider: &Provider,
     request_model: Option<&str>,
@@ -562,9 +567,10 @@ pub fn codex_stack_upstream_rejects_web_search(
         || request_model.is_some_and(crate::codex_config::codex_model_rejects_web_search)
 }
 
-/// 去掉 Responses 请求里托管的 `web_search` 工具：`tools` 去完为空时整个键删掉；指向它
-/// 的 `tool_choice` 一并删掉，`tools` 整个没了时 `tool_choice` 也删（上游对没有工具的
-/// `tool_choice` 报 400）。其余字段不动。返回是否改了请求。
+/// Remove the hosted `web_search` tool from a Responses request: if `tools` is empty after
+/// removal, delete the whole key; a `tool_choice` pointing to it is deleted too, and when `tools`
+/// is gone entirely, `tool_choice` is deleted as well (upstreams return 400 for a `tool_choice`
+/// with no tools). Other fields are left alone. Returns whether the request was changed.
 pub fn strip_codex_hosted_web_search(body: &mut JsonValue) -> bool {
     let Some(obj) = body.as_object_mut() else {
         return false;
@@ -604,11 +610,12 @@ pub fn resolve_codex_chat_reasoning_config(
         infer_codex_chat_reasoning_config(provider, body)?
     };
 
-    // zen 的合法 effort 档位是逐模型的（models.dev：glm-5.2 仅 high|max、
-    // kimi-k3 仅 max、qwen/glm-5.1 等为 toggle 型无 effort），opencode 客户端
-    // 也严格按模型声明发值。按请求模型从 modelCatalog 的 reasoningLevels
-    // （#6228 引入的逐模型声明）查表附上；查不到（模型未收录 / 条目未声明
-    // effort）→ None，转换层将完全不发 reasoning_effort。
+    // The valid effort levels in zen are per model (models.dev: glm-5.2 only high|max, kimi-k3
+    // only max, qwen/glm-5.1 etc. are toggle-type with no effort), and the opencode client also
+    // sends values strictly according to each model's declaration. Look them up by request model
+    // in the reasoningLevels of modelCatalog (the per-model declaration introduced in #6228) and
+    // attach them; if not found (model not listed / entry declares no effort) → None, and the
+    // transform layer sends no reasoning_effort at all.
     if config.effort_value_mode.as_deref() == Some("zen") {
         config.effort_levels = zen_catalog_effort_levels(provider, body);
     }
@@ -616,10 +623,12 @@ pub fn resolve_codex_chat_reasoning_config(
     Some(config)
 }
 
-/// 按请求模型从供应商 modelCatalog 查 Zen 合法 effort 档位（逐模型数据镜像
-/// models.dev 的 reasoning_options effort values）。仅做档位查表，不参与平台
-/// 判定——平台身份仍只由 name/base_url 决定（见 infer_aggregator_platform_config）。
-/// DB SSOT 为 camelCase，手写/旧数据可能为 snake_case，双格式兼容（与表单加载侧一致）。
+/// Look up the valid Zen effort levels by request model in the provider's modelCatalog (per-model
+/// data mirroring the reasoning_options effort values of models.dev). This only looks up levels
+/// and takes no part in platform detection: platform identity is still determined only by
+/// name/base_url (see infer_aggregator_platform_config). The DB SSOT is camelCase, while
+/// hand-written/old data may be snake_case, so both formats are accepted (consistent with the form
+/// loading side).
 fn zen_catalog_effort_levels(provider: &Provider, body: &JsonValue) -> Option<Vec<String>> {
     let model = body.get("model")?.as_str()?.trim();
     if model.is_empty() {
@@ -684,8 +693,10 @@ fn infer_codex_chat_reasoning_config(
         .to_ascii_lowercase();
     let name = provider.name.to_ascii_lowercase();
 
-    // 平台优先：聚合 / 托管平台的 reasoning 接口由平台的推理框架决定，而非模型官方实现，
-    // 因此先按平台标识（仅 name + base_url，不含 model 名）判定并覆盖模型规则。
+    // Platform first: the reasoning interface of an aggregation / hosting platform is determined
+    // by the platform's inference framework rather than the model's official implementation, so
+    // detect by platform identifier first (only name + base_url, not the model name) and override
+    // the model rules.
     if let Some(config) = infer_aggregator_platform_config(&name, &base_url) {
         return Some(config);
     }
@@ -704,13 +715,15 @@ fn infer_codex_chat_reasoning_config(
         });
     }
 
-    // StepFun：官方 reasoning 指南与两站模型页（2026-08-15 盘点）——
-    // step-3.5-flash-2603 支持 low/high 两档；step-3.7-flash 支持
-    // low/medium/high 三档（官方默认 medium）；其余 step 模型（含无后缀
-    // step-3.5-flash）不暴露 effort。2603 沿用 low_high 收敛映射；
-    // 3.7-flash 必须 passthrough——套 low_high 会把 medium 塌成 high，
-    // 造出 wire 上无差异的假档位。全系无思考开关（thinking_param 恒 none）。
-    // 第二个 OR 分支覆盖「经中转/聚合跑该模型、但平台 name/base_url 不含 stepfun」的情况。
+    // StepFun: official reasoning guide and the model pages of both sites (surveyed on
+    // 2026-08-15): step-3.5-flash-2603 supports the two levels low/high; step-3.7-flash supports
+    // the three levels low/medium/high (official default medium); the other step models
+    // (including the suffix-less step-3.5-flash) do not expose effort. 2603 keeps the low_high
+    // collapsing mapping; 3.7-flash must be passthrough, because applying low_high would collapse
+    // medium into high and create a fake level with no difference on the wire. The whole family
+    // has no thinking switch (thinking_param is always none). The second OR branch covers the
+    // case of "running the model through a relay/aggregator whose platform name/base_url does not
+    // contain stepfun".
     if haystack.contains("stepfun") || haystack.contains("step-3.5-flash-2603") {
         return Some(CodexChatReasoningConfig {
             supports_thinking: Some(true),
@@ -793,21 +806,25 @@ fn infer_codex_chat_reasoning_config(
     None
 }
 
-/// 聚合 / 托管平台的 reasoning 接口由平台决定：同一个模型在不同平台参数可能完全不同
-/// （DeepSeek 官方用 `thinking:{type}`、SiliconFlow 用 `enable_thinking`、
-/// OpenRouter 用原生 `reasoning:{effort}` 对象）。仅以平台标识（name / base_url）判定，
-/// 绝不掺入 model 名——model 名属于模型厂商，会把托管平台误判成模型官方接口。
+/// The reasoning interface of an aggregation / hosting platform is determined by the platform: the
+/// parameters for the same model can be completely different on different platforms (DeepSeek
+/// official uses `thinking:{type}`, SiliconFlow uses `enable_thinking`, OpenRouter uses its native
+/// `reasoning:{effort}` object). Decide only by platform identifier (name / base_url) and never
+/// mix in the model name: the model name belongs to the model vendor and would cause a hosting
+/// platform to be misjudged as the model's official interface.
 fn infer_aggregator_platform_config(
     name: &str,
     base_url: &str,
 ) -> Option<CodexChatReasoningConfig> {
     let platform = format!("{name} {base_url}");
 
-    // OpenRouter：用原生归一化对象 `reasoning: { effort }`（由 OpenRouter 翻译成各底层
-    // 模型的正确推理参数，比顶层 OpenAI 别名 reasoning_effort 覆盖面更全）。effort 走
-    // "openrouter" 值映射：枚举为 xhigh|high|medium|low|minimal，无 max——max 会触发
-    // `400 reasoning_effort: Invalid option`（见 openclaw#77350），故钳到 xhigh。
-    // 安全降级：不发 `thinking:{type}`（OpenRouter 不认该字段），避免误配导致请求被拒。
+    // OpenRouter: use the native normalized object `reasoning: { effort }` (OpenRouter translates
+    // it into the correct reasoning parameters of each underlying model, with broader coverage
+    // than the top-level OpenAI alias reasoning_effort). effort uses the "openrouter" value
+    // mapping: the enum is xhigh|high|medium|low|minimal with no max; max triggers `400
+    // reasoning_effort: Invalid option` (see openclaw#77350), so it is clamped to xhigh. Safe
+    // degradation: do not send `thinking:{type}` (OpenRouter does not recognize that field), to
+    // avoid the request being rejected due to misconfiguration.
     if platform.contains("openrouter") {
         return Some(CodexChatReasoningConfig {
             supports_thinking: Some(false),
@@ -820,9 +837,10 @@ fn infer_aggregator_platform_config(
         });
     }
 
-    // SiliconFlow：平台级统一 `enable_thinking`，思维回传 reasoning_content。
-    // 安全降级：不按 reasoning_effort 发 effort（平台用 thinking_budget 控制深度，
-    // 发 reasoning_effort 反而可能不被接受）。
+    // SiliconFlow: platform-wide unified `enable_thinking`, with thinking returned in
+    // reasoning_content. Safe degradation: do not send effort as reasoning_effort (the platform
+    // controls depth with thinking_budget, and sending reasoning_effort may well not be
+    // accepted).
     if platform.contains("siliconflow") {
         return Some(CodexChatReasoningConfig {
             supports_thinking: Some(true),
@@ -835,11 +853,13 @@ fn infer_aggregator_platform_config(
         });
     }
 
-    // ModelScope 魔搭 API-Inference：与 SiliconFlow 同构——平台级统一
-    // `enable_thinking` 布尔（官方模型页范例 extra_body {"enable_thinking": bool}，
-    // OpenAI SDK 的 extra_body 合并进请求体顶层），思维回传 reasoning_content。
-    // 智谱风格 thinking:{type} 是模型厂商自家方言，平台文档零出现——没有这条
-    // 分支时挂 GLM 的 ModelScope 供应商会被下方 glm 模型规则错误注入该形态。
+    // ModelScope API-Inference: same structure as SiliconFlow, a platform-wide unified
+    // `enable_thinking` boolean (the example on the official model page is extra_body
+    // {"enable_thinking": bool}; the extra_body of the OpenAI SDK is merged into the top level of
+    // the request body), with thinking returned in reasoning_content. The Zhipu-style
+    // thinking:{type} is the model vendor's own dialect and never appears in the platform docs:
+    // without this branch, a ModelScope provider serving GLM would have that shape wrongly
+    // injected by the glm model rule below.
     if platform.contains("modelscope") {
         return Some(CodexChatReasoningConfig {
             supports_thinking: Some(true),
@@ -852,13 +872,16 @@ fn infer_aggregator_platform_config(
         });
     }
 
-    // OpenCode Zen（opencode.ai 网关，issue #6112）：其自家客户端对该传输发顶层
-    // `reasoning_effort`（provider/transform.ts），平台归一参数；不发厂商原生
-    // thinking 形状（glm 模型走 zen 时套智谱 thinking:{type} 网关不认）。
-    // 合法档位逐模型（models.dev 的 reasoning_options，opencode 客户端同样严格
-    // 按模型声明发值）：具体档位表见供应商 modelCatalog 各条目的 reasoningLevels，
-    // 代理由此按请求模型查表钳制（resolve 处附上 effort_levels），无表不发字段。
-    // 匹配域名而非裸 "opencode"，避免误伤名字含 opencode 的无关供应商。
+    // OpenCode Zen (the opencode.ai gateway, issue #6112): its own client sends a top-level
+    // `reasoning_effort` for this transport (provider/transform.ts), a parameter normalized by
+    // the platform; do not send the vendor's native thinking shape (when a glm model goes through
+    // zen, the gateway does not recognize Zhipu's thinking:{type}). The valid levels are per
+    // model (reasoning_options from models.dev; the opencode client likewise sends values
+    // strictly according to each model's declaration): the actual level table is in the
+    // reasoningLevels of each entry of the provider's modelCatalog, and the proxy clamps by
+    // looking it up by request model (effort_levels is attached in resolve); without a table the
+    // field is not sent. Match the domain rather than a bare "opencode", to avoid wrongly
+    // affecting unrelated providers whose name contains opencode.
     if platform.contains("opencode.ai") {
         return Some(CodexChatReasoningConfig {
             supports_thinking: Some(true),
@@ -900,8 +923,9 @@ fn is_chat_completions_url(value: &str) -> bool {
         .ends_with("/chat/completions")
 }
 
-/// `scheme://host` 之后没有路径段的纯 origin 形式。`build_url` 在这种情况下
-/// 会自动补 `/v1`；Stream Check 等同步生产路径的代码也需要同一判定。
+/// The pure origin form with no path segment after `scheme://host`. `build_url` adds `/v1`
+/// automatically in this case; code that mirrors the production path, such as Stream Check, needs
+/// the same check.
 pub fn is_origin_only_url(value: &str) -> bool {
     let trimmed = value.trim_end_matches('/');
     match trimmed.split_once("://") {
@@ -950,9 +974,9 @@ impl CodexAdapter {
         Self
     }
 
-    /// 从 Provider 配置中提取 API Key
+    /// Extract the API key from the Provider configuration
     fn extract_key(&self, provider: &Provider) -> Option<String> {
-        // 1. 尝试从 env 中获取
+        // 1. Try to get it from env
         if let Some(env) = provider.settings_config.get("env") {
             if let Some(key) = env
                 .get("OPENAI_API_KEY")
@@ -964,14 +988,14 @@ impl CodexAdapter {
             }
         }
 
-        // 2. 尝试从 auth 中获取 (Codex CLI 格式)
+        // 2. Try to get it from auth (Codex CLI format)
         if let Some(auth) = provider.settings_config.get("auth") {
             if let Some(key) = crate::codex_config::extract_codex_auth_api_key(auth) {
                 return Some(key.to_string());
             }
         }
 
-        // 3. 尝试直接获取
+        // 3. Try reading it directly
         if let Some(key) = provider
             .settings_config
             .get("apiKey")
@@ -983,7 +1007,7 @@ impl CodexAdapter {
             return Some(key.to_string());
         }
 
-        // 4. 尝试从 config 对象中获取
+        // 4. Try to get it from the config object
         if let Some(config) = provider.settings_config.get("config") {
             if let Some(key) = config
                 .get("api_key")
@@ -1037,7 +1061,7 @@ impl ProviderAdapter for CodexAdapter {
             return Ok(super::XAI_API_BASE_URL.to_string());
         }
 
-        // 1. 尝试直接获取 base_url 字段
+        // 1. Try reading the base_url field directly
         if let Some(url) = provider
             .settings_config
             .get("base_url")
@@ -1046,7 +1070,7 @@ impl ProviderAdapter for CodexAdapter {
             return Ok(url.trim_end_matches('/').to_string());
         }
 
-        // 2. 尝试 baseURL
+        // 2. Try baseURL
         if let Some(url) = provider
             .settings_config
             .get("baseURL")
@@ -1055,13 +1079,13 @@ impl ProviderAdapter for CodexAdapter {
             return Ok(url.trim_end_matches('/').to_string());
         }
 
-        // 3. 尝试从 config 对象中获取
+        // 3. Try to get it from the config object
         if let Some(config) = provider.settings_config.get("config") {
             if let Some(url) = config.get("base_url").and_then(|v| v.as_str()) {
                 return Ok(url.trim_end_matches('/').to_string());
             }
 
-            // 尝试解析 TOML 字符串格式
+            // Try parsing it as a TOML string
             if let Some(config_str) = config.as_str() {
                 if let Some(url) = crate::grok_config::extract_base_url(config_str) {
                     return Ok(url.trim_end_matches('/').to_string());
@@ -1131,27 +1155,28 @@ impl ProviderAdapter for CodexAdapter {
         let base_trimmed = base_url.trim_end_matches('/');
         let endpoint_trimmed = endpoint.trim_start_matches('/');
 
-        // OpenAI/Codex 的 base_url 可能是：
-        // - 纯 origin: https://api.openai.com  (需要自动补 /v1)
-        // - 已含 /v1: https://api.openai.com/v1 (直接拼接)
-        // - 自定义前缀: https://xxx/openai (不添加 /v1，直接拼接)
+        // The base_url of OpenAI/Codex may be:
+        // - a pure origin: https://api.openai.com  (/v1 needs to be added automatically)
+        // - already containing /v1: https://api.openai.com/v1 (concatenate directly)
+        // - a custom prefix: https://xxx/openai (do not add /v1, concatenate directly)
 
-        // 检查 base_url 是否已经包含 /v1
+        // Check whether base_url already contains /v1
         let already_has_v1 = base_trimmed.ends_with("/v1");
         let origin_only = is_origin_only_url(base_trimmed);
 
         let mut url = if already_has_v1 {
-            // 已经有 /v1，直接拼接
+            // /v1 is already there, concatenate directly
             format!("{base_trimmed}/{endpoint_trimmed}")
         } else if origin_only {
-            // 纯 origin，添加 /v1
+            // Pure origin, add /v1
             format!("{base_trimmed}/v1/{endpoint_trimmed}")
         } else {
-            // 自定义前缀，不添加 /v1，直接拼接
+            // Custom prefix, do not add /v1, concatenate directly
             format!("{base_trimmed}/{endpoint_trimmed}")
         };
 
-        // 去除重复的 /v1/v1（可能由 base_url 与 endpoint 都带版本导致）
+        // Remove the duplicated /v1/v1 (which can happen when both base_url and endpoint carry
+        // the version)
         while url.contains("/v1/v1") {
             url = url.replace("/v1/v1", "/v1");
         }
@@ -1437,7 +1462,8 @@ context_window = 500000
 
         let mut unified_session = create_provider(json!({
             "auth": {},
-            // 旧版「统一会话历史」注入进 live、又被回填进行里的形态。
+            // The shape that the old "unified session history" injected into live and that then
+            // got backfilled into the row.
             "config": "model_provider = \"custom\"\n\n[model_providers.custom]\nname = \"OpenAI\"\nrequires_openai_auth = true\nsupports_websockets = true\nwire_api = \"responses\"\n"
         }));
         unified_session.category = Some("official".to_string());
@@ -1960,7 +1986,7 @@ wire_api = "anthropic"
     #[test]
     fn test_build_url_dedup_v1() {
         let adapter = CodexAdapter::new();
-        // base_url 已包含 /v1，endpoint 也包含 /v1
+        // base_url already contains /v1, and endpoint contains /v1 too
         let url = adapter.build_url("https://www.packyapi.com/v1", "/v1/responses");
         assert_eq!(url, "https://www.packyapi.com/v1/responses");
     }
@@ -2173,7 +2199,8 @@ wire_api = "chat"
 "#
         }));
 
-        // 模型名含 "deepseek"，但平台是 OpenRouter —— 平台规则必须覆盖模型规则。
+        // The model name contains "deepseek" but the platform is OpenRouter: the platform rule
+        // must override the model rule.
         let config = resolve_codex_chat_reasoning_config(
             &provider,
             &json!({ "model": "deepseek/deepseek-chat-v3.1" }),
@@ -2200,7 +2227,8 @@ wire_api = "chat"
 "#
         }));
 
-        // 模型是 MiniMax（官方用 reasoning_split），但平台是 SiliconFlow —— 应走平台的 enable_thinking。
+        // The model is MiniMax (which officially uses reasoning_split) but the platform is
+        // SiliconFlow: the platform's enable_thinking should be used.
         let config = resolve_codex_chat_reasoning_config(
             &provider,
             &json!({ "model": "MiniMaxAI/MiniMax-M2.5" }),
@@ -2226,8 +2254,9 @@ wire_api = "chat"
 "#
         }));
 
-        // 模型是 GLM（智谱自家用 thinking:{type}），但平台是 ModelScope ——
-        // 应走平台级 enable_thinking，而不是被 glm 模型规则注入智谱方言。
+        // The model is GLM (Zhipu itself uses thinking:{type}) but the platform is ModelScope:
+        // the platform-level enable_thinking should be used, rather than having the glm model
+        // rule inject the Zhipu dialect.
         let config =
             resolve_codex_chat_reasoning_config(&provider, &json!({ "model": "ZhipuAI/GLM-5.2" }))
                 .unwrap();
@@ -2251,9 +2280,9 @@ wire_api = "chat"
 "#
         }));
 
-        // 模型是 GLM（智谱自家用 thinking:{type} 方言），但平台是 OpenCode Zen ——
-        // 必须走平台配置：顶层 reasoning_effort + reasoning_content，
-        // 不得注入智谱 thinking 形状。
+        // The model is GLM (Zhipu itself uses the thinking:{type} dialect) but the platform is
+        // OpenCode Zen: the platform configuration must be used, a top-level reasoning_effort +
+        // reasoning_content, and the Zhipu thinking shape must not be injected.
         let config =
             resolve_codex_chat_reasoning_config(&provider, &json!({ "model": "glm-5.2" })).unwrap();
 
@@ -2286,7 +2315,8 @@ wire_api = "chat"
             }
         }));
 
-        // 逐模型查表：声明了 reasoningLevels 的模型附上各自档位（模型名大小写不敏感）。
+        // Per-model lookup: models that declare reasoningLevels get their own levels attached
+        // (model names are case-insensitive).
         let config =
             resolve_codex_chat_reasoning_config(&provider, &json!({ "model": "GLM-5.2" })).unwrap();
         assert_eq!(
@@ -2308,13 +2338,14 @@ wire_api = "chat"
             ])
         );
 
-        // toggle 型模型（目录条目未声明 reasoningLevels）→ None：转换层不发 effort 字段。
+        // Toggle-type model (the catalog entry declares no reasoningLevels) → None: the transform
+        // layer sends no effort field.
         let config =
             resolve_codex_chat_reasoning_config(&provider, &json!({ "model": "glm-5.1" })).unwrap();
         assert_eq!(config.effort_value_mode.as_deref(), Some("zen"));
         assert!(config.effort_levels.is_none());
 
-        // 目录未收录的模型 → 同样 None。
+        // A model not listed in the catalog → also None.
         let config =
             resolve_codex_chat_reasoning_config(&provider, &json!({ "model": "kimi-k3" })).unwrap();
         assert!(config.effort_levels.is_none());
@@ -2338,8 +2369,9 @@ wire_api = "chat"
                 ]
             }
         }));
-        // 显式 meta（表单手选 zen 模式）同样要在 resolve 末端按请求模型附表；
-        // 且手写/旧数据可能是 snake_case 的 reasoning_levels（加载侧双格式兼容）。
+        // An explicit meta (zen mode picked manually in the form) must likewise have the table
+        // attached by request model at the end of resolve; also, hand-written/old data may use
+        // the snake_case reasoning_levels (the loading side accepts both formats).
         provider.meta = Some(crate::provider::ProviderMeta {
             codex_chat_reasoning: Some(CodexChatReasoningConfig {
                 supports_thinking: Some(true),
@@ -2384,15 +2416,15 @@ wire_api = "chat"
 "#
         }));
 
-        // step-3.7-flash：官方三档 low/medium/high —— 必须 passthrough，
-        // 套 low_high 会把 medium 塌成 high（假差异档）
+        // step-3.7-flash: the official three levels low/medium/high; it must be passthrough,
+        // because applying low_high would collapse medium into high (a fake distinct level)
         let config =
             resolve_codex_chat_reasoning_config(&provider, &json!({ "model": "step-3.7-flash" }))
                 .unwrap();
         assert_eq!(config.supports_effort, Some(true));
         assert_eq!(config.effort_value_mode.as_deref(), Some("passthrough"));
 
-        // step-3.5-flash-2603：官方两档 low/high，沿用收敛映射
+        // step-3.5-flash-2603: the official two levels low/high, keep the collapsing mapping
         let config = resolve_codex_chat_reasoning_config(
             &provider,
             &json!({ "model": "step-3.5-flash-2603" }),
@@ -2401,7 +2433,7 @@ wire_api = "chat"
         assert_eq!(config.supports_effort, Some(true));
         assert_eq!(config.effort_value_mode.as_deref(), Some("low_high"));
 
-        // 无后缀 step-3.5-flash：官方未暴露 effort，不下发
+        // Suffix-less step-3.5-flash: effort is not officially exposed, so it is not sent
         let config =
             resolve_codex_chat_reasoning_config(&provider, &json!({ "model": "step-3.5-flash" }))
                 .unwrap();
@@ -2428,8 +2460,9 @@ wire_api = "responses"
             ..Default::default()
         });
 
-        // 可编辑字段（base_url / auth key）不得影响托管路由：
-        // 端点硬定向 api.x.ai，凭据是占位符（真 token 由 forwarder 注入）。
+        // Editable fields (base_url / auth key) must not affect managed routing: the endpoint is
+        // hard-wired to api.x.ai and the credential is a placeholder (the real token is injected
+        // by the forwarder).
         assert_eq!(
             adapter.extract_base_url(&provider).unwrap(),
             super::super::XAI_API_BASE_URL
@@ -2446,7 +2479,8 @@ wire_api = "responses"
         let mut provider = create_provider(json!({ "auth": {}, "config": "" }));
         provider.meta = Some(crate::provider::ProviderMeta {
             provider_type: Some("xai_oauth".to_string()),
-            // 即使 api_format 被改成 anthropic，catalog 画像也必须钉死原生 Responses
+            // Even if api_format is changed to anthropic, the catalog profile must stay pinned to
+            // native Responses
             api_format: Some("anthropic".to_string()),
             ..Default::default()
         });

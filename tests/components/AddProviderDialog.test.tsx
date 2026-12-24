@@ -39,9 +39,10 @@ vi.mock("@/components/ui/dialog", () => ({
 let mockFormValues: ProviderFormValues;
 let mockFormReady = true;
 let mockHasPresetSelector = false;
-// 表单把预设投影到配置文件上之后交给对话框的底（Codex、Gemini CLI、Grok Build）。
+// The base the form hands to the dialog after projecting the preset onto the
+// config file (Codex, Gemini CLI, Grok Build).
 let mockProjectedBase: Record<string, unknown> | null = null;
-// 投影成那份底的草稿（预设或模板）。
+// The draft (preset or template) projected into that base.
 let mockProjectedDraft: Record<string, unknown> | undefined;
 let submitReadyCallbacks: Array<(isReady: boolean) => void> = [];
 
@@ -225,7 +226,7 @@ describe("AddProviderDialog", () => {
       />,
     );
 
-    // Claude 的表单要等 live 底读回来才渲染。
+    // Claude's form renders only after the live base has been read back.
     await screen.findByRole("button", { name: "manage-auth" });
     fireEvent.click(
       await screen.findByRole("button", {
@@ -239,7 +240,8 @@ describe("AddProviderDialog", () => {
     expect(submitted.meta?.custom_endpoints).toEqual(
       mockFormValues.meta?.custom_endpoints,
     );
-    // 保存时带上打开时的 live 底，后端据此把全局改动写进 live、三方比较。
+    // Save with the live base from opening time; the backend uses it to write
+    // global changes into live with a three-way comparison.
     expect(submitted.editorSave).toEqual({ base: {}, onConflict: "refuse" });
     expect(handleOpenChange).toHaveBeenCalledWith(false);
   });

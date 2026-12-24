@@ -78,7 +78,7 @@ describe("RequestDetailPanel", () => {
       }),
     );
 
-    // 1800 / 20 s，含首字等待
+    // 1800 / 20 s, including the first-token wait
     expect(
       screen.getByText("usage.speedEstimatedValue:90"),
     ).toBeInTheDocument();
@@ -103,7 +103,7 @@ describe("RequestDetailPanel", () => {
       screen.getByText("usage.detail.firstTokenEstimated"),
     ).toBeInTheDocument();
     expect(screen.getByText("3.3s")).toBeInTheDocument();
-    // 速度仍按整段耗时估
+    // Speed is still estimated from the whole duration
     expect(
       screen.getByText("usage.speedEstimatedValue:90"),
     ).toBeInTheDocument();

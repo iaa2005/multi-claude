@@ -15,9 +15,12 @@ import {
   extractCodexWireApi,
 } from "@/utils/providerConfigUtils";
 
-// 腾讯云 Token Plan（产品线 1300/1823 订阅套餐）国内 + 国际两站预设。
-// 与 TokenHub 按量 API 市场（1823 线，Hunyuan 预设的 /v1 端点）是两条
-// 产品线：Key 不互通，端点也不互作候选（官方明示不支持跨地域、跨站调用）。
+// Tencent Cloud Token Plan (product lines 1300/1823 subscription packages)
+// presets for both the domestic + international sites. It is a separate product
+// line from the TokenHub pay-as-you-go API market (line 1823, the /v1 endpoint
+// of the Hunyuan preset): Keys aren't interchangeable and endpoints aren't
+// candidates for each other (the vendor states cross-region and cross-site
+// calls are not supported).
 const DOMESTIC_WEBSITE_URL = "https://cloud.tencent.com/product/tokenhub";
 const INTL_WEBSITE_URL = "https://www.tencentcloud.com/products/tokenhub";
 const DOMESTIC_TOKEN_PLAN_API_KEY_URL =
@@ -35,17 +38,20 @@ const DOMESTIC_PERSONAL_OPENAI = "https://api.lkeap.cloud.tencent.com/plan/v3";
 const DOMESTIC_ENTERPRISE_ANTHROPIC =
   "https://tokenhub.tencentmaas.com/plan/anthropic";
 const DOMESTIC_ENTERPRISE_OPENAI = "https://tokenhub.tencentmaas.com/plan/v3";
-// 国内站企业套餐的新加坡地域端点（1823/130659、131173 双地域表；
-// 与国际站 tencentcloudmaas.com 域是不同后端，仅国内站订阅 Key 可用）
+// Singapore region endpoint of the domestic enterprise package (1823/130659,
+// 131173 dual-region table; a different backend from the international
+// tencentcloudmaas.com domain, usable only with a domestic subscription Key)
 const DOMESTIC_SINGAPORE_ANTHROPIC =
   "https://tokenhub-intl.tencentmaas.com/plan/anthropic";
 const DOMESTIC_SINGAPORE_OPENAI =
   "https://tokenhub-intl.tencentmaas.com/plan/v3";
-// 国际站文档（1300/81489、1300/81490）钦定的新加坡端点域
+// Singapore endpoint domain prescribed by the international documentation
+// (1300/81489, 1300/81490)
 const INTL_ANTHROPIC =
   "https://tokenhub-intl.tencentcloudmaas.com/plan/anthropic";
 const INTL_OPENAI = "https://tokenhub-intl.tencentcloudmaas.com/plan/v3";
-// 国际站企业套餐的广州地域端点（1300/81489、81490 双地域表）
+// Guangzhou region endpoint of the international enterprise package
+// (1300/81489, 81490 dual-region table)
 const INTL_GUANGZHOU_ANTHROPIC =
   "https://tokenhub.tencentcloudmaas.com/plan/anthropic";
 const INTL_GUANGZHOU_OPENAI = "https://tokenhub.tencentcloudmaas.com/plan/v3";
@@ -61,9 +67,11 @@ const products = [
     openaiCandidates: [DOMESTIC_PERSONAL_OPENAI],
     configProviderName: "tencent_token_plan",
     model: "tc-code-latest",
-    // 通用 + Hy 两系列合并（1823/130060，2026-08-21 版）+ /models 实测；
-    // minimax-m2.5 官方已除名且平台计划下线，2026-09-07 从全部 app 移除；
-    // kimi-k2.5 官方标注 2026-08-31 下线不收
+    // The general + Hy series merged (1823/130060, 2026-08-21 edition) +
+    // /models measurement; minimax-m2.5 has been officially delisted and the
+    // platform plans to retire it, removed from all apps on 2026-09-07;
+    // kimi-k2.5 is officially marked for retirement on 2026-08-31, so not
+    // included
     catalogModels: [
       "tc-code-latest",
       "deepseek-v4-flash-202605",
@@ -86,7 +94,8 @@ const products = [
     openaiCandidates: [INTL_OPENAI],
     configProviderName: "tencent_token_plan_intl",
     model: "auto",
-    // intl 1300/81315：Auto 调用 ID 是 auto（≠国内个人版 tc-code-latest）
+    // intl 1300/81315: the call ID of Auto is auto (≠ the domestic personal
+    // edition's tc-code-latest)
     catalogModels: [
       "auto",
       "glm-5.2",
@@ -101,7 +110,8 @@ const products = [
     site: "domestic" as const,
     apiKeyUrl: DOMESTIC_ENTERPRISE_API_KEY_URL,
     anthropicBaseUrl: DOMESTIC_ENTERPRISE_ANTHROPIC,
-    // 企业套餐双地域：广州默认 + 新加坡候选（需开通新加坡地域）
+    // Enterprise package dual region: Guangzhou default + Singapore candidate
+    // (Singapore region must be activated)
     anthropicCandidates: [
       DOMESTIC_ENTERPRISE_ANTHROPIC,
       DOMESTIC_SINGAPORE_ANTHROPIC,
@@ -110,9 +120,10 @@ const products = [
     openaiCandidates: [DOMESTIC_ENTERPRISE_OPENAI, DOMESTIC_SINGAPORE_OPENAI],
     configProviderName: "tencent_token_plan_enterprise_pro",
     model: "auto",
-    // 1823/130659 广州地域（2026-08-25 版）；kimi-k2.5 官方标注
-    // 2026-08-31 下线不收；minimax-m2.5 官方已除名且平台计划下线，
-    // 2026-09-07 从全部 app 移除
+    // 1823/130659 Guangzhou region (2026-08-25 edition); kimi-k2.5 is
+    // officially marked for retirement on 2026-08-31, so not included;
+    // minimax-m2.5 has been officially delisted and the platform plans to
+    // retire it, removed from all apps on 2026-09-07
     catalogModels: [
       "auto",
       "glm-5.3",
@@ -138,13 +149,14 @@ const products = [
     site: "intl" as const,
     apiKeyUrl: INTL_ENTERPRISE_API_KEY_URL,
     anthropicBaseUrl: INTL_ANTHROPIC,
-    // 企业套餐双地域：新加坡默认 + 广州候选（需开通广州地域）
+    // Enterprise package dual region: Singapore default + Guangzhou candidate
+    // (Guangzhou region must be activated)
     anthropicCandidates: [INTL_ANTHROPIC, INTL_GUANGZHOU_ANTHROPIC],
     openaiBaseUrl: INTL_OPENAI,
     openaiCandidates: [INTL_OPENAI, INTL_GUANGZHOU_OPENAI],
     configProviderName: "tencent_token_plan_enterprise_pro_intl",
     model: "auto",
-    // intl 1300/81489 新加坡地域：广州地域的子集
+    // intl 1300/81489 Singapore region: a subset of the Guangzhou region
     catalogModels: [
       "auto",
       "glm-5.3",
@@ -268,8 +280,10 @@ describe("Tencent Token Plan provider presets", () => {
       expect(preset?.modelCatalog?.map((entry) => entry.model)).toEqual(
         product.catalogModels,
       );
-      // thinking 参数与 reasoning_effort 在 /plan 端点真 Key 实测生效/容忍
-      // （2026-08-31）；档位值域由各模型 reasoningLevels 限定为实测安全集
+      // The thinking parameter and reasoning_effort are effective/tolerated on
+      // the /plan endpoint as measured with a real Key (2026-08-31); the level
+      // value range is limited by each model's reasoningLevels to the measured
+      // safe set
       expect(preset?.codexChatReasoning).toEqual({
         supportsThinking: true,
         supportsEffort: true,
@@ -340,8 +354,10 @@ describe("Tencent Token Plan provider presets", () => {
       expect(
         (preset?.settingsConfig.models ?? []).map((model) => model.id),
       ).toEqual(product.catalogModels);
-      // 五字段照官方 OpenClaw 接入页（1823/130062、1300/81503）：订阅套餐
-      // cost 全零；超出接入页的模型按平台列表补 maxTokens（注释标边界）
+      // The five fields follow the official OpenClaw integration page
+      // (1823/130062, 1300/81503): subscription package cost all zero; models
+      // beyond the integration page get maxTokens filled in from the platform
+      // list (the comment marks the boundary)
       for (const model of preset?.settingsConfig.models ?? []) {
         expect(model.cost).toEqual({
           input: 0,
@@ -368,15 +384,17 @@ describe("Tencent Token Plan provider presets", () => {
       expect(preset?.apiKeyUrl).toBe(product.apiKeyUrl);
       expect(preset?.category).toBe("cn_official");
       expect(preset?.icon).toBe("tencent");
-      // Pi 预设只携带默认地域 baseUrl（无 endpointCandidates 字段），
-      // 与 openaiBaseUrl（默认地域）对齐；第二地域需用户在 UI 手动改
+      // The Pi preset only carries the default region baseUrl (no
+      // endpointCandidates field), matching openaiBaseUrl (default region); the
+      // second region must be changed manually by the user in the UI
       expect(preset?.settingsConfig.baseUrl).toBe(product.openaiBaseUrl);
       expect(preset?.settingsConfig.api).toBe("openai-completions");
       expect(
         (preset?.settingsConfig.models ?? []).map((model) => model.id),
       ).toEqual(product.catalogModels);
-      // Pi 强制每个模型引用 piModelCatalog 能力条目（运行时由
-      // materializeVerifiedThinkingProfiles 补齐 thinkingLevelMap）
+      // Pi requires every model to reference a piModelCatalog capability entry
+      // (at runtime materializeVerifiedThinkingProfiles fills in
+      // thinkingLevelMap)
       for (const model of preset?.settingsConfig.models ?? []) {
         expect(model.contextWindow).toBeGreaterThan(0);
         expect(model.maxTokens).toBeGreaterThan(0);
@@ -404,10 +422,13 @@ describe("Tencent Token Plan provider presets", () => {
   });
 
   it("keeps domestic and intl endpoints isolated from each other", () => {
-    // 官方明示不支持跨站调用：两站预设绝不携带对方的 tencentcloudmaas /
-    // tencentmaas(含 lkeap) 域族。同站的跨地域候选（国内新加坡
-    // tokenhub-intl.tencentmaas.com、国际广州 tokenhub.tencentcloudmaas.com）
-    // 属同一站点，不算泄漏——所以按域名族判站点而非按 intl 前缀判
+    // The vendor states cross-site calls are not supported: the presets of the
+    // two sites never carry each other's tencentcloudmaas / tencentmaas
+    // (including lkeap) domain families. Cross-region candidates of the same
+    // site (domestic Singapore tokenhub-intl.tencentmaas.com, international
+    // Guangzhou tokenhub.tencentcloudmaas.com) belong to the same site and
+    // don't count as leakage, so the site is judged by domain name family
+    // rather than by the intl prefix
     for (const product of products) {
       const preset = codexProviderPresets.find(
         (item) => item.name === product.name,
@@ -467,12 +488,15 @@ describe("Tencent Token Plan provider presets", () => {
   });
 
   it("declares real-key-verified reasoning levels per model", () => {
-    // 全部真 Key 实测（2026-08-31）：
-    // - glm-5.3 始终思考且档位严格枚举 low/high/max（medium/xhigh 会 400）
-    // - kimi-k2.7-code(-highspeed) 仅接受 thinking:enabled
-    // - minimax-m2.7 与国内 auto 关思考被静默忽略 → 不列 none
-    // - 其余模型 thinking 开关真实生效 → 两态 none/high
-    // - minimax-m2.5 官方已除名且平台计划下线（2026-09-07 从全部 app 移除），不再断言
+    // All measured with a real Key (2026-08-31):
+    // - glm-5.3 always thinks and the levels strictly enumerate low/high/max
+    //   (medium/xhigh give 400)
+    // - kimi-k2.7-code(-highspeed) only accepts thinking:enabled
+    // - turning off thinking is silently ignored by minimax-m2.7 and the
+    //   domestic auto → don't list none
+    // - the other models' thinking switch really works → two states none/high
+    // - minimax-m2.5 has been officially delisted and the platform plans to
+    //   retire it (removed from all apps on 2026-09-07), no longer asserted
     const epro = codexProviderPresets.find(
       (item) => item.name === "Tencent Token Plan Enterprise Pro",
     );
@@ -483,13 +507,14 @@ describe("Tencent Token Plan provider presets", () => {
     expect(levels("kimi-k2.7-code")).toEqual(["high"]);
     expect(levels("kimi-k2.7-code-highspeed")).toEqual(["high"]);
     expect(levels("minimax-m2.7")).toEqual(["high"]);
-    expect(levels("auto")).toEqual(["high"]); // 国内 auto 忽略关思考
+    expect(levels("auto")).toEqual(["high"]); // The domestic auto ignores turning off thinking
     expect(levels("glm-5.2")).toEqual(["none", "high"]);
     expect(levels("kimi-k2.6")).toEqual(["none", "high"]);
     expect(levels("minimax-m3")).toEqual(["none", "high"]);
     expect(levels("deepseek-v4-pro-202606")).toEqual(["none", "high"]);
 
-    // 国际站 auto 尊重关思考（与国内 auto 行为不同）
+    // The international site's auto respects turning off thinking (unlike the
+    // domestic auto)
     const intlEpro = codexProviderPresets.find(
       (item) => item.name === "Tencent Token Plan Enterprise Pro (Intl)",
     );
@@ -497,7 +522,8 @@ describe("Tencent Token Plan provider presets", () => {
       intlEpro?.modelCatalog?.find((m) => m.model === "auto")?.reasoningLevels,
     ).toEqual(["none", "high"]);
 
-    // 个人版：tc-code-latest 两态；minimax 双款关不掉
+    // Personal edition: tc-code-latest two states; the two minimax models can't
+    // turn off thinking
     const personal = codexProviderPresets.find(
       (item) => item.name === "Tencent Token Plan",
     );
@@ -512,8 +538,9 @@ describe("Tencent Token Plan provider presets", () => {
   });
 
   it("overrides modelsUrl only on the domestic personal plan preset", () => {
-    // /plan/v3/models 仅国内个人版端点可用（真 Key 实测 2026-08-31），
-    // 企业/国际端点 /models 404，不覆写
+    // /plan/v3/models is only available on the domestic personal edition
+    // endpoint (measured with a real Key on 2026-08-31); /models on the
+    // enterprise/international endpoints gives 404, so no override
     const personal = providerPresets.find(
       (item) => item.name === "Tencent Token Plan",
     );
@@ -533,9 +560,11 @@ describe("Tencent Token Plan provider presets", () => {
   });
 
   it("declares the official 196608 context window on every Auto routing row", () => {
-    // Auto 是路由别名，平台模型列表无其窗口；唯一官方口径=OpenClaw 接入页
-    //（1823/130062、1300/81503）的 196608。不声明则后端回落 config.toml
-    // 默认 128K，六个预设的默认模型全部窗口折半
+    // Auto is a routing alias, and the platform model list has no window for
+    // it; the only official value = 196608 from the OpenClaw integration page
+    // (1823/130062, 1300/81503). Without declaring it the backend falls back to
+    // the config.toml default 128K, and the default model's window in all six
+    // presets is halved
     for (const product of products) {
       const preset = codexProviderPresets.find(
         (item) => item.name === product.name,
@@ -549,8 +578,10 @@ describe("Tencent Token Plan provider presets", () => {
   });
 
   it("keeps glm-5.3 off the max-effort default", () => {
-    // glm-5.3 严格枚举 low/high/max 不含模板默认 medium → 回落最高档 max
-    //（最慢最耗额度）；显式 high 兜底（真 Key 实测无厂商默认值证据）
+    // glm-5.3 strictly enumerates low/high/max, which excludes the template
+    // default medium → falls back to the highest level max (slowest and most
+    // quota-consuming); explicit high as a backstop (real Key measurement found
+    // no evidence of a vendor default)
     for (const name of [
       "Tencent Token Plan Enterprise Pro",
       "Tencent Token Plan Enterprise Pro (Intl)",
@@ -579,8 +610,9 @@ describe("Tencent Token Plan provider presets", () => {
   });
 });
 
-// OpenClaw 把 agents.defaults.models 当白名单：modelCatalog 的 key 若在
-// settingsConfig.models 里没有对应条目，导入后会被静默丢弃（openclaw#30152）。
+// OpenClaw treats agents.defaults.models as an allowlist: if a modelCatalog key
+// has no corresponding entry in settingsConfig.models, it is silently discarded
+// after import (openclaw#30152).
 describe("OpenClaw suggestedDefaults.modelCatalog", () => {
   it("only references models the preset declares", () => {
     const orphans: string[] = [];
@@ -617,8 +649,10 @@ describe("Tencent TokenHub (pay-as-you-go) Pi presets", () => {
       site: "domestic" as const,
       apiKeyUrl: DOMESTIC_API_KEY_URL,
       baseUrl: DOMESTIC_BASE_URL,
-      // 官方「语言模型」清单（130051），只收支持 Function Calling 的通用模型；
-      // 翻译/角色扮演不收录；已下线模型（hy3-preview、qwen3.5、minimax-m2.5）不收
+      // The official "语言模型" (language models) list (130051), only including
+      // general models that support Function Calling; translation/role-play
+      // models aren't included; retired models (hy3-preview, qwen3.5,
+      // minimax-m2.5) aren't included
       models: [
         "hy4-preview",
         "hy3",
@@ -651,9 +685,11 @@ describe("Tencent TokenHub (pay-as-you-go) Pi presets", () => {
       site: "intl" as const,
       apiKeyUrl: INTL_API_KEY_URL,
       baseUrl: INTL_BASE_URL,
-      // 官方「语言模型」清单（78934，2026-08-28）；国际站仍列 minimax-m2.5
-      // 与 deepseek-v3.2（国内站已无）。minimax-m2.5 官方已除名且平台计划
-      // 下线（2026-09-07 从全部 app 移除），不收录
+      // The official "语言模型" (language models) list (78934, 2026-08-28); the
+      // international site still lists minimax-m2.5 and deepseek-v3.2 (no
+      // longer on the domestic site). minimax-m2.5 has been officially delisted
+      // and the platform plans to retire it (removed from all apps on
+      // 2026-09-07), so not included
       models: [
         "hy4-preview",
         "hy3",

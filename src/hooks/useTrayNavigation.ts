@@ -5,11 +5,11 @@ import type { AppId } from "@/lib/api/types";
 import { APP_IDS } from "@/config/appConfig";
 import { SETTINGS_SECTIONS, type SettingsSection } from "@/lib/navigation";
 
-/** 托盘让主界面去的地方（后端 `tray::TrayNavigation`）。 */
+/** The place the tray sends the main UI to (backend `tray::TrayNavigation`). */
 export interface TrayNavigation {
   app?: AppId;
   section?: SettingsSection;
-  /** `needsRoute`：弹「需要路由」对话框；`add`：开始添加供应商 */
+  /** `needsRoute`: show the "需要路由" (routing required) dialog; `add`: start adding a provider */
   intent?: "needsRoute" | "add";
   providerId?: string;
 }
@@ -38,8 +38,11 @@ export function parseTrayNavigation(
 }
 
 /**
- * 托盘里点「打开 X 页面」「（需要路由）…」「添加供应商…」和问题区：后端先打开主窗口，留下一条
- * 导航再发 `tray-navigate`。轻量模式下窗口是新建的，事件可能早于监听，所以挂载时也取一次。
+ * Clicking "打开 X 页面" (Open page X), "（需要路由）…" (routing required), "添加供应商…" (Add
+ * provider) or the problem section in the tray: the backend opens the main
+ * window first, leaves a navigation and then emits `tray-navigate`. In
+ * lightweight mode the window is newly created and the event may come before
+ * the listener, so it is also fetched once on mount.
  */
 export function useTrayNavigation(
   onNavigate: (navigation: TrayNavigation) => void,
@@ -85,8 +88,11 @@ export function useTrayNavigation(
 }
 
 /**
- * 主界面正显示某个应用的供应商页：告诉托盘这个应用的问题行处理过了（规格「打开过对应页面」）。
- * 切到这个页面、以及窗口重新拿到焦点时各报一次；`app` 为 null 表示当前不是应用页。
+ * The main UI is showing an app's provider page: tell the tray that this app's
+ * problem row has been handled (spec: "打开过对应页面", has opened the corresponding
+ * page).
+ * Reported once each when switching to this page and when the window regains
+ * focus; `app` being null means this is not an app page.
  */
 export function useTrayAppPageSeen(app: AppId | null): void {
   useEffect(() => {

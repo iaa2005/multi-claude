@@ -82,8 +82,9 @@ fn scan_sessions_in_roots_with_titles(
     }
     let files = codex_rollout_file::dedupe_siblings(files);
 
-    // 缓存里只放文件本身解析出的结果；线程标题来自外部索引 / 数据库，
-    // 每轮重新读取后再覆盖上去，和逐个调用 parse_session_with_titles 等价。
+    // The cache only holds the results parsed from the file itself; thread titles come from the
+    // external index / database and are reread and applied on top every round, equivalent to
+    // calling parse_session_with_titles one by one.
     let mut sessions = PARSE_CACHE.scan(files, scan_session_file);
     for meta in &mut sessions {
         if let Some(title) = thread_titles.get(&meta.session_id) {
@@ -93,7 +94,8 @@ fn scan_sessions_in_roots_with_titles(
     sessions
 }
 
-/// 会话页每次打开都会全量扫描；没变过的文件直接复用上次的解析结果。
+/// The session page does a full scan every time it is opened; files that have not changed reuse
+/// the previous parse result directly.
 static PARSE_CACHE: LazyLock<FileParseCache> = LazyLock::new(FileParseCache::new);
 
 fn load_thread_titles() -> HashMap<String, String> {
@@ -228,16 +230,17 @@ fn load_thread_titles_from_db(db_path: &Path) -> HashMap<String, String> {
         .collect()
 }
 
-// ─── 会话内容解析（设计 §4.2）────────────────────────────────────────────
+// ─── Session content parsing (design §4.2) ────────────────────────────────────────────
 //
-// 一遍顺序读取 rollout，按「调用 → item_completed → 输出」维护状态机：
-// 工具调用先落成 ToolCall 块并记下位置，之后到达的结构化项（CommandExecution、
-// FileChange、McpToolCall…）挂在该调用上，输出到达时回填标题 / kind / diff，
-// 再生成 ToolResult。大内容只给预览 + ContentRef（行字节区间 + JSON Pointer）。
+// Read the rollout in one sequential pass, maintaining a state machine of "call → item_completed
+// → output": a tool call first becomes a ToolCall block whose position is recorded, structured
+// items arriving later (CommandExecution, FileChange, McpToolCall...) hang on that call, and when
+// the output arrives the title / kind / diff are backfilled and a ToolResult is generated. Large
+// content only gets a preview + ContentRef (byte range of the line + JSON Pointer).
 
-/// 嗅探行首类型时最多看的字节数
+/// Maximum bytes inspected when sniffing the type at the start of a line
 const SNIFF_BYTES: usize = 512;
-/// 注入型用户文本的前缀（AGENTS.md、环境上下文等，不是用户的提问）
+/// Prefixes of injected user text (AGENTS.md, environment context etc., not the user's questions)
 const INJECTED_USER_PREFIXES: [&str; 4] = [
     "# AGENTS.md instructions",
     "<environment_context>",
@@ -265,7 +268,8 @@ pub fn load_messages(path: &Path) -> Result<Vec<SessionMessage>, String> {
     Ok(parser.finish())
 }
 
-// ─── 行结构（只声明用得到的字段，其余跳过不分配）──────────────────────────
+// ─── Line structures (only the fields used are declared, the rest are skipped without
+// allocation) ──────────────────────────
 
 #[derive(Deserialize)]
 struct Line<'a, P> {
@@ -426,8 +430,8 @@ struct TokenInfo {
     last_token_usage: Option<TokenUsage>,
 }
 
-/// item_completed 以外的 event_msg（task_started / task_complete / turn_aborted /
-/// thread_settings_applied / token_count）
+/// event_msg other than item_completed (task_started / task_complete / turn_aborted /
+/// thread_settings_applied / token_count)
 #[derive(Deserialize)]
 struct EventPayload<'a> {
     #[serde(default, borrow)]
@@ -456,15 +460,16 @@ fn parse_ts(raw: Option<&Str<'_>>) -> Option<i64> {
         .map(|dt| dt.timestamp_millis())
 }
 
-/// 解析整行，只取 `timestamp` 与指定形状的 `payload`
+/// Parse the whole line, taking only `timestamp` and a `payload` of the given shape
 fn parse_line<'a, P: Deserialize<'a>>(line: &'a [u8]) -> Option<(Option<i64>, P)> {
     let parsed: Line<'a, P> = serde_json::from_slice(line).ok()?;
     Some((parse_ts(parsed.timestamp.as_ref()), parsed.payload))
 }
 
-/// 从行首嗅探 `(顶层 type, payload.type)`，避免为分派把大行完整解析两遍。
-/// Codex 写出的行形如 `{"timestamp":…,"ordinal":N,"type":"response_item","payload":{"type":"…",…`；
-/// 键序不符时返回 `None`，由调用方退回完整解析。
+/// Sniff `(top-level type, payload.type)` from the start of the line, to avoid fully parsing large
+/// lines twice for dispatch. Lines written by Codex look like
+/// `{"timestamp":…,"ordinal":N,"type":"response_item","payload":{"type":"…",…`; when the key order
+/// does not match, return `None` and the caller falls back to a full parse.
 fn sniff_types(line: &[u8]) -> Option<(&str, Option<&str>)> {
     let head = &line[..line.len().min(SNIFF_BYTES)];
     let head = match std::str::from_utf8(head) {
@@ -488,12 +493,12 @@ fn quoted_value_after<'s>(haystack: &'s str, key: &str) -> Option<&'s str> {
     haystack[start..].split_once('"').map(|(value, _)| value)
 }
 
-// ─── 状态机 ──────────────────────────────────────────────────────────────
+// ─── State machine ──────────────────────────────────────────────────────────────
 
-/// 工具调用的来源形态，决定哪些结构化项能挂上来
+/// Source form of the tool call, which determines which structured items can hang on it
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum CallFlavor {
-    /// custom_tool_call(exec)：一段 JS，可能调用多条命令 / MCP / apply_patch
+    /// custom_tool_call(exec): a piece of JS that may invoke multiple commands / MCP / apply_patch
     Exec,
     /// function_call(exec_command/shell)、local_shell_call
     Shell,
@@ -506,12 +511,12 @@ struct PendingCall {
     msg_idx: usize,
     block_idx: usize,
     flavor: CallFlavor,
-    /// 调用参数里能看到的命令，用来认领 CommandExecution
+    /// Commands visible in the call arguments, used to claim CommandExecution
     cmds: Vec<String>,
     items: Vec<ItemRecord>,
 }
 
-/// 工具输出（去掉输出头后的正文 + 头里的结构化信息）
+/// Tool output (body with the output header removed + structured information from the header)
 struct OutputInfo {
     text: String,
     full: Option<ContentRef>,
@@ -587,27 +592,30 @@ impl OutputInfo {
 struct RolloutParser {
     messages: Vec<SessionMessage>,
     turn_id: Option<String>,
-    /// 最近一次看到的模型（turn_context / thread_settings_applied）
+    /// The most recently seen model (turn_context / thread_settings_applied)
     last_model: Option<String>,
-    /// 模型变了，等下一轮开始时输出 ModelChange 事件
+    /// The model changed; output a ModelChange event when the next turn starts
     pending_model_event: Option<(String, Option<i64>)>,
     turn_models: HashMap<String, String>,
     turn_usage: HashMap<String, TokenUsage>,
     usage_from_records: bool,
-    /// AgentMessage.phase（commentary / final_answer），按消息 id
+    /// AgentMessage.phase (commentary / final_answer), by message id
     phases: HashMap<String, String>,
     calls: HashMap<String, PendingCall>,
-    /// 已经输出结果的调用 id。Codex 0.119–0.128 的写入顺序是「调用 → 输出 →
-    /// item_completed」，迟到的 item_completed 按 id 命中这里时只回填退出码 / 耗时，
-    /// 不再单独成一个步骤（否则同一条命令会显示两次）
+    /// Call ids whose results have already been output. The write order of Codex 0.119–0.128 is
+    /// "call → output → item_completed"; when a late item_completed hits here by id, only the exit
+    /// code / duration are backfilled and it no longer becomes a separate step (otherwise the same
+    /// command would show twice)
     finished: HashSet<String>,
-    /// 还没等到输出的调用（按出现顺序）
+    /// Calls still waiting for output (in order of appearance)
     open: Vec<String>,
-    /// 并行 exec 时归属不明的 CommandExecution，等输出到达时按内容认领
+    /// CommandExecution of unclear ownership during parallel exec, claimed by content when the
+    /// output arrives
     pool: Vec<CommandInfo>,
-    /// 紧跟的 web_search_call 没有 id 时借用 WebSearch 项的 id
+    /// The immediately following web_search_call borrows the id of the WebSearch item when it has
+    /// none
     last_web_search_id: Option<String>,
-    /// 刚输出的 compaction 事件（compacted / compaction / ContextCompaction 去重）
+    /// The compaction event just output (deduplicates compacted / compaction / ContextCompaction)
     last_compaction: Option<usize>,
 }
 
@@ -666,7 +674,8 @@ impl RolloutParser {
                     self.compaction_event(ts, summary);
                 }
             }
-            // session_meta / world_state / inter_agent_communication_metadata …：不产生消息
+            // session_meta / world_state / inter_agent_communication_metadata ...: produce no
+            // message
             _ => {}
         }
     }
@@ -775,7 +784,7 @@ impl RolloutParser {
         }
     }
 
-    // ─── 轮次 ────────────────────────────────────────────────────────
+    // ─── Turns ────────────────────────────────────────────────────────
 
     fn start_turn(&mut self, turn: String) {
         if self.turn_id.as_deref() != Some(turn.as_str()) {
@@ -790,7 +799,8 @@ impl RolloutParser {
         self.flush_model_event();
     }
 
-    /// 模型与上一个不同才记一次 ModelChange（第一次只作为基准）
+    /// Record a ModelChange only when the model differs from the previous one (the first is only
+    /// the baseline)
     fn note_model(&mut self, model: String, ts: Option<i64>) {
         if self.last_model.as_ref().is_some_and(|last| *last != model) {
             self.pending_model_event = Some((model.clone(), ts));
@@ -830,10 +840,11 @@ impl RolloutParser {
         );
     }
 
-    /// `summary` 为带摘要的 Compaction 事件块（`compacted` 记录）；其余来源只标记发生过压缩。
+    /// `summary` is the Compaction event block with a summary (`compacted` record); other sources
+    /// only mark that a compaction happened.
     fn compaction_event(&mut self, ts: Option<i64>, summary: Option<SessionBlock>) {
         if let Some(idx) = self.last_compaction {
-            // 同一次压缩的多种记录：补上缺的摘要即可
+            // Multiple records of the same compaction: just fill in the missing summary
             if let (Some(first), Some(summary)) = (self.messages[idx].blocks.first_mut(), summary) {
                 if matches!(first, SessionBlock::Event { text: None, .. }) {
                     *first = summary;
@@ -847,7 +858,7 @@ impl RolloutParser {
         self.last_compaction = Some(idx);
     }
 
-    // ─── 消息输出 ────────────────────────────────────────────────────
+    // ─── Message output ────────────────────────────────────────────────────
 
     fn push(
         &mut self,
@@ -871,8 +882,9 @@ impl RolloutParser {
         self.messages.len() - 1
     }
 
-    /// 助手侧块：前一条是同一轮「只有思考」的助手消息时并入，否则新起一条。
-    /// 返回 `(消息下标, 首个新块下标)`。
+    /// Assistant-side blocks: merged into the previous one if it is an assistant message of the
+    /// same turn with "only thinking", otherwise a new one is started. Returns `(message index,
+    /// index of the first new block)`.
     fn push_assistant(
         &mut self,
         ts: Option<i64>,
@@ -921,7 +933,8 @@ impl RolloutParser {
                         .stop_reason = Some(phase);
                 }
             }
-            // developer / system：系统注入，默认隐藏；超长时只放预览 + 引用
+            // developer / system: system injection, hidden by default; only preview + reference
+            // when very long
             _ => {
                 let text = contents.joined_text("\n");
                 if !text.trim().is_empty() {
@@ -942,7 +955,7 @@ impl RolloutParser {
         span: JsonlSpan,
     ) {
         let mut blocks = Vec::new();
-        // (注入文本, 在行内的 JSON Pointer)
+        // (injected text, JSON Pointer within the line)
         let mut injected: Vec<(String, String)> = Vec::new();
         let mut pending_text: Vec<String> = Vec::new();
         let flush_text = |pending: &mut Vec<String>, blocks: &mut Vec<SessionBlock>| {
@@ -1000,7 +1013,8 @@ impl RolloutParser {
         flush_text(&mut pending_text, &mut blocks);
 
         if !injected.is_empty() {
-            // 每段注入文本单独成块，超长的（AGENTS.md 之类）只放预览 + 引用
+            // Each injected text becomes its own block; very long ones (such as AGENTS.md) only
+            // get preview + reference
             let injected_blocks = injected
                 .into_iter()
                 .map(|(text, pointer)| large_text_block(text, || Some(span.content_ref(pointer))))
@@ -1101,7 +1115,7 @@ impl RolloutParser {
         self.push_assistant(ts, Some(id), vec![call.into_block(), result.into_block()]);
     }
 
-    // ─── 工具调用 ────────────────────────────────────────────────────
+    // ─── Tool calls ────────────────────────────────────────────────────
 
     fn register_call(
         &mut self,
@@ -1264,7 +1278,8 @@ impl RolloutParser {
                 (CallFlavor::Exec, script.cmds)
             }
             "apply_patch" => {
-                // 先按补丁文本统计；匹配到 FileChange 时再用其 unified_diff 替换
+                // Count from the patch text first; when a FileChange is matched, replace with its
+                // unified_diff
                 let diff = diff_summary(
                     parse_apply_patch(input),
                     Some(span.content_ref("/payload/input")),
@@ -1318,7 +1333,7 @@ impl RolloutParser {
         self.register_call(ts, owned(&p.id), call_id, block, CallFlavor::Shell, cmds);
     }
 
-    // ─── 结构化项 ────────────────────────────────────────────────────
+    // ─── Structured items ────────────────────────────────────────────────────
 
     fn on_item(&mut self, item: RawItem<'_>, ts: Option<i64>, span: JsonlSpan) {
         match item.ty.as_str() {
@@ -1333,7 +1348,8 @@ impl RolloutParser {
                 return;
             }
             "WebSearch" => {
-                // 紧跟的 web_search_call 已带 action，这里只借 id
+                // The immediately following web_search_call already carries the action; only
+                // borrow the id here
                 self.last_web_search_id = owned(&item.id);
                 return;
             }
@@ -1344,19 +1360,21 @@ impl RolloutParser {
             return;
         };
 
-        // 1. id 直接命中调用：exec_command 的 CommandExecution、McpToolCall、sleep 的 Extension
+        // 1. id hits a call directly: CommandExecution of exec_command, McpToolCall, Extension of
+        //    sleep
         if let Some(call) = self.calls.get_mut(&item_id) {
             call.items.push(record);
             return;
         }
-        // 1b. 调用已经随输出结束（输出先于 item_completed 到达）：只回填，不再成步骤
+        // 1b. The call already ended with its output (output arrived before item_completed): only
+        // backfill, no more step
         if !item_id.is_empty() && self.finished.contains(&item_id) {
             if let ItemRecord::Command(info) = &record {
                 self.backfill_finished_result(&item_id, info);
             }
             return;
         }
-        // 2. 按类型挂到最近的未完成调用
+        // 2. Hang on the most recent unfinished call by type
         let claim = match &record {
             ItemRecord::Command(info) => self.claim_command(info),
             ItemRecord::FileChange(_) => Claim::from(
@@ -1390,8 +1408,9 @@ impl RolloutParser {
             .cloned()
     }
 
-    /// CommandExecution 归属：命令文本匹配的调用 → 唯一一个看不出命令的调用 →
-    /// 多个看不出命令的调用（先放池子）→ 都不是（后台进程结束等，单独成块）
+    /// CommandExecution ownership: a call whose command text matches → the only call whose command
+    /// cannot be determined → multiple calls whose commands cannot be determined (put in the pool
+    /// first) → none of these (background process ending etc., its own block)
     fn claim_command(&self, info: &CommandInfo) -> Claim {
         let candidates: Vec<(&String, &PendingCall)> = self
             .open
@@ -1418,7 +1437,8 @@ impl RolloutParser {
         }
     }
 
-    /// 迟到的 CommandExecution：把退出码、耗时补进已输出的结果（只补缺的字段）
+    /// Late CommandExecution: fill the exit code and duration into the already output result (only
+    /// fill missing fields)
     fn backfill_finished_result(&mut self, call_id: &str, info: &CommandInfo) {
         for message in self.messages.iter_mut().rev() {
             for block in message.blocks.iter_mut() {
@@ -1437,7 +1457,8 @@ impl RolloutParser {
                         if duration_ms.is_none() {
                             *duration_ms = info.duration_ms;
                         }
-                        // 输出先到时只能判为成功，失败 / 中断以迟到的结构化项为准
+                        // When the output arrives first it can only be judged successful; failure
+                        // / interrupt follow the late structured item
                         if *status == ToolStatus::Success {
                             if matches!(info.status, ToolStatus::Error | ToolStatus::Interrupted) {
                                 *status = info.status;
@@ -1452,7 +1473,7 @@ impl RolloutParser {
         }
     }
 
-    /// 找不到调用的结构化项：自己成一条助手消息（调用 + 结果）
+    /// A structured item with no matching call: becomes its own assistant message (call + result)
     fn emit_standalone(&mut self, record: ItemRecord, ts: Option<i64>) {
         let (id, blocks) = match record {
             ItemRecord::Command(info) => {
@@ -1527,7 +1548,7 @@ impl RolloutParser {
         }
     }
 
-    // ─── 输出与回填 ──────────────────────────────────────────────────
+    // ─── Output and backfill ──────────────────────────────────────────────────
 
     fn on_output(&mut self, p: OutputPayload<'_>, ts: Option<i64>, span: JsonlSpan) {
         let call_id = owned(&p.call_id).unwrap_or_default();
@@ -1553,8 +1574,9 @@ impl RolloutParser {
         }
     }
 
-    /// 用挂上的结构化项回填调用块，并输出结果。
-    /// `out = None` 时：`aborted` 为真输出中断结果，否则（文件末尾仍未完成）只回填调用块。
+    /// Backfill the call block with the attached structured items and output the result. When `out
+    /// = None`: if `aborted` is true output an interrupted result, otherwise (still unfinished at
+    /// end of file) only backfill the call block.
     fn finish_call(
         &mut self,
         call_id: String,
@@ -1573,7 +1595,8 @@ impl RolloutParser {
             ..
         } = call;
         let is_shell = matches!(flavor, CallFlavor::Exec | CallFlavor::Shell);
-        // 补丁没通过校验 / 被用户拒绝：什么都没改，按失败显示，也不报增删行数
+        // The patch failed verification / was rejected by the user: nothing was changed, show as
+        // failed and report no added or deleted line counts
         let patch_rejected = flavor == CallFlavor::ApplyPatch
             && out.as_ref().is_some_and(|o| apply_patch_rejected(&o.text));
 
@@ -1598,7 +1621,8 @@ impl RolloutParser {
                 ItemRecord::ImageView { path, .. } => views.push(path),
             }
         }
-        // 兜底：输出内容里包含池中某条命令输出的开头 → 认领
+        // Fallback: the output content contains the start of the output of some command in the
+        // pool → claim it
         if let (Some(out), true, true) = (&out, is_shell, commands.is_empty()) {
             if let Some(pos) = self
                 .pool
@@ -1609,7 +1633,7 @@ impl RolloutParser {
             }
         }
 
-        // 1. 回填调用块
+        // 1. Backfill the call block
         if let Some(SessionBlock::ToolCall {
             kind,
             title,
@@ -1658,7 +1682,7 @@ impl RolloutParser {
                 }
             }
         }
-        // 多条命令：拆成 `call_id#1`、`call_id#2`… 多个子调用
+        // Multiple commands: split into multiple sub-calls `call_id#1`, `call_id#2`...
         let result_ids: Vec<String> = if is_shell && commands.len() > 1 {
             let template = self.messages[msg_idx].blocks[block_idx].clone();
             let subs: Vec<SessionBlock> = commands
@@ -1696,7 +1720,8 @@ impl RolloutParser {
             return;
         }
 
-        // 2. 结果：前面的子命令用 CommandExecution 自带的输出，最后一个用工具输出
+        // 2. Results: earlier subcommands use the CommandExecution's own output, the last one
+        //    uses the tool output
         let mut results: Vec<SessionBlock> = Vec::new();
         if result_ids.len() > 1 {
             for (command, id) in commands.iter().zip(&result_ids) {
@@ -1755,10 +1780,11 @@ impl RolloutParser {
         self.push("tool", ts, msg_id, results, false);
     }
 
-    // ─── 收尾 ────────────────────────────────────────────────────────
+    // ─── Wrap-up ────────────────────────────────────────────────────────
 
     fn finish(mut self) -> Vec<SessionMessage> {
-        // 文件末尾仍未完成的调用：只回填标题等，不伪造结果（前端显示进行中）
+        // Calls still unfinished at end of file: only backfill the title etc., do not fabricate
+        // results (the frontend shows in progress)
         for call_id in std::mem::take(&mut self.open) {
             if let Some(call) = self.calls.remove(&call_id) {
                 self.finish_call(call_id, call, None, None, None, false);
@@ -1767,7 +1793,8 @@ impl RolloutParser {
         self.flush_pool(None);
         self.flush_model_event();
 
-        // 每轮最后一条带正文的助手消息挂上模型与 token 用量
+        // Attach the model and token usage to the last assistant message with body text in each
+        // turn
         let mut final_by_turn: HashMap<&str, usize> = HashMap::new();
         for (idx, msg) in self.messages.iter().enumerate() {
             let has_text = msg
@@ -1832,7 +1859,8 @@ impl From<Option<String>> for Claim {
     }
 }
 
-/// 结果状态：CommandExecution 的状态优先，其次输出头（Script failed / 非零退出码）
+/// Result status: the CommandExecution status comes first, then the output header (Script failed /
+/// non-zero exit code)
 fn output_status(out: &OutputInfo, command: Option<&CommandInfo>) -> ToolStatus {
     let mut status = match command.map(|c| c.status) {
         Some(ToolStatus::Unknown | ToolStatus::Pending) | None => ToolStatus::Success,
@@ -1845,8 +1873,9 @@ fn output_status(out: &OutputInfo, command: Option<&CommandInfo>) -> ToolStatus 
     status
 }
 
-/// 整段被同一个 XML 风格标签包住（`<recommended_plugins>…</recommended_plugins>` 之类）：
-/// 是客户端注入的上下文，不是用户手打的提问
+/// The whole segment is wrapped by one XML-style tag (such as
+/// `<recommended_plugins>…</recommended_plugins>`): it is context injected by the client, not a
+/// question typed by the user
 fn is_wrapped_in_tag(text: &str) -> bool {
     let Some(rest) = text.strip_prefix('<') else {
         return false;
@@ -1862,7 +1891,7 @@ fn is_wrapped_in_tag(text: &str) -> bool {
         && text.ends_with(&format!("</{name}>"))
 }
 
-/// Codex 给图片包的 `<image name=…>` / `</image>` 标签行
+/// The `<image name=…>` / `</image>` tag lines Codex wraps around images
 fn is_image_wrapper(text: &str) -> bool {
     text == "</image>"
         || (text.starts_with("<image ") && text.ends_with('>') && !text.contains('\n'))
@@ -1885,7 +1914,8 @@ pub fn delete_session(_root: &Path, path: &Path, session_id: &str) -> Result<boo
             path.display()
         )
     })?;
-    // 压缩 / 解压的瞬间两种形态可能并存，只删一份会话会从另一份复活
+    // Both forms may coexist at the moment of compression / decompression; deleting only one
+    // would bring the session back from the other
     if let Some(sibling) = codex_rollout_file::sibling(path) {
         match std::fs::remove_file(&sibling) {
             Ok(()) => {}
@@ -1906,8 +1936,9 @@ fn parse_session(path: &Path) -> Option<SessionMeta> {
     parse_session_with_titles(path, &HashMap::new())
 }
 
-/// 列表扫描用：读不了返回 `Err`，不进解析缓存、下轮重试；读到了但不是会话返回 `Ok(None)`。
-/// 线程标题由调用方在拿到结果后覆盖，这里不带。
+/// For list scanning: unreadable returns `Err`, which does not enter the parse cache and is
+/// retried next round; read but not a session returns `Ok(None)`. The thread title is applied by
+/// the caller after getting the result, and is not included here.
 fn scan_session_file(path: &Path) -> std::io::Result<Option<SessionMeta>> {
     let lines = read_session_lines(path)?;
     Ok(parse_session_lines(path, lines, &HashMap::new()))
@@ -1921,19 +1952,22 @@ fn parse_session_with_titles(
     parse_session_lines(path, lines, thread_titles)
 }
 
-/// 列表元数据要读的行：开头取 id / 项目 / 首条消息，结尾取最后活跃时间与预览。
+/// Lines to read for list metadata: the start gives id / project / first message, the end gives
+/// last active time and preview.
 struct SessionLines {
     head: Vec<String>,
     tail: Vec<String>,
-    /// 结尾没读到时间时的兜底（毫秒）
+    /// Fallback when no time was read from the end (milliseconds)
     fallback_last_active: Option<i64>,
 }
 
 const HEAD_LINES: usize = 10;
 const TAIL_LINES: usize = 30;
 
-/// 压缩文件没法跳到结尾，整份解压又太慢（几十 GB 的会话目录每次打开都要等），
-/// 所以只解压开头；最后活跃时间用文件 mtime（Codex 压缩时保留了它），不出预览。
+/// Compressed files cannot seek to the end, and decompressing the whole thing is too slow (session
+/// directories of tens of GB would wait on every open), so only the start is decompressed; the
+/// last active time uses the file mtime (Codex preserves it when compressing), and no preview is
+/// produced.
 fn read_session_lines(path: &Path) -> std::io::Result<SessionLines> {
     if !codex_rollout_file::is_compressed(path) {
         let (head, tail) = read_head_tail_lines(path, HEAD_LINES, TAIL_LINES)?;
@@ -2257,7 +2291,8 @@ mod tests {
         assert!(!path.exists());
     }
 
-    /// 把普通 rollout 压成 Codex 的 `.jsonl.zst`（单帧 zstd）并删掉原文件，返回压缩后的路径。
+    /// Compress an ordinary rollout into Codex's `.jsonl.zst` (single-frame zstd), delete the
+    /// original file and return the compressed path.
     fn compress_like_codex(plain: &Path) -> PathBuf {
         let compressed = PathBuf::from(format!("{}.zst", plain.display()));
         let bytes = std::fs::read(plain).expect("read plain");
@@ -2766,7 +2801,7 @@ mod tests {
         assert_eq!(msgs[3].content, "Done.");
     }
 
-    // ─── load_messages：结构化 blocks（§4.2）────────────────────────────
+    // ─── load_messages: structured blocks (§4.2) ────────────────────────────
 
     const T1: &str = "turn-1";
     const T2: &str = "turn-2";
@@ -2790,7 +2825,7 @@ mod tests {
         )
     }
 
-    /// 覆盖 §4.2 各映射的小型 rollout
+    /// A small rollout covering the mappings of §4.2
     fn rollout_fixture() -> Vec<String> {
         use serde_json::json;
         let exec_read = "const r = await tools.exec_command({cmd:\"sed -n '1,80p' README.md\", workdir:\"/p\"});\ntext(r.output);";
@@ -2865,7 +2900,7 @@ mod tests {
                 { "type": "input_text", "text": "# demo\n\n## Install\n" },
             ] }),
             ),
-            // exec 没有 CommandExecution：正则兜底取 cmd
+            // exec without CommandExecution: regex fallback to get cmd
             line(
                 10,
                 "response_item",
@@ -2877,7 +2912,7 @@ mod tests {
                 json!({ "type": "custom_tool_call_output", "id": "ctco_2", "call_id": "call_rg",
                 "output": "Script completed\nWall time 0.042 seconds\nOutput:\n" }),
             ),
-            // exec 一次跑两条命令：拆成 #1、#2，第二条失败
+            // exec runs two commands at once: split into #1 and #2, the second fails
             line(
                 12,
                 "response_item",
@@ -2903,7 +2938,7 @@ mod tests {
                 { "type": "input_text", "text": "On branch main\ntest failed\n" },
             ] }),
             ),
-            // 两条加密思考只留一条；apply_patch + FileChange
+            // Keep only one of two encrypted thoughts; apply_patch + FileChange
             line(
                 14,
                 "response_item",
@@ -2931,7 +2966,7 @@ mod tests {
                 json!({ "type": "custom_tool_call_output", "id": "ctco_4", "call_id": "call_patch",
                 "output": "Exit code: 0\nWall time: 0.064 seconds\nOutput:\nSuccess. Updated the following files:\nM README.md\n" }),
             ),
-            // function_call namespace=mcp__* + McpToolCall + 输出里的图片
+            // function_call namespace=mcp__* + McpToolCall + image in the output
             line(
                 20,
                 "response_item",
@@ -2952,7 +2987,7 @@ mod tests {
                 { "type": "input_image", "image_url": PNG },
             ] }),
             ),
-            // web_search_call 没有 id：借用前面 WebSearch 项的 id
+            // web_search_call without id: borrow the id of the preceding WebSearch item
             item(
                 25,
                 json!({ "type": "WebSearch", "id": "ws_1", "query": "demo doctor", "action": { "type": "search", "query": "demo doctor" } }),
@@ -2962,7 +2997,7 @@ mod tests {
                 "response_item",
                 json!({ "type": "web_search_call", "status": "completed", "action": { "type": "search", "query": "demo doctor" } }),
             ),
-            // 后台进程结束：没有可归属的调用，单独成块
+            // Background process ends: no call to attribute to, its own block
             item(
                 27,
                 json!({ "type": "CommandExecution", "id": "exec-bg", "command": ["/bin/zsh", "-lc", "pnpm install"], "cwd": "file:///p",
@@ -2993,7 +3028,7 @@ mod tests {
                 "event_msg",
                 json!({ "type": "task_complete", "turn_id": T1, "last_agent_message": "README 已更新。" }),
             ),
-            // 第二轮：模型切换 + 中断
+            // Second turn: model switch + interrupt
             line(
                 40,
                 "event_msg",
@@ -3020,7 +3055,7 @@ mod tests {
                 "event_msg",
                 json!({ "type": "turn_aborted", "turn_id": T2, "reason": "interrupted", "duration_ms": 95000 }),
             ),
-            // 第三轮：压缩、IDE 上下文提问、子代理消息
+            // Third turn: compaction, question with IDE context, subagent message
             line(
                 55,
                 "compacted",
@@ -3047,10 +3082,11 @@ mod tests {
         ]
     }
 
-    /// 审查 #7825：Codex 0.119–0.128 的写入顺序是「调用 → 输出 → item_completed」，
-    /// 迟到的 CommandExecution 不能再单独成一个步骤，只回填退出码和耗时
-    /// 模型写坏的补丁被 `apply_patch verification failed` 拒绝：显示失败、不报增删行数；
-    /// 正文里漏了前缀、以 `- ` 开头的 Markdown 列表行不算删除
+    /// Review #7825: the write order of Codex 0.119–0.128 is "call → output → item_completed", and
+    /// a late CommandExecution must not become a separate step, only backfill exit code and
+    /// duration. A broken patch written by the model is rejected with `apply_patch verification
+    /// failed`: show failure and report no added or deleted line counts; Markdown list lines in
+    /// the body that are missing the prefix and start with `- ` do not count as deletions
     #[test]
     fn rejected_apply_patch_is_an_error_without_line_counts() {
         use serde_json::json;
@@ -3184,7 +3220,8 @@ mod tests {
             .unwrap_or_else(|| panic!("tool_result {id} 不存在"))
     }
 
-    /// 按 ContentRef 回读原文件（与 P2 的读取约定一致：行区间 + JSON Pointer）
+    /// Read back the original file by ContentRef (same reading convention as P2: line range + JSON
+    /// Pointer)
     fn resolve(path: &Path, content: &ContentRef) -> Value {
         let ContentRef::Jsonl {
             offset,
@@ -3215,13 +3252,13 @@ mod tests {
     fn load_messages_maps_messages_and_injections() {
         let (_tmp, path, msgs) = load_fixture(&rollout_fixture());
 
-        // developer → system 注入；AGENTS.md / environment_context → user 注入
+        // developer → system injection; AGENTS.md / environment_context → user injection
         assert_eq!((msgs[0].role.as_str(), msgs[0].injected), ("system", true));
         assert!(msgs[1].injected && msgs[1].content.starts_with("# AGENTS.md"));
         assert!(msgs[2].injected && msgs[2].content.starts_with("<environment_context>"));
         assert_eq!(msgs[0].turn_id.as_deref(), Some(T1));
 
-        // 用户提问：文字 + 图片（剥掉 <image> 包装标签）
+        // User question: text + image (the <image> wrapper tags stripped)
         let question = &msgs[3];
         assert_eq!((question.role.as_str(), question.injected), ("user", false));
         assert!(
@@ -3237,7 +3274,7 @@ mod tests {
         assert_eq!(resolve(&path, content), Value::String(PNG.to_string()));
         assert!(question.content.contains("[Image: image/png"));
 
-        // reasoning summary 并入下一条工具调用消息
+        // reasoning summary is merged into the next tool call message
         let thinking = &msgs[4];
         assert!(matches!(
             &thinking.blocks[0],
@@ -3247,7 +3284,7 @@ mod tests {
             matches!(&thinking.blocks[1], SessionBlock::ToolCall { id, .. } if id == "call_read")
         );
 
-        // IDE 上下文提取出真正的提问
+        // Extract the real question from the IDE context
         let ide = msgs
             .iter()
             .find(|m| m.role == "user" && m.turn_id.as_deref() == Some(T3))
@@ -3255,7 +3292,7 @@ mod tests {
         assert_eq!(ide.content, "检查 docs 死链");
         assert!(!ide.injected);
 
-        // 最终回复挂上模型、token 与 phase
+        // The final reply gets the model, tokens and phase attached
         let reply = msgs
             .iter()
             .find(|m| m.content == "README 已更新。")
@@ -3274,7 +3311,7 @@ mod tests {
         );
         assert_eq!(meta.stop_reason.as_deref(), Some("final_answer"));
 
-        // 子代理消息
+        // Subagent message
         let sub = msgs.last().unwrap();
         assert!(matches!(
             &sub.blocks[0],
@@ -3329,7 +3366,7 @@ mod tests {
         assert_eq!((*exit_code, *duration_ms), (Some(0), Some(118)));
         assert!(!truncated && full.is_none());
 
-        // 结果消息独立成 tool 角色
+        // Result messages get their own tool role
         let result_msg = msgs
             .iter()
             .find(|m| m.blocks.iter().any(|b| matches!(b, SessionBlock::ToolResult { call_id, .. } if call_id == "call_read")))
@@ -3343,7 +3380,7 @@ mod tests {
     fn load_messages_exec_falls_back_to_regex_and_splits_multi_commands() {
         let (_tmp, _path, msgs) = load_fixture(&rollout_fixture());
 
-        // 正则兜底（D12）：rg 开头 → search
+        // Regex fallback (D12): starts with rg → search
         let SessionBlock::ToolCall { kind, title, .. } = find_call(&msgs, "call_rg") else {
             unreachable!()
         };
@@ -3365,7 +3402,7 @@ mod tests {
             (ToolStatus::Success, "", Some(42))
         );
 
-        // 两条 CommandExecution → call_multi#1 / #2
+        // Two CommandExecutions → call_multi#1 / #2
         assert!(calls(&msgs)
             .iter()
             .all(|b| !matches!(b, SessionBlock::ToolCall { id, .. } if id == "call_multi")));
@@ -3401,7 +3438,8 @@ mod tests {
             (ToolStatus::Error, Some(101), Some(3000))
         );
 
-        // 没有调用可归属的 CommandExecution 单独成块；ImageView 成图片消息
+        // A CommandExecution with no call to attribute to gets its own block; ImageView becomes
+        // an image message
         let SessionBlock::ToolCall {
             raw_name, title, ..
         } = find_call(&msgs, "exec-bg")
@@ -3429,7 +3467,8 @@ mod tests {
     fn load_messages_apply_patch_uses_file_change_diff() {
         let (_tmp, path, msgs) = load_fixture(&rollout_fixture());
 
-        // 两条加密思考合并为一个 redacted 块，并入 apply_patch 调用消息
+        // Two encrypted thoughts are merged into one redacted block, merged into the apply_patch
+        // call message
         let patch_msg = msgs
             .iter()
             .find(|m| {
@@ -3516,7 +3555,7 @@ mod tests {
         };
         assert_eq!(resolve(&path, content), Value::String(PNG.to_string()));
 
-        // web_search_call：调用 + 空结果在同一条消息
+        // web_search_call: call + empty result in the same message
         let web = msgs
             .iter()
             .find(|m| {
@@ -3531,7 +3570,7 @@ mod tests {
                 if title == "demo doctor" && raw_name == "web_search"
         ));
 
-        // 模型切换事件归到新一轮开头
+        // The model switch event goes to the start of the new turn
         let change = msgs
             .iter()
             .position(|m| {
@@ -3548,7 +3587,8 @@ mod tests {
         assert_eq!(msgs[change].turn_id.as_deref(), Some(T2));
         assert_eq!(msgs[change + 1].content, "再跑一遍 pnpm build");
 
-        // turn_aborted：未完成的调用记为中断，再接 Aborted 事件
+        // turn_aborted: the unfinished call is recorded as interrupted, followed by an Aborted
+        // event
         let SessionBlock::ToolCall {
             kind,
             title,
@@ -3586,7 +3626,7 @@ mod tests {
             ("system", "interrupted")
         );
 
-        // compacted + ContextCompaction 只出一条压缩事件
+        // compacted + ContextCompaction produce only one compaction event
         let compactions: Vec<_> = msgs
             .iter()
             .filter(|m| {
@@ -3603,8 +3643,9 @@ mod tests {
         assert_eq!(compactions[0].content, "Summary: README updated.");
     }
 
-    /// 输出与契约 fixture 同形：能被模型无损往返，content 等于 blocks 投影，
-    /// 且每种块用到的字段都在共享 fixture 出现过（或是可选的引用字段）。
+    /// The output has the same shape as the contract fixture: it can round-trip losslessly through
+    /// the model, content equals the blocks projection, and every field used by each block type
+    /// appears in the shared fixture (or is an optional reference field).
     #[test]
     fn load_messages_output_matches_fixture_shape() {
         let (_tmp, _path, msgs) = load_fixture(&rollout_fixture());
@@ -3677,7 +3718,7 @@ mod tests {
             line(2, "response_item", json!({ "type": "function_call", "name": "shell",
                 "arguments": "{\"command\":[\"bash\",\"-lc\",\"make\"]}", "call_id": "c1" })),
             line(3, "response_item", json!({ "type": "function_call_output", "call_id": "c1", "output": legacy })),
-            // 键序不同的行：嗅探失败后走完整解析
+            // Lines with a different key order: full parse after sniffing fails
             json!({ "payload": { "role": "assistant", "type": "message", "content": [{ "type": "output_text", "text": "ok" }] },
                 "type": "response_item", "timestamp": ts(4) }).to_string(),
             "not json".to_string(),

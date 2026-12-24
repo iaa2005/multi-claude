@@ -1,6 +1,6 @@
 import { invoke } from "@tauri-apps/api/core";
 
-/** 「我的图标」里的一项，`data` 和供应商 `icon` 里的自定义图标同一种格式 */
+/** One item in "我的图标" (My icons); `data` has the same format as a custom icon in a provider's `icon` */
 export interface CustomIconEntry {
   id: string;
   name: string;
@@ -10,7 +10,7 @@ export interface CustomIconEntry {
 
 export interface AddCustomIconResult {
   icon: CustomIconEntry;
-  /** 同一张图已经在库里：返回的是原条目，名称没有改 */
+  /** The same image is already in the library: the original entry is returned, and its name is unchanged */
   existed: boolean;
 }
 

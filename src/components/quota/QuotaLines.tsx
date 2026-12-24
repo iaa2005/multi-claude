@@ -16,7 +16,7 @@ import {
 } from "./quotaRules";
 import { QuotaBreakdownChevron, QuotaBreakdownRow } from "./QuotaBreakdown";
 
-/** 沿用 v3 的绿 / 橙 / 红：全灰时几档额度看不出差别（用户反馈） */
+/** Keep v3's green / orange / red: all gray makes the quota tiers indistinguishable (user feedback) */
 export const TONE_TEXT: Record<QuotaTone, string> = {
   normal: "text-green-600 dark:text-green-400",
   muted: "text-fg-3",
@@ -34,8 +34,10 @@ export const TONE_FILL: Record<QuotaTone, string> = {
 };
 
 /**
- * 只给数值上色（「5 小时剩余 88%」里的「88%」），档名和「剩余」跟外层的灰字；
- * 句子里没有单独的数值（用完、过期、没查到）时整句上色。className 不传时不上色
+ * Color only the value (the "88%" in "5 hours remaining 88%"), while the tier
+ * name and "remaining" follow the outer gray text; when the sentence has no
+ * separate value (used up, expired, not found), color the whole sentence. No
+ * color when className isn't passed
  */
 export function TonedText({
   text,
@@ -59,7 +61,7 @@ export function TonedText({
   );
 }
 
-/** 每 30 秒刷新一次「x 分钟前」和重置倒计时 */
+/** Refresh "x minutes ago" and the reset countdown every 30 seconds */
 export function useNow(active: boolean) {
   const [now, setNow] = useState(Date.now());
   useEffect(() => {
@@ -70,7 +72,7 @@ export function useNow(active: boolean) {
   return now;
 }
 
-/** 一行里最早到点的那次重置（合并行几档各有各的，写最近的那个）；都没有或都过了为 null */
+/** The earliest upcoming reset in a line (merged lines have several tiers each with its own, write the nearest); null when there is none or all have passed */
 function rowCountdown(row: QuotaLine[], now: number) {
   let earliest: string | null = null;
   for (const line of row) {
@@ -83,8 +85,9 @@ function rowCountdown(row: QuotaLine[], now: number) {
 }
 
 /**
- * 额度行后面的「⏱ 2h30m」（卡片、授权中心）：定宽、内容靠左，几行的时钟上下对齐；
- * 这一行没有重置时间时留空占位，免得各行右边缘错开
+ * "⏱ 2h30m" after a quota line (cards, auth center): fixed width, left aligned,
+ * so the clocks of several lines align vertically; when a line has no reset
+ * time, leave an empty placeholder so the right edges don't stagger
  */
 export function ResetSlot({
   countdown,
@@ -114,9 +117,9 @@ export function ResetSlot({
   );
 }
 
-/** 点一下重查后图标至少转这么久：请求常常不到一秒，太短了看不出来查过 */
+/** After clicking to requery, the icon spins at least this long: requests often take less than a second, too short to see that it queried */
 export const MIN_REFRESH_SPIN_MS = 600;
-/** 查完后 ✓ / ✗ 停留多久 */
+/** How long ✓ / ✗ stays after the query finishes */
 export const REFRESH_RESULT_MS = 1000;
 
 type RefreshPhase =
@@ -124,15 +127,15 @@ type RefreshPhase =
   | {
       kind: "spinning";
       since: number;
-      /** onRefresh 返回的 Promise 有结果了（没返回 Promise 时一开始就算有） */
+      /** The Promise returned by onRefresh has a result (counted as yes from the start when no Promise is returned) */
       settled: boolean;
-      /** 这次请求本身失败了 */
+      /** This request itself failed */
       rejected: boolean;
     }
   | { kind: "succeeded" }
   | { kind: "failed" };
 
-/** react-query refetch() 的结果：请求失败时 isError 为真（即使界面还留着上次成功的值） */
+/** Result of react-query refetch(): isError is true when the request fails (even if the UI still keeps the last successful value) */
 function isRejectedResult(result: unknown): boolean {
   return (
     typeof result === "object" &&
@@ -142,14 +145,22 @@ function isRejectedResult(result: unknown): boolean {
 }
 
 /**
- * 点击触发的重查：从点下去开始转，直到查完且满 MIN_REFRESH_SPIN_MS，再按结果换成 ✓ 或 ✗
- * 停一会儿。✗ 不能省：本来就没查到、再点又失败时，红字前后一模一样，没有它就像没点过。
+ * Requery triggered by click: spin from the click until the query finishes and
+ * MIN_REFRESH_SPIN_MS has passed, then change to ✓ or ✗ according to the result
+ * and stay a while. ✗ can't be omitted: when it wasn't found to begin with and
+ * clicking again fails again, the red text is identical before and after, and
+ * without it it looks like nothing was clicked.
  *
- * 成败两头看：额度列换成了「额度没查到」，或 refetch() 的结果是失败——后者管的是
- * 「保留上次成功值」窗口里的瞬时失败（界面照旧显示旧值，只看额度行会误打 ✓）。
- * 要等 Promise 有结果且 loading 落下（新的额度行已渲染）两件事都到，才下结论。
+ * Success and failure are judged both ways: the quota column changed to "quota
+ * not found", or the result of refetch() is a failure. The latter covers
+ * transient failures within the "keep the last successful value" window (the UI
+ * still shows the old value, and looking only at quota lines would wrongly tick
+ * ✓).
+ * Conclude only once both the Promise has a result and loading has cleared (new
+ * quota lines are rendered).
  *
- * 只认点击，后台轮询 / 窗口聚焦的重查不转（照旧只变淡），免得几张卡片一起闪
+ * Only recognizes clicks; background polling / window focus requeries don't
+ * spin (they just fade as usual), so several cards don't flash together
  */
 function useClickRefreshFeedback(loading: boolean, failed: boolean) {
   const [phase, setPhase] = useState<RefreshPhase>({ kind: "idle" });
@@ -195,14 +206,19 @@ interface QuotaLinesProps {
   max?: number;
   queriedAt?: number | null;
   loading?: boolean;
-  /** 返回 refetch() 的 Promise 时，点击后的 ✓ / ✗ 也认请求本身的成败 */
+  /** When it returns the refetch() Promise, the ✓ / ✗ after a click also reflects the success of the request itself */
   onRefresh?: () => unknown;
 }
 
 /**
- * 卡片右侧的额度列（v7）：最多两行、右对齐、平时灰色；档数多时第一行写窗口最短的那档，
- * 其余并成一行、每段各自上色（cardRows）。点一下重查，悬停说明每档、更新时间和重置时间。
- * 能重查时，悬停 / 键盘聚焦在第一行左边露出 ↻，点了之后它转到查完，再按结果换成 ✓ / ✗ 停一秒。
+ * The quota column on the right of the card (v7): at most two lines, right
+ * aligned, normally gray; with many tiers the first line is the tier with the
+ * shortest window and the rest are merged into one line, each segment colored
+ * separately (cardRows). Click to requery; hover shows each tier, update time
+ * and reset time.
+ * When requery is possible, hover / keyboard focus reveals ↻ left of the first
+ * line; after clicking it spins until the query finishes, then changes to ✓ / ✗
+ * for a second according to the result.
  */
 export function QuotaLines({
   lines,
@@ -218,9 +234,12 @@ export function QuotaLines({
     lines.some((line) => line.key === FAILED_LINE_KEY),
   );
   const spinning = refresh.phase === "spinning";
-  // 点过之后，鼠标移出 / 焦点离开之前不再露 ↻：否则 ✓ 一消失，还停在上面的鼠标又把 ↻ 叫出来
+  // After clicking, ↻ isn't revealed again until the mouse leaves / focus
+  // leaves: otherwise as soon as ✓ disappears, the mouse still resting there
+  // would summon ↻ again
   const [quiet, setQuiet] = useState(false);
-  // 拆开布局时刷新区不止一块，悬停改用状态记（见下）
+  // In the split layout there is more than one refresh area, so hover is
+  // tracked with state instead (see below)
   const [hovered, setHovered] = useState(false);
   const ResultIcon = refresh.phase === "failed" ? X : Check;
   const rows = cardRows(lines, max);
@@ -236,7 +255,8 @@ export function QuotaLines({
     .filter(Boolean)
     .join("\n");
 
-  // 有一档带重置时间，每行后面就都留出倒计时那一格（v7 原来只放进悬停说明，看不到）
+  // If any tier has a reset time, reserve the countdown cell after every line
+  // (v7 originally only put it in the hover note, where it couldn't be seen)
   const showReset = rows.some((row) => rowCountdown(row, now));
   const resetSlot = (row: QuotaLine[]) =>
     showReset ? <ResetSlot countdown={rowCountdown(row, now)} /> : null;
@@ -266,7 +286,8 @@ export function QuotaLines({
 
   const className = cn(
     "flex shrink-0 flex-col items-end text-caption leading-[18px] tabular-nums whitespace-nowrap",
-    // 文字仍是 136 宽，倒计时那格（52 + 间距）另加
+    // The text is still 136 wide, with the countdown cell (52 + gap) added on
+    // top
     showReset ? "w-[194px]" : "w-[136px]",
     loading && !spinning && "opacity-60",
   );
@@ -279,8 +300,9 @@ export function QuotaLines({
     );
   }
 
-  // 用 aria-disabled 不用 disabled：禁用的按钮在 Chromium 里可能收不到 mouseleave，
-  // 转圈时把鼠标移走，quiet 就解不开了
+  // Use aria-disabled rather than disabled: a disabled button may not receive
+  // mouseleave in Chromium, and moving the mouse away while spinning would
+  // leave quiet stuck
   const busy = loading || spinning;
   const refreshProps = {
     "aria-busy": busy,
@@ -344,7 +366,9 @@ export function QuotaLines({
     );
   }
 
-  // ↻ 放在第一行左边：列是右对齐的，它出现 / 消失只占左侧空白，文字不挪位置
+  // ↻ goes left of the first line: the column is right aligned, so its
+  // appearing / disappearing only occupies the blank space on the left and the
+  // text doesn't move
   const [firstRow, ...restRows] = rowNodes;
   return (
     <button
@@ -375,10 +399,15 @@ interface RefreshProps {
 }
 
 /**
- * 有一段能点开明细时（「每周 64% · 重置 3 次 ⌄」）：那一段单独做成下拉，其余照旧点了重查。
- * 按钮里不能再套按钮，所以整列拆成几块：第一块刷新是真按钮（键盘、读屏都认它），
- * 后面的刷新块只接鼠标点击，下拉段自己是按钮。
- * 下拉段独占一行且留了倒计时格时，⌄ 放进那一格，和上一行的 ⏱ 竖着对齐。
+ * When one segment can open details ("Weekly 64% · Reset 3 times ⌄"): that
+ * segment becomes a dropdown on its own and the rest still requery on click.
+ * A button can't be nested in a button, so the whole column is split into
+ * several pieces: the first refresh piece is a real button (keyboard and screen
+ * readers recognize it), later refresh pieces only take mouse clicks, and the
+ * dropdown segment is its own button.
+ * When the dropdown segment occupies its own line and a countdown cell is
+ * reserved, ⌄ goes into that cell, vertically aligned with the ⏱ of the line
+ * above.
  */
 function SplitQuotaColumn({
   rows,
@@ -409,9 +438,11 @@ function SplitQuotaColumn({
     <div className={className}>
       {rows.map((row, rowIndex) => {
         const merged = row.length > 1;
-        // 这一行只有下拉段：⌄ 占倒计时格的图标位，余下的宽度留空
+        // This line has only the dropdown segment: ⌄ occupies the icon position
+        // of the countdown cell, and the remaining width is left blank
         const chevronInSlot = showReset && !merged && Boolean(row[0].breakdown);
-        // 连续的普通段并成一块刷新区，带明细的段单独成块
+        // Consecutive ordinary segments are merged into one refresh area;
+        // segments with details form their own piece
         const parts: { breakdown: boolean; lines: QuotaLine[] }[] = [];
         for (const line of row) {
           const last = parts[parts.length - 1];
@@ -465,7 +496,7 @@ function SplitQuotaColumn({
                         <QuotaBreakdownChevron />
                       )}
                     </QuotaBreakdownRow>
-                    {/* 和上一行的「ms-1.5 + 52 宽倒计时格」等宽：gap-0.5 + ms-1 + ⌄ 12 + 40 */}
+                    {/* Same width as the "ms-1.5 + 52-wide countdown cell" of the line above: gap-0.5 + ms-1 + ⌄ 12 + 40 */}
                     {chevronInSlot && <span className="w-10" />}
                   </span>
                 );
@@ -511,7 +542,7 @@ function SplitQuotaColumn({
 }
 
 interface QuotaBarsProps {
-  /** 每档的名字和那一行（名字单独一列） */
+  /** The name of each tier and its line (the name in its own column) */
   rows: { label: string; line: QuotaLine; note?: string }[];
   title?: ReactNode;
   queriedAt?: number | null;
@@ -523,7 +554,7 @@ interface QuotaBarsProps {
 
 const BAR_ROW_CLASS = "flex h-[18px] items-center gap-2 text-caption";
 
-/** 展开的额度条（授权中心、多套餐展开）：条长跟着数值（剩余或已用，见 barPercent） */
+/** Expanded quota bar (auth center, expanded multi-plan): the bar length follows the value (remaining or used, see barPercent) */
 export function QuotaBars({
   rows,
   title,
@@ -575,7 +606,8 @@ export function QuotaBars({
       <div className="flex flex-col gap-1">
         {rows.map(({ label, line, note }) => {
           const width = barPercent(line);
-          // 展开时地方够，重置时间直接写在数值后面（卡片上只在悬停说明里）
+          // There is room when expanded, so the reset time is written right
+          // after the value (on cards it is only in the hover note)
           const trailing = [resetText(t, line, now), note]
             .filter(Boolean)
             .join(" · ");
@@ -607,7 +639,7 @@ export function QuotaBars({
                   />
                 </span>
               )}
-              {/* 旁边已有额度条，正常时数值不上色 */}
+              {/* There is already a quota bar beside it, so the value isn't colored when normal */}
               <span className="shrink-0 text-end tabular-nums whitespace-nowrap text-fg-1">
                 <TonedText
                   text={line.value ?? line.text}

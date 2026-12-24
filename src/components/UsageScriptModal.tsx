@@ -39,13 +39,15 @@ import {
 import { formatUsageDataSummary } from "@/utils/usageDisplay";
 
 /**
- * 火山引擎账号级 AccessKey 的密钥管理页（IAM）。
- * 用量查询走控制面 OpenAPI，需要 AK/SK 签名，与推理 API Key 是两套凭据，
- * 直接给用户一个可点击的直达地址，省得在控制台里翻菜单。
+ * Key management page (IAM) for Volcengine account-level AccessKeys.
+ * Usage queries go through the control plane OpenAPI and need AK/SK signing, a
+ * different set of credentials from the inference API Key, so give the user a
+ * clickable direct link to spare them digging through console menus.
  */
 const VOLCENGINE_KEY_CONSOLE_URL =
   "https://console.volcengine.com/iam/keymanage";
-// 智谱团队套餐用量页（组织 ID / 项目 ID 在此页 URL 或管理后台可见）
+// Zhipu team plan usage page (organization ID / project ID visible in this
+// page's URL or the admin console)
 const ZHIPU_TEAM_USAGE_URL = "https://bigmodel.cn/coding-plan/team/usage-stats";
 
 interface UsageScriptModalProps {
@@ -56,7 +58,7 @@ interface UsageScriptModalProps {
   onSave: (script: UsageScript) => void;
 }
 
-// 生成预设模板的函数（支持国际化）
+// Function generating preset templates (with i18n)
 const generatePresetTemplates = (
   t: (key: string) => string,
 ): Record<string, string> => ({
@@ -120,8 +122,10 @@ const generatePresetTemplates = (
   },
 })`,
 
-  // Sub2API 的 /v1/usage 用 API Key 认证；供应商地址带不带 /v1 都能拼出同一个地址。
-  // 订阅分组不限量时 remaining 为 -1，不当作余额显示
+  // Sub2API's /v1/usage authenticates with an API Key; the provider address
+  // yields the same address with or without /v1.
+  // When a subscription group is unlimited, remaining is -1 and is not shown as
+  // a balance
   [TEMPLATE_TYPES.SUB2API]: `({
   request: {
     url: "{{baseUrl}}".replace(/\\/+$/, "").replace(/\\/v1$/, "") + "/v1/usage",
@@ -154,20 +158,22 @@ const generatePresetTemplates = (
   },
 })`,
 
-  // GitHub Copilot 模板不需要脚本，使用专用 API
+  // The GitHub Copilot template needs no script and uses a dedicated API
   [TEMPLATE_TYPES.GITHUB_COPILOT]: "",
 
-  // Coding Plan 模板不需要脚本，使用专用 Rust 查询
+  // The Coding Plan template needs no script and uses a dedicated Rust query
   [TEMPLATE_TYPES.TOKEN_PLAN]: "",
 
-  // 官方余额查询模板不需要脚本，使用专用 Rust 查询
+  // The official balance query template needs no script and uses a dedicated
+  // Rust query
   [TEMPLATE_TYPES.BALANCE]: "",
 
-  // 官方订阅额度查询不需要脚本，使用 CLI/OAuth 凭据调用官方 API
+  // The official subscription quota query needs no script and calls the
+  // official API with CLI/OAuth credentials
   [TEMPLATE_TYPES.OFFICIAL_SUBSCRIPTION]: "",
 });
 
-// 模板名称国际化键映射
+// i18n key mapping for template names
 const TEMPLATE_NAME_KEYS: Record<string, string> = {
   [TEMPLATE_TYPES.CUSTOM]: "usageScript.templateCustom",
   [TEMPLATE_TYPES.GENERAL]: "usageScript.templateGeneral",
@@ -180,7 +186,7 @@ const TEMPLATE_NAME_KEYS: Record<string, string> = {
     "usageScript.templateOfficialSubscription",
 };
 
-/** 官方余额查询供应商检测 */
+/** Official balance query provider detection */
 const BALANCE_PROVIDERS = [
   { id: "deepseek", label: "DeepSeek", pattern: /api\.deepseek\.com/i },
   { id: "stepfun", label: "StepFun", pattern: /api\.stepfun\.(ai|com)/i },
@@ -193,7 +199,7 @@ const BALANCE_PROVIDERS = [
   { id: "novita", label: "Novita AI", pattern: /api\.novita\.ai/i },
 ] as const;
 
-/** 根据 Base URL 自动检测余额查询供应商 */
+/** Automatically detect the balance query provider from the Base URL */
 function detectBalanceProvider(baseUrl: string | undefined): boolean {
   if (!baseUrl) return false;
   return BALANCE_PROVIDERS.some((bp) => bp.pattern.test(baseUrl));
@@ -228,12 +234,15 @@ function isOfficialSubscriptionProvider(provider: Provider, appId: AppId) {
       (!baseUrl || (typeof baseUrl === "string" && baseUrl.trim() === ""))
     );
   }
-  // grokbuild 不做配置启发式，只认上方的 category === "official"：官方态判定
-  // 在后端是 TOML 解析（grok_config::is_official_live_config），正则无法忠实
-  // 镜像（引号键/inline table/非法 TOML 均会误判为官方），误判会让本组件的
-  // state 初始化丢弃已保存的非官方脚本。claude/codex/gemini 的启发式建立在
-  // 已解析的 JSON 字段上是精确的，不受此限。官方判定以 category 为 SSOT 的
-  // 理由见 ProviderCard 中的注释。
+  // grokbuild does no config heuristics and only recognizes category ===
+  // "official" above: determining the official state is TOML parsing in the
+  // backend (grok_config::is_official_live_config), which a regex can't mirror
+  // faithfully (quoted keys / inline tables / invalid TOML would all be
+  // misjudged as official), and a misjudgment would make this component's state
+  // initialization discard the saved non-official script. The heuristics for
+  // claude/codex/gemini are built on parsed JSON fields and are exact, so they
+  // aren't subject to this. For why category is the SSOT of the official
+  // determination, see the comment in ProviderCard.
   return false;
 }
 
@@ -257,10 +266,10 @@ const UsageScriptModal: React.FC<UsageScriptModalProps> = ({
   const [showUsageConfirm, setShowUsageConfirm] = useState(false);
   const isDarkMode = useDarkMode();
 
-  // 生成带国际化的预设模板
+  // Generate preset templates with i18n
   const PRESET_TEMPLATES = generatePresetTemplates(t);
 
-  // 从 provider 的 settingsConfig 中提取 API Key 和 Base URL
+  // Extract API Key and Base URL from the provider's settingsConfig
   const getProviderCredentials = (): {
     apiKey: string | undefined;
     baseUrl: string | undefined;
@@ -275,7 +284,7 @@ const UsageScriptModal: React.FC<UsageScriptModalProps> = ({
         const config = provider.settingsConfig;
         if (!config) return { apiKey: undefined, baseUrl: undefined };
 
-        // 处理不同应用的配置格式
+        // Handle the config formats of different apps
         if (appId === "claude" || appId === "claude-desktop") {
           // Claude / Claude Desktop: { env: { ANTHROPIC_AUTH_TOKEN | ANTHROPIC_API_KEY, ANTHROPIC_BASE_URL } }
           // Key fallbacks mirror the backend resolver (Provider::resolve_usage_credentials).
@@ -319,7 +328,8 @@ const UsageScriptModal: React.FC<UsageScriptModalProps> = ({
             baseUrl: grokConfig.baseUrl,
           };
         } else if (appId === "hermes") {
-          // Hermes: settingsConfig 顶层扁平（snake_case，对应 config.yaml）
+          // Hermes: flat at the top level of settingsConfig (snake_case,
+          // corresponding to config.yaml)
           return {
             apiKey: (config as any).api_key,
             baseUrl: (config as any).base_url,
@@ -335,13 +345,15 @@ const UsageScriptModal: React.FC<UsageScriptModalProps> = ({
             baseUrl: firstModel?.baseUrl || root.baseUrl,
           };
         } else if (appId === "openclaw") {
-          // OpenClaw: settingsConfig 顶层扁平（camelCase，对应 openclaw.json）
+          // OpenClaw: flat at the top level of settingsConfig (camelCase,
+          // corresponding to openclaw.json)
           return {
             apiKey: (config as any).apiKey,
             baseUrl: (config as any).baseUrl,
           };
         } else if (appId === "opencode") {
-          // OpenCode (OMO): 凭据嵌在 options.{baseURL, apiKey}（SDK options 对象）
+          // OpenCode (OMO): credentials are nested in options.{baseURL, apiKey}
+          // (SDK options object)
           const options = (config as any).options || {};
           return {
             apiKey: options.apiKey,
@@ -380,7 +392,8 @@ const UsageScriptModal: React.FC<UsageScriptModalProps> = ({
           enabled: isBoundCodexOfficial ? normalizedScript.enabled : false,
         });
       }
-      // 已有配置：如果是 coding_plan 但没有 codingPlanProvider，自动检测填充
+      // Existing config: if it is coding_plan but has no codingPlanProvider,
+      // detect and fill it automatically
       if (
         normalizedScript.templateType === TEMPLATE_TYPES.TOKEN_PLAN &&
         !normalizedScript.codingPlanProvider
@@ -414,15 +427,17 @@ const UsageScriptModal: React.FC<UsageScriptModalProps> = ({
 
   const [testing, setTesting] = useState(false);
 
-  // {{apiKey}}/{{baseUrl}} 实际注入值，镜像后端 resolve_script_credentials 的
-  // 优先级：脚本配置中的显式非空值优先（旧配置可能携带），否则回退供应商凭据。
+  // The values actually injected for {{apiKey}}/{{baseUrl}}, mirroring the
+  // priority of the backend's resolve_script_credentials: explicit non-empty
+  // values in the script config win (old configs may carry them), otherwise
+  // fall back to the provider credentials.
   const effectiveScriptCredentials = {
     apiKey: script.apiKey?.trim() || providerCredentials.apiKey,
     baseUrl:
       script.baseUrl?.trim().replace(/\/+$/, "") || providerCredentials.baseUrl,
   };
 
-  // 🔧 失焦时的验证（严格）- 仅确保有效整数
+  // 🔧 Validation on blur (strict): only ensure a valid integer
   const validateTimeout = (value: string): number => {
     const num = Number(value);
     if (isNaN(num) || value.trim() === "") {
@@ -442,7 +457,7 @@ const UsageScriptModal: React.FC<UsageScriptModalProps> = ({
     return Math.floor(num);
   };
 
-  // 🔧 失焦时的验证（严格）- 自动查询间隔
+  // 🔧 Validation on blur (strict): auto query interval
   const validateAndClampInterval = (value: string): number => {
     const num = Number(value);
     if (isNaN(num) || value.trim() === "") {
@@ -472,11 +487,11 @@ const UsageScriptModal: React.FC<UsageScriptModalProps> = ({
   const [selectedTemplate, setSelectedTemplate] = useState<string | null>(
     () => {
       const existingScript = provider.meta?.usage_script;
-      // Copilot 供应商默认使用 Copilot 模板
+      // Copilot providers use the Copilot template by default
       if (provider.meta?.providerType === PROVIDER_TYPES.GITHUB_COPILOT) {
         return TEMPLATE_TYPES.GITHUB_COPILOT;
       }
-      // 优先使用保存的 templateType
+      // Prefer the saved templateType
       if (
         existingScript?.templateType &&
         (!isOfficialSubscription ||
@@ -484,28 +499,31 @@ const UsageScriptModal: React.FC<UsageScriptModalProps> = ({
       ) {
         return existingScript.templateType as string;
       }
-      // 官方 CLI/OAuth 供应商默认使用官方订阅额度模板，但开关默认关闭
+      // Official CLI/OAuth providers use the official subscription quota
+      // template by default, but the switch is off by default
       if (isOfficialSubscription) {
         return TEMPLATE_TYPES.OFFICIAL_SUBSCRIPTION;
       }
-      // 向后兼容：根据字段推断模板类型
-      // 检测 NEW_API 模板（有 accessToken 或 userId）
+      // Backward compatibility: infer the template type from fields
+      // Detect the NEW_API template (has accessToken or userId)
       if (existingScript?.accessToken || existingScript?.userId) {
         return TEMPLATE_TYPES.NEW_API;
       }
-      // 检测 GENERAL 模板（有 apiKey 或 baseUrl）
+      // Detect the GENERAL template (has apiKey or baseUrl)
       if (existingScript?.apiKey || existingScript?.baseUrl) {
         return TEMPLATE_TYPES.GENERAL;
       }
-      // 新配置：如果 URL 匹配 Coding Plan 供应商，自动选择 Coding Plan 模板
+      // New config: if the URL matches a Coding Plan provider, select the
+      // Coding Plan template automatically
       if (detectCodingPlanProvider(providerCredentials.baseUrl)) {
         return TEMPLATE_TYPES.TOKEN_PLAN;
       }
-      // 新配置：如果 URL 匹配官方余额查询供应商，自动选择 Balance 模板
+      // New config: if the URL matches an official balance query provider,
+      // select the Balance template automatically
       if (detectBalanceProvider(providerCredentials.baseUrl)) {
         return TEMPLATE_TYPES.BALANCE;
       }
-      // 默认使用 GENERAL（与默认代码模板一致）
+      // Default to GENERAL (consistent with the default code template)
       return TEMPLATE_TYPES.GENERAL;
     },
   );
@@ -536,7 +554,7 @@ const UsageScriptModal: React.FC<UsageScriptModalProps> = ({
   };
 
   const handleSave = () => {
-    // 专用模板不需要脚本验证
+    // Dedicated templates need no script validation
     if (!NATIVE_USAGE_TEMPLATES.has(selectedTemplate || "")) {
       if (script.enabled && !script.code.trim()) {
         toast.error(t("usageScript.scriptEmpty"));
@@ -547,7 +565,7 @@ const UsageScriptModal: React.FC<UsageScriptModalProps> = ({
         return;
       }
     }
-    // 保存时记录当前选择的模板类型
+    // Record the currently selected template type on save
     const scriptWithTemplate = {
       ...script,
       templateType: (selectedTemplate ?? undefined) as TemplateType | undefined,
@@ -559,7 +577,8 @@ const UsageScriptModal: React.FC<UsageScriptModalProps> = ({
   const handleTest = async () => {
     setTesting(true);
     try {
-      // 官方订阅额度模板使用 CLI/OAuth 凭据和官方 API
+      // The official subscription quota template uses CLI/OAuth credentials and
+      // the official API
       if (selectedTemplate === TEMPLATE_TYPES.OFFICIAL_SUBSCRIPTION) {
         const { subscriptionApi } = await import("@/lib/api/subscription");
         const accountId = isBoundCodexOfficial
@@ -594,7 +613,7 @@ const UsageScriptModal: React.FC<UsageScriptModalProps> = ({
         return;
       }
 
-      // 官方余额查询模板使用专用 API
+      // The official balance query template uses a dedicated API
       if (selectedTemplate === TEMPLATE_TYPES.BALANCE) {
         const baseUrl = providerCredentials.baseUrl ?? "";
         const apiKey = providerCredentials.apiKey ?? "";
@@ -624,10 +643,11 @@ const UsageScriptModal: React.FC<UsageScriptModalProps> = ({
         return;
       }
 
-      // Coding Plan 模板使用专用 API
+      // The Coding Plan template uses a dedicated API
       if (selectedTemplate === TEMPLATE_TYPES.TOKEN_PLAN) {
-        // ZenMux 手填 baseUrl/apiKey；火山是 native 供应商，baseUrl 走推理配置，
-        // 另用账号 AK/SK 签名查询控制面用量。
+        // ZenMux takes a manually entered baseUrl/apiKey; Volcengine is a
+        // native provider whose baseUrl comes from the inference config, and it
+        // additionally queries control plane usage with account AK/SK signing.
         const isZenMux = script.codingPlanProvider === "zenmux";
         const isVolcengine = script.codingPlanProvider === "volcengine";
         const isZhipuTeam = script.codingPlanProvider === "zhipu_team";
@@ -655,7 +675,7 @@ const UsageScriptModal: React.FC<UsageScriptModalProps> = ({
             duration: 3000,
             closeButton: true,
           });
-          // 将结果转换为 UsageResult 格式更新缓存
+          // Convert the result into UsageResult format and update the cache
           const usageData = quota.tiers.map((tier) => ({
             planName: tier.name,
             remaining: 100 - tier.utilization,
@@ -676,7 +696,7 @@ const UsageScriptModal: React.FC<UsageScriptModalProps> = ({
         return;
       }
 
-      // Copilot 模板使用专用 API
+      // The Copilot template uses a dedicated API
       if (selectedTemplate === TEMPLATE_TYPES.GITHUB_COPILOT) {
         const accountId = resolveManagedAccountId(
           provider.meta,
@@ -692,7 +712,7 @@ const UsageScriptModal: React.FC<UsageScriptModalProps> = ({
           duration: 3000,
           closeButton: true,
         });
-        // 更新缓存
+        // Update the cache
         queryClient.setQueryData(["usage", provider.id, appId], {
           success: true,
           data: [
@@ -734,7 +754,8 @@ const UsageScriptModal: React.FC<UsageScriptModalProps> = ({
           closeButton: true,
         });
 
-        // 🔧 测试成功后，更新主界面列表的用量查询缓存
+        // 🔧 After a successful test, update the usage query cache of the main
+        // screen list
         queryClient.setQueryData(["usage", provider.id, appId], result);
       } else {
         toast.error(
@@ -745,8 +766,9 @@ const UsageScriptModal: React.FC<UsageScriptModalProps> = ({
         );
       }
     } catch (error: any) {
-      // 后端命令 Err(String) 时 invoke 以裸字符串 reject（如瞬时网络失败），
-      // 直接读 .message 会得到 undefined。
+      // When a backend command returns Err(String), invoke rejects with a bare
+      // string (such as a transient network failure), and reading .message
+      // directly gives undefined.
       toast.error(
         `${t("usageScript.testFailed")}: ${extractErrorMessage(error) || t("common.unknown")}`,
         {
@@ -787,9 +809,11 @@ const UsageScriptModal: React.FC<UsageScriptModalProps> = ({
     const preset = PRESET_TEMPLATES[presetName];
     if (preset !== undefined) {
       if (presetName === TEMPLATE_TYPES.CUSTOM) {
-        // 自定义模板没有凭证输入框：清空显式覆盖值后，测试与真实查询
-        // 都会在后端回退到供应商配置（Provider::resolve_usage_credentials），
-        // 与下方“支持的变量”区域展示的 {{apiKey}}/{{baseUrl}} 取值一致。
+        // The custom template has no credential inputs: after clearing explicit
+        // override values, both testing and real queries fall back to the
+        // provider config in the backend (Provider::resolve_usage_credentials),
+        // consistent with the values of {{apiKey}}/{{baseUrl}} shown in the
+        // "支持的变量" (supported variables) area below.
         setScript({
           ...script,
           code: preset,
@@ -815,7 +839,8 @@ const UsageScriptModal: React.FC<UsageScriptModalProps> = ({
           apiKey: undefined,
         });
       } else if (presetName === TEMPLATE_TYPES.GITHUB_COPILOT) {
-        // Copilot 模板不需要脚本和凭证，使用专用 API
+        // The Copilot template needs no script or credentials and uses a
+        // dedicated API
         setScript({
           ...script,
           code: "",
@@ -825,12 +850,14 @@ const UsageScriptModal: React.FC<UsageScriptModalProps> = ({
           userId: undefined,
         });
       } else if (presetName === TEMPLATE_TYPES.TOKEN_PLAN) {
-        // Coding Plan 模板不需要脚本，使用 Rust 原生查询
+        // The Coding Plan template needs no script and uses a native Rust query
         const autoDetected = detectCodingPlanProvider(
           providerCredentials.baseUrl,
         );
         const provider = script.codingPlanProvider || autoDetected || "kimi";
-        // ZenMux 保留手填 baseUrl/apiKey；火山保留账号 AK/SK；智谱团队保留组织/项目 ID；其余清除。
+        // ZenMux keeps the manually entered baseUrl/apiKey; Volcengine keeps
+        // the account AK/SK; Zhipu team keeps the organization / project IDs;
+        // the rest are cleared.
         const isZenMux = provider === "zenmux";
         const isVolcengine = provider === "volcengine";
         const isZhipuTeam = provider === "zhipu_team";
@@ -850,7 +877,8 @@ const UsageScriptModal: React.FC<UsageScriptModalProps> = ({
           codingPlanProvider: provider,
         });
       } else if (presetName === TEMPLATE_TYPES.BALANCE) {
-        // 官方余额查询模板不需要脚本，使用 Rust 原生查询
+        // The official balance query template needs no script and uses a native
+        // Rust query
         setScript({
           ...script,
           code: "",
@@ -860,7 +888,8 @@ const UsageScriptModal: React.FC<UsageScriptModalProps> = ({
           userId: undefined,
         });
       } else if (presetName === TEMPLATE_TYPES.OFFICIAL_SUBSCRIPTION) {
-        // 官方订阅额度查询不需要脚本，使用 CLI/OAuth 凭据
+        // The official subscription quota query needs no script and uses
+        // CLI/OAuth credentials
         setScript({
           ...script,
           code: "",
@@ -944,7 +973,7 @@ const UsageScriptModal: React.FC<UsageScriptModalProps> = ({
 
       {script.enabled && (
         <div className="space-y-6">
-          {/* 预设模板选择 */}
+          {/* Preset template selection */}
           <div className="space-y-4 glass rounded-xl border border-white/10 p-6">
             <Label className="text-base font-medium">
               {t("usageScript.presetTemplate")}
@@ -954,15 +983,16 @@ const UsageScriptModal: React.FC<UsageScriptModalProps> = ({
                 .filter((name) => {
                   const isCopilotProvider =
                     provider.meta?.providerType === "github_copilot";
-                  // Copilot 供应商只显示 copilot 模板
+                  // Copilot providers show only the copilot template
                   if (isCopilotProvider) {
                     return name === TEMPLATE_TYPES.GITHUB_COPILOT;
                   }
-                  // 官方 CLI/OAuth 供应商只显示官方订阅额度模板
+                  // Official CLI/OAuth providers show only the official
+                  // subscription quota template
                   if (isOfficialSubscription) {
                     return name === TEMPLATE_TYPES.OFFICIAL_SUBSCRIPTION;
                   }
-                  // 非 Copilot 供应商不显示 copilot 模板
+                  // Non-Copilot providers don't show the copilot template
                   return (
                     name !== TEMPLATE_TYPES.GITHUB_COPILOT &&
                     name !== TEMPLATE_TYPES.OFFICIAL_SUBSCRIPTION
@@ -990,7 +1020,7 @@ const UsageScriptModal: React.FC<UsageScriptModalProps> = ({
                 })}
             </div>
 
-            {/* 自定义模式：变量提示和具体值 */}
+            {/* Custom mode: variable hints and concrete values */}
             {selectedTemplate === TEMPLATE_TYPES.CUSTOM && (
               <div className="space-y-2 border-t border-white/10 pt-3">
                 <h4 className="text-sm font-medium text-fg-1">
@@ -1056,7 +1086,7 @@ const UsageScriptModal: React.FC<UsageScriptModalProps> = ({
               </div>
             )}
 
-            {/* Copilot 模式：自动认证提示 */}
+            {/* Copilot mode: automatic authentication notice */}
             {selectedTemplate === TEMPLATE_TYPES.GITHUB_COPILOT && (
               <div className="space-y-2 border-t border-white/10 pt-3">
                 <p className="text-sm text-fg-2">
@@ -1065,7 +1095,7 @@ const UsageScriptModal: React.FC<UsageScriptModalProps> = ({
               </div>
             )}
 
-            {/* 官方余额查询模式：自动提示 */}
+            {/* Official balance query mode: automatic notice */}
             {selectedTemplate === TEMPLATE_TYPES.BALANCE && (
               <div className="space-y-3 border-t border-white/10 pt-3">
                 <p className="text-sm text-fg-2">
@@ -1086,7 +1116,7 @@ const UsageScriptModal: React.FC<UsageScriptModalProps> = ({
               </div>
             )}
 
-            {/* 官方订阅额度模式：自动提示 */}
+            {/* Official subscription quota mode: automatic notice */}
             {selectedTemplate === TEMPLATE_TYPES.OFFICIAL_SUBSCRIPTION && (
               <div className="space-y-2 border-t border-white/10 pt-3">
                 <p className="text-sm text-fg-2">
@@ -1095,7 +1125,7 @@ const UsageScriptModal: React.FC<UsageScriptModalProps> = ({
               </div>
             )}
 
-            {/* Coding Plan 模式：供应商选择 */}
+            {/* Coding Plan mode: provider selection */}
             {selectedTemplate === TEMPLATE_TYPES.TOKEN_PLAN && (
               <div className="space-y-3 border-t border-white/10 pt-3">
                 <p className="text-sm text-fg-2">
@@ -1132,7 +1162,7 @@ const UsageScriptModal: React.FC<UsageScriptModalProps> = ({
               </div>
             )}
 
-            {/* 凭证配置 */}
+            {/* Credential configuration */}
             {shouldShowCredentialsConfig && (
               <div className="space-y-4">
                 <div className="flex items-start justify-between">
@@ -1356,7 +1386,7 @@ const UsageScriptModal: React.FC<UsageScriptModalProps> = ({
               </div>
             )}
 
-            {/* 火山方舟：控制面用量查询需账号 AK/SK（与推理 Key 是两套凭据） */}
+            {/* Volcengine Ark: control plane usage queries need the account AK/SK (a different set of credentials from the inference key) */}
             {selectedTemplate === TEMPLATE_TYPES.TOKEN_PLAN &&
               script.codingPlanProvider === "volcengine" && (
                 <div className="space-y-4">
@@ -1447,7 +1477,7 @@ const UsageScriptModal: React.FC<UsageScriptModalProps> = ({
                 </div>
               )}
 
-            {/* 智谱团队套餐：需组织 ID + 项目 ID（api_key 沿用供应商推理凭据） */}
+            {/* Zhipu team plan: needs organization ID + project ID (api_key reuses the provider's inference credential) */}
             {selectedTemplate === TEMPLATE_TYPES.TOKEN_PLAN &&
               script.codingPlanProvider === "zhipu_team" && (
                 <div className="space-y-4">
@@ -1518,9 +1548,9 @@ const UsageScriptModal: React.FC<UsageScriptModalProps> = ({
                 </div>
               )}
 
-            {/* 通用配置（始终显示） */}
+            {/* Common configuration (always shown) */}
             <div className="grid gap-4 md:grid-cols-2 pt-4 border-t border-white/10">
-              {/* 超时时间 */}
+              {/* Timeout */}
               <div className="space-y-2">
                 <Label htmlFor="usage-timeout">
                   {t("usageScript.timeoutSeconds")}
@@ -1549,7 +1579,7 @@ const UsageScriptModal: React.FC<UsageScriptModalProps> = ({
                 />
               </div>
 
-              {/* 自动查询间隔 */}
+              {/* Auto query interval */}
               <div className="space-y-2">
                 <Label htmlFor="usage-interval">
                   {t("usageScript.autoIntervalMinutes")}
@@ -1585,7 +1615,7 @@ const UsageScriptModal: React.FC<UsageScriptModalProps> = ({
             </div>
           </div>
 
-          {/* 提取器代码 - 专用模板不需要 */}
+          {/* Extractor code - not needed by dedicated templates */}
           {!NATIVE_USAGE_TEMPLATES.has(selectedTemplate || "") && (
             <div className="space-y-4 glass rounded-xl border border-white/10 p-6">
               <div className="flex items-center justify-between">
@@ -1610,7 +1640,7 @@ const UsageScriptModal: React.FC<UsageScriptModalProps> = ({
             </div>
           )}
 
-          {/* 帮助信息 - 专用模板不需要 */}
+          {/* Help information - not needed by dedicated templates */}
           {!NATIVE_USAGE_TEMPLATES.has(selectedTemplate || "") && (
             <div className="glass rounded-xl border border-white/10 p-6 text-sm text-fg-1">
               <h4 className="font-medium mb-2">

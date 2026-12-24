@@ -8,8 +8,10 @@ import { useReaderContext } from "./context";
 import type { SessionTurn } from "./turns";
 
 /**
- * 左侧 Agent 头像：每轮 Agent 输出的第一行左边显示一次。
- * 认识的来源用应用图标，其余退回风格里的 glyph 或 Agent 名首字。
+ * Agent avatar on the left: shown once to the left of the first line of each
+ * round of Agent output.
+ * Known sources use the app icon; the rest fall back to the glyph in the style
+ * or the first character of the Agent name.
  */
 export const SessionAgentAvatar = memo(function SessionAgentAvatar() {
   const { providerId, style, appName } = useReaderContext();
@@ -32,7 +34,7 @@ export const SessionAgentAvatar = memo(function SessionAgentAvatar() {
   );
 });
 
-/** 这一轮 Agent 输出的起始时间：第一步的消息时间，没有步骤时取最终回复时间 */
+/** Start time of this round of Agent output: the message time of the first step, or the final reply time when there are no steps */
 export const agentTurnTs = (
   turn: SessionTurn | undefined,
   messages: SessionMessage[],
@@ -46,7 +48,7 @@ export const agentTurnTs = (
   return turn.final?.ts;
 };
 
-/** 头像右侧的一行：Agent 名 · 时间 · 模型，高度和头像一致 */
+/** The line right of the avatar: Agent name · time · model, the same height as the avatar */
 export const SessionAgentHeader = memo(function SessionAgentHeader({
   ts,
   model,

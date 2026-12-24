@@ -6,30 +6,32 @@ import { toast } from "@/lib/toast";
 import { cn } from "@/lib/utils";
 import { highlightText } from "../utils";
 
-/** 行内 `code` 与代码块共用的边框与底色，保证两处观感一致 */
+/** Border and background shared by inline `code` and code blocks, so the two look consistent */
 export const SESSION_CODE_SURFACE = "border border-border bg-subtle";
 
-/** 行内代码样式（Markdown 正文与纯文本提问共用） */
+/** Inline code style (shared by Markdown body and plain-text prompts) */
 export const SESSION_INLINE_CODE_CLASS = cn(
   SESSION_CODE_SURFACE,
   "rounded-[4px] px-1 py-px font-mono text-[0.92em] text-fg-1",
 );
 
 export interface SessionCodeBlockProps {
-  /** 代码原文（不含围栏） */
+  /** Raw code (without fences) */
   code: string;
-  /** 围栏上的语言标记；为空时标签显示 `text` */
+  /** Language tag on the fence; the label shows `text` when empty */
   language?: string;
-  /** 搜索词：命中部分用 `<mark>` 高亮 */
+  /** Search term: hits are highlighted with `<mark>` */
   searchQuery?: string;
-  /** 自定义复制行为；不传时写入剪贴板并弹 toast */
+  /** Custom copy behavior; when not passed, write to the clipboard and show a toast */
   onCopy?: (code: string) => void;
   className?: string;
 }
 
 /**
- * 会话阅读页的代码块：顶栏显示语言标签与复制按钮，正文横向滚动。
- * Markdown 渲染、纯文本提问里的围栏代码、步骤详情都用它。
+ * Code block of the session reading page: the top bar shows the language label
+ * and copy button, and the body scrolls horizontally.
+ * Used by Markdown rendering, fenced code in plain-text prompts and step
+ * details.
  */
 export const SessionCodeBlock = memo(function SessionCodeBlock({
   code,

@@ -32,7 +32,7 @@ import { appDisplayName } from "./RequestLogTable";
 import { getUsageProviderLabel } from "./providerLabel";
 
 interface RequestDetailPanelProps {
-  /** 要看的请求；null 时抽屉关闭 */
+  /** The request to view; the drawer is closed when null */
   requestId: string | null;
   onClose: () => void;
 }
@@ -227,7 +227,8 @@ function useDetailSections(request: RequestLog) {
 
   let performance: DetailRow[];
   if (!isProxy) {
-    // 会话日志的耗时和首字是导入时按日志时间戳估的（耗时 0 = 没估出来）
+    // The duration and first token time of session logs are estimated at import
+    // from log timestamps (duration 0 = could not be estimated)
     if (latency == null || latency <= 0) {
       performance = [
         {
@@ -261,7 +262,9 @@ function useDetailSections(request: RequestLog) {
           title: `${fmtInt(latency, locale)} ms`,
         },
       ];
-      // 首字也是按时间戳推出来的；第一块不是思考、或 Codex 一开头就调工具时推不出来
+      // The first token time is also derived from timestamps; it cannot be
+      // derived when the first block is not thinking, or when Codex calls a
+      // tool right at the start
       if (firstToken != null) {
         performance.splice(1, 0, {
           key: "ttft",
@@ -348,7 +351,7 @@ function RequestDetailBody({ request }: { request: RequestLog }) {
   );
 }
 
-/** 请求详情抽屉（v7 S6：点表格一行打开）。 */
+/** Request details drawer (v7 S6: opened by clicking a table row). */
 export function RequestDetailPanel({
   requestId,
   onClose,
@@ -393,7 +396,8 @@ export function RequestDetailPanel({
           ) : request ? (
             <RequestDetailBody request={request} />
           ) : error ? (
-            // 查询失败和「没有这条记录」分开说：前者能重试，也要让人看到原因
+            // Report a query failure and "no such record" separately: the
+            // former can be retried, and the user should also see the reason
             <Notice
               tone="danger"
               title={t("usage.requestLoadFailed")}

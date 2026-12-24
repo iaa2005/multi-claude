@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef } from "react";
 
-/** 始终指向最近一次渲染的值；给异步回调读最新的 props / state 用。 */
+/** Always points at the value of the most recent render; used by async callbacks to read the latest props / state. */
 export function useLatestRef<T>(value: T) {
   const ref = useRef(value);
   useEffect(() => {
@@ -10,9 +10,12 @@ export function useLatestRef<T>(value: T) {
 }
 
 /**
- * 受控值的「最新值 + 同步提交」：异步回调经 `ref` 读最新值；`commit` 先写 ref
- * 再调 `onChange`，紧接着的读取不必等重新渲染。`onChange` 也取最新的那个：父组件
- * 回调闭包里其余字段的旧值不会被晚到的提交带回去。
+ * "Latest value + synchronous commit" for a controlled value: async callbacks
+ * read the latest value through `ref`; `commit` writes the ref first and then
+ * calls `onChange`, so an immediately following read doesn't have to wait for
+ * re-rendering. `onChange` is also the latest one: stale values of other fields
+ * in the parent component's callback closure won't be brought back by a late
+ * commit.
  */
 export function useCommittableRef<T>(value: T, onChange: (next: T) => void) {
   const ref = useLatestRef(value);

@@ -13,7 +13,7 @@ import { cn } from "@/lib/utils";
 
 const MODE_ICON = { direct: Plug, route: Route, stack: Layers } as const;
 
-/** 模式色只用在 tab、侧栏标签、当前卡片和激活条的 CTA 上（B4.7）。 */
+/** Mode colors are used only on tabs, sidebar labels, the current card and the CTA of the activation bar (B4.7). */
 export const MODE_TONE: Record<
   AppMode,
   { soft: string; text: string; dot: string; border: string }
@@ -43,7 +43,7 @@ interface ModeTabsProps {
   active: AppMode;
   view: AppMode;
   onView: (mode: AppMode) => void;
-  /** 状态行：「前导 + 值」，空间不够先截前导；值仅在独自超出整栏时才截断 */
+  /** Status line: "lead + value"; when space is short truncate the lead first; the value is truncated only when it alone exceeds the whole column */
   status?: { lead: string; value: string };
   failover?: {
     enabled: boolean;
@@ -51,14 +51,18 @@ interface ModeTabsProps {
     onChange: (enabled: boolean) => void;
   };
   onOpenRouteSettings?: () => void;
-  /** 供应商搜索框挂在状态行右侧（由列表通过 portal 渲染进来） */
+  /** The provider search box hangs on the right of the status line (rendered in by the list through a portal) */
   searchSlotRef?: (node: HTMLDivElement | null) => void;
 }
 
 /**
- * 模式行：三段 tab 只负责查看。白底凸起只给正在看的那段；生效的那段只用模式色文字和圆点，
- * 不铺底（否则彩色那格比正在看的更抢眼）。组右边的「?」说明三种模式的区别。
- * 模式 tab 保留文字、不挂提示；右侧的故障转移、路由设置是纯图标 + HoverTip。
+ * Mode row: the three segment tabs only handle viewing. The raised white
+ * background goes only to the segment being viewed; the segment in effect only
+ * uses mode-colored text and a dot, without a background (otherwise the colored
+ * one would be more eye-catching than the one being viewed). The "?" to the
+ * right of the group explains the differences between the three modes.
+ * Mode tabs keep their text and have no tooltip; failover and routing settings
+ * on the right are pure icons + HoverTip.
  */
 export function ModeTabs({
   modes,

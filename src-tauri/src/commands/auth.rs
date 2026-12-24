@@ -24,9 +24,10 @@ pub struct ManagedAuthAccount {
     pub authenticated_at: i64,
     pub is_default: bool,
     pub github_domain: String,
-    /// Codex 专用：旧账号缺少写入原生 Codex auth.json 所需的 id_token。
+    /// Codex only: old accounts lack the id_token needed to write the native Codex auth.json.
     pub reauth_required: bool,
-    /// xAI 专用：refresh token 已失效，账号不可再用于请求。
+    /// xAI only: the refresh token is no longer valid; the account can no longer be used for
+    /// requests.
     pub requires_reauth: bool,
 }
 

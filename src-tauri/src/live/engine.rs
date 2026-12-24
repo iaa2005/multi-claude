@@ -1,13 +1,16 @@
-//! 写入引擎：MultiClaude 改客户端文件的唯一底层路径。
+//! Write engine: the only low-level path through which MultiClaude modifies client files.
 //!
-//! 一次写入分几步：读字节并记下 hash → 按格式解析，解析失败就停 → 在内存里改关键字段
-//! → 序列化成新字节（[`plan`]）→ 写好临时文件（[`stage`]）→ 发布前对这个文件做一次
-//! 字节级备份（每个文件只做一次）→ 最后重读一次比对 hash，没变才 rename，变了就以
-//! 新内容为底重算。多文件操作的写前意图和崩溃恢复在 `mode::operation`。
+//! A write takes several steps: read the bytes and record the hash → parse by format, stop if
+//! parsing fails → change the key fields in memory → serialize into new bytes ([`plan`]) → write
+//! the temporary file ([`stage`]) → before publishing, make one byte-level backup of the file
+//! (only once per file) → finally reread and compare the hash; rename only if unchanged, and if it
+//! changed recompute on top of the new content. Write-ahead intent for multi-file operations and
+//! crash recovery are in `mode::operation`.
 //!
-//! 冲突检测是乐观的：MultiClaude 自己的写入方共用 [`lock_app`] 这把锁，彼此不会覆盖；
-//! Claude Code 这类外部进程不参与这把锁，「重读比对」和 rename 之间仍有一个极小的
-//! 窗口，外部写入恰好落在里面时仍会被覆盖。
+//! Conflict detection is optimistic: MultiClaude's own writers share the [`lock_app`] lock and
+//! never overwrite each other; external processes such as Claude Code do not take part in this
+//! lock, so a tiny window remains between "reread and compare" and rename, and an external write
+//! landing exactly in it would still be overwritten.
 
 use std::collections::HashSet;
 use std::fs;
@@ -22,10 +25,11 @@ use crate::error::AppError;
 
 use super::patch::{LivePatch, LiveWriteError};
 
-/// 这台设备自己的状态目录：`live-state.json` 和首写备份都放在这里。
+/// This device's own state directory: `live-state.json` and the first-write backups are kept here.
 ///
-/// 路径固定为 `get_home_dir()/.cc-switch`，和 `settings.json` 一样不跟随配置目录
-/// 覆盖：覆盖目录可能指向网盘同步目录，而写前意图和备份都是这台设备的事实。
+/// The path is fixed at `get_home_dir()/.cc-switch` and, like `settings.json`, does not follow the
+/// config directory override: the override directory may point to a cloud-synced folder, while
+/// write-ahead intents and backups are facts about this device.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DeviceStore {
     root: PathBuf,
@@ -33,8 +37,9 @@ pub struct DeviceStore {
 
 impl DeviceStore {
     pub fn for_device() -> Self {
-        // MultiClaude 的设备目录不和官方 CC Switch 共用：live-state.json 记着谁在接管哪些
-        // 客户端配置，两个应用写同一个文件会互相覆盖对方的接管状态。
+        // MultiClaude's device directory is not shared with the official CC Switch:
+        // live-state.json records who is taking over which client configs, and two apps writing
+        // the same file would overwrite each other's takeover state.
         Self::at(crate::config::get_home_dir().join(crate::config::APP_CONFIG_DIR_NAME))
     }
 
@@ -46,7 +51,7 @@ impl DeviceStore {
         self.root.join("live-state.json")
     }
 
-    /// 这台设备状态目录下的一个文件（比如 Codex 的登录暂存）。
+    /// A file under this device's state directory (for example Codex's stashed login).
     pub fn file(&self, name: &str) -> PathBuf {
         self.root.join(name)
     }
@@ -56,7 +61,8 @@ impl DeviceStore {
     }
 }
 
-/// 一个受引擎管理的客户端文件。`private` 为真时按 0600 写（文件里有 Key）。
+/// A client file managed by the engine. When `private` is true it is written with 0600 (the file
+/// contains a key).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct LiveFile {
     pub path: PathBuf,
@@ -79,12 +85,12 @@ impl LiveFile {
     }
 }
 
-/// 文件内容的 hash；文件不存在是 `None`。
+/// Hash of the file content; `None` if the file does not exist.
 pub fn digest(bytes: Option<&[u8]>) -> Option<String> {
     bytes.map(sha256_hex)
 }
 
-/// 十六进制的 SHA-256。
+/// SHA-256 in hexadecimal.
 pub fn sha256_hex(bytes: &[u8]) -> String {
     Sha256::digest(bytes)
         .iter()
@@ -92,7 +98,8 @@ pub fn sha256_hex(bytes: &[u8]) -> String {
         .collect()
 }
 
-/// 读当前字节；文件不存在返回 `None`，其他读取错误照报。
+/// Read the current bytes; returns `None` if the file does not exist, and reports other read
+/// errors as usual.
 pub fn read_current(path: &Path) -> Result<Option<Vec<u8>>, LiveWriteError> {
     match fs::read(path) {
         Ok(bytes) => Ok(Some(bytes)),
@@ -104,14 +111,14 @@ pub fn read_current(path: &Path) -> Result<Option<Vec<u8>>, LiveWriteError> {
     }
 }
 
-/// 在内存里算好的一次写入。
+/// A write that has been computed in memory.
 #[derive(Debug, Clone)]
 pub struct Planned {
     pub file: LiveFile,
-    /// 写前内容的 hash，`None` 表示文件不存在。
+    /// Hash of the content before the write, `None` means the file does not exist.
     pub pre: Option<String>,
     pre_bytes: Option<Vec<u8>>,
-    /// 写后内容的 hash；`None` 表示删掉这个文件。
+    /// Hash of the content after the write; `None` means the file is deleted.
     pub planned: Option<String>,
     bytes: Option<Vec<u8>>,
 }
@@ -126,7 +133,7 @@ impl Planned {
     }
 }
 
-/// 读当前内容并在内存里算出新内容；什么都不写。
+/// Read the current content and compute the new content in memory; nothing is written.
 pub fn plan(file: &LiveFile, patch: &dyn LivePatch) -> Result<Planned, LiveWriteError> {
     let pre_bytes = read_current(&file.path)?;
     plan_from(file, patch, pre_bytes)
@@ -147,8 +154,9 @@ pub(crate) fn plan_from(
     })
 }
 
-/// 把新内容写进目标旁边的临时文件（fsync 过，崩溃后可以靠它前滚）。要删文件时没有
-/// 临时文件，返回 `None`。
+/// Write the new content to a temporary file next to the target (fsynced, so it can be used to
+/// roll forward after a crash). When the file is to be deleted there is no temporary file and
+/// `None` is returned.
 pub fn stage(planned: &Planned) -> Result<Option<StagedWrite>, AppError> {
     let Some(bytes) = planned.bytes.as_deref() else {
         return Ok(None);
@@ -157,12 +165,15 @@ pub fn stage(planned: &Planned) -> Result<Option<StagedWrite>, AppError> {
     stage_write(&planned.file.path, bytes, mode, true).map(Some)
 }
 
-/// 这个文件第一次经引擎写入前，留一份原文件的字节级备份。
+/// Before the first write of this file through the engine, keep a byte-level backup of the
+/// original file.
 ///
-/// 给第一次用新版的用户一道保险：万一引擎有 bug，还能找回升级前的原文件。以文件的
-/// 绝对路径为键，每个文件只备份一次；备份在 `<device>/backups/live-first-write/`，
-/// 旁边的 `.source` 记着原路径。写入前文件不存在时只记 `.source`，以后也不再备份
-/// （那时的内容是 MultiClaude 自己写的）。
+/// A safety net for users running the new version for the first time: in case the engine has a
+/// bug, the original pre-upgrade file can still be recovered. Keyed by the file's absolute path,
+/// each file is backed up only once; backups are in `<device>/backups/live-first-write/`, with the
+/// original path recorded in the adjacent `.source`. If the file did not exist before the write,
+/// only `.source` is recorded, and it is never backed up later (the content at that point was
+/// written by MultiClaude itself).
 pub fn ensure_first_write_backup(
     store: &DeviceStore,
     path: &Path,
@@ -185,8 +196,8 @@ pub fn ensure_first_write_backup(
     atomic_write_private(&marker, path.to_string_lossy().as_bytes())
 }
 
-/// 一个应用的写锁：MultiClaude 里改这个应用客户端文件的所有写入方（切换、编辑器、
-/// 模式操作、托盘）都要先拿到它。不可重入。
+/// Write lock of an app: every writer in MultiClaude that modifies this app's client files
+/// (switching, editor, mode operations, tray) must acquire it first. Not reentrant.
 #[derive(Debug)]
 pub struct AppWriteGuard {
     app: String,

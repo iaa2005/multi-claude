@@ -22,7 +22,7 @@ describe("isCustomIcon", () => {
     expect(isCustomIcon("https://example.com/logo.png")).toBe(false);
     expect(isCustomIcon(undefined)).toBe(false);
     expect(isCustomIcon("")).toBe(false);
-    // 前缀对、内容不是 PNG 文件头
+    // Right prefix, but the content isn't a PNG file header
     expect(isCustomIcon(`${CUSTOM_ICON_PREFIX}R0lGODlhAQABAAAAACw=`)).toBe(
       false,
     );
@@ -30,13 +30,14 @@ describe("isCustomIcon", () => {
   });
 
   it("rejects other formats disguised with an IHDR marker at the PNG offsets", () => {
-    // 浏览器按内容识别格式：这是一张 512×512 的 GIF，只是第 12 字节起凑出了 IHDR 和小尺寸
+    // The browser recognizes the format by content: this is a 512×512 GIF,
+    // which merely happens to form IHDR and a small size from byte 12 on
     const gif = [
       ..."GIF89a".split("").map((c) => c.charCodeAt(0)),
       0x00,
       0x02,
       0x00,
-      0x02, // 512×512（小端）
+      0x02, // 512×512 (little-endian)
       0,
       0,
       ..."IHDR".split("").map((c) => c.charCodeAt(0)),
@@ -54,17 +55,18 @@ describe("isCustomIcon", () => {
       isCustomIcon(CUSTOM_ICON_PREFIX + btoa(String.fromCharCode(...gif))),
     ).toBe(false);
 
-    // 签名对、IHDR 长度不是 13
+    // Right signature, IHDR length not 13
     const header = atob(pngDataUri(96, 96).slice(CUSTOM_ICON_PREFIX.length));
     const badLength = header.slice(0, 11) + "\x0e" + header.slice(12);
     expect(isCustomIcon(CUSTOM_ICON_PREFIX + btoa(badLength))).toBe(false);
   });
 
   it("rejects icons that bypassed the save-time checks", () => {
-    // 文件头声明的尺寸超限（解压炸弹的典型形态）
+    // The size declared in the file header exceeds the limit (the typical form
+    // of a decompression bomb)
     expect(isCustomIcon(pngDataUri(50000, 50000))).toBe(false);
     expect(isCustomIcon(pngDataUri(0, 96))).toBe(false);
-    // 超过长度上限
+    // Exceeds the length limit
     const long = pngDataUri(96, 96) + "A".repeat(MAX_CUSTOM_ICON_LENGTH);
     expect(isCustomIcon(long)).toBe(false);
   });
@@ -96,7 +98,8 @@ describe("normalizeIconFile", () => {
   });
 
   it("falls back to the extension when the browser leaves the type empty", async () => {
-    // 类型为空、扩展名是 .svg：通过格式检查，体积超限才被拒，说明扩展名被认出来了
+    // Empty type, extension .svg: it passes the format check and is rejected
+    // only for exceeding the size, showing the extension was recognized
     const svg = new File([new Uint8Array(MAX_UPLOAD_BYTES + 1)], "logo.SVG");
     expect(await rejectCode(svg)).toBe("tooLarge");
   });
@@ -114,7 +117,7 @@ describe("normalizeIconDataUri", () => {
     await expectCode("data:image/gif;base64,R0lGODlhAQABAAAAACw=", "unsupported");
     await expectCode("data:text/html;base64,PHN2Zy8+", "unsupported");
     await expectCode("https://example.com/logo.png", "unsupported");
-    // 前缀里少了 ;base64
+    // ;base64 missing from the prefix
     await expectCode("data:image/png,abc", "unsupported");
   });
 

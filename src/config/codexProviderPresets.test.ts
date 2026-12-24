@@ -5,9 +5,11 @@ import {
 } from "./codexProviderPresets";
 
 describe("codexProviderPresets managed OAuth snapshots", () => {
-  // 托管 OAuth 卡无静态 key：requires_openai_auth = true 会被后端 keyless
-  // 安全闸拒绝切换（provider.codex.config.official_auth_fallback）。后端
-  // 写入层对存量卡会强制归一为 false，预设从源头就不能再带 true。
+  // Managed OAuth cards have no static key: requires_openai_auth = true would
+  // be rejected for switching by the backend keyless safety gate
+  // (provider.codex.config.official_auth_fallback). The backend write layer
+  // forcibly normalizes existing cards to false, and presets must not carry
+  // true from the source either.
   it("OAuth presets never declare the auth.json fallback", () => {
     const oauthPresets = codexProviderPresets.filter(
       (preset) => preset.requiresOAuth,

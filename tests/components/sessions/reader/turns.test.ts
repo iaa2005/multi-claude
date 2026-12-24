@@ -56,7 +56,8 @@ describe("buildTurns · 6 份契约 fixture", () => {
     expect(t1.final?.model).toBe("claude-opus-5-5");
     expect(t1.final?.text).toContain("构建已经通过");
     expect(t1.trailingEvents.map((e) => e.block.kind)).toEqual(["pr_link"]);
-    // redacted thinking 保留、普通 thinking 保留；过程说明成 note
+    // redacted thinking kept, ordinary thinking kept; process explanations
+    // become note
     expect(t1.steps.map((step) => step.kind)).toEqual([
       "thinking",
       "note",
@@ -86,7 +87,7 @@ describe("buildTurns · 6 份契约 fixture", () => {
 
     expect(t3.aborted).toBe(true);
     expect(t3.final).toBeUndefined();
-    // 事件按出现顺序：先中断，再 Hook 错误
+    // Events in order of appearance: interrupt first, then Hook error
     expect(t3.trailingEvents.map((e) => e.block.kind)).toEqual([
       "aborted",
       "hook",
@@ -105,7 +106,8 @@ describe("buildTurns · 6 份契约 fixture", () => {
     expect(t1.question?.messageIndex).toBe(3);
     expect(t1.question?.images).toHaveLength(1);
     expect(t1.final?.messageIndex).toBe(14);
-    // read 成功 + search 失败：失败不参与 Explored 合并
+    // read success + search failure: failures don't take part in Explored
+    // merging
     expect(t1.steps.some((step) => step.kind === "merged")).toBe(false);
 
     expect(t2.leadingEvents.map((e) => e.block.kind)).toEqual(["model_change"]);
@@ -146,7 +148,7 @@ describe("buildTurns · 6 份契约 fixture", () => {
     expect(tools[3].cost).toMatchObject({ tokens: 21960 });
     expect(t1.final?.cost).toMatchObject({ tokens: 22410, reason: "stop" });
 
-    // 提问消息里的 @agent 事件算提问前的事件
+    // An @agent event in a prompt message counts as an event before the prompt
     expect(t2.leadingEvents.map((e) => e.block.kind)).toEqual(["other"]);
     expect(t2.final).toBeUndefined();
     expect(t2.steps.at(-1)?.cost).toMatchObject({ tokens: 30112 });
@@ -299,7 +301,7 @@ describe("buildTurns · 分组、配对与最终回复判定", () => {
       firstMessageIndex: 2,
       lastMessageIndex: 3,
     });
-    // 同一轮里第二条提问当过程说明
+    // A second prompt in the same turn is treated as a process explanation
     expect(turns[2].steps).toMatchObject([{ kind: "note", text: "d" }]);
   });
 
@@ -581,7 +583,7 @@ describe("搜索", () => {
     expect(hits!.finalKeys.has(turn.key)).toBe(true);
     const merged = turn.steps.find((step) => step.kind === "merged");
     expect(merged).toBeDefined();
-    // 合并步骤的子步骤命中 → 父步骤也要展开
+    // A sub-step of a merged step is hit → the parent step must expand too
     expect(hits!.stepIds.has(merged!.id)).toBe(true);
   });
 
@@ -763,7 +765,7 @@ describe("flattenRows · 折叠规则 §6.5", () => {
       "question",
     ]);
     expect(rows[0]).toMatchObject({ messageIndex: 0, turn: 0 });
-    // 纯注入轮打开开关后也出行
+    // A purely injected turn also produces a row after turning the toggle on
     const gemini = flattenRows(turnsOf("gemini"), { showInjected: true });
     expect(rowKinds(gemini).slice(0, 2)).toEqual(["injected", "turn_divider"]);
   });
@@ -844,7 +846,8 @@ describe("行定位与行高", () => {
       kind: "step",
     });
 
-    // 折叠态下步骤行不存在 → 退回该轮第一行
+    // In the folded state the step row doesn't exist → fall back to the first
+    // row of the turn
     expect(findMatchRowIndex(rows, { ...step, targetId: "missing" })).toBe(0);
     expect(
       findMatchRowIndex(rows, { turn: 99, target: "question", count: 1 }),
@@ -875,8 +878,10 @@ describe("行定位与行高", () => {
 });
 
 describe("查找命中在预览可见行之外", () => {
-  // 失败步骤默认只露 FAILURE_PREVIEW_LINES 行；命中在后面的行时整段预览都要展开，
-  // 否则查找计数里有、界面上看不见（对应旧阅读页 v7 的同类修复）
+  // A failed step only shows FAILURE_PREVIEW_LINES lines by default; when a hit
+  // is on a later line the whole preview must expand, otherwise it is in the
+  // find count but invisible on screen (the same kind of fix as v7 of the old
+  // reading page)
   const lines = Array.from({ length: 10 }, (_, i) => `line ${i + 1}`);
   lines[1] = "early HIT here";
   lines[8] = "late TAIL here";

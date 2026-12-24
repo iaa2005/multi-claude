@@ -1,12 +1,15 @@
-//! JSON 补丁器（Claude Code `settings.json`、Claude Desktop 的 profile 等）。
+//! JSON patcher (Claude Code `settings.json`, Claude Desktop profiles, etc.).
 //!
-//! `serde_json` 开了 `preserve_order`，键保持文件里的顺序。但 `Map::remove` 在
-//! `preserve_order` 下等于 `swap_remove`，会把最后一个键挪到被删键的位置，所以这里
-//! 删除一律用 `shift_remove`，替换一律原位改值，新增的键追加到所在对象末尾。
+//! `serde_json` has `preserve_order` enabled, so keys keep their order from the file. But under
+//! `preserve_order`, `Map::remove` is `swap_remove`, which moves the last key into the removed
+//! key's position. So all removals here use `shift_remove`, all replacements change the value in
+//! place, and new keys are appended to the end of their object.
 //!
-//! 重新序列化不保留原始排版：缩进沿用文件原有的（空格或 Tab），换行符和末尾换行
-//! 照原样，但 `é` 这类转义会变成原字符、数字可能换写法。所以承诺的是：键、值、
-//! 顺序不变；第一次写入可能规范化空白和转义，之后的写入字节稳定。
+//! Re-serializing does not keep the original layout: the indentation follows the file's own
+//! (spaces or Tab), and line endings and the trailing newline stay as they were, but escapes such
+//! as `é` become the literal character and numbers may be written differently. So the promise is:
+//! keys, values and order are unchanged; the first write may normalize whitespace and escapes, and
+//! later writes are byte-stable.
 
 use std::collections::HashSet;
 use std::path::Path;
@@ -16,7 +19,8 @@ use serde_json::{Map, Value};
 
 use super::{decode_utf8, KeyPath, LivePatch, LiveWriteError};
 
-/// 按谓词清空的作用域：父对象里所有命中谓词的键（关键字段）。
+/// Scope cleared by predicate: all keys in the parent object that match the predicate (key
+/// fields).
 #[derive(Clone)]
 pub struct ClearScope {
     pub parent: KeyPath,
@@ -25,15 +29,19 @@ pub struct ClearScope {
 
 #[derive(Clone, Default)]
 pub struct JsonPatch {
-    /// 先清空的关键字段。目标值里也有的键不删，留给 `set` 原位改值。
+    /// Key fields that are cleared first. Keys that also appear in the target values are not
+    /// removed, so `set` can change their values in place.
     pub clear: Vec<ClearScope>,
-    /// 按路径点名清掉的键（嵌在用户对象里的关键字段）。`set` 里有同一路径时跳过。
+    /// Keys cleared by naming their path (key fields embedded in user objects). Skipped when `set`
+    /// has the same path.
     pub remove: Vec<KeyPath>,
-    /// 目标值：已存在就原位改值，不存在就追加到父对象末尾（父对象缺失时一并创建）。
+    /// Target values: change the value in place if it exists, otherwise append to the end of the
+    /// parent object (creating the parent too if it is missing).
     pub set: Vec<(KeyPath, Value)>,
-    /// 缺失时才写入。
+    /// Written only when missing.
     pub seed: Vec<(KeyPath, Value)>,
-    /// 当前值等于其中之一才删除（独有字段切走、残留清理）。`set` 里有同一路径时跳过。
+    /// Removed only when the current value equals one of these (switching away from exclusive
+    /// fields, leftover cleanup). Skipped when `set` has the same path.
     pub remove_if: Vec<(KeyPath, Vec<Value>)>,
 }
 
@@ -101,7 +109,7 @@ impl JsonPatch {
     }
 }
 
-/// 文档里 `path` 处的值。
+/// The value at `path` in the document.
 pub fn value_at<'a>(doc: &'a Value, path: &KeyPath) -> Option<&'a Value> {
     path.0
         .iter()
@@ -116,7 +124,7 @@ impl LivePatch for JsonPatch {
     }
 }
 
-/// 文件原有的排版习惯，重新序列化时沿用。
+/// The file's existing layout habits, reused when re-serializing.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct JsonStyle {
     indent: Vec<u8>,
@@ -136,8 +144,9 @@ impl Default for JsonStyle {
     }
 }
 
-/// 解析写前内容。文件不存在或只有空白时视为空对象（这是唯一允许的「空底」）；
-/// 顶层不是对象时报错，不覆盖。
+/// Parse the content as it was before the write. A missing or whitespace-only file is treated as
+/// an empty object (the only "empty base" allowed); a non-object top level is an error and is not
+/// overwritten.
 pub fn parse(path: &Path, pre: Option<&[u8]>) -> Result<(Value, JsonStyle), LiveWriteError> {
     let Some(bytes) = pre else {
         return Ok((Value::Object(Map::new()), JsonStyle::default()));
@@ -210,8 +219,9 @@ pub fn serialize(path: &Path, doc: &Value, style: &JsonStyle) -> Result<Vec<u8>,
     Ok(out)
 }
 
-/// 第一行缩进过的行，它的前导空白就是一级缩进（serde 的美化输出和 Claude Code 自己
-/// 写的文件都是逐级缩进）。空格和 Tab 混用时不认，退回两个空格。
+/// The leading whitespace of the first indented line is one level of indentation (both serde's
+/// pretty output and the files Claude Code writes itself are indented level by level). Mixed
+/// spaces and Tabs are not accepted; fall back to two spaces.
 fn detect_indent(text: &str) -> Option<Vec<u8>> {
     text.lines().skip(1).find_map(|line| {
         let content = line.trim_start();
@@ -238,7 +248,8 @@ fn shape_error(path: &Path, segments: &[String]) -> LiveWriteError {
     }
 }
 
-/// 沿路径找到对象；中途缺失返回 `None`，中途不是对象报错。
+/// Find the object along the path; returns `None` if something is missing on the way, and errors
+/// if something on the way is not an object.
 fn object_at_mut<'a>(
     path: &Path,
     doc: &'a mut Value,
@@ -260,7 +271,7 @@ fn object_at_mut<'a>(
         .ok_or_else(|| shape_error(path, segments))
 }
 
-/// 沿路径找到对象，缺失的层级追加到所在对象末尾。
+/// Find the object along the path, appending missing levels to the end of their containing object.
 fn ensure_object_mut<'a>(
     path: &Path,
     doc: &'a mut Value,

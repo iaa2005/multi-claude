@@ -32,7 +32,7 @@ const appName = (app: string) => APP_DISPLAY_NAME[app as AppId] ?? app;
 const DEFAULT_CC_SWITCH_DIR = "~/.multiclaude/skills";
 const UNIFIED_DIR = "~/.agents/skills";
 
-/** 和后端 SyncMethod（auto / symlink / copy）一一对应。 */
+/** Corresponds one-to-one with the backend SyncMethod (auto / symlink / copy). */
 const SYNC_METHODS: {
   id: SkillSyncMethod;
   labelKey: string;
@@ -55,7 +55,7 @@ const LEGEND_CLASS = "mb-2 p-0 text-body font-semibold text-fg-1";
 const RADIO_LABEL_CLASS =
   "flex cursor-pointer items-center gap-2.5 text-body text-fg-1 has-[:disabled]:cursor-not-allowed has-[:disabled]:opacity-60";
 
-/** Skills 页 ⋯ →「存储与同步」对话框：主副本放在哪、怎么同步到各应用（原来在设置 → 通用）。 */
+/** Skills page ⋯ → "存储与同步" (Storage and sync) dialog: where the master copy is and how it syncs to each app (formerly in Settings → General). */
 export function SkillsStorageSheet({
   open,
   onOpenChange,
@@ -74,7 +74,8 @@ export function SkillsStorageSheet({
     ? shortenHomePath(ccSwitchDirRaw)
     : DEFAULT_CC_SWITCH_DIR;
 
-  // 单选只是「想换到哪」；点「移动并切换…」才真正迁移
+  // The radio selection is only "where you want to switch to"; the actual
+  // migration happens on clicking "移动并切换…" (Move and switch…)
   const [pendingLocation, setPendingLocation] =
     useState<SkillStorageLocation>(location);
   const [confirmMove, setConfirmMove] = useState(false);
@@ -85,7 +86,8 @@ export function SkillsStorageSheet({
   }, [open, location]);
 
   const targetDir = pendingLocation === "unified" ? UNIFIED_DIR : ccSwitchDir;
-  // 对话框里的禁用原因写成看得见的一行（HELP_BRIEF：菜单 / 对话框例外），不挂悬停气泡
+  // The disable reason in a dialog is written as a visible line (HELP_BRIEF:
+  // exception for menus / dialogs), with no hover bubble
   const locationUnchanged = pendingLocation === location;
 
   const doMigrate = async (target: SkillStorageLocation) => {
@@ -123,7 +125,7 @@ export function SkillsStorageSheet({
 
   const handleMove = () => {
     if (pendingLocation === location || isMigrating) return;
-    // 一个 Skill 都没有时没什么可移动的，直接切换
+    // With no Skill at all there is nothing to move, so switch directly
     if (installedCount > 0) {
       setConfirmMove(true);
     } else {

@@ -115,7 +115,8 @@ impl fmt::Display for RedactedUrl<'_> {
     }
 }
 
-/// 为日志提供惰性 URL 脱敏包装；只有日志实际输出时才解析和重建 URL。
+/// Lazy URL redaction wrapper for logging; the URL is parsed and rebuilt only when the log is
+/// actually emitted.
 pub(crate) fn url_for_log(url: &str) -> RedactedUrl<'_> {
     RedactedUrl {
         url,
@@ -123,7 +124,8 @@ pub(crate) fn url_for_log(url: &str) -> RedactedUrl<'_> {
     }
 }
 
-/// 为持有确切认证材料的调用方提供优先精确匹配、再启发式兜底的 URL 脱敏。
+/// URL redaction that tries exact matching first and then heuristics, for callers that hold the
+/// exact authentication material.
 pub(crate) fn url_for_log_with_secrets<'a>(
     url: &'a str,
     known_secrets: &'a [String],
@@ -131,12 +133,14 @@ pub(crate) fn url_for_log_with_secrets<'a>(
     RedactedUrl { url, known_secrets }
 }
 
-/// 已知密钥参与子串脱敏的最短长度：过短的值(如 "api")当作子串会误伤无关文本，
-/// 所以只对足够长、几乎不可能是普通词的值做替换。
+/// Minimum length for a known secret to take part in substring redaction: values that are too
+/// short (such as "api") would wrongly affect unrelated text as substrings, so only values that
+/// are long enough to be practically never an ordinary word are replaced.
 const MIN_KNOWN_SECRET_LEN: usize = 8;
 
-/// 唯一的密钥脱敏原语：把字符串里出现的、我们确切握有的密钥值替换为 [REDACTED]。
-/// 不做任何“看起来像密钥”的形状猜测——只隐藏已知值，天然收敛、不误伤正常路径。
+/// The only secret redaction primitive: replace secret values we actually hold, wherever they
+/// appear in a string, with [REDACTED]. No guessing by shape at what "looks like a secret": only
+/// known values are hidden, which naturally converges and never wrongly affects normal paths.
 pub(crate) fn redact_known_secrets(text: &str, known_secrets: &[String]) -> String {
     redact_known_secrets_with_min_length(text, known_secrets, MIN_KNOWN_SECRET_LEN)
 }
@@ -162,8 +166,8 @@ fn redact_known_secrets_with_min_length(
     output
 }
 
-/// 无 scheme 的裸 authority 形态(如 `user:pass@host/path`)剥掉 userinfo：
-/// 仅当 `@` 出现在第一个 `/` 之前时才视为凭据。
+/// Strip userinfo from a bare authority without a scheme (such as `user:pass@host/path`): it is
+/// treated as credentials only when `@` appears before the first `/`.
 fn strip_bare_userinfo(input: &str) -> &str {
     let authority_end = input.find('/').unwrap_or(input.len());
     match input[..authority_end].rfind('@') {
@@ -176,8 +180,9 @@ pub(crate) fn redact_url_for_log(url_str: &str) -> String {
     redact_url_for_log_with_secrets(url_str, &[])
 }
 
-/// 为日志脱敏 URL：剥掉 userinfo(user:pass@) 与整个 query/fragment，保留
-/// scheme/host/port/path 供诊断(如 base_url 配错路径导致 404)，最后再抹掉已知密钥值。
+/// Redact a URL for logging: strip userinfo (user:pass@) and the whole query/fragment, keep
+/// scheme/host/port/path for diagnostics (such as a 404 caused by a wrong base_url path), and
+/// finally erase known secret values.
 pub(crate) fn redact_url_for_log_with_secrets(url_str: &str, known_secrets: &[String]) -> String {
     let scheme_relative = url_str.starts_with("//");
     let parsed = if scheme_relative {
@@ -203,8 +208,8 @@ pub(crate) fn redact_url_for_log_with_secrets(url_str: &str, known_secrets: &[St
             }
         }
         _ => {
-            // 解析失败(相对路径、含裸 userinfo 的非法 URL 等)：丢掉 query/fragment，
-            // 尽力剥掉 userinfo，其余原样保留。
+            // Parsing failed (relative path, invalid URL containing bare userinfo, etc.): drop
+            // query/fragment, strip userinfo on a best-effort basis, and keep the rest as is.
             let without_tail = url_str.split(['?', '#']).next().unwrap_or(url_str);
             strip_bare_userinfo(without_tail).to_string()
         }
@@ -213,9 +218,10 @@ pub(crate) fn redact_url_for_log_with_secrets(url_str: &str, known_secrets: &[St
     redact_known_secrets(&sanitized, known_secrets)
 }
 
-/// 只保留 `scheme://host:port`，丢掉 path/query/userinfo。用于我们手里没有任何
-/// 已知密钥可脱敏 path 的场景——凭据可能整个内嵌在 base_url 的 path 里，此时
-/// 记录 path 无法保证不泄漏，只能退回到 origin。
+/// Keep only `scheme://host:port` and drop path/query/userinfo. For cases where we hold no known
+/// secret with which to redact the path: the credential may be entirely embedded in the base_url
+/// path, so logging the path cannot be guaranteed not to leak, and the only option is to fall back
+/// to the origin.
 pub(crate) fn redact_url_origin_for_log(url_str: &str) -> String {
     let scheme_relative = url_str.starts_with("//");
     let parsed = if scheme_relative {
@@ -237,8 +243,10 @@ pub(crate) fn redact_url_origin_for_log(url_str: &str) -> String {
     }
 }
 
-/// 给日志用的错误文本：去掉 TOML 解析诊断里引用的源码行（`1 | key = "..."` 和它上下的
-/// `|`、`^` 标注行）。那一行是用户配置原文，出错的可能正是密钥那一行；行列号和原因留着。
+/// Error text for logs: remove the source lines quoted in TOML parse diagnostics (`1 | key =
+/// "..."` and the `|` and `^` marker lines around it). That line is the raw user config, and the
+/// faulty line may be exactly the one with the key; the line/column numbers and the reason are
+/// kept.
 pub(crate) fn error_for_log(error: &str) -> String {
     error
         .lines()
@@ -257,11 +265,12 @@ fn runtime_log_level_allows(level: log::Level, max_level: log::LevelFilter) -> b
     max_level.to_level().is_some_and(|maximum| level <= maximum)
 }
 
-/// 统一处理 ccswitch:// 深链接 URL
+/// Central handling of ccswitch:// deep link URLs
 ///
-/// - 解析 URL，把结果（或错误）暂存为待处理深链接，再发 `deeplink-pending` 通知前端来读
-///   （前端可能还没挂载，见 `deeplink::PendingDeepLink`）
-/// - 可选：聚焦主窗口
+/// - Parse the URL, stash the result (or error) as a pending deep link, then emit
+///   `deeplink-pending` to tell the frontend to read it (the frontend may not be mounted yet, see
+///   `deeplink::PendingDeepLink`)
+/// - Optional: focus the main window
 fn handle_deeplink_url(
     app: &tauri::AppHandle,
     url_str: &str,
@@ -323,7 +332,7 @@ fn handle_deeplink_url(
     true
 }
 
-/// 更新托盘菜单的Tauri命令
+/// Tauri command that updates the tray menu
 #[tauri::command]
 async fn update_tray_menu(
     app: tauri::AppHandle,
@@ -347,7 +356,8 @@ async fn update_tray_menu(
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
-    // 设置 panic hook，在应用崩溃时记录日志到 <app_config_dir>/crash.log（默认 ~/.cc-switch/crash.log）
+    // Set a panic hook that logs to <app_config_dir>/crash.log (default ~/.cc-switch/crash.log)
+    // when the app crashes
     panic_hook::setup_panic_hook();
 
     let mut builder = tauri::Builder::default();
@@ -382,9 +392,10 @@ pub fn run() {
 
             // Show and focus window regardless
             if let Some(window) = app.get_webview_window("main") {
-                // 防御性重置 Windows 的 skip_taskbar：single_instance 触发时，
-                // 原进程可能因 silent_startup / 关闭到托盘等处于 skip_taskbar(true) 状态，
-                // 仅 show() 不会重置该状态，会导致窗口可见但不在任务栏、最小化后消失。
+                // Defensively reset skip_taskbar on Windows: when single_instance fires, the
+                // original process may be in the skip_taskbar(true) state due to silent_startup /
+                // close to tray etc. show() alone does not reset it, which leaves the window
+                // visible but missing from the taskbar, and gone once minimized.
                 #[cfg(target_os = "windows")]
                 {
                     let _ = window.set_skip_taskbar(false);
@@ -417,13 +428,16 @@ pub fn run() {
     }
 
     let builder = builder
-        // 注册 deep-link 插件（处理 macOS AppleEvent 和其他平台的深链接）
+        // Register the deep-link plugin (handles macOS AppleEvent and deep links on other
+        // platforms)
         .plugin(tauri_plugin_deep_link::init())
-        // 拦截窗口关闭：根据设置决定是否最小化到托盘
+        // Intercept window close: decide from the settings whether to minimize to the tray
         .on_window_event(|window, event| {
             if let tauri::WindowEvent::CloseRequested { api, .. } = event {
                 log::info!("收到窗口关闭请求: label={}", window.label());
-                // 数据库版本过新的恢复模式下没有托盘可唤回，关闭即退出，避免应用隐身后台
+                // In the recovery mode for a too-new database there is no tray to bring the
+                // window back, so closing exits, to avoid the app lingering invisibly in the
+                // background
                 let in_db_recovery = crate::init_status::get_init_error()
                     .map(|p| p.kind.as_deref() == Some("db_version_too_new"))
                     .unwrap_or(false);
@@ -466,28 +480,33 @@ pub fn run() {
         .setup(|app| {
             let _ = rustls::crypto::ring::default_provider().install_default();
 
-            // 预先刷新 Store 覆盖配置，确保后续路径读取正确（日志/数据库等）
+            // Refresh the Store override config up front, so that later path reads are correct
+            // (logs, database, etc.)
             app_store::refresh_app_config_dir_override(app.handle());
             panic_hook::init_app_config_dir(crate::config::get_app_config_dir());
 
-            // 初始化日志（输出到 <app_config_dir>/logs/cc-switch.log）
+            // Initialize logging (output to <app_config_dir>/logs/cc-switch.log)
             {
                 use tauri_plugin_log::{RotationStrategy, Target, TargetKind, TimezoneStrategy};
 
                 let log_dir = panic_hook::get_log_dir();
 
-                // 确保日志目录存在
+                // Make sure the log directory exists
                 if let Err(e) = std::fs::create_dir_all(&log_dir) {
                     eprintln!("创建日志目录失败: {e}");
                 }
 
                 app.handle().plugin(
                     tauri_plugin_log::Builder::default()
-                        // 底层保留 Trace 能力，便于加载用户配置后动态调高级别。
-                        // 插件注册后会立即把全局级别收紧到 Info，避免启动阶段全量 Trace。
+                        // Keep Trace capability at the bottom layer, so the level can be raised
+                        // dynamically after the user config is loaded. Right after the plugin is
+                        // registered the global level is tightened to Info, to avoid full Trace
+                        // during startup.
                         .level(log::LevelFilter::Trace)
-                        // plugin-log 的前端 command 会直达 logger，绕过 log 宏的全局
-                        // max_level；在分发层补一次过滤，确保动态总开关同样约束前端日志。
+                        // The plugin-log frontend command goes straight to the logger, bypassing
+                        // the global max_level of the log macros; filter once more at the
+                        // dispatch layer so the dynamic master switch also constrains frontend
+                        // logs.
                         .filter(|metadata| {
                             runtime_log_level_allows(metadata.level(), log::max_level())
                         })
@@ -498,58 +517,64 @@ pub fn run() {
                                 file_name: Some("cc-switch".into()),
                             }),
                         ])
-                        // KeepSome(4) 保留 4 个轮转归档，加上当前文件最多约 100 MiB。
-                        // 轮转仅按大小触发；跨重启继续追加，不再丢失上一次运行的日志。
+                        // KeepSome(4) keeps 4 rotated archives, about 100 MiB at most including
+                        // the current file. Rotation is triggered by size only; appending
+                        // continues across restarts, so the previous run's log is no longer lost.
                         .rotation_strategy(RotationStrategy::KeepSome(4))
                         .max_file_size(20 * 1024 * 1024)
                         .timezone_strategy(TimezoneStrategy::UseLocal)
                         .build(),
                 )?;
 
-                // 用户配置存在数据库中，数据库尚未打开时使用保守的 Info 级别。
+                // The user config is stored in the database; use the conservative Info level
+                // while the database is not open yet.
                 log::set_max_level(log::LevelFilter::Info);
                 log::info!("=== MultiClaude v{} started ===", env!("CARGO_PKG_VERSION"));
             }
 
-            // 首次读取覆盖路径时 logger 尚未可用；此处重放一次，
-            // 让 Store 损坏或路径无效等启动警告能够真正落盘。
+            // The logger is not yet available when the override path is first read; replay once
+            // here, so that startup warnings such as a corrupted Store or an invalid path
+            // actually reach disk.
             let _ = app_store::refresh_app_config_dir_override(app.handle());
 
             #[cfg(target_os = "windows")]
             set_windows_app_user_model_id(app.handle());
 
-            // 注册 Updater 插件（桌面端）；放在 logger 之后，确保失败可诊断。
+            // Register the Updater plugin (desktop); placed after the logger so that failures can
+            // be diagnosed.
             #[cfg(desktop)]
             {
                 if let Err(e) = app
                     .handle()
                     .plugin(tauri_plugin_updater::Builder::new().build())
                 {
-                    // 若配置不完整（如缺少 pubkey），跳过 Updater 而不中断应用
+                    // If the config is incomplete (such as a missing pubkey), skip the Updater
+                    // without interrupting the app
                     log::warn!("初始化 Updater 插件失败，已跳过：{e}");
                 }
             }
 
-            // 注入 AppHandle 给 usage_events，让无 AppHandle 持有的写日志路径
-            // 也能向前端推送 `usage-log-recorded`。
-            // 放在日志系统初始化之后，确保 init 的日志能正常输出。
+            // Inject the AppHandle into usage_events, so log-writing paths that hold no AppHandle
+            // can also push `usage-log-recorded` to the frontend. Placed after logging is
+            // initialized, so the init logs are output properly.
             usage_events::init(app.handle().clone());
 
-            // 初始化数据库
+            // Initialize the database
             let app_config_dir = crate::config::get_app_config_dir();
             let db_path = app_config_dir.join("cc-switch.db");
             let json_path = app_config_dir.join("config.json");
 
-            // 检查是否需要从 config.json 迁移到 SQLite
+            // Check whether a migration from config.json to SQLite is needed
             let has_json = json_path.exists();
             let has_db = db_path.exists();
 
-            // 如果需要迁移，先验证 config.json 是否可以加载（在创建数据库之前）
-            // 这样如果加载失败用户选择退出，数据库文件还没被创建，下次可以正常重试
+            // If a migration is needed, first verify that config.json can be loaded (before
+            // creating the database). That way, if loading fails and the user chooses to exit,
+            // the database file has not been created yet and the next run can retry normally
             let migration_config = if !has_db && has_json {
                 log::info!("检测到旧版配置文件，验证配置文件...");
 
-                // 循环：支持用户重试加载配置文件
+                // Loop: lets the user retry loading the config file
                 loop {
                     match crate::app_config::MultiAppConfig::load() {
                         Ok(config) => {
@@ -558,13 +583,14 @@ pub fn run() {
                         }
                         Err(e) => {
                             log::error!("加载旧配置文件失败: {e}");
-                            // 弹出系统对话框让用户选择
+                            // Show a system dialog for the user to choose
                             if !show_migration_error_dialog(app.handle(), &e.to_string()) {
-                                // 用户选择退出（此时数据库还没创建，下次启动可以重试）
+                                // The user chose to exit (the database has not been created yet,
+                                // so the next startup can retry)
                                 log::info!("用户选择退出程序");
                                 std::process::exit(1);
                             }
-                            // 用户选择重试，继续循环
+                            // The user chose to retry, continue the loop
                             log::info!("用户选择重试加载配置文件");
                         }
                     }
@@ -573,14 +599,16 @@ pub fn run() {
                 None
             };
 
-            // 现在创建数据库（包含 Schema 迁移）
+            // Now create the database (including schema migration)
             //
-            // 说明：从 v3.8.* 升级的用户通常会走到这里的 SQLite schema 迁移，
-            // 若迁移失败（数据库损坏/权限不足/user_version 过新等），需要给用户明确提示，
-            // 否则表现可能只是“应用打不开/闪退”。
+            // Note: users upgrading from v3.8.* usually reach the SQLite schema migration here.
+            // If the migration fails (corrupted database / insufficient permissions /
+            // user_version too new etc.), the user needs a clear message, otherwise it may just
+            // look like "the app will not open / crashes".
             //
-            // 预检：数据库版本过新时，必须先于任何 schema 写操作（create_tables 内含
-            // DROP/ALTER 等 DDL）进入恢复界面，避免旧应用对读不懂的更新版 DB 落写。
+            // Precheck: when the database version is too new, the recovery screen must be entered
+            // before any schema write (create_tables contains DDL such as DROP/ALTER), so an old
+            // app never writes to a newer DB it cannot understand.
             match crate::database::Database::stored_user_version_exceeds_supported(&db_path) {
                 Ok(Some(version)) => {
                     log::warn!("数据库版本过新（v{version}），引导用户在应用内升级应用");
@@ -594,7 +622,8 @@ pub fn run() {
                         db_version: Some(version),
                         supported_version: Some(crate::database::SCHEMA_VERSION),
                     });
-                    // 主窗口默认 visible:false，恢复界面必须强制显示
+                    // The main window defaults to visible:false, so the recovery screen must be
+                    // shown forcibly
                     if let Some(window) = app.get_webview_window("main") {
                         #[cfg(target_os = "windows")]
                         {
@@ -628,8 +657,9 @@ pub fn run() {
                 }
             };
 
-            // 数据库可用后立即应用持久化日志级别，避免后续服务初始化
-            // 继续使用启动阶段的 Info 回退。损坏配置显式 fail-closed 到 Info。
+            // Apply the persisted log level as soon as the database is available, so later
+            // service initialization does not keep using the startup Info fallback. A corrupted
+            // config explicitly fails closed to Info.
             match db.get_log_config() {
                 Ok(log_config) => {
                     log::set_max_level(log_config.to_level_filter());
@@ -645,16 +675,17 @@ pub fn run() {
                 }
             }
 
-            // 如果有预加载的配置，执行迁移
+            // If there is a preloaded config, run the migration
             if let Some(config) = migration_config {
                 log::info!("开始执行数据迁移...");
 
                 match db.migrate_from_json(&config) {
                     Ok(_) => {
                         log::info!("✓ 配置迁移成功");
-                        // 标记迁移成功，供前端显示 Toast
+                        // Mark the migration as successful so the frontend can show a Toast
                         crate::init_status::set_migration_success();
-                        // 归档旧配置文件（重命名而非删除，便于用户恢复）
+                        // Archive the old config file (rename instead of delete, so the user can
+                        // recover it)
                         let archive_path = json_path.with_extension("json.migrated");
                         if let Err(e) = std::fs::rename(&json_path, &archive_path) {
                             log::warn!("归档旧配置文件失败: {e}");
@@ -663,7 +694,8 @@ pub fn run() {
                         }
                     }
                     Err(e) => {
-                        // 配置加载成功但迁移失败的情况极少（磁盘满等），仅记录日志
+                        // Loading the config successfully but failing the migration is very rare
+                        // (disk full etc.), just log it
                         log::error!("配置迁移失败: {e}，将从现有配置导入");
                     }
                 }
@@ -671,31 +703,37 @@ pub fn run() {
 
             let app_state = AppState::new(db);
 
-            // 设置 AppHandle 用于代理故障转移时的 UI 更新
+            // Set the AppHandle used for UI updates during proxy failover
             app_state.proxy_service.set_app_handle(app.handle().clone());
 
-            // 补完上次崩溃时写到一半的客户端文件（写前意图在 ~/.cc-switch/live-state.json），
-            // 要在任何写客户端文件的启动步骤之前。
+            // Complete client files that were half written at the last crash (the write-ahead
+            // intent is in ~/.cc-switch/live-state.json); this must come before any startup step
+            // that writes client files.
             crate::mode::operation::recover_on_startup(&app_state.db);
 
             // ============================================================
-            // 按表独立判断的导入逻辑（各类数据独立检查，互不影响）
+            // Per-table import logic (each kind of data is checked independently and does not
+            // affect the others)
             // ============================================================
 
-            // 1. 初始化默认 Skills 仓库（已有内置检查：表非空则跳过）
+            // 1. Initialize the default Skills repositories (has a built-in check: skipped if the
+            //    table is not empty)
             match app_state.db.init_default_skill_repos() {
                 Ok(count) if count > 0 => {
                     log::info!("✓ Initialized {count} default skill repositories");
                 }
-                Ok(_) => {} // 表非空，静默跳过
+                Ok(_) => {} // Table not empty, skip silently
                 Err(e) => log::warn!("✗ Failed to initialize default skill repos: {e}"),
             }
 
-            // 1.1. Skills 统一管理迁移：当数据库迁移到 v3 结构后，自动从各应用目录导入到 SSOT
-            // 触发条件由 schema 迁移设置 settings.skills_ssot_migration_pending = true 控制。
+            // 1.1. Skills unified management migration: after the database is migrated to the v3
+            //   structure, automatically import from each app directory into the SSOT. The
+            //   trigger is controlled by the schema migration setting
+            //   settings.skills_ssot_migration_pending = true.
             match app_state.db.get_setting("skills_ssot_migration_pending") {
                 Ok(Some(flag)) if flag == "true" || flag == "1" => {
-                    // 安全保护：如果用户已经有 v3 结构的 Skills 数据，就不要自动清空重建。
+                    // Safety guard: if the user already has Skills data in the v3 structure, do
+                    // not clear and rebuild automatically.
                     let has_existing = app_state
                         .db
                         .get_all_installed_skills()
@@ -723,23 +761,27 @@ pub fn run() {
                             Err(e) => {
                                 log::warn!("✗ Failed to auto import legacy skills to SSOT: {e}");
                                 crate::init_status::set_skills_migration_error(e.to_string());
-                                // 保留 pending 标志，方便下次启动重试
+                                // Keep the pending flag so the next startup retries
                             }
                         }
                     }
                 }
-                Ok(_) => {} // 未开启迁移标志，静默跳过
+                Ok(_) => {} // Migration flag not set, skip silently
                 Err(e) => log::warn!("✗ Failed to read skills migration flag: {e}"),
             }
 
-            // 1.5. 自动导入 live 配置 + seed 官方预设供应商（Claude / Codex / Gemini）
+            // 1.5. Automatically import the live config + seed the official preset providers
+            //   (Claude / Codex / Gemini)
             //
-            // 先 import 后 seed 是有意为之：先把用户手动配置的 settings.json / auth.json / .env
-            // 落成 "default" provider 设为 current，再追加官方预设（is_current=false）。
-            // 降级回旧版时，旧版的回填和整份写入仍靠这一行保住用户原来的 live 配置。
+            // Importing before seeding is intentional: first save the user's manually configured
+            // settings.json / auth.json / .env as the "default" provider and set it as current,
+            // then append the official presets (is_current=false). After a downgrade, the old
+            // version's backfill and whole-file write still rely on this row to preserve the
+            // user's original live config.
             //
-            // 捕获首次运行快照：所有全新装用户都会看到欢迎弹窗介绍 MultiClaude 的工作方式。
-            // 读失败时默认不弹，宁可漏弹也不要因为故障打扰用户。
+            // Capture the first-run snapshot: all fresh installs see a welcome dialog explaining
+            // how MultiClaude works. If reading fails, do not show it by default: better to miss
+            // the dialog than to disturb the user because of a failure.
             let first_run_already_confirmed = crate::settings::get_settings()
                 .first_run_notice_confirmed
                 .unwrap_or(false);
@@ -835,8 +877,10 @@ pub fn run() {
                         }
                     }
 
-                    // 旧版官方路由桶（cc-switch-official）迁回 openai，须在统一迁移之前：
-                    // 开关开着时，紧接着的统一迁移会把它们按正常流程带进 custom。
+                    // Move the old official routing bucket (cc-switch-official) back to openai.
+                    // This must happen before the unification migration: when the toggle is on,
+                    // the unification migration right after carries them into custom through the
+                    // normal flow.
                     match crate::codex_history_migration::maybe_migrate_codex_legacy_official_history_to_openai_bucket() {
                         Ok(outcome) => {
                             if let Some(reason) = outcome.skipped_reason {
@@ -854,8 +898,10 @@ pub fn run() {
                         }
                     }
 
-                    // 统一会话开关的官方历史迁移：开关开启但上次未完成（如文件被占用
-                    // 中途失败）时在启动期重试；函数内部自门控，开关关闭时直接跳过。
+                    // Official history migration for the unified sessions toggle: retry at
+                    // startup when the toggle is on but the last run did not finish (for example
+                    // it failed midway because a file was in use); the function gates itself and
+                    // skips when the toggle is off.
                     match crate::codex_history_migration::maybe_migrate_codex_official_history_to_unified_bucket() {
                         Ok(outcome) => {
                             if let Some(reason) = outcome.skipped_reason {
@@ -875,22 +921,27 @@ pub fn run() {
                 });
             }
 
-            // 老用户 / 已确认的路径由 `fresh_install_at_startup` 自行拦截，这里不做写入。
-            // 字段只由前端在用户点击"我知道了"时 save_settings 回写，语义是"用户显式确认过"。
+            // Existing users / already confirmed paths are filtered out by
+            // `fresh_install_at_startup` itself; nothing is written here. The field is only
+            // written back by the frontend via save_settings when the user clicks "Got it", and
+            // means "the user has explicitly confirmed".
             if !first_run_already_confirmed && fresh_install_at_startup {
                 log::info!("✓ First-run welcome notice pending");
             }
 
-            // 1.6. 自动同步累加模式应用的原生 providers 到数据库
+            // 1.6. Automatically sync the native providers of additive-mode apps into the
+            //   database
             //
-            // additive 模式的 import 函数按 id 幂等——
-            // 新 id 执行导入，已有 id 则更新 settings 和 display name，所以每次
-            // 启动都跑是安全的：既保证新装用户开箱可见 live 中的供应商，也让外部
-            // 修改的 live 文件能在重启后同步到数据库（与之前依赖前端"导入当前配置"
-            // 按钮手动触发不同）。
+            // The import functions for additive mode are idempotent by id: a new id is imported,
+            // and an existing id has its settings and display name updated, so running on every
+            // startup is safe. It makes the providers in live visible out of the box for new
+            // installs, and also syncs externally modified live files into the database after a
+            // restart (unlike before, when the frontend "import current config" button had to be
+            // triggered manually).
             //
-            // 底层 read_*_config 在文件不存在时返回默认空配置，因此新装且无
-            // live 文件的用户走 Ok(0) 路径，不会产生错误日志噪音。
+            // The underlying read_*_config returns a default empty config when the file does not
+            // exist, so fresh installs with no live file take the Ok(0) path and produce no error
+            // log noise.
             match crate::services::provider::import_opencode_providers_from_live(&app_state) {
                 Ok(count) if count > 0 => {
                     log::info!("✓ Synced {count} OpenCode provider(s) from live config");
@@ -920,7 +971,8 @@ pub fn run() {
                 Err(e) => log::warn!("✗ Failed to import Pi providers: {e}"),
             }
 
-            // 2. OMO 配置导入（当数据库中无 OMO provider 时，从本地文件导入）
+            // 2. OMO config import (when the database has no OMO provider, import from the local
+            //    file)
             {
                 let has_omo = app_state
                     .db
@@ -971,7 +1023,7 @@ pub fn run() {
                 }
             }
 
-            // 3. 导入 MCP 服务器配置（表空时触发）
+            // 3. Import MCP server configs (triggered when the table is empty)
             if app_state.db.is_mcp_table_empty().unwrap_or(false) {
                 log::info!("MCP table empty, importing from live configurations...");
 
@@ -1024,7 +1076,7 @@ pub fn run() {
                 }
             }
 
-            // 4. 导入提示词文件（表空时触发）
+            // 4. Import prompt files (triggered when the table is empty)
             if app_state.db.is_prompts_table_empty().unwrap_or(false) {
                 log::info!("Prompts table empty, importing from live configurations...");
 
@@ -1052,17 +1104,18 @@ pub fn run() {
                 }
             }
 
-            // 迁移旧的 app_config_dir 配置到 Store
+            // Migrate the old app_config_dir config into the Store
             if let Err(e) = app_store::migrate_app_config_dir_from_settings(app.handle()) {
                 log::warn!("迁移 app_config_dir 失败: {e}");
             }
 
-            // 启动阶段不再无条件保存,避免意外覆盖用户配置。
+            // Startup no longer saves unconditionally, to avoid accidentally overwriting the user
+            // config.
 
-            // 注册 deep-link URL 处理器（使用正确的 DeepLinkExt API）
+            // Register the deep-link URL handler (using the correct DeepLinkExt API)
             log::info!("=== Registering deep-link URL handler ===");
 
-            // Linux 和 Windows 调试模式需要显式注册
+            // Linux and Windows debug mode require explicit registration
             #[cfg(any(target_os = "linux", all(debug_assertions, windows)))]
             {
                 #[cfg(target_os = "linux")]
@@ -1097,7 +1150,7 @@ pub fn run() {
                 }
             }
 
-            // 注册 URL 处理回调（所有平台通用）
+            // Register the URL handling callback (common to all platforms)
             app.deep_link().on_open_url({
                 let app_handle = app.handle().clone();
                 move |event| {
@@ -1123,9 +1176,12 @@ pub fn run() {
             });
             log::info!("✓ Deep-link URL handler registered");
 
-            // 冷启动补取：Windows/Linux 上插件在自身初始化时就解析了启动参数并发出事件，
-            // macOS 的 Opened 也可能早于这里，都赶在上面的回调注册之前，只能从 get_current 取。
-            // 万一两边都处理了同一条链接也无妨：暂存区只留最新一条，前端处理完就清除。
+            // Cold-start catch-up: on Windows/Linux the plugin parses the launch arguments and
+            // emits the event during its own initialization, and macOS Opened may also arrive
+            // earlier than this; both happen before the callback above is registered, so they can
+            // only be fetched from get_current. It does no harm if both paths handle the same
+            // link: the stash keeps only the latest one and the frontend clears it after
+            // handling.
             match app.deep_link().get_current() {
                 Ok(Some(urls)) => {
                     for url in urls {
@@ -1138,15 +1194,17 @@ pub fn run() {
                 Err(e) => log::warn!("读取启动时的深链接失败: {e}"),
             }
 
-            // 创建动态托盘菜单
+            // Create the dynamic tray menu
             let menu = tray::create_tray_menu(app.handle(), &app_state)?;
 
-            // 构建托盘
+            // Build the tray
             let mut tray_builder = TrayIconBuilder::with_id(tray::TRAY_ID)
-                .tooltip("MultiClaude") // 鼠标悬停提示
+                .tooltip("MultiClaude") // Mouse hover tooltip
                 .on_tray_icon_event(|tray, event| {
-                    // Windows 的习惯是左键打开应用、右键出菜单（按平台给默认值，不加开关）；
-                    // macOS 左键仍出菜单；Linux（AppIndicator）不派发点击事件，只能出菜单。
+                    // The Windows convention is left click opens the app and right click shows
+                    // the menu (platform default, no toggle added); on macOS left click still
+                    // shows the menu; Linux (AppIndicator) does not dispatch click events, so it
+                    // can only show the menu.
                     #[cfg(target_os = "windows")]
                     {
                         if let TrayIconEvent::Click {
@@ -1159,16 +1217,19 @@ pub fn run() {
                         }
                     }
                     match &event {
-                        // 鼠标悬停/点击到托盘图标时，后台异步刷新用量缓存，
-                        // 让用户下一次（或快速打开菜单的那一刻）看到较新的数字。
-                        // refresh_all_usage_in_tray 内部有 10 秒防抖。
+                        // When the mouse hovers over / clicks the tray icon, refresh the usage
+                        // cache asynchronously in the background, so the user sees newer numbers
+                        // next time (or the moment the menu is opened quickly).
+                        // refresh_all_usage_in_tray has a 10-second debounce internally.
                         TrayIconEvent::Enter { .. } | TrayIconEvent::Click { .. } => {
                             let app = tray.app_handle().clone();
-                            // 悬停时菜单还没打开：问题区该出现 / 消失了就趁这时重建。
+                            // The menu is not open yet while hovering: if the problem section
+                            // should appear / disappear, rebuild now.
                             if matches!(event, TrayIconEvent::Enter { .. }) {
                                 tray::refresh_tray_if_problems_changed(&app);
                             }
-                            // 弹出的菜单里已经有反馈行了：算显示过，下次悬停时拿掉。
+                            // The popped-up menu already contains a feedback line: count it as
+                            // shown and remove it on the next hover.
                             if let TrayIconEvent::Click { button, .. } = &event {
                                 tray::note_tray_click(*button);
                             }
@@ -1185,7 +1246,8 @@ pub fn run() {
                 })
                 .show_menu_on_left_click(cfg!(not(target_os = "windows")));
 
-            // 使用平台对应的托盘图标（macOS 使用模板图标适配深浅色）；出问题时 tray.rs 换成带圆点的那张
+            // Use the platform's tray icon (macOS uses a template icon to adapt to light/dark);
+            // when there is a problem tray.rs swaps in the one with a dot
             if let Some((icon, template)) = tray::base_tray_icon(app.handle()) {
                 tray_builder = tray_builder.icon(icon).icon_as_template(template);
             }
@@ -1199,14 +1261,15 @@ pub fn run() {
                 app_state.db.clone(),
                 app.handle().clone(),
             );
-            // 将同一个实例注入到全局状态，避免重复创建导致的不一致
+            // Inject the same instance into global state, to avoid inconsistencies from creating
+            // it twice
             app.manage(app_state);
 
-            // 初始化 SkillService
+            // Initialize SkillService
             let skill_service = SkillService::new();
             app.manage(commands::skill::SkillServiceState(Arc::new(skill_service)));
 
-            // 初始化 CopilotAuthManager
+            // Initialize CopilotAuthManager
             {
                 use crate::proxy::providers::copilot_auth::CopilotAuthManager;
                 use commands::CopilotAuthState;
@@ -1218,7 +1281,7 @@ pub fn run() {
                 log::info!("✓ CopilotAuthManager initialized");
             }
 
-            // 初始化 CodexOAuthManager (ChatGPT Plus/Pro 反代)
+            // Initialize CodexOAuthManager (ChatGPT Plus/Pro reverse proxy)
             {
                 use commands::CodexOAuthState;
 
@@ -1228,7 +1291,7 @@ pub fn run() {
                 log::info!("✓ CodexOAuthManager initialized");
             }
 
-            // 初始化 xAI OAuthManager (Grok API 反代)
+            // Initialize xAI OAuthManager (Grok API reverse proxy)
             {
                 use crate::proxy::providers::xai_oauth_auth::XaiOAuthManager;
                 use commands::XaiOAuthState;
@@ -1240,7 +1303,7 @@ pub fn run() {
                 log::info!("✓ XaiOAuthManager initialized");
             }
 
-            // 初始化全局出站代理 HTTP 客户端
+            // Initialize the global outbound proxy HTTP client
             {
                 let db = &app.state::<AppState>().db;
                 let proxy_url = db.get_global_proxy_url().ok().flatten();
@@ -1250,7 +1313,7 @@ pub fn run() {
                         "[GlobalProxy] [GP-005] Failed to initialize with saved config: {e}"
                     );
 
-                    // 清除无效的代理配置
+                    // Clear the invalid proxy config
                     if proxy_url.is_some() {
                         log::warn!(
                             "[GlobalProxy] [GP-006] Clearing invalid proxy config from database"
@@ -1262,7 +1325,7 @@ pub fn run() {
                         }
                     }
 
-                    // 使用直连模式重新初始化
+                    // Reinitialize using a direct connection
                     if let Err(fallback_err) = crate::proxy::http_client::init(None) {
                         log::error!(
                             "[GlobalProxy] [GP-008] Failed to initialize direct connection: {fallback_err}"
@@ -1271,13 +1334,14 @@ pub fn run() {
                 }
             }
 
-            // 异常退出恢复 + 代理状态自动恢复
+            // Recovery after abnormal exit + automatic restore of proxy state
             let app_handle = app.handle().clone();
             tauri::async_runtime::spawn(async move {
                 let state = app_handle.state::<AppState>();
 
-                // 必须排在 auto-extract 之前：先把历史泄漏进 Gemini 共享片段的凭据
-                // 清干净，否则紧接着的提取会基于被污染的 live 再写一遍。
+                // Must run before auto-extract: first clean out the credentials that previously
+                // leaked into the Gemini shared snippet, otherwise the extraction that follows
+                // would write them again based on the contaminated live.
                 if let Err(e) =
                     crate::services::provider::ProviderService::scrub_leaked_gemini_common_config(
                         &state,
@@ -1289,12 +1353,15 @@ pub fn run() {
 
                 initialize_common_config_snippets(&state);
 
-                // 定下各应用的直连 / 代理模式（处理旧版遗留的接管状态），再把代理模式的
-                // 应用接上。要排在通用配置片段的自动提取之后：它读的是直连的 live。
+                // Settle each app's direct / proxy mode (handling takeover state left over by
+                // older versions), then attach the apps in proxy mode. Must come after the
+                // automatic extraction of common config snippets: that reads the direct live.
                 crate::mode::controller::startup(&state).await;
-                // 启动流程走完：托盘这时才开始报「路由服务没在运行」，并记下退回直连的应用。
+                // Startup is finished: only now does the tray start reporting "the routing
+                // service is not running", and record the apps that fell back to direct.
                 crate::tray::mark_startup_settled(&app_handle);
-                // Codex 官方做路由、发布了 Stack 模型时，官方模型列表过期就在后台刷新。
+                // When Codex official is routed and Stack models are published, refresh the
+                // official model list in the background if it is stale.
                 crate::services::provider::codex_official_models::start_background_checks(
                     state.inner().clone(),
                 );
@@ -1320,14 +1387,16 @@ pub fn run() {
                     }
                 });
 
-                // Session log usage sync: 启动时同步一次，之后每 60 秒检查
+                // Session log usage sync: sync once at startup, then check every 60 seconds
                 let db_for_session_sync = state.db.clone();
                 tauri::async_runtime::spawn(async move {
                     const SESSION_SYNC_INTERVAL_SECS: u64 = 60;
 
                     async fn run_session_sync(db: std::sync::Arc<crate::database::Database>, backfill: bool) {
-                        // 手动扫描模式下跳过定时扫描；backfill 轮（启动首轮）仍进入，
-                        // 费用回填只修补数据库既有行（含代理记账行），不读会话文件
+                        // Skip the scheduled scan in manual scan mode; the backfill round (the
+                        // first one at startup) still runs, because cost backfill only patches
+                        // existing database rows (including proxy billing rows) and does not read
+                        // session files
                         if !backfill && !crate::settings::get_settings().session_auto_sync_enabled {
                             return;
                         }
@@ -1357,10 +1426,10 @@ pub fn run() {
                         }
                     }
 
-                    // 首次同步（含费用回填）
+                    // First sync (including cost backfill)
                     run_session_sync(db_for_session_sync.clone(), true).await;
 
-                    // 定期同步
+                    // Periodic sync
                     let mut interval = tokio::time::interval(std::time::Duration::from_secs(
                         SESSION_SYNC_INTERVAL_SECS,
                     ));
@@ -1373,7 +1442,8 @@ pub fn run() {
                 });
             });
 
-            // Linux: 禁用 WebKitGTK 硬件加速，防止 EGL 初始化失败导致白屏
+            // Linux: disable WebKitGTK hardware acceleration, to prevent a white screen caused by
+            // EGL initialization failure
             #[cfg(target_os = "linux")]
             {
                 if let Some(window) = app.get_webview_window("main") {
@@ -1388,21 +1458,23 @@ pub fn run() {
                 }
             }
 
-            // 静默启动：根据设置决定是否显示主窗口
+            // Silent startup: decide from the settings whether to show the main window
             let settings = crate::settings::get_settings();
             if let Some(window) = app.get_webview_window("main") {
-                // 在窗口首次显示前同步装饰状态，避免前端加载后再切换导致标题栏闪烁
-                // Linux：由设置决定（解决 Wayland 下系统窗口按钮不可用的问题）
+                // Sync the decoration state before the window is first shown, to avoid title bar
+                // flicker from switching after the frontend loads. Linux: decided by the setting
+                // (works around the system window buttons not working under Wayland)
                 #[cfg(target_os = "linux")]
                 let _ = window.set_decorations(!settings.use_app_window_controls);
-                // Windows：一律去掉系统标题栏，用页头里的应用内窗口按钮；保留阴影和边缘缩放
+                // Windows: always remove the system title bar and use the in-app window buttons
+                // in the page header; keep the shadow and edge resizing
                 #[cfg(target_os = "windows")]
                 {
                     let _ = window.set_decorations(false);
                     let _ = window.set_shadow(true);
                 }
                 if settings.silent_startup {
-                    // 静默启动模式：保持窗口隐藏
+                    // Silent startup mode: keep the window hidden
                     let _ = window.hide();
                     #[cfg(target_os = "windows")]
                     let _ = window.set_skip_taskbar(true);
@@ -1410,7 +1482,7 @@ pub fn run() {
                     tray::apply_tray_policy(app.handle(), false);
                     log::info!("静默启动模式：主窗口已隐藏");
                 } else {
-                    // 正常启动模式：显示窗口
+                    // Normal startup mode: show the window
                     #[cfg(not(target_os = "windows"))]
                     let _ = window.show();
                     #[cfg(target_os = "windows")]
@@ -1418,9 +1490,10 @@ pub fn run() {
                     #[cfg(not(target_os = "windows"))]
                     log::info!("正常启动模式：主窗口已显示");
 
-                    // Linux: 解决首次启动 UI 无响应问题（Tauri #10746 + wry #637）。
-                    // 启动时 webview 未获取焦点 + surface 尺寸协商失败，导致点击无效。
-                    // 这里做 set_focus + 伪 resize，等价于无视觉版本的"最大化-还原"。
+                    // Linux: fix the UI being unresponsive on first launch (Tauri #10746 + wry
+                    // #637). At startup the webview does not get focus + surface size negotiation
+                    // fails, so clicks have no effect. Do set_focus + a fake resize here,
+                    // equivalent to an invisible "maximize then restore".
                     #[cfg(target_os = "linux")]
                     {
                         linux_fix::nudge_main_window(window.clone(), "startup");
@@ -1542,7 +1615,7 @@ pub fn run() {
             commands::get_pi_current_state,
             commands::update_pi_provider_usage_script,
             commands::get_pi_session_discovery,
-            // Profile management (项目配置方案)
+            // Profile management (project configuration profiles)
             commands::list_profiles,
             commands::create_profile,
             commands::update_profile,
@@ -1826,40 +1899,47 @@ pub fn run() {
         .expect("error while running tauri application");
 
     app.run(|app_handle, event| {
-        // 处理退出请求（所有平台）
+        // Handle exit requests (all platforms)
         if let RunEvent::ExitRequested { api, code, .. } = &event {
             match classify_exit_request(*code) {
-                // code 为 None 表示运行时自动触发（如隐藏窗口的 WebView 被回收导致无存活窗口），
-                // 此时应仅阻止退出、保持托盘后台运行。
+                // code being None means an automatic runtime trigger (for example the hidden
+                // window's WebView was reclaimed, leaving no live window); in this case only
+                // block the exit and keep running in the tray.
                 ExitRequestAction::StayInTray => {
                     log::info!("运行时触发退出请求（无存活窗口），阻止退出以保持托盘后台运行");
                     api.prevent_exit();
                     return;
                 }
-                // code 为 RESTART_EXIT_CODE：app.restart() 发起的重启（本应用自己的重启
-                // 都走 restart_process，不经过这里，此分支只兜底）。
-                // 这条路径上 prevent_exit() 会被 Tauri 忽略，事件循环必定退出，随后由
-                // Tauri 在 RunEvent::Exit 后用新二进制 re-exec（macOS 会按更新后的
-                // Info.plist 解析可执行名）。
+                // code being RESTART_EXIT_CODE: a restart initiated by app.restart() (this app's
+                // own restarts all go through restart_process and do not pass here; this branch
+                // is only a fallback). On this path Tauri ignores prevent_exit(), the event loop
+                // is bound to exit, and Tauri then re-execs the new binary after RunEvent::Exit
+                // (on macOS the executable name is resolved from the updated Info.plist).
                 //
-                // 绝不能复用下面的异步清理任务：该任务在 tokio 线程调 save_window_state，
-                // 持有 window-state 插件锁的同时向主线程查询窗口几何；而主线程此刻正在
-                // 退出事件循环，并在插件自带的 RunEvent::Exit 钩子里等待同一把锁——双方
-                // 互等造成进程永久卡死（更新已安装但应用冻结、不再重启，见 #3998）。
+                // Never reuse the async cleanup task below: it calls save_window_state on a tokio
+                // thread, querying window geometry from the main thread while holding the
+                // window-state plugin lock; meanwhile the main thread is exiting the event loop
+                // and waiting for the same lock in the plugin's own RunEvent::Exit hook. The two
+                // wait on each other and the process hangs forever (the update is installed but
+                // the app freezes and no longer restarts, see #3998).
                 //
-                // 重启路径交还 Tauri 默认流程即可：
-                //   - 窗口状态：插件 Exit 钩子在主线程保存（同线程读取窗口几何，无死锁）
-                //   - 托盘图标：Tauri 内部 cleanup_before_exit 清理，正常走 Drop
-                //   - 代理/Live 配置：无需恢复，重启后新实例立即接管并恢复代理状态
-                //   - 100ms 落盘等待：重启前的 DB 写入均为命令驱动、此刻已完成，
-                //     与所有 Tauri 应用默认重启路径的行为一致，无需额外等待
+                // The restart path just needs to be handed back to Tauri's default flow:
+                //   - Window state: the plugin's Exit hook saves it on the main thread (reads
+                //     window geometry on the same thread, no deadlock)
+                //   - Tray icon: cleaned up by Tauri's internal cleanup_before_exit, going
+                //     through Drop normally
+                //   - Proxy / live config: no restore needed, the new instance takes over and
+                //     restores proxy state right after restart
+                //   - 100ms flush wait: DB writes before a restart are all command-driven and
+                //     already complete at this point, consistent with the default restart path of
+                //     all Tauri apps, so no extra wait is needed
                 ExitRequestAction::DeferToTauriRestart => {
                     log::info!("收到重启请求 (code={code:?})，交由 Tauri 默认重启流程 re-exec");
                     RESTART_REQUESTED.store(true, Ordering::SeqCst);
                     return;
                 }
-                // 其它 Some(_)：用户主动调用 app.exit() 退出（如托盘菜单"退出"），
-                // 此时执行清理后退出。
+                // Other Some(_): the user explicitly called app.exit() to quit (such as "Quit" in
+                // the tray menu); run cleanup and then exit.
                 ExitRequestAction::CleanupAndExit => {}
             }
 
@@ -1870,25 +1950,28 @@ pub fn run() {
             tauri::async_runtime::spawn(async move {
                 save_window_state_before_exit(&app_handle);
                 cleanup_before_exit(&app_handle).await;
-                // 先于 std::process::exit 显式移除托盘图标。
-                // 进程直接退出时 Tauri 运行时不走正常 Drop 流程，
-                // 不会向 Windows Shell 发送 NIM_DELETE，导致已退出的进程
-                // 注册的图标仍残留在系统托盘（鼠标悬停 Shell 才会重绘发现进程已死）。
+                // Explicitly remove the tray icon before std::process::exit. When the process
+                // exits directly, the Tauri runtime does not go through the normal Drop flow and
+                // does not send NIM_DELETE to the Windows Shell, so the icon registered by the
+                // exited process stays in the system tray (the Shell only repaints and notices
+                // the process is dead on mouse hover).
                 remove_tray_icon_before_exit(&app_handle);
                 log::info!("清理完成，退出应用");
 
-                // 短暂等待确保所有 I/O 操作（如数据库写入）刷新到磁盘
+                // Wait briefly to make sure all I/O (such as database writes) is flushed to disk
                 tokio::time::sleep(std::time::Duration::from_millis(100)).await;
 
-                // 使用 std::process::exit 避免再次触发 ExitRequested
+                // Use std::process::exit to avoid triggering ExitRequested again
                 std::process::exit(0);
             });
             return;
         }
 
-        // macOS ⌘Q、Dock「退出」、注销关机走系统 terminate，不发 ExitRequested、只发
-        // RunEvent::Exit，回调一返回进程就结束，只能在这里同步补做退出清理。重启也会走到
-        // 这里，照上面 DeferToTauriRestart 的约定交还 Tauri 默认流程，不清理。
+        // macOS ⌘Q, Dock "Quit", logout and shutdown go through the system terminate:
+        // ExitRequested is not emitted, only RunEvent::Exit, and the process ends as soon as the
+        // callback returns, so the exit cleanup can only be done synchronously here. A restart
+        // also reaches this point; per the DeferToTauriRestart convention above, hand it back to
+        // Tauri's default flow without cleanup.
         if matches!(event, RunEvent::Exit) {
             if !RESTART_REQUESTED.load(Ordering::SeqCst) {
                 cleanup_before_system_exit(app_handle);
@@ -1898,9 +1981,11 @@ pub fn run() {
 
         #[cfg(target_os = "macos")]
         {
-            // macOS 在 Dock 图标被点击并重新激活应用时会触发 Reopen 事件，这里手动恢复主窗口。
-            // RunEvent::Opened（ccswitch:// 链接）不在这里处理：deep-link 插件的 on_event 已把它
-            // 转成 on_open_url 回调，这里再处理一遍会让同一条链接触发两次导入。
+            // macOS fires a Reopen event when the Dock icon is clicked and the app is
+            // reactivated; restore the main window manually here. RunEvent::Opened (ccswitch://
+            // links) is not handled here: the deep-link plugin's on_event has already turned it
+            // into the on_open_url callback, and handling it again would trigger two imports for
+            // the same link.
             if let RunEvent::Reopen { .. } = event {
                 if let Some(window) = app_handle.get_webview_window("main") {
                     #[cfg(target_os = "windows")]
@@ -1927,13 +2012,14 @@ pub fn run() {
 }
 
 // ============================================================
-// 应用退出清理
+// Cleanup on app exit
 // ============================================================
 
-/// 应用退出前的清理工作
+/// Cleanup before the app exits
 ///
-/// 把接上代理的客户端都指回直连（模式和代理路由保留，下次启动再接上），再停止代理。
-/// 客户端不能一直指着代理：开机自启默认关闭，MultiClaude 一关客户端就连不上了。
+/// Point all proxy-attached clients back to direct (mode and proxy routes are kept and reattached
+/// on next startup), then stop the proxy. Clients must not keep pointing at the proxy: launch at
+/// login is off by default, and once MultiClaude closes the clients cannot connect.
 pub async fn cleanup_before_exit(app_handle: &tauri::AppHandle) {
     if let Some(state) = app_handle.try_state::<store::AppState>() {
         crate::mode::controller::detach_all(state.inner()).await;
@@ -1941,19 +2027,24 @@ pub async fn cleanup_before_exit(app_handle: &tauri::AppHandle) {
     }
 }
 
-/// 系统终止应用时最多等退出清理这么久：停代理服务自带 5 秒超时，指回直连只是写几个文件。
+/// Longest time to wait for exit cleanup when the system terminates the app: stopping the proxy
+/// server has its own 5-second timeout, and pointing back to direct only writes a few files.
 const SYSTEM_EXIT_CLEANUP_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(8);
 
-/// 系统直接终止应用时（macOS ⌘Q、Dock「退出」、注销关机）的退出清理。
+/// Exit cleanup when the system terminates the app directly (macOS ⌘Q, Dock "Quit", logout and
+/// shutdown).
 ///
-/// 这条路没有 `ExitRequested` 可以 `prevent_exit()` 再异步清理，只能在主线程上等清理做完。
-/// 清理放到异步运行时的线程上跑、主线程限时等：万一里面有步骤要等主线程，超时后照常退出，
-/// 不会把进程卡住。
+/// On this path there is no `ExitRequested` on which to call `prevent_exit()` and then clean up
+/// asynchronously, so the main thread has to wait for the cleanup to finish. The cleanup runs on
+/// an async runtime thread while the main thread waits with a time limit: if some step inside has
+/// to wait for the main thread, exit proceeds after the timeout and the process does not get
+/// stuck.
 fn cleanup_before_system_exit(app_handle: &tauri::AppHandle) {
     log::info!("系统终止应用，开始退出清理...");
     let handle = app_handle.clone();
     let task = tauri::async_runtime::spawn(async move { cleanup_before_exit(&handle).await });
-    // timeout 要在运行时里构造（它取当前运行时的计时器），所以包一层 async。
+    // timeout must be constructed inside the runtime (it takes the current runtime's timer),
+    // hence the async wrapper.
     let finished = tauri::async_runtime::block_on(async move {
         tokio::time::timeout(SYSTEM_EXIT_CLEANUP_TIMEOUT, task).await
     });
@@ -1965,16 +2056,17 @@ fn cleanup_before_system_exit(app_handle: &tauri::AppHandle) {
     }
 }
 
-/// 主动从系统托盘移除托盘图标。
+/// Actively remove the tray icon from the system tray.
 ///
-/// `std::process::exit` 会绕过 Tauri 运行时，触发不了 `TrayIcon::drop()`，
-/// 也就不会向 Windows Shell 发 `NIM_DELETE`。结果是进程退出后托盘里
-/// 仍保留一个死图标的缓存占位（Shell 不会主动重绘，需要鼠标悬停才刷新）。
+/// `std::process::exit` bypasses the Tauri runtime, so `TrayIcon::drop()` is not triggered and no
+/// `NIM_DELETE` is sent to the Windows Shell. As a result a cached placeholder of a dead icon
+/// remains in the tray after the process exits (the Shell does not repaint on its own; it
+/// refreshes only on mouse hover).
 ///
-/// 通过 `set_visible(false)` 走 `WM_USER_HIDE_TRAYICON` 消息路径，
-/// 触发 tray-icon 内部的 `remove_tray_icon` → `Shell_NotifyIconW(NIM_DELETE)`，
-/// 在进程结束前干净地把图标摘掉。其它平台 `set_visible(false)` 也是
-/// 正常的隐藏/移除语义，作为跨平台兜底也安全。
+/// `set_visible(false)` goes through the `WM_USER_HIDE_TRAYICON` message path, triggering
+/// tray-icon's internal `remove_tray_icon` → `Shell_NotifyIconW(NIM_DELETE)`, which cleanly
+/// removes the icon before the process ends. On other platforms `set_visible(false)` is also a
+/// normal hide/remove, so it is safe as a cross-platform fallback.
 pub(crate) fn remove_tray_icon_before_exit(app_handle: &tauri::AppHandle) {
     if let Some(tray) = app_handle.tray_by_id(tray::TRAY_ID) {
         if let Err(e) = tray.set_visible(false) {
@@ -2069,10 +2161,10 @@ fn initialize_common_config_snippets(state: &store::AppState) {
 }
 
 // ============================================================
-// 迁移错误对话框辅助函数
+// Migration error dialog helpers
 // ============================================================
 
-/// 检测是否为中文环境
+/// Detect whether this is a Chinese environment
 fn is_chinese_locale() -> bool {
     std::env::var("LANG")
         .or_else(|_| std::env::var("LC_ALL"))
@@ -2081,8 +2173,8 @@ fn is_chinese_locale() -> bool {
         .unwrap_or(false)
 }
 
-/// 显示迁移错误对话框
-/// 返回 true 表示用户选择重试，false 表示用户选择退出
+/// Show the migration error dialog. Returns true if the user chose to retry, false if the user
+/// chose to exit
 fn show_migration_error_dialog(app: &tauri::AppHandle, error: &str) -> bool {
     let title = if is_chinese_locale() {
         "配置迁移失败"
@@ -2119,8 +2211,8 @@ fn show_migration_error_dialog(app: &tauri::AppHandle, error: &str) -> bool {
         "Exit"
     };
 
-    // 使用 blocking_show 同步等待用户响应
-    // OkCancelCustom: 第一个按钮（重试）返回 true，第二个按钮（退出）返回 false
+    // Use blocking_show to wait synchronously for the user's response. OkCancelCustom: the first
+    // button (retry) returns true, the second button (exit) returns false
     app.dialog()
         .message(&message)
         .title(title)
@@ -2132,8 +2224,8 @@ fn show_migration_error_dialog(app: &tauri::AppHandle, error: &str) -> bool {
         .blocking_show()
 }
 
-/// 显示数据库初始化/Schema 迁移失败对话框
-/// 返回 true 表示用户选择重试，false 表示用户选择退出
+/// Show the database initialization / schema migration failure dialog. Returns true if the user
+/// chose to retry, false if the user chose to exit
 fn show_database_init_error_dialog(
     app: &tauri::AppHandle,
     db_path: &std::path::Path,
@@ -2198,29 +2290,32 @@ fn show_database_init_error_dialog(
 }
 
 // ============================================================
-// 退出请求分类
+// Exit request classification
 // ============================================================
 
-/// `RunEvent::ExitRequested` 的三类来源，处理方式必须区分。
+/// The three sources of `RunEvent::ExitRequested` must be handled differently.
 ///
-/// 关键约束：重启请求（`code == RESTART_EXIT_CODE`）上 `prevent_exit()` 会被
-/// Tauri 静默忽略（见 `ExitRequestApi::prevent_exit` 文档），事件循环必定继续
-/// 退出并触发各插件的 `RunEvent::Exit` 钩子；任何与之并发的自定义清理任务都
-/// 可能与插件退出钩子争用同一状态而死锁。
+/// Key constraint: on a restart request (`code == RESTART_EXIT_CODE`), `prevent_exit()` is
+/// silently ignored by Tauri (see the `ExitRequestApi::prevent_exit` docs), and the event loop is
+/// bound to keep exiting and fire each plugin's `RunEvent::Exit` hook; any custom cleanup task
+/// running concurrently with it may contend with plugin exit hooks for the same state and
+/// deadlock.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum ExitRequestAction {
-    /// `code` 为 `None`：运行时自动触发（如隐藏窗口的 WebView 被回收导致无存活
-    /// 窗口），阻止退出、保持托盘后台运行。
+    /// `code` is `None`: automatic runtime trigger (for example the hidden window's WebView was
+    /// reclaimed, leaving no live window); block the exit and keep running in the tray.
     StayInTray,
-    /// `code` 为 `RESTART_EXIT_CODE`：`app.restart()` 发起的重启（本应用自己的
-    /// 重启都走 `restart_process`，这里只兜底），不拦截、不做自定义清理，交还
-    /// Tauri 默认 re-exec 流程。
+    /// `code` is `RESTART_EXIT_CODE`: a restart initiated by `app.restart()` (this app's own
+    /// restarts all go through `restart_process`, this is only a fallback); do not intercept or
+    /// run custom cleanup, hand it back to Tauri's default re-exec flow.
     DeferToTauriRestart,
-    /// 其它 `Some(_)`：用户主动退出（托盘「退出」等），执行完整异步清理后结束进程。
+    /// Other `Some(_)`: the user quit on purpose (tray "Quit" etc.); run the full async cleanup
+    /// and then end the process.
     CleanupAndExit,
 }
 
-/// 收到过重启请求。重启时 Tauri 也会发 `RunEvent::Exit`，靠它跳过系统终止那条清理。
+/// A restart request has been received. Tauri also emits `RunEvent::Exit` on restart, and this
+/// flag is used to skip the system-terminate cleanup.
 static RESTART_REQUESTED: AtomicBool = AtomicBool::new(false);
 
 fn classify_exit_request(code: Option<i32>) -> ExitRequestAction {
@@ -2232,15 +2327,16 @@ fn classify_exit_request(code: Option<i32>) -> ExitRequestAction {
 }
 
 // ============================================================
-// 在应用主动退出前显式持久化窗口状态
+// Explicitly persist window state before the app exits on its own
 // ============================================================
 
 fn window_state_flags() -> StateFlags {
     StateFlags::POSITION | StateFlags::SIZE | StateFlags::MAXIMIZED
 }
 
-/// 当前应用的退出路径会拦截 `ExitRequested` 并最终直接 `std::process::exit(0)`，
-/// 这里需要在真正结束进程前手动落盘，避免 window-state 插件的默认退出钩子被绕过。
+/// The app's current exit path intercepts `ExitRequested` and eventually calls
+/// `std::process::exit(0)` directly, so the state must be flushed manually here before the process
+/// really ends, to avoid bypassing the window-state plugin's default exit hook.
 pub fn save_window_state_before_exit(app_handle: &tauri::AppHandle) {
     if let Err(err) = app_handle.save_window_state(window_state_flags()) {
         log::error!("退出前保存窗口状态失败: {err}");
@@ -2249,26 +2345,29 @@ pub fn save_window_state_before_exit(app_handle: &tauri::AppHandle) {
     }
 }
 
-/// 主动释放 single-instance 锁。
+/// Actively release the single-instance lock.
 ///
-/// macOS single-instance 使用 `/tmp/{identifier}.sock`。我们有若干路径会直接
-/// `std::process::exit(0)`，不会触发插件挂在 `RunEvent::Exit` 上的清理钩子。
-/// 重启前主动 destroy 可以避免新进程误连旧 listener 后自行退出。
+/// macOS single-instance uses `/tmp/{identifier}.sock`. We have several paths that call
+/// `std::process::exit(0)` directly, which does not trigger the cleanup hook the plugin attaches
+/// to `RunEvent::Exit`. Destroying it before a restart prevents the new process from connecting to
+/// the old listener and then exiting on its own.
 pub fn destroy_single_instance_lock(app_handle: &tauri::AppHandle) {
     #[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
     tauri_plugin_single_instance::destroy(app_handle);
 }
 
-/// 清理托盘图标、释放 single-instance 锁后重启当前应用。
+/// Restart the current app after cleaning up the tray icon and releasing the single-instance lock.
 ///
-/// 直接 spawn 新进程 + `exit(0)`（macOS 经 `open -n`，见 `relaunch_macos_bundle`），不经过事件
-/// 循环退出，因此 Tauri 内部的 `cleanup_before_exit` 和各插件的
-/// `RunEvent::Exit` 钩子都不会执行。需要的清理由调用方与本函数显式补偿：
-/// 窗口状态、代理/Live 恢复（调用方）；托盘图标、single-instance 锁（本函数）。
+/// It spawns a new process directly + `exit(0)` (on macOS via `open -n`, see
+/// `relaunch_macos_bundle`) without exiting through the event loop, so neither Tauri's internal
+/// `cleanup_before_exit` nor the plugins' `RunEvent::Exit` hooks run. The necessary cleanup is
+/// compensated explicitly by the caller and this function: window state and proxy/live restore
+/// (caller); tray icon and single-instance lock (this function).
 ///
-/// 有意不调 `AppHandle::cleanup_before_exit()`：它会在调用线程上 Drop 托盘
-/// 图标，而 macOS 的 NSStatusItem 操作要求主线程；`set_visible(false)` 走
-/// `run_item_main_thread` 代理，跨线程安全（见 `remove_tray_icon_before_exit`）。
+/// `AppHandle::cleanup_before_exit()` is intentionally not called: it drops the tray icon on the
+/// calling thread, while NSStatusItem operations on macOS require the main thread;
+/// `set_visible(false)` goes through the `run_item_main_thread` proxy and is safe across threads
+/// (see `remove_tray_icon_before_exit`).
 pub fn restart_process(app_handle: &tauri::AppHandle) -> ! {
     remove_tray_icon_before_exit(app_handle);
     destroy_single_instance_lock(app_handle);
@@ -2278,12 +2377,13 @@ pub fn restart_process(app_handle: &tauri::AppHandle) -> ! {
     tauri::process::restart(&env);
 }
 
-/// macOS 经 LaunchServices（`open -n`）启动新实例，成功即退出；失败时返回，
-/// 由调用方回落到 `tauri::process::restart`。
+/// macOS starts the new instance through LaunchServices (`open -n`) and exits on success; on
+/// failure it returns, and the caller falls back to `tauri::process::restart`.
 ///
-/// `tauri::process::restart` 直接 spawn 可执行文件。macOS 14 起应用激活是协作式的：
-/// 新进程的 `activateIgnoringOtherApps` 会被系统拒绝，窗口留在其它应用后面。
-/// 由当前前台应用请求 LaunchServices 启动，新实例才能拿到前台。
+/// `tauri::process::restart` spawns the executable directly. Since macOS 14 app activation is
+/// cooperative: the new process's `activateIgnoringOtherApps` is rejected by the system and the
+/// window stays behind other apps. Only when the current foreground app asks LaunchServices to
+/// launch it can the new instance get the foreground.
 #[cfg(target_os = "macos")]
 fn relaunch_macos_bundle(env: &tauri::Env) {
     let Ok(binary) = tauri::process::current_binary(env) else {
@@ -2333,32 +2433,34 @@ mod tests {
             assert!(!logged.contains(secret), "{logged}");
             assert!(logged.contains("line 1"), "{logged}");
         }
-        // 普通错误原样保留。
+        // Ordinary errors are kept as is.
         assert_eq!(error_for_log("供应商 a 不存在"), "供应商 a 不存在");
     }
 
     #[test]
     fn log_url_redaction_strips_credentials_and_query_keeps_path() {
-        // userinfo 与整个 query 剥离，path 保留用于诊断 base_url 配错。
+        // userinfo and the whole query are stripped; the path is kept to diagnose a wrong
+        // base_url.
         assert_eq!(
             redact_url_for_log(
                 "https://user:secret@example.com:8443/v1/models?key=top-secret&alt=sse"
             ),
             "https://example.com:8443/v1/models"
         );
-        // scheme-relative 保持形态，userinfo 去掉。
+        // scheme-relative keeps its form, userinfo is removed.
         assert_eq!(
             redact_url_for_log("//user:sk-secret@gw.example.com/v1"),
             "//gw.example.com/v1"
         );
-        // 无 scheme 的裸 userinfo。
+        // Bare userinfo without a scheme.
         assert_eq!(
             redact_url_for_log("user:sk-secret@gw.example.com/v1"),
             "gw.example.com/v1"
         );
-        // 无法解析为绝对 URL 时：丢 query，其余原样保留。
+        // When it cannot be parsed as an absolute URL: drop the query and keep the rest as is.
         assert_eq!(redact_url_for_log("not-a-url?token=secret"), "not-a-url");
-        // 不再对 path 段做“看起来像密钥”的形状猜测，正常路径完整保留。
+        // No more guessing by shape at whether a path segment "looks like a secret"; normal paths
+        // are kept intact.
         assert_eq!(
             redact_url_for_log("https://host.example/v1/models/gemini-2.5-pro"),
             "https://host.example/v1/models/gemini-2.5-pro"
@@ -2367,13 +2469,15 @@ mod tests {
 
     #[test]
     fn log_url_redaction_replaces_known_secret_values() {
-        // 精确匹配已知密钥值：无论它出现在 path 还是别处都被抹掉。
+        // Exact match of known secret values: they are erased whether they appear in the path or
+        // elsewhere.
         let secrets = vec!["k-9f3a7c2b1e".to_string()];
         assert_eq!(
             redact_url_for_log_with_secrets("https://gw.example.com/k-9f3a7c2b1e/v1", &secrets),
             "https://gw.example.com/[REDACTED]/v1"
         );
-        // 过短(<8)的已知值不参与子串脱敏，避免误伤 /v1/ 之类的正常路径。
+        // Known values that are too short (<8) do not take part in substring redaction, to avoid
+        // wrongly affecting normal paths such as /v1/.
         let short_secrets = vec!["api".to_string()];
         assert_eq!(
             redact_url_for_log_with_secrets("https://api.example.com/v1", &short_secrets),
@@ -2383,7 +2487,8 @@ mod tests {
 
     #[test]
     fn log_url_origin_drops_path_for_credential_in_path() {
-        // 没有已知密钥可脱敏时，凭据可能整个内嵌在 path，只记 origin。
+        // When there is no known secret to redact with, the credential may be entirely embedded
+        // in the path, so log only the origin.
         assert_eq!(
             redact_url_origin_for_log("https://gw.example.com/k-9f3a7c2b1e/v1"),
             "https://gw.example.com"

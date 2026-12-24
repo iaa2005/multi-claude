@@ -25,8 +25,9 @@ function pendingTotal(report: LegacyImportReport) {
 }
 
 /**
- * 从官方 CC Switch 的 ~/.cc-switch 补进本应用缺的数据：只加不改，导入前先备份数据库。
- * 没有 ~/.cc-switch 的机器上整块不显示。
+ * Fill in the data this app lacks from the official CC Switch's ~/.cc-switch:
+ * add only, never modify, and back up the database before importing. The whole
+ * block isn't shown on machines without ~/.cc-switch.
  */
 export function LegacyImportSection() {
   const { t } = useTranslation();
@@ -40,7 +41,7 @@ export function LegacyImportSection() {
     mutationFn: () => legacyImportApi.apply(),
     onSuccess: async (report) => {
       toast.success(t("settings.data.legacy.done", counts(report)));
-      // 供应商、用量、提示词、MCP、技能都可能变了
+      // Providers, usage, prompts, MCP and skills may all have changed
       await queryClient.invalidateQueries();
     },
     onError: (error) => {

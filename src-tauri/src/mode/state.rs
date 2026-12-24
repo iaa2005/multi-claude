@@ -1,14 +1,16 @@
-//! `live-state.json`：这台设备上每个应用的客户端文件状态。
+//! `live-state.json`: the client file state of each app on this device.
 //!
-//! - `mode`、`attached`、`proxy_route`、`contract`：直连 / 代理模式（`mode::controller`）；
-//! - `written`：MultiClaude 上次写进客户端文件、之后要按记录删掉的东西（Grok 的模型表）；
-//! - `stack`：代理模式的 Stack 模型（`mode::stack`）；
-//! - `pending`：一次写客户端文件的操作在发布前写下的意图，按文件记录写前、写后的
-//!   hash 和已备好的临时文件，崩溃后据此前滚或丢弃（`mode::operation`）。
+//! - `mode`, `attached`, `proxy_route`, `contract`: direct / proxy mode (`mode::controller`);
+//! - `written`: what MultiClaude last wrote into client files and must later delete according to
+//!   the record (Grok's model tables);
+//! - `stack`: Stack models of proxy mode (`mode::stack`);
+//! - `pending`: the intent written by a client file operation before publishing, recording per
+//!   file the hashes before and after the write and the prepared temp file, used after a crash to
+//!   roll forward or discard (`mode::operation`).
 //!
-//! 不认识的字段读写时原样保留。
+//! Unrecognized fields are preserved as is on read and write.
 //!
-//! 文件是设备本地的（0600，不同步），路径见 [`DeviceStore`]。
+//! The file is device-local (0600, not synced); see [`DeviceStore`] for the path.
 
 use std::collections::BTreeMap;
 use std::fs;
@@ -56,28 +58,33 @@ pub enum Mode {
     Proxy,
 }
 
-/// 进入代理时写进客户端文件的契约。
+/// The contract written into client files when entering the proxy.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Contract {
     pub version: u32,
-    /// 契约内容的摘要：切换路由时摘要相同，客户端文件就不用动。
+    /// Digest of the contract content: when changing route, if the digest is the same the client
+    /// files need no change.
     pub key: String,
-    /// 契约写进客户端的独有字段。退出代理时按它删除（值相同才删）：路由供应商的行之后可能
-    /// 被编辑过，不能到时再按行重新计算。
+    /// The exclusive fields the contract wrote into the client. Deleted according to this when
+    /// exiting the proxy (only if the value is the same): the routed provider's row may have been
+    /// edited since, so they can't be recomputed from the row at that point.
     #[serde(default, skip_serializing_if = "Map::is_empty")]
     pub exclusive: Map<String, Value>,
 }
 
-/// 一个应用的模式状态。
+/// One app's mode state.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct ModeState {
-    /// 没有值：这台设备还没运行过有双模式的版本，启动时按旧版遗留的接管状态定下来。
+    /// No value: this device has never run a version with dual modes, so it is determined at
+    /// startup from the takeover state left by the old version.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub mode: Option<Mode>,
-    /// 客户端文件当前是否指向代理。退出 MultiClaude 时分离、下次启动再接上。
+    /// Whether the client files currently point at the proxy. Detached when quitting MultiClaude
+    /// and attached again on the next startup.
     #[serde(default, skip_serializing_if = "is_false")]
     pub attached: bool,
-    /// 代理模式下路由到的供应商。和直连指针互相独立，退出代理时保留。
+    /// The provider routed to in proxy mode. Independent of the direct pointer, and kept when
+    /// exiting the proxy.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub proxy_route: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -93,40 +100,47 @@ impl ModeState {
         self.mode == Some(Mode::Proxy)
     }
 
-    /// 代理模式下路由到的就是 `id` 这家。
+    /// In proxy mode, the provider routed to is `id`.
     pub fn routes_to(&self, id: &str) -> bool {
         self.is_proxy() && self.proxy_route.as_deref() == Some(id)
     }
 }
 
-/// MultiClaude 上次写进客户端文件、切走时要按记录删掉的东西。
+/// What MultiClaude last wrote into client files and must delete according to the record when
+/// switching away.
 ///
-/// 不能按 live 现在的内容去找：客户端自己会改。Grok 的 `/settings` 会把 `models.default`
-/// 改成内置模型，按它找表就会漏删上一家的表；而 MultiClaude 默认的表名 `grok-4.5` 正好是
-/// 内置模型 ID，留下的表会覆盖内置模型，把官方请求连同第三方 Key 发到第三方地址。
+/// It can't be found from what live contains now: the client changes it itself. Grok's `/settings`
+/// changes `models.default` to a built-in model, and looking up the table by that would miss
+/// deleting the previous provider's table; and MultiClaude's default table name `grok-4.5` happens
+/// to be a built-in model ID, so a leftover table would override the built-in model and send
+/// official requests, along with the third-party key, to the third-party address.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct Written {
-    /// Grok Build `config.toml` 里 MultiClaude 写的 `[model."<名称>"]` 表。
+    /// The `[model."<名称>"]` tables (`<名称>` = name) MultiClaude wrote in Grok Build's
+    /// `config.toml`.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub tables: Vec<String>,
     #[serde(flatten)]
     pub extra: Map<String, Value>,
 }
 
-/// 代理模式的 Stack 模型：这些供应商的模型以带前缀的 id 发布给客户端，选中后请求直达那一家
-/// （`mode::stack`）。
+/// Stack models of proxy mode: the models of these providers are published to the client with
+/// prefixed ids, and selecting one sends requests straight to that provider (`mode::stack`).
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct StackState {
-    /// Stack 模式：代理模式下发布 Stack 模型、不做故障转移（界面上和路由模式二选一，见
-    /// `controller::enter`）。只在代理模式下有意义：每次进入代理时按用户选的模式写定，
-    /// 退出代理时不动，名单也留着。
+    /// Stack mode: in proxy mode, publish Stack models and do no failover (in the UI it is an
+    /// either-or with routing mode, see `controller::enter`). Only meaningful in proxy mode: it is
+    /// set according to the mode the user chose each time the proxy is entered, is left alone when
+    /// exiting the proxy, and the member list is kept too.
     #[serde(default, skip_serializing_if = "is_false")]
     pub enabled: bool,
-    /// 当前 Stack 里的供应商 id，按加入顺序。
+    /// Provider ids currently in the Stack, in the order they were added.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub members: Vec<String>,
-    /// key 登记簿：key → 供应商 id。一经分配永久归这家，移除成员、删除供应商都不回收：
-    /// 客户端会一直带着选中过的 id，key 改了指向，旧 id 就会被悄悄发到另一家。
+    /// Key registry: key → provider id. Once assigned, a key belongs to that provider forever and
+    /// is not reclaimed on removing the member or deleting the provider: clients keep carrying ids
+    /// that were once selected, and if a key were repointed, an old id would silently be sent to
+    /// another provider.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub keys: BTreeMap<String, String>,
     #[serde(flatten)]
@@ -138,7 +152,7 @@ impl StackState {
         !self.enabled && self.members.is_empty() && self.keys.is_empty() && self.extra.is_empty()
     }
 
-    /// 这家在登记簿里的 key。
+    /// This provider's key in the registry.
     pub fn key_of(&self, provider_id: &str) -> Option<&str> {
         self.keys
             .iter()
@@ -161,7 +175,8 @@ pub struct AppLiveState {
     pub proxy_route: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub contract: Option<Contract>,
-    /// 没有值：这台设备上还没有新版写过这个应用的文件（升级前旧版写的，按行推断）。
+    /// No value: no new version has written this app's files on this device yet (they were written
+    /// by an old version before the upgrade; infer from the row).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub written: Option<Written>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -198,38 +213,43 @@ impl AppLiveState {
     }
 }
 
-/// 操作名。用字符串而不是枚举，旧版本读到新版本写的操作名也能照常前滚或丢弃。
+/// Operation name. A string rather than an enum, so that an old version reading an operation name
+/// written by a new version can still roll it forward or discard it as usual.
 pub mod op {
-    /// 切换供应商（会改指针）。
+    /// Switch provider (changes the pointer).
     pub const SWITCH: &str = "switch";
-    /// 把当前供应商重新写进客户端文件（编辑、同步等）。
+    /// Write the current provider into client files again (editing, syncing etc.).
     pub const APPLY: &str = "apply";
-    /// 进入代理模式：客户端文件写成代理契约。
+    /// Enter proxy mode: client files are written as the proxy contract.
     pub const ENTER: &str = "enter";
-    /// 退出代理模式：客户端文件写回直连供应商。
+    /// Exit proxy mode: client files are written back to the direct provider.
     pub const EXIT: &str = "exit";
-    /// 退出 MultiClaude 时把客户端指回直连，模式不变。
+    /// Point the client back to direct when quitting MultiClaude; the mode is unchanged.
     pub const DETACH: &str = "detach";
-    /// 启动时把客户端重新指向代理。
+    /// Point the client at the proxy again at startup.
     pub const ATTACH: &str = "attach";
-    /// 代理模式下换路由（契约变了时同一操作里先改写客户端）。
+    /// Change route in proxy mode (if the contract changed, the client is rewritten first within
+    /// the same operation).
     pub const ROUTE: &str = "route";
-    /// 增删 Stack 模型（契约变了时同一操作里先改写客户端）。
+    /// Add or remove Stack models (if the contract changed, the client is rewritten first within
+    /// the same operation).
     pub const STACK: &str = "stack";
-    /// Codex 改用 MultiClaude 生成的模型目录（用户在 Stack 提示上点的）：一律重写客户端。
+    /// Codex switches to the model catalog generated by MultiClaude (clicked by the user on the
+    /// Stack notice): always rewrite the client.
     pub const CATALOG: &str = "catalog";
 }
 
-/// 一次操作的写前意图。
+/// The pre-write intent of one operation.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Pending {
     pub op: String,
     pub files: Vec<PendingFile>,
     #[serde(default)]
     pub target: PendingTarget,
-    /// 已经开始发布：换进第一个文件之前记下，所以只要有文件发布过它就一定在。发布过的
-    /// 文件之后可能又被客户端改掉（Codex 刷新登录），单看文件内容就分不出发布开始过没有，
-    /// 恢复时靠它决定前滚还是丢弃。
+    /// Publishing has started: recorded before swapping in the first file, so it is always present
+    /// once any file has been published. A published file may later be changed by the client again
+    /// (Codex refreshing the login), and then the file content alone can't tell whether publishing
+    /// had started; recovery relies on this to decide between rolling forward and discarding.
     #[serde(default, skip_serializing_if = "is_false")]
     pub published: bool,
 }
@@ -237,30 +257,33 @@ pub struct Pending {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct PendingFile {
     pub path: PathBuf,
-    /// 写前内容的 hash；`None` 表示写前文件不存在。
+    /// Hash of the content before the write; `None` means the file didn't exist before the write.
     pub pre: Option<String>,
-    /// 写后内容的 hash；`None` 表示这个操作要删掉它。
+    /// Hash of the content after the write; `None` means this operation deletes it.
     #[serde(default)]
     pub planned: Option<String>,
-    /// 已写好写后内容、等着 rename 的临时文件；删文件时没有。
+    /// The temp file already holding the post-write content and waiting for rename; none when
+    /// deleting a file.
     #[serde(default)]
     pub staged: Option<PathBuf>,
 }
 
-/// 文件都写完之后要落定的状态。
+/// The state to settle after all files are written.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct PendingTarget {
-    /// 直连指针：切换成功后当前供应商是谁。
+    /// Direct pointer: who the current provider is after a successful switch.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub pointer: Option<String>,
-    /// 模式状态：有值时整体替换这个应用的 mode、attached、proxy_route、contract。
+    /// Mode state: when present, replaces this app's mode, attached, proxy_route and contract as a
+    /// whole.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub state: Option<ModeState>,
-    /// 写入记录：有值时整体替换。
+    /// Write record: when present, replaced as a whole.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub written: Option<Written>,
-    /// Stack 模型：有值时整体替换这个应用的 `stack`（成员和登记簿一起）。不放进 `state`：
-    /// `state` 会整体替换，不认识 `stack` 的版本写下的 pending 前滚时就会把名单清空。
+    /// Stack models: when present, replaces this app's `stack` (members and registry together) as
+    /// a whole. Not put inside `state`: `state` is replaced as a whole, so rolling forward a
+    /// pending written by a version that doesn't know `stack` would empty the member list.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub stack: Option<StackState>,
     #[serde(flatten)]
@@ -268,7 +291,7 @@ pub struct PendingTarget {
 }
 
 impl PendingTarget {
-    /// 只改直连指针（`None` 表示不改）。
+    /// Change only the direct pointer (`None` means don't change).
     pub fn pointer(pointer: Option<String>) -> Self {
         Self {
             pointer,
@@ -276,7 +299,7 @@ impl PendingTarget {
         }
     }
 
-    /// 只落定模式状态。
+    /// Settle only the mode state.
     pub fn mode(state: ModeState) -> Self {
         Self {
             state: Some(state),
@@ -293,14 +316,15 @@ impl PendingTarget {
     }
 }
 
-/// 状态文件是所有应用共用的，读改写要串行。
+/// The state file is shared by all apps, so read-modify-write must be serialized.
 fn state_lock() -> &'static Mutex<()> {
     static LOCK: Mutex<()> = Mutex::new(());
     &LOCK
 }
 
-/// 读状态文件。不存在时是空状态；内容坏了就挪到一旁（`live-state.json.corrupt-<时间>`）
-/// 从空状态开始：这是 MultiClaude 自己的文件，里面只有未完成操作的意图。
+/// Read the state file. If it doesn't exist it is an empty state; if the content is corrupt, move
+/// it aside (`live-state.json.corrupt-<时间>`, `<时间>` = time) and start from an empty state: this is
+/// MultiClaude's own file and holds only the intents of unfinished operations.
 pub fn load(store: &DeviceStore) -> Result<LiveState, AppError> {
     let path = store.state_path();
     let bytes = match fs::read(&path) {
@@ -329,7 +353,7 @@ fn save(store: &DeviceStore, state: &LiveState) -> Result<(), AppError> {
     stage_write(&store.state_path(), &bytes, Some(0o600), true)?.commit()
 }
 
-/// 读改写状态文件。
+/// Read-modify-write the state file.
 pub fn update<R>(
     store: &DeviceStore,
     change: impl FnOnce(&mut LiveState) -> R,
@@ -360,8 +384,8 @@ pub fn set_pending(
     })
 }
 
-/// 这个应用的模式状态。
-/// 几个应用的模式状态，状态文件只读一次。
+/// This app's mode state.
+/// The mode state of several apps, reading the state file only once.
 pub fn mode_states<const N: usize>(
     store: &DeviceStore,
     apps: [&str; N],
@@ -382,7 +406,7 @@ pub fn mode_state(store: &DeviceStore, app: &str) -> Result<ModeState, AppError>
     Ok(mode)
 }
 
-/// 这个应用的写入记录；`None` 表示新版还没写过。
+/// This app's write record; `None` means the new version hasn't written yet.
 pub fn written(store: &DeviceStore, app: &str) -> Result<Option<Written>, AppError> {
     let _guard = state_lock().lock().unwrap_or_else(|e| e.into_inner());
     Ok(load(store)?
@@ -391,7 +415,7 @@ pub fn written(store: &DeviceStore, app: &str) -> Result<Option<Written>, AppErr
         .and_then(|state| state.written.clone()))
 }
 
-/// 这个应用的 Stack 模型（成员和 key 登记簿）。
+/// This app's Stack models (members and key registry).
 pub fn stack(store: &DeviceStore, app: &str) -> Result<StackState, AppError> {
     let _guard = state_lock().lock().unwrap_or_else(|e| e.into_inner());
     Ok(load(store)?
@@ -401,7 +425,8 @@ pub fn stack(store: &DeviceStore, app: &str) -> Result<StackState, AppError> {
         .unwrap_or_default())
 }
 
-/// 这个应用在 Stack 模式（代理模式且 Stack 模式开着），状态文件只读一次。
+/// Whether this app is in Stack mode (proxy mode with Stack mode on), reading the state file only
+/// once.
 pub fn stack_mode(store: &DeviceStore, app: &str) -> Result<bool, AppError> {
     let _guard = state_lock().lock().unwrap_or_else(|e| e.into_inner());
     Ok(load(store)?
@@ -410,7 +435,7 @@ pub fn stack_mode(store: &DeviceStore, app: &str) -> Result<bool, AppError> {
         .is_some_and(|state| state.mode == Some(Mode::Proxy) && state.stack.enabled))
 }
 
-/// 有未完成操作的应用。
+/// Apps with unfinished operations.
 pub fn apps_with_pending(store: &DeviceStore) -> Result<Vec<String>, AppError> {
     let _guard = state_lock().lock().unwrap_or_else(|e| e.into_inner());
     Ok(load(store)?

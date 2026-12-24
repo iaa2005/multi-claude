@@ -1,8 +1,10 @@
-//! 「备份与恢复」页的备份占用总览：列出 MultiClaude 在本机留下的各类备份、
-//! 它们的位置与大小，由用户自己决定删不删。
+//! Backup usage overview for the "备份与恢复" (Backup & Restore) page: lists the kinds of backups
+//! MultiClaude has left on this machine, with their locations and sizes, and lets the user decide
+//! whether to delete them.
 //!
-//! 安全边界：前端只能传类别 id，路径一律由这里按写入方的口径算出，绝不接收
-//! 前端给的路径；删除也只删该类别自己的目录或按文件名匹配到的文件。
+//! Security boundary: the frontend can only pass a category id; paths are always computed here
+//! according to the writers' rules, and paths given by the frontend are never accepted. Deletion
+//! also only removes that category's own directory or the files matched by file name.
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -19,24 +21,26 @@ use crate::live::engine::DeviceStore;
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct BackupLocation {
-    /// 类别 id，前端据此取文案；删除 / 显示也只认它。
+    /// Category id; the frontend picks the text by it; delete / reveal also accept only it.
     pub id: String,
-    /// 在文件管理器里显示的位置（目录）。
+    /// Location (directory) shown in the file manager.
     pub path: String,
     pub size_bytes: u64,
-    /// 条目数：整目录类别是顶层条目数（如迁移代数、Skill 备份个数），
-    /// 按文件匹配的类别是匹配到的文件数。
+    /// Number of entries: for whole-directory categories it is the number of top-level entries
+    /// (e.g. migration generations, number of Skill backups); for categories matched by file it is
+    /// the number of matched files.
     pub item_count: u64,
     pub last_modified: Option<String>,
-    /// 数据库备份在上方列表逐个管理，这里不提供整类删除。
+    /// Database backups are managed one by one in the list above; whole-category deletion is not
+    /// offered here.
     pub deletable: bool,
 }
 
 #[derive(Clone, Copy)]
 enum Scope {
-    /// 整个目录都是这一类备份。
+    /// The whole directory belongs to this kind of backup.
     WholeDir,
-    /// 目录下文件名匹配的文件。
+    /// Files in the directory whose names match.
     Files(fn(&str) -> bool),
 }
 
@@ -50,7 +54,8 @@ struct Category {
 fn categories() -> Vec<Category> {
     let app_dir = get_app_config_dir();
     let app_backups = app_dir.join("backups");
-    // 写入引擎与旧版接管备份按设备目录落盘（不受 app_config_dir 覆盖影响）。
+    // Write engine and old-version takeover backups are written to disk by device directory (not
+    // affected by the app_config_dir override).
     let device_backups = get_home_dir()
         .join(crate::config::APP_CONFIG_DIR_NAME)
         .join("backups");
@@ -100,7 +105,8 @@ fn categories() -> Vec<Category> {
         files("envVars", env_backups, |name| {
             name.starts_with("env-backup-") && name.ends_with(".json")
         }),
-        // 以下为旧版本遗留，当前版本不再读写。
+        // The following are left over from old versions and are no longer read or written by the
+        // current version.
         files("legacyConfigBackups", app_backups, |name| {
             name.starts_with("backup_") && name.ends_with(".json")
         }),
@@ -130,7 +136,7 @@ impl Usage {
     }
 }
 
-/// 递归累加目录大小；不跟随符号链接，避免把链接目标算进来。
+/// Recursively add up directory size; do not follow symlinks, to avoid counting link targets.
 fn walk(path: &Path, usage: &mut Usage) {
     let Ok(meta) = fs::symlink_metadata(path) else {
         return;
@@ -146,7 +152,8 @@ fn walk(path: &Path, usage: &mut Usage) {
     }
 }
 
-/// 目录（或文件）的总字节数，口径同各备份位置的统计。
+/// Total bytes of a directory (or file), using the same rule as the statistics for each backup
+/// location.
 pub(crate) fn path_size(path: &Path) -> u64 {
     let mut usage = Usage::default();
     walk(path, &mut usage);
@@ -189,7 +196,8 @@ fn measure(category: &Category) -> Usage {
     usage
 }
 
-/// 列出本机存在的备份位置（没有内容的类别不返回，数据库备份除外）。
+/// List the backup locations that exist on this machine (categories without content are not
+/// returned, except database backups).
 pub fn list_locations() -> Vec<BackupLocation> {
     categories()
         .into_iter()
@@ -217,7 +225,8 @@ pub fn list_locations() -> Vec<BackupLocation> {
         .collect()
 }
 
-/// 数据库备份沿用上方列表的口径（拿备份文件锁），两处数字保持一致。
+/// Database backups follow the rule of the list above (take the backup file lock), so the numbers
+/// in both places stay consistent.
 fn database_usage() -> Usage {
     let mut usage = Usage::default();
     if let Ok(entries) = Database::list_backups() {
@@ -239,7 +248,7 @@ fn find(id: &str) -> Result<Category, AppError> {
         .ok_or_else(|| AppError::InvalidInput(format!("未知的备份类别: {id}")))
 }
 
-/// 删除一类备份，返回释放的字节数。
+/// Delete one category of backups and return the number of bytes freed.
 pub fn delete_location(id: &str) -> Result<u64, AppError> {
     let category = find(id)?;
     if !category.deletable {
@@ -247,8 +256,9 @@ pub fn delete_location(id: &str) -> Result<u64, AppError> {
             "备份类别 {id} 不支持整体删除"
         )));
     }
-    // 与写这些目录的操作串行：Codex 迁移 / 还原正在写备份时不能抽掉目录；
-    // Skill 卸载、恢复同样持有 Skills 状态锁。
+    // Serialized with the operations that write these directories: the directory must not be
+    // pulled away while Codex migration / restore is writing a backup; Skill uninstall and
+    // restore likewise hold the Skills state lock.
     let _codex_guard = id
         .starts_with("codex")
         .then(codex_history_migration::lock_history_op_for_backup_cleanup);
@@ -274,7 +284,7 @@ pub fn delete_location(id: &str) -> Result<u64, AppError> {
     Ok(freed)
 }
 
-/// 在文件管理器中显示该类备份所在的目录。
+/// Show the directory containing this category of backups in the file manager.
 pub fn location_dir(id: &str) -> Result<PathBuf, AppError> {
     let category = find(id)?;
     if !category.dir.exists() {

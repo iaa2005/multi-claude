@@ -1,32 +1,43 @@
-//! Codex 官方做路由、又发布了 Stack 模型时，目录里的官方模型行。
+//! Official model rows in the catalog when Codex official is the route and Stack models are
+//! published.
 //!
-//! 写了 `model_catalog_json` 之后 Codex 只认文件里的模型，也不再刷新自己的模型列表
-//! （codex-rs `StaticModelsManager` 忽略刷新策略），所以要把官方模型写全。来源依次是：
+//! After `model_catalog_json` is written, Codex only recognizes the models in the file and no
+//! longer refreshes its own model list (codex-rs `StaticModelsManager` ignores the refresh
+//! policy), so the official models must be listed in full. Sources in order:
 //!
-//! 1. 自己拉的官方列表（`chatgpt.com/backend-api/codex/models`）：唯一在写了目录之后还能
-//!    更新的来源，身份和版本都能核对。按「工作区 ID + 用户身份」分条缓存在
-//!    `~/.cc-switch/codex-official-models.json`；
-//! 2. 本机 Codex 自带的列表（`codex debug models --bundled`）：和账号无关，可能缺账号专属
-//!    的模型。
+//! 1. The official list fetched by us (`chatgpt.com/backend-api/codex/models`): the only source
+//!    that can still update after the catalog is written, and whose identity and version can be
+//!    verified. Cached per entry keyed by "workspace ID + user identity" in
+//!    `~/.cc-switch/codex-official-models.json`;
+//! 2. The list bundled with the local Codex (`codex debug models --bundled`): independent of the
+//!    account, may lack account-exclusive models.
 //!
-//! 不用 `~/.codex/models_cache.json`：它是哪个账号、哪个版本写的，MultiClaude 证明不了。
+//! `~/.codex/models_cache.json` is not used: MultiClaude cannot prove which account and which
+//! version wrote it.
 //!
-//! 服务端按 `client_version` 裁剪列表，版本取本机在用的 Codex 里最新的那个（见
-//! [`newest_codex_version`]）。一个来源里没有一条能在模型选择器里选的模型（`visibility`
-//! 都不是 `list`）就不算合格：照写的话官方模型全被藏起来，选择器里只剩第三方的（#8014）。
+//! The server trims the list by `client_version`, so take the version of the newest Codex in use
+//! on this machine (see [`newest_codex_version`]). A source without a single model that can be
+//! chosen in the model picker (no `visibility` is `list`) does not qualify: written as is, all
+//! official models would be hidden and only third-party ones left in the picker (#8014).
 //!
-//! 凭据取自操作之后 Codex 实际会用的登录（目标登录，见 `codex_direct`）。托管账号的
-//! token 归 MultiClaude 管，照常取；其余登录只读、绝不刷新：refresh token 会轮换，MultiClaude
-//! 刷新了，Codex 手里那份就作废，用户会被登出。token 过期或被拒时退回自带列表，等 Codex
-//! 自己刷新。
+//! Credentials are taken from the login Codex will actually use after the operation (the target
+//! login, see `codex_direct`). Managed account tokens are managed by MultiClaude and fetched as
+//! usual; other logins are read only and never refreshed: refresh tokens rotate, and if
+//! MultiClaude refreshed one, the copy in Codex's hands would be invalidated and the user logged
+//! out. When a token is expired or rejected, fall back to the bundled list and wait for Codex to
+//! refresh it itself.
 //!
-//! 缓存分两个问题：**能不能用**看身份和本机 Codex 版本；**新不新**看 `fetched_at` 是否在
-//! 6 小时内。切换时能用而过期的条目先照用，同时在后台刷新，不在切换锁里等网络；后台另有
-//! 启动时和每 15 分钟一次的检查（`controller::check_codex_official_models`）。
+//! The cache answers two questions: **usability** depends on identity and local Codex version;
+//! **freshness** depends on whether `fetched_at` is within 6 hours. On switching, usable but
+//! expired entries are used first while refreshing in the background, without waiting for the
+//! network inside the switch lock; in addition there is a background check at startup and every 15
+//! minutes (`controller::check_codex_official_models`).
 //!
-//! 刷新存进了变化的列表之后，客户端文件要按它重写。重写可能失败（登录恰好变了、
-//! `config.toml` 暂时解析不了），而缓存这时已经是新的，之后的刷新只会得到 304 或同样的
-//! 列表。所以「客户端落后于缓存」单独记一个标记，重写成功才清掉，每个检查点都看它。
+//! After a refresh stores a changed list, the client files must be rewritten from it. The rewrite
+//! may fail (the login happens to change, or `config.toml` is temporarily unparseable), while the
+//! cache is already new, so later refreshes only get 304 or the same list. So "the client lags
+//! behind the cache" is recorded as a separate flag, cleared only when the rewrite succeeds, and
+//! every checkpoint looks at it.
 
 use std::cmp::Ordering as CmpOrdering;
 use std::collections::BTreeMap;
@@ -50,30 +61,34 @@ use crate::services::subscription::{
 };
 
 pub(crate) const CACHE_FILENAME: &str = "codex-official-models.json";
-/// 离 `fetched_at` 不到这么久算新的。目录只在 Codex 启动时读，刷新得再勤也要重启才看得到。
+/// Fresh if within this long of `fetched_at`. The catalog is only read when Codex starts, so
+/// however often it is refreshed, a restart is needed to see it.
 const FRESH_FOR: Duration = Duration::from_secs(6 * 60 * 60);
 const FETCH_TIMEOUT: Duration = Duration::from_secs(10);
 const MAX_BODY_BYTES: usize = 16 * 1024 * 1024;
-/// 后台检查的间隔（只读缓存文件；过期了才联网）。
+/// Interval of the background check (only reads the cache file; goes to the network only if
+/// expired).
 pub(crate) const CHECK_EVERY: Duration = Duration::from_secs(15 * 60);
-/// 取版本时看 Codex 最近创建的这么多个线程：够覆盖最近用过的各个客户端，又不让早已
-/// 升级掉的版本混进来。
+/// When determining the version, look at this many threads Codex created most recently: enough to
+/// cover the clients used recently, without letting long-upgraded versions mix in.
 const RECENT_THREADS: u32 = 20;
 
-/// 取官方列表用的登录。
+/// The login used to fetch the official list.
 #[derive(Clone)]
 pub(crate) struct OfficialLogin {
-    /// `<工作区 ID>|<用户身份>`。`tokens.account_id` 是 ChatGPT 工作区 ID，同一工作区的
-    /// 不同用户共用它，单靠它分不出人；用户身份取 id_token 的 `sub`，跨 token 刷新不变。
+    /// `<workspace ID>|<user identity>`. `tokens.account_id` is the ChatGPT workspace ID, shared
+    /// by different users of the same workspace, so it alone cannot tell people apart; the user
+    /// identity is the `sub` of id_token, unchanged across token refreshes.
     pub identity: String,
     access_token: String,
     account_id: String,
 }
 
 impl OfficialLogin {
-    /// 从登录 JSON 取：要有有效的 access token、工作区 ID 和稳定的用户身份。取不到稳定
-    /// 用户身份（没有 id_token，或里面没有 `sub`）时不拉取，和 Codex「身份不可用就不复用
-    /// 缓存」同一取向。
+    /// Taken from the login JSON: needs a valid access token, a workspace ID and a stable user
+    /// identity. When no stable user identity is available (no id_token, or no `sub` in it), do
+    /// not fetch, the same approach as Codex's "do not reuse the cache when the identity is
+    /// unavailable".
     pub fn of(auth: &Value) -> Result<Self, OfficialSkip> {
         let (access_token, account_id, status, _) = parse_codex_credentials_json(&auth.to_string());
         match status {
@@ -97,27 +112,28 @@ impl OfficialLogin {
     }
 }
 
-/// 一次拉取的结果。
+/// Result of one fetch.
 pub(crate) enum Fetch {
     Models {
         models: Vec<Value>,
         etag: Option<String>,
     },
-    /// 304：列表没变。
+    /// 304: the list did not change.
     NotModified,
     Failed(String),
 }
 
-/// 拉一次官方列表：登录、Codex 版本、上次的 etag。
+/// Fetch the official list once: login, Codex version, last etag.
 pub(crate) type FetchFn = dyn Fn(&OfficialLogin, &str, Option<&str>) -> Fetch + Send + Sync;
 
-/// 外部依赖：本机 Codex 版本、官方接口、Codex 自带的列表、钥匙串、时钟。测试里换成假的。
+/// External dependencies: local Codex version, official endpoint, Codex's bundled list, keychain,
+/// clock. Replaced with fakes in tests.
 pub(crate) struct Env {
     pub codex_version: Box<dyn Fn() -> Option<String> + Send + Sync>,
     pub fetch: Box<FetchFn>,
     pub bundled: Box<dyn Fn() -> Result<Vec<Value>, BundledSkip> + Send + Sync>,
     pub keychain: Box<dyn Fn() -> CodexKeychainLogin + Send + Sync>,
-    /// Unix 秒。
+    /// Unix seconds.
     pub now: Box<dyn Fn() -> u64 + Send + Sync>,
 }
 
@@ -181,8 +197,9 @@ pub(crate) fn reset_test_env() {
         .unwrap_or_else(|poisoned| poisoned.into_inner()) = None;
 }
 
-/// 服务端按版本过滤列表：报低了少模型（`0.60.0` 返回 0 条），报高了会列出本机驱动不了的
-/// 模型。拿不到版本就不请求，不编一个默认值。
+/// The server filters the list by version: reporting too low gives fewer models (`0.60.0` returns
+/// 0), reporting too high lists models the local machine cannot drive. If the version cannot be
+/// obtained, do not request and do not make up a default.
 fn usable_version(version: &str) -> bool {
     let version = version.trim();
     let core = version.split(['-', '+']).next().unwrap_or_default();
@@ -194,11 +211,13 @@ fn usable_version(version: &str) -> bool {
         && core.split('.').any(|part| part.bytes().any(|b| b != b'0'))
 }
 
-/// 本机在用的 Codex 里最新的版本：PATH 上的 `codex`，和 Codex 最近创建的线程记下的版本
-/// （每个线程带创建它的客户端的 `cli_version`）。桌面版、编辑器插件自带的 Codex 不在 PATH
-/// 上，只装桌面版的人 PATH 上又常留着早年装的旧 CLI：只看它，`0.140` 及更早拉到的官方
-/// 模型全是隐藏的。目录是各个客户端共用的，按最新的拉；更旧的客户端读到驱动不了的模型时
-/// 该升级。
+/// The newest version among the Codex installs in use on this machine: the `codex` on PATH, and
+/// the versions recorded in threads Codex created recently (each thread carries the `cli_version`
+/// of the client that created it). The Codex bundled with the desktop app and editor extensions is
+/// not on PATH, and people who only installed the desktop app often still have an old CLI from
+/// years ago on PATH: looking only at it, all official models fetched by `0.140` and earlier are
+/// hidden. The catalog is shared by all clients, so fetch by the newest; older clients that read
+/// models they cannot drive should be upgraded.
 fn newest_codex_version(path: Option<String>, threads: Vec<String>) -> Option<String> {
     path.into_iter()
         .chain(threads)
@@ -207,8 +226,9 @@ fn newest_codex_version(path: Option<String>, threads: Vec<String>) -> Option<St
         .max_by(|a, b| compare_versions(a, b))
 }
 
-/// 按 semver 比较 Codex 版本：先比数字段，同一版本的预发布（`-alpha.2`）比正式版旧，
-/// 预发布之间逐段比（数字段按数值）。`+` 之后的构建信息不参与比较。
+/// Compares Codex versions by semver: numeric segments first; a prerelease (`-alpha.2`) of the
+/// same version is older than the release; prereleases are compared segment by segment (numeric
+/// segments by value). Build information after `+` does not take part.
 fn compare_versions(a: &str, b: &str) -> CmpOrdering {
     fn split(version: &str) -> (Vec<u64>, Option<&str>) {
         let version = version.split('+').next().unwrap_or_default();
@@ -254,7 +274,8 @@ fn compare_versions(a: &str, b: &str) -> CmpOrdering {
     })
 }
 
-/// Codex 最近创建的线程记下的客户端版本（各个 state DB 合起来）。读不了就是空的。
+/// Client versions recorded in threads Codex created recently (merged across state DBs). Empty if
+/// unreadable.
 fn recent_thread_versions() -> Vec<String> {
     let config_text = read_codex_config_text().unwrap_or_default();
     codex_state_db_paths(&get_codex_config_dir(), &config_text)
@@ -270,7 +291,8 @@ fn thread_versions(db_path: &Path) -> Vec<String> {
             db_path,
             rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY | rusqlite::OpenFlags::SQLITE_OPEN_NO_MUTEX,
         )?;
-        // Codex 运行时一直开着这个库，写的时候不等一会儿就读不到。
+        // Codex keeps this database open while running, so without waiting a little during writes
+        // it cannot be read.
         conn.busy_timeout(Duration::from_secs(2))?;
         let has_columns = Database::has_column(&conn, "threads", "cli_version").unwrap_or(false)
             && Database::has_column(&conn, "threads", "created_at").unwrap_or(false);
@@ -295,7 +317,7 @@ fn thread_versions(db_path: &Path) -> Vec<String> {
     })
 }
 
-/// 系统钥匙串里 Codex 的登录（`cli_auth_credentials_store` 为 keyring / auto 时）。
+/// Codex's login in the system keychain (when `cli_auth_credentials_store` is keyring / auto).
 pub(crate) fn keychain_login() -> CodexKeychainLogin {
     (env().keychain)()
 }
@@ -321,7 +343,7 @@ fn fetch_models(login: &OfficialLogin, version: &str, etag: Option<&str>) -> Fet
                 Ok(response) => response,
                 Err(error) => return Fetch::Failed(format!("网络错误: {error}")),
             };
-            // 被重定向到别处（登录页之类）不算数。
+            // Being redirected elsewhere (such as to a login page) does not count.
             if response.url().host_str() != Some("chatgpt.com") {
                 return Fetch::Failed(format!("被重定向到 {}", response.url()));
             }
@@ -356,21 +378,23 @@ fn fetch_models(login: &OfficialLogin, version: &str, etag: Option<&str>) -> Fet
         .unwrap_or_else(|_| Fetch::Failed("拉取线程异常退出".to_string()))
 }
 
-/// 缓存里一个身份的条目。
+/// The cache entry of one identity.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 struct Entry {
-    /// Unix 秒：只按数据本身的年龄判断新旧，和 MultiClaude 运行了多久无关。
+    /// Unix seconds: freshness is judged only by the age of the data itself, independent of how
+    /// long MultiClaude has been running.
     fetched_at: u64,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     etag: Option<String>,
     client_version: String,
-    /// 服务端返回的原样（用的时候再补字段、校验）。
+    /// As returned by the server (fields are filled in and validated at use time).
     models: Vec<Value>,
 }
 
 type Cache = BTreeMap<String, Entry>;
 
-/// 缓存文件的读改写只在一个线程里做（切换和后台刷新会同时写）。
+/// Read-modify-write of the cache file is done by one thread only (switching and background
+/// refresh write concurrently).
 fn cache_lock() -> &'static Mutex<()> {
     static LOCK: OnceLock<Mutex<()>> = OnceLock::new();
     LOCK.get_or_init(|| Mutex::new(()))
@@ -402,7 +426,7 @@ fn store_entry(identity: &str, entry: Entry) {
     }
 }
 
-/// 这个身份、这个版本能用的条目。
+/// The entry usable for this identity and this version.
 fn usable_entry(identity: &str, version: &str) -> Option<Entry> {
     read_cache()
         .remove(identity)
@@ -413,14 +437,16 @@ fn is_fresh(entry: &Entry, now: u64) -> bool {
     now.saturating_sub(entry.fetched_at) < FRESH_FOR.as_secs()
 }
 
-/// 目录里官方行的来源。
+/// Source of the official rows in the catalog.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) enum NativeRows {
-    /// 官方列表。`identity` 是取它用的登录：拿写锁后要和实际的目标登录核对。
+    /// Official list. `identity` is the login used to fetch it: after taking the write lock it
+    /// must be checked against the actual target login.
     Fetched { identity: String, rows: Vec<Value> },
-    /// Codex 自带的列表：官方列表暂未取到。
+    /// The list bundled with Codex: the official list is not yet available.
     Bundled { rows: Vec<Value> },
-    /// 两个来源都没有合格数据：不写目录，Stack 模型暂不可用。
+    /// Neither source has qualifying data: no catalog is written, and Stack models are temporarily
+    /// unavailable.
     Unavailable,
 }
 
@@ -440,26 +466,27 @@ impl NativeRows {
     }
 }
 
-/// 没用上官方列表的原因（界面提示和日志用）。
+/// Why the official list was not used (for UI hints and logs).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum OfficialSkip {
-    /// 操作之后 Codex 没有能用的 ChatGPT 登录（没登录、用 API Key 登录、钥匙串读不出、
-    /// 登录只存在内存里）。
+    /// After the operation Codex has no usable ChatGPT login (not logged in, logged in with an API
+    /// Key, keychain unreadable, or login only in memory).
     NoLogin,
-    /// 登录超过 8 天没刷新，access token 多半已过期，等 Codex 自己刷新。
+    /// The login has not been refreshed for more than 8 days; the access token has most likely
+    /// expired; wait for Codex to refresh it.
     LoginStale,
-    /// 登录里缺工作区 ID 或用户身份（`sub`）。
+    /// The login lacks the workspace ID or user identity (`sub`).
     LoginIncomplete,
-    /// 拿不到本机 Codex 的版本（PATH 上没有 `codex`，也还没有线程记录）。
+    /// The local Codex version cannot be obtained (no `codex` on PATH, and no thread records yet).
     NoVersion,
-    /// 联网拉取失败（网络、HTTP 错误、被重定向）。
+    /// Network fetch failed (network, HTTP error, redirected).
     FetchFailed,
-    /// 拉到了，但列表不合格（缺必填字段或指令字段）。
+    /// Fetched, but the list does not qualify (missing required fields or instruction fields).
     InvalidList,
 }
 
 impl OfficialSkip {
-    /// 给前端的原因码（`provider.officialModelsReason.<码>`）。
+    /// Reason code for the frontend (`provider.officialModelsReason.<code>`).
     pub fn code(self) -> &'static str {
         match self {
             Self::NoLogin => "noLogin",
@@ -485,19 +512,19 @@ impl std::fmt::Display for OfficialSkip {
     }
 }
 
-/// 没用上 Codex 自带列表的原因。
+/// Why the list bundled with Codex was not used.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum BundledSkip {
-    /// 本机找不到 Codex 命令行。
+    /// The Codex command line cannot be found on this machine.
     NoCli,
-    /// 找到了命令行，但没跑出列表。
+    /// The command line was found, but it did not produce a list.
     CliFailed,
-    /// 跑出来了，但不合格或者没有一条能选的模型。
+    /// It produced one, but it does not qualify or has no selectable model.
     NothingUsable,
 }
 
 impl BundledSkip {
-    /// 给前端的原因码（`provider.officialModelsReason.<码>`）。
+    /// Reason code for the frontend (`provider.officialModelsReason.<code>`).
     pub fn code(self) -> &'static str {
         match self {
             Self::NoCli => "noCli",
@@ -517,7 +544,7 @@ impl std::fmt::Display for BundledSkip {
     }
 }
 
-/// 最近一次切换用的是哪种来源（界面提示用）。没用上的来源带着原因。
+/// Which source the latest switch used (for UI hints). Unused sources carry their reasons.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum NativeSource {
     Fetched,
@@ -526,8 +553,10 @@ pub enum NativeSource {
         official: OfficialSkip,
         bundled: BundledSkip,
     },
-    /// 拉到的官方列表里没有一条能选的模型：本机 Codex 太旧，服务端只回了隐藏条目。官方
-    /// 行退回自带列表（也没有能选的就不写目录），界面提示升级 Codex。
+    /// The fetched official list has no selectable model: the local Codex is too old, and the
+    /// server returned only hidden entries. The official rows fall back to the bundled list (and
+    /// no catalog is written if it has no selectable ones either), and the UI suggests upgrading
+    /// Codex.
     Outdated,
 }
 
@@ -542,7 +571,8 @@ pub(crate) fn last_source() -> Option<NativeSource> {
         .unwrap_or_else(|poisoned| poisoned.into_inner())
 }
 
-/// 最近一次写目录时官方列表没用上（登录过期、拿不到版本、拉取失败……）。
+/// The official list was not used the last time the catalog was written (login expired, no
+/// version, fetch failed...).
 fn fell_back_from_official() -> bool {
     matches!(
         last_source(),
@@ -550,9 +580,11 @@ fn fell_back_from_official() -> bool {
     )
 }
 
-/// 切换时（拿着切换锁、在写锁之前）按目标登录取官方行。能用而新的条目直接用；能用而
-/// 过期的先照用、后台刷新；没有能用的就联网拉一次（10 秒），拉不到退回自带列表。
-/// `login` 取不到时带着原因，和自带列表的失败原因一起记进 [`last_source`]。
+/// On switching (holding the switch lock, before the write lock), gets official rows by the target
+/// login. A usable and fresh entry is used directly; a usable but expired one is used first and
+/// refreshed in the background; with none usable, fetch once over the network (10 seconds), and
+/// fall back to the bundled list if that fails. When `login` cannot be obtained, its reason is
+/// recorded in [`last_source`] together with the failure reason of the bundled list.
 pub(crate) fn rows_for_switch(login: &Result<OfficialLogin, OfficialSkip>) -> NativeRows {
     let env = env();
     let official = match login {
@@ -587,15 +619,17 @@ pub(crate) fn rows_for_switch(login: &Result<OfficialLogin, OfficialSkip>) -> Na
     rows
 }
 
-/// 能用的官方列表。
+/// A usable official list.
 enum Official {
     Listed(NativeRows),
-    /// 列表合格，但没有一条能在模型选择器里选（版本太旧时服务端只回隐藏条目）。
+    /// The list qualifies, but none of its models can be chosen in the model picker (when the
+    /// version is too old the server returns only hidden entries).
     NothingListed,
 }
 
-/// 至少有一行能在模型选择器里选（Codex 的 `show_in_picker` 就是 `visibility == list`）。
-/// 全是隐藏行的列表写进目录，官方模型在选择器里一个都看不到。
+/// At least one row can be chosen in the model picker (Codex's `show_in_picker` is `visibility ==
+/// list`). A list of only hidden rows written into the catalog would show no official model in the
+/// picker.
 fn has_listed_model(rows: &[Value]) -> bool {
     rows.iter()
         .any(|row| row.get("visibility").and_then(Value::as_str) == Some("list"))
@@ -619,8 +653,10 @@ fn official_rows(env: &Env, login: &OfficialLogin) -> Result<Official, OfficialS
         let fresh = is_fresh(&entry, now);
         if let Some(rows) = normalize_codex_native_rows(entry.models) {
             if !fresh {
-                // 同一身份、同一版本的旧列表最多少几个新模型，比自带列表准。刷新带的是
-                // 这次的目标登录：切换还没落定，事后重新预测会得到切换前的登录。
+                // An old list of the same identity and version is missing at most a few new
+                // models, and is more accurate than the bundled list. The refresh carries this
+                // run's target login: the switch has not settled yet, and predicting again
+                // afterwards would give the pre-switch login.
                 spawn_refresh(login.clone(), version.clone());
             }
             return Ok(listed(rows));
@@ -633,7 +669,8 @@ fn official_rows(env: &Env, login: &OfficialLogin) -> Result<Official, OfficialS
                 log::warn!("Codex 官方模型列表不合格（缺必填字段或指令字段），改用自带列表");
                 OfficialSkip::InvalidList
             })?;
-            // 没有可选模型的列表也存：同一版本再拉还是这样，不必每次切换都等网络。
+            // A list without selectable models is also stored: fetching the same version again
+            // gives the same, so every switch need not wait for the network.
             store_entry(
                 &login.identity,
                 Entry {
@@ -645,7 +682,7 @@ fn official_rows(env: &Env, login: &OfficialLogin) -> Result<Official, OfficialS
             );
             Ok(listed(rows))
         }
-        // 没带 etag，不该收到 304。
+        // No etag was sent, so 304 should not be received.
         Fetch::NotModified => Err(OfficialSkip::FetchFailed),
         Fetch::Failed(error) => {
             log::warn!("拉取 Codex 官方模型列表失败，改用自带列表: {error}");
@@ -662,12 +699,15 @@ fn bundled_rows(env: &Env) -> Result<NativeRows, BundledSkip> {
         .ok_or(BundledSkip::NothingUsable)
 }
 
-/// 刷新一个身份的条目：一定联网，带 `If-None-Match`。304 只更新 `fetched_at`；失败保留
-/// 旧条目和旧的 `fetched_at`，等下一个检查点再试。返回列表有没有变；变了同时记下客户端
-/// 落后于缓存（见 [`take_client_behind`]）。
+/// Refreshes the entry of one identity: always goes to the network, with `If-None-Match`. A 304
+/// only updates `fetched_at`; on failure the old entry and old `fetched_at` are kept, to retry at
+/// the next checkpoint. Returns whether the list changed; if so, also records that the client lags
+/// behind the cache (see [`take_client_behind`]).
 ///
-/// 上次写目录时官方列表没用上，这次又取到了，列表没变也记下落后：比如当时 Codex 的登录
-/// 过期，之后它自己刷新了登录，缓存里的旧列表照样是 304，不这样客户端会一直停在自带列表上。
+/// If the official list was not used the last time the catalog was written and is obtained this
+/// time, record the lag even if the list is unchanged: e.g. Codex's login had expired then, it
+/// refreshed the login later, and the old cached list still gets 304; without this the client
+/// would stay on the bundled list forever.
 pub(crate) fn refresh(login: &OfficialLogin, version: &str) -> Result<bool, String> {
     let env = env();
     let now = (env.now)();
@@ -712,7 +752,8 @@ pub(crate) fn refresh(login: &OfficialLogin, version: &str) -> Result<bool, Stri
     }
 }
 
-/// 后台检查要不要刷新：没有能用的条目，或者条目过期了。只读文件，不联网。
+/// Whether the background check should refresh: no usable entry, or the entry is expired. Only
+/// reads files, no network.
 pub(crate) fn needs_refresh(login: &OfficialLogin) -> Option<String> {
     let env = env();
     let version = (env.codex_version)()?;
@@ -722,10 +763,12 @@ pub(crate) fn needs_refresh(login: &OfficialLogin) -> Option<String> {
     }
 }
 
-/// 后台检查不用刷新时（条目还新，或拿不到版本）调：上次写目录时官方列表没用上，而这个
-/// 登录现在有能用的条目，就记下客户端落后，让检查按它重写。不联网。不补的话要等条目过了
-/// 新鲜期、刷新拿到 304 才重写（见 [`refresh`]），最多晚 6 小时：比如写目录那一刻钥匙串没读
-/// 出来，过一会儿又读得出了。
+/// Called when the background check need not refresh (the entry is still fresh, or the version
+/// cannot be obtained): if the official list was not used the last time the catalog was written,
+/// and this login now has a usable entry, record that the client lags so the check rewrites it. No
+/// network. Without this it would be rewritten only after the entry passes its freshness period
+/// and the refresh gets 304 (see [`refresh`]), up to 6 hours late: e.g. the keychain could not be
+/// read at the moment the catalog was written and could be read a bit later.
 pub(crate) fn catch_up_after_fallback(login: &OfficialLogin) {
     if !fell_back_from_official() {
         return;
@@ -741,7 +784,8 @@ pub(crate) fn catch_up_after_fallback(login: &OfficialLogin) {
     }
 }
 
-/// 切换时发现条目过期：后台刷新，列表变了就重写 Codex 的客户端文件。
+/// An expired entry found on switching: refresh in the background, and rewrite Codex's client
+/// files if the list changed.
 fn spawn_refresh(login: OfficialLogin, version: String) {
     std::thread::spawn(move || match refresh(&login, &version) {
         Ok(true) => after_refresh(),
@@ -755,22 +799,26 @@ fn state_slot() -> &'static OnceLock<crate::store::AppState> {
     &SLOT
 }
 
-/// 刷新存进了变化的列表，客户端文件还没按它重写成功。只记在进程里：MultiClaude 重启时
-/// 接上会强制重写，用的就是新缓存。
+/// The refresh stored a changed list and the client files have not yet been successfully rewritten
+/// from it. Kept only in the process: when MultiClaude restarts, attaching forces a rewrite, using
+/// the new cache.
 static CLIENT_BEHIND: AtomicBool = AtomicBool::new(false);
 
 pub(crate) fn mark_client_behind() {
     CLIENT_BEHIND.store(true, Ordering::SeqCst);
 }
 
-/// 取走「客户端落后于缓存」的标记。取走后重写失败，用 [`mark_client_behind`] 放回去，
-/// 下一个检查点再试；重写期间又刷新出新列表时标记重新立起，不会丢。
+/// Takes the "client lags behind the cache" flag. If the rewrite fails after taking it, put it
+/// back with [`mark_client_behind`] to retry at the next checkpoint; if a new list is refreshed
+/// during the rewrite, the flag is raised again and is not lost.
 pub(crate) fn take_client_behind() -> bool {
     CLIENT_BEHIND.swap(false, Ordering::SeqCst)
 }
 
-/// 列表变了：按新列表重算契约，变了就重写目录（用户重启 Codex 后看到新模型）。后台检查
-/// 还没开始时（MultiClaude 正在启动）先不写，标记留给第一次检查。
+/// The list changed: recompute the contract from the new list, and rewrite the catalog if it
+/// changed (the user sees the new models after restarting Codex). Do not write before the
+/// background check has started (MultiClaude is starting up); the flag is left for the first
+/// check.
 pub(crate) fn after_refresh() {
     let Some(state) = state_slot().get().cloned() else {
         return;
@@ -780,8 +828,9 @@ pub(crate) fn after_refresh() {
     });
 }
 
-/// MultiClaude 启动时开始后台检查：先查一次，之后每 15 分钟一次。不是「每 6 小时」的
-/// 定时器：从进程启动开始计时的话，每次只运行几小时的用户永远等不到刷新。
+/// MultiClaude starts the background check at startup: check once first, then every 15 minutes.
+/// Not an "every 6 hours" timer: if timed from process start, users who run it only a few hours
+/// each time would never get a refresh.
 pub(crate) fn start_background_checks(state: crate::store::AppState) {
     let _ = state_slot().set(state.clone());
     tauri::async_runtime::spawn(async move {
@@ -796,20 +845,21 @@ pub(crate) fn start_background_checks(state: crate::store::AppState) {
 pub(crate) mod testing {
     use super::*;
 
-    /// 调用记录：拉取时用的身份、版本、带的 etag。
+    /// Call log: the identity, version and etag used on each fetch.
     pub(crate) type Calls = Arc<Mutex<Vec<(String, String, Option<String>)>>>;
 
     pub(crate) struct Fake {
         pub version: Option<String>,
         pub responses: Arc<Mutex<Vec<Fetch>>>,
         pub bundled: Option<Vec<Value>>,
-        /// 钥匙串里的登录（测试可以中途换掉）。
+        /// The login in the keychain (tests can replace it midway).
         pub keychain: Arc<Mutex<CodexKeychainLogin>>,
-        /// 读了几次钥匙串。
+        /// Number of times the keychain was read.
         pub keychain_reads: Arc<std::sync::atomic::AtomicUsize>,
         pub now: Arc<Mutex<u64>>,
         pub calls: Calls,
-        /// 拉取时顺带做的事（模拟拿锁前后之间登录变了、通知测试拉取发生了）。
+        /// Things done along with a fetch (simulate the login changing around taking the lock,
+        /// notify the test that a fetch happened).
         pub on_fetch: Option<Box<dyn Fn() + Send + Sync>>,
     }
 
@@ -856,7 +906,7 @@ pub(crate) mod testing {
         }
     }
 
-    /// 一份新近刷新过的 ChatGPT 登录。
+    /// A recently refreshed ChatGPT login.
     pub(crate) fn login(account: &str, sub: &str) -> Value {
         serde_json::json!({
             "auth_mode": "chatgpt",
@@ -871,7 +921,7 @@ pub(crate) mod testing {
         })
     }
 
-    /// 合格的官方行（只有新的指令字段，和 0.158 的缓存一样）。
+    /// A qualifying official row (only the new instruction fields, same as the 0.158 cache).
     pub(crate) fn native_models(slugs: &[(&str, i64)]) -> Vec<Value> {
         slugs
             .iter()
@@ -914,7 +964,8 @@ mod tests {
     use serial_test::serial;
     use std::sync::mpsc;
 
-    /// 临时 home（缓存文件落在这里），结束时换回假依赖之前的状态。
+    /// Temporary home (the cache file lives here); restores the state before the fake dependencies
+    /// at the end.
     struct Scope {
         _dir: tempfile::TempDir,
         saved: Option<std::ffi::OsString>,
@@ -1024,7 +1075,7 @@ mod tests {
         );
         assert_eq!(alice.identity, "ws-1|sub:alice");
 
-        // 没有 id_token：身份不稳定，不拉取。
+        // No id_token: the identity is unstable, so do not fetch.
         let mut no_id = login("ws-1", "alice");
         no_id["tokens"].as_object_mut().unwrap().remove("id_token");
         assert_eq!(
@@ -1040,14 +1091,14 @@ mod tests {
             OfficialLogin::of(&no_workspace).err(),
             Some(OfficialSkip::LoginIncomplete)
         );
-        // 很久没刷新的 token 不用，等 Codex 自己刷新。
+        // Do not use a long-unrefreshed token; wait for Codex to refresh it.
         let mut stale = login("ws-1", "alice");
         stale["last_refresh"] = json!("2026-01-01T00:00:00Z");
         assert_eq!(
             OfficialLogin::of(&stale).err(),
             Some(OfficialSkip::LoginStale)
         );
-        // API Key 登录没有官方列表。
+        // API Key logins have no official list.
         assert_eq!(
             OfficialLogin::of(&json!({ "OPENAI_API_KEY": "sk" })).err(),
             Some(OfficialSkip::NoLogin)
@@ -1070,7 +1121,7 @@ mod tests {
         );
         assert_eq!(last_source(), Some(NativeSource::Fetched));
 
-        // 一小时后：新的，不联网。
+        // One hour later: fresh, no network.
         *setup.now.lock().unwrap() = T0 + HOUR;
         assert_eq!(
             slugs(&rows_for_switch(&Ok(login.clone()))),
@@ -1089,7 +1140,7 @@ mod tests {
         install(Some("0.158.0"), vec![fetched(&["alices"])], None);
         let alice = OfficialLogin::of(&login("ws", "alice")).unwrap();
         assert_eq!(slugs(&rows_for_switch(&Ok(alice.clone()))), vec!["alices"]);
-        // 各存各的，互不覆盖。
+        // Each stored separately, without overwriting one another.
         assert_eq!(cache_fetched_at("ws|sub:bob"), Some(T0));
     }
 
@@ -1112,11 +1163,11 @@ mod tests {
         );
         let login = OfficialLogin::of(&login("ws", "alice")).unwrap();
 
-        // 这次先用旧条目完成切换，不等网络。
+        // This time complete the switch with the old entry, without waiting for the network.
         assert_eq!(slugs(&rows_for_switch(&Ok(login.clone()))), vec!["cached"]);
         rx.recv_timeout(Duration::from_secs(5))
             .expect("background refresh");
-        // 刷新带的是这次的目标登录和旧条目的 etag。
+        // The refresh carries this run's target login and the old entry's etag.
         assert_eq!(
             setup.calls.lock().unwrap()[0],
             (
@@ -1136,7 +1187,8 @@ mod tests {
             slugs(&rows_for_switch(&Ok(login.clone()))),
             vec!["cached", "new-model"]
         );
-        // 后台检查还没开始（MultiClaude 正在启动）时刷新完了：不重写，标记留给第一次检查。
+        // The refresh finished before the background check started (MultiClaude is starting): no
+        // rewrite, the flag is left for the first check.
         for _ in 0..50 {
             if CLIENT_BEHIND.load(Ordering::SeqCst) {
                 break;
@@ -1169,17 +1221,18 @@ mod tests {
         let login = OfficialLogin::of(&login("ws", "alice")).unwrap();
         assert_eq!(needs_refresh(&login).as_deref(), Some("0.158.0"));
 
-        // 失败：旧条目和旧的 fetched_at 都留着。
+        // Failure: both the old entry and the old fetched_at are kept.
         assert!(refresh(&login, "0.158.0").is_err());
         assert_eq!(cache_fetched_at("ws|sub:alice"), Some(T0 - 7 * HOUR));
-        // 304：只更新 fetched_at，列表没变。
+        // 304: only update fetched_at, the list did not change.
         assert_eq!(refresh(&login, "0.158.0"), Ok(false));
         assert_eq!(cache_fetched_at("ws|sub:alice"), Some(T0));
-        // 条目新了也照样联网（刷新不看新旧）；列表相同不算变化。
+        // Goes to the network even if the entry is fresh (refresh ignores freshness); an
+        // identical list does not count as a change.
         assert_eq!(refresh(&login, "0.158.0"), Ok(false));
         assert!(!take_client_behind(), "nothing changed yet");
         assert_eq!(refresh(&login, "0.158.0"), Ok(true));
-        // 列表变了：客户端落后于缓存，标记取走一次就没了。
+        // The list changed: the client lags behind the cache; once taken the flag is gone.
         assert!(take_client_behind());
         assert!(!take_client_behind());
         let etags: Vec<Option<String>> = setup
@@ -1193,8 +1246,9 @@ mod tests {
         assert!(setup.responses.lock().unwrap().is_empty());
     }
 
-    /// 上次写目录时没用上官方列表，而登录恢复后缓存里的条目还新：后台检查不联网，直接按它
-    /// 重写；用上之后不再重写。
+    /// The official list was not used when the catalog was last written, and after the login
+    /// recovered the cached entry is still fresh: the background check does not go to the network
+    /// and rewrites from it directly; once it is used, no more rewrites.
     #[test]
     #[serial]
     fn a_fresh_entry_after_falling_back_rewrites_the_client_without_fetching() {
@@ -1204,7 +1258,7 @@ mod tests {
         let bob = OfficialLogin::of(&login("ws", "bob")).unwrap();
         let alice = OfficialLogin::of(&login("ws", "alice")).unwrap();
 
-        // 还没写过目录、上次用的就是官方列表：都不补。
+        // No catalog written yet, or the official list was used last time: nothing to make up.
         catch_up_after_fallback(&alice);
         assert!(!take_client_behind());
         rows_for_switch(&Ok(alice.clone()));
@@ -1218,14 +1272,16 @@ mod tests {
         assert!(take_client_behind());
         assert!(setup.calls.lock().unwrap().is_empty());
 
-        // 别人的登录在缓存里没有条目：不补。
+        // Another person's login has no entry in the cache: nothing to make up.
         rows_for_switch(&Err(OfficialSkip::NoLogin));
         catch_up_after_fallback(&bob);
         assert!(!take_client_behind());
     }
 
-    /// 上次写目录时登录过期、退回了自带列表；Codex 之后自己刷新了登录，后台刷新拿到的还是
-    /// 缓存里那份（304），客户端也要重写，不能一直停在自带列表上。
+    /// When the catalog was last written the login was expired and it fell back to the bundled
+    /// list; Codex refreshed the login itself afterwards, and the background refresh still got the
+    /// cached one (304), but the client must still be rewritten and cannot stay on the bundled
+    /// list forever.
     #[test]
     #[serial]
     fn a_refresh_after_falling_back_rewrites_the_client_even_if_nothing_changed() {
@@ -1247,7 +1303,8 @@ mod tests {
         assert_eq!(refresh(&login, "0.158.0"), Ok(false));
         assert!(take_client_behind(), "304 after a fallback");
 
-        // 重写之后用上了官方列表：再刷新到同样的列表就不必重写。
+        // After the rewrite the official list was used: refreshing to the same list again need
+        // not rewrite.
         assert_eq!(slugs(&rows_for_switch(&Ok(login.clone()))), vec!["cached"]);
         assert_eq!(refresh(&login, "0.158.0"), Ok(false));
         assert!(!take_client_behind());
@@ -1260,7 +1317,7 @@ mod tests {
         let login = OfficialLogin::of(&login("ws", "alice")).unwrap();
         let bundled = Some(models(&["bundled"]));
 
-        // 拿不到版本：不请求。
+        // No version: do not request.
         let setup = install(None, vec![fetched(&["x"])], bundled.clone());
         assert_eq!(slugs(&rows_for_switch(&Ok(login.clone()))), vec!["bundled"]);
         assert!(setup.calls.lock().unwrap().is_empty());
@@ -1269,7 +1326,8 @@ mod tests {
             Some(NativeSource::Bundled(OfficialSkip::NoVersion))
         );
 
-        // 没有能用的登录、请求失败、列表不合格：都退回自带列表，记下原因。
+        // No usable login, request failed or list does not qualify: all fall back to the bundled
+        // list, recording the reason.
         install(Some("0.158.0"), Vec::new(), bundled.clone());
         assert_eq!(
             slugs(&rows_for_switch(&Err(OfficialSkip::LoginStale))),
@@ -1304,7 +1362,7 @@ mod tests {
             "an invalid list is not cached"
         );
 
-        // 两个来源都没有：不可用。
+        // Neither source exists: unavailable.
         install(Some("0.158.0"), Vec::new(), None);
         assert_eq!(rows_for_switch(&Ok(login.clone())), NativeRows::Unavailable);
         assert_eq!(
@@ -1325,7 +1383,8 @@ mod tests {
             .collect()
     }
 
-    /// #8014：旧版本拉到的官方列表只有隐藏条目，写进目录后官方模型在选择器里全看不到。
+    /// #8014: the official list fetched by an old version had only hidden entries, so none of the
+    /// official models were visible in the picker after writing it into the catalog.
     #[test]
     #[serial]
     fn a_source_without_a_listed_model_is_not_used() {
@@ -1336,7 +1395,9 @@ mod tests {
             etag: None,
         };
 
-        // 官方列表没有能选的：退回自带列表，提示升级。列表照样缓存，同一版本不再联网。
+        // The official list has no selectable entries: fall back to the bundled list and suggest
+        // upgrading. The list is still cached, and the same version does not go to the network
+        // again.
         let setup = install(
             Some("0.130.0"),
             vec![only_hidden],
@@ -1349,7 +1410,8 @@ mod tests {
         assert_eq!(setup.calls.lock().unwrap().len(), 1);
         assert_eq!(last_source(), Some(NativeSource::Outdated));
 
-        // 自带列表也没有能选的：不可用，提示的仍是升级。
+        // The bundled list has no selectable entries either: unavailable, and the hint is still
+        // to upgrade.
         install(
             Some("0.130.0"),
             Vec::new(),
@@ -1358,7 +1420,7 @@ mod tests {
         assert_eq!(rows_for_switch(&Ok(login.clone())), NativeRows::Unavailable);
         assert_eq!(last_source(), Some(NativeSource::Outdated));
 
-        // 没有登录、只有全隐藏的自带列表：不可用。
+        // No login and only an all-hidden bundled list: unavailable.
         assert_eq!(
             rows_for_switch(&Err(OfficialSkip::NoLogin)),
             NativeRows::Unavailable
@@ -1371,7 +1433,8 @@ mod tests {
             })
         );
 
-        // 有一行能选就算合格，隐藏的行照样保留（官方自己就这样发）。
+        // One selectable row is enough to qualify; hidden rows are kept as is (the official side
+        // itself sends them this way).
         let mut mixed = hidden(models(&["codex-auto-review"]));
         mixed.extend(models(&["gpt-6-sol"]));
         install(
@@ -1417,7 +1480,8 @@ mod tests {
         );
     }
 
-    /// 只装桌面版的人 PATH 上常留着旧 CLI：取 Codex 线程里记下的更新的版本。
+    /// People who only installed the desktop app often still have an old CLI on PATH: take the
+    /// newer version recorded in Codex threads.
     #[test]
     fn the_newest_codex_in_use_wins() {
         let threads = |versions: &[&str]| versions.iter().map(|v| v.to_string()).collect();
@@ -1432,7 +1496,7 @@ mod tests {
             newest_codex_version(Some("0.162.0".to_string()), threads(&["0.162.0-alpha.2"])),
             Some("0.162.0".to_string())
         );
-        // 没有 CLI 也行；认不出的版本号不算。
+        // It works without a CLI too; unrecognized version numbers do not count.
         assert_eq!(
             newest_codex_version(None, threads(&["0.160.0", "dev", "0.0.0"])),
             Some("0.160.0".to_string())
@@ -1453,7 +1517,8 @@ mod tests {
              cli_version TEXT NOT NULL DEFAULT '');",
         )
         .unwrap();
-        // 最老的一个是 0.99.0，排在最近的 RECENT_THREADS 个之后，不算；没记版本的不算。
+        // The oldest one is 0.99.0, ranked after the most recent RECENT_THREADS, so it does not
+        // count; those without a recorded version do not count.
         conn.execute("INSERT INTO threads VALUES ('old', 0, '0.99.0')", [])
             .unwrap();
         for i in 1..=RECENT_THREADS {
@@ -1470,7 +1535,7 @@ mod tests {
         assert_eq!(versions.len(), RECENT_THREADS as usize);
         assert!(versions.iter().all(|v| v == "0.160.0"));
 
-        // 旧版 Codex 的库没有这一列：读不到，不报错。
+        // Old Codex databases do not have this column: unreadable, but no error.
         let old = dir.path().join("old.sqlite");
         rusqlite::Connection::open(&old)
             .unwrap()

@@ -7,7 +7,8 @@ use crate::app_config::AppType;
 use crate::error::AppError;
 use crate::services::skill::{SkillStorageLocation, SyncMethod};
 
-/// 自定义端点配置（历史兼容，实际存储在 provider.meta.custom_endpoints）
+/// Custom endpoint configuration (historical compatibility; actually stored in
+/// provider.meta.custom_endpoints)
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct CustomEndpoint {
@@ -21,7 +22,7 @@ fn default_true() -> bool {
     true
 }
 
-/// 主页面显示的应用配置
+/// Configuration of the apps shown on the main page
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct VisibleApps {
@@ -64,7 +65,7 @@ impl Default for VisibleApps {
             grokbuild: true,
             opencode: true,
             openclaw: true,
-            hermes: false, // 默认不显示，需用户手动启用
+            hermes: false, // Not shown by default; the user has to enable it manually
             pi: true,
             mcode: true,
             claude_science: true,
@@ -91,7 +92,7 @@ impl VisibleApps {
     }
 }
 
-/// WebDAV 同步状态（持久化同步进度信息）
+/// WebDAV sync status (persisted sync progress information)
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
 #[serde(rename_all = "camelCase")]
 pub struct WebDavSyncStatus {
@@ -116,7 +117,7 @@ fn default_profile() -> String {
     "default".to_string()
 }
 
-/// WebDAV 同步设置
+/// WebDAV sync settings
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct WebDavSyncSettings {
@@ -191,7 +192,7 @@ impl WebDavSyncSettings {
     }
 }
 
-/// S3 同步设置
+/// S3 sync settings
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct S3SyncSettings {
@@ -291,9 +292,10 @@ impl S3SyncSettings {
     }
 }
 
-/// 本机自动迁移状态。
+/// Local automatic migration state.
 ///
-/// 这里记录的是本机启动时执行过的一次性迁移；标记不随数据库同步。
+/// Records the one-time migrations executed at startup on this machine; the markers are not synced
+/// with the database.
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
 #[serde(rename_all = "camelCase")]
 pub struct LocalMigrations {
@@ -302,11 +304,13 @@ pub struct LocalMigrations {
         Option<CodexThirdPartyHistoryProviderBucketMigration>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub codex_provider_template_v1: Option<CodexProviderTemplateMigration>,
-    /// 统一会话开关的官方历史迁移标记。开关关闭时会被清除，
-    /// 这样重新开启能把"关闭期间"落入 openai 桶的官方会话补迁进来。
+    /// Marker of the official history migration for the unified session switch. It is cleared when
+    /// the switch is turned off, so that turning it on again migrates the official sessions that
+    /// fell into the openai bucket "while it was off".
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub codex_official_history_unify_v1: Option<CodexOfficialHistoryUnifyMigration>,
-    /// 旧版官方路由桶（`cc-switch-official`）迁回 openai 桶的标记，按 Codex 目录生效。
+    /// Marker that the old official route bucket (`cc-switch-official`) has been migrated back to
+    /// the openai bucket, in effect per Codex directory.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub codex_legacy_official_history_bucket_v1: Option<CodexLegacyOfficialHistoryBucketMigration>,
 }
@@ -343,8 +347,9 @@ pub struct CodexOfficialHistoryUnifyMigration {
     pub migrated_jsonl_files: usize,
     #[serde(default)]
     pub migrated_state_rows: usize,
-    /// 迁移时的规范化 Codex 目录。标记只对同一目录生效：
-    /// 切换 codex_config_dir 后旧标记不会挡住新目录的迁移。
+    /// The canonicalized Codex directory at migration time. The marker takes effect only for the
+    /// same directory: after switching codex_config_dir, the old marker does not block migration
+    /// of the new directory.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub codex_config_dir: Option<String>,
 }
@@ -358,42 +363,45 @@ pub struct CodexLegacyOfficialHistoryBucketMigration {
     pub migrated_jsonl_files: usize,
     #[serde(default)]
     pub migrated_state_rows: usize,
-    /// 迁移时的规范化 Codex 目录，切换 codex_config_dir 后新目录照常迁移。
+    /// The canonicalized Codex directory at migration time; after switching codex_config_dir, the
+    /// new directory is migrated as usual.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub codex_config_dir: Option<String>,
 }
 
-/// 应用设置结构
+/// Application settings structure
 ///
-/// 存储设备级别设置，保存在本地 `~/.cc-switch/settings.json`，不随数据库同步。
-/// 这确保了云同步场景下多设备可以独立运作。
+/// Stores device-level settings, saved locally in `~/.cc-switch/settings.json` and not synced with
+/// the database. This ensures that multiple devices can operate independently in cloud sync
+/// scenarios.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AppSettings {
-    // ===== 设备级 UI 设置 =====
+    // ===== Device-level UI settings =====
     #[serde(default = "default_show_in_tray")]
     pub show_in_tray: bool,
     #[serde(default = "default_minimize_to_tray_on_close")]
     pub minimize_to_tray_on_close: bool,
     #[serde(default)]
     pub use_app_window_controls: bool,
-    /// 是否启用 Claude 插件联动
+    /// Whether Claude plugin linkage is enabled
     #[serde(default)]
     pub enable_claude_plugin_integration: bool,
-    /// 是否跳过 Claude Code 初次安装确认
+    /// Whether to skip the Claude Code first-install confirmation
     #[serde(default)]
     pub skip_claude_onboarding: bool,
-    /// 是否开机自启
+    /// Whether to start at boot
     #[serde(default)]
     pub launch_on_startup: bool,
-    /// 静默启动（程序启动时不显示主窗口，仅托盘运行）
+    /// Silent startup (no main window at program start, running only in the tray)
     #[serde(default)]
     pub silent_startup: bool,
-    /// 是否在主页面启用本地代理功能（默认关闭）
+    /// Whether to enable the local proxy feature on the main page (off by default)
     #[serde(default)]
     pub enable_local_proxy: bool,
-    /// 是否在主页面显示 Stack 模式开关（默认关闭）。和 `enable_local_proxy` 二选一，只影响
-    /// Claude Code、Codex：它们的开关换成 Stack 模式开关，其余应用仍显示路由开关。
+    /// Whether to show the Stack mode switch on the main page (off by default). Mutually exclusive
+    /// with `enable_local_proxy`, and only affects Claude Code and Codex: their switch becomes the
+    /// Stack mode switch, while other apps still show the routing switch.
     #[serde(default)]
     pub enable_stack_mode: bool,
     /// User has confirmed the local proxy first-run notice
@@ -404,9 +412,10 @@ pub struct AppSettings {
     pub usage_confirmed: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub usage_dashboard_refresh_interval_ms: Option<u32>,
-    /// 会话用量自动扫描开关（默认开启=自动模式）。关闭后停止后台定时扫描
-    /// 各客户端会话日志，仅在用户点击"立即同步"时手动扫描；只管扫描时机，
-    /// 代理接管记账与启动费用回填（不读会话文件）不受此开关影响。
+    /// Session usage auto-scan switch (on by default = automatic mode). When off, the periodic
+    /// background scan of each client's session logs stops, and scanning happens only when the
+    /// user clicks "立即同步" (Sync now); it only governs scan timing, and proxy takeover accounting
+    /// and the startup cost backfill (which don't read session files) are unaffected by it.
     #[serde(default = "default_session_auto_sync_enabled")]
     pub session_auto_sync_enabled: bool,
     /// Whether to show the failover toggle independently on the main page
@@ -437,9 +446,11 @@ pub struct AppSettings {
     /// a failed migration retries at startup; cleared when the toggle turns off.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub unify_codex_migrate_existing: Option<bool>,
-    /// Codex 聚合模式下，合并目录里的每个模型都改用经典子 agent 工具（`multi_agent_version`
-    /// 写 `"v1"`）。新版工具（v2）把派给子 agent 的任务加密，只有主 agent 那家后端解得开，
-    /// 主、子 agent 不在同一家时子 agent 读不到任务。默认关：保持官方目录的值。
+    /// In Codex aggregation mode, every model in the merged catalog uses the classic subagent tool
+    /// (`multi_agent_version` is written as `"v1"`). The new tool (v2) encrypts the tasks
+    /// dispatched to subagents so that only the main agent's backend can decrypt them; when the
+    /// main agent and subagent are not at the same provider, the subagent cannot read the task.
+    /// Off by default: keep the official catalog's value.
     #[serde(default)]
     pub codex_stack_classic_subagents: bool,
     /// User has confirmed the failover toggle first-run notice
@@ -459,16 +470,17 @@ pub struct AppSettings {
     pub common_config_confirmed: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub language: Option<String>,
-    /// 按档的额度百分比写「剩余」还是「已用」（`"left"` / `"used"`，缺省为剩余）。卡片、
-    /// 授权中心和托盘一起变；余额、Credits、重置次数不受影响（#8024）
+    /// Whether the per-tier quota percentages show "remaining" or "used" (`"left"` / `"used"`,
+    /// default remaining). Cards, the auth center and the tray change together; balances, Credits
+    /// and reset counts are unaffected (#8024)
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub quota_display: Option<String>,
 
-    // ===== 主页面显示的应用 =====
+    // ===== Apps shown on the main page =====
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub visible_apps: Option<VisibleApps>,
 
-    // ===== 设备级目录覆盖 =====
+    // ===== Device-level directory overrides =====
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub claude_config_dir: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -486,63 +498,70 @@ pub struct AppSettings {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub pi_config_dir: Option<String>,
 
-    // ===== 当前供应商 ID（设备级）=====
-    /// 当前 Claude 供应商 ID（本地存储，优先于数据库 is_current）
+    // ===== Current provider ID (device-level) =====
+    /// Current Claude provider ID (stored locally, takes priority over the database is_current)
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub current_provider_claude: Option<String>,
-    /// 当前 Claude Desktop 供应商 ID（本地存储，优先于数据库 is_current）
+    /// Current Claude Desktop provider ID (stored locally, takes priority over the database
+    /// is_current)
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub current_provider_claude_desktop: Option<String>,
-    /// 当前 Claude Science 供应商 ID（本地存储，优先于数据库 is_current）
+    /// Current Claude Science provider ID (stored locally, takes priority over the database
+    /// is_current)
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub current_provider_claude_science: Option<String>,
-    /// 当前 Codex 供应商 ID（本地存储，优先于数据库 is_current）
+    /// Current Codex provider ID (stored locally, takes priority over the database is_current)
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub current_provider_codex: Option<String>,
-    /// 当前 Gemini 供应商 ID（本地存储，优先于数据库 is_current）
+    /// Current Gemini provider ID (stored locally, takes priority over the database is_current)
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub current_provider_gemini: Option<String>,
-    /// 当前 Grok Build 供应商 ID（本地存储，优先于数据库 is_current）
+    /// Current Grok Build provider ID (stored locally, takes priority over the database
+    /// is_current)
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub current_provider_grokbuild: Option<String>,
-    /// 当前 OpenCode 供应商 ID（本地存储，对 OpenCode 可能无意义，但保持结构一致）
+    /// Current OpenCode provider ID (stored locally; may be meaningless for OpenCode, but keeps
+    /// the structure consistent)
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub current_provider_opencode: Option<String>,
-    /// 当前 OpenClaw 供应商 ID（本地存储，对 OpenClaw 可能无意义，但保持结构一致）
+    /// Current OpenClaw provider ID (stored locally; may be meaningless for OpenClaw, but keeps
+    /// the structure consistent)
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub current_provider_openclaw: Option<String>,
-    /// 当前 Hermes 供应商 ID（本地存储，保持结构一致）
+    /// Current Hermes provider ID (stored locally, keeps the structure consistent)
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub current_provider_hermes: Option<String>,
 
-    // ===== 本地路由（设备级）=====
-    /// 写给客户端的代理主机（IP 或主机名），空/未设时按监听地址推（`0.0.0.0` → `127.0.0.1`）。
-    /// 客户端和代理不在同一个网络栈时用，比如 WSL2 NAT 模式里的会话连不到 Windows 的回环。
-    /// 只对这台机器有意义，所以不放在会随云同步覆盖的 proxy_config 表里。
+    // ===== Local routing (device-level) =====
+    /// The proxy host written to clients (IP or host name); when empty/unset, derived from the
+    /// listen address (`0.0.0.0` → `127.0.0.1`). Used when the client and proxy are not in the
+    /// same network stack, e.g. sessions in WSL2 NAT mode cannot reach Windows loopback. It only
+    /// makes sense for this machine, so it is not put in the proxy_config table, which cloud sync
+    /// would overwrite.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub proxy_client_host: Option<String>,
 
-    // ===== Skill 同步设置 =====
-    /// Skill 同步方式：auto（默认，优先 symlink）、symlink、copy
+    // ===== Skill sync settings =====
+    /// Skill sync method: auto (default, symlink preferred), symlink, copy
     #[serde(default)]
     pub skill_sync_method: SyncMethod,
-    /// Skill 存储位置：cc_switch（默认）或 unified（~/.agents/skills/）
+    /// Skill storage location: cc_switch (default) or unified (~/.agents/skills/)
     #[serde(default)]
     pub skill_storage_location: SkillStorageLocation,
 
-    // ===== WebDAV 同步设置 =====
+    // ===== WebDAV sync settings =====
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub webdav_sync: Option<WebDavSyncSettings>,
 
-    // ===== S3 同步设置 =====
+    // ===== S3 sync settings =====
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub s3_sync: Option<S3SyncSettings>,
 
-    // ===== WebDAV 备份设置（旧版，保留向后兼容）=====
+    // ===== WebDAV backup settings (old, kept for backward compatibility) =====
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub webdav_backup: Option<serde_json::Value>,
 
-    // ===== 备份策略设置 =====
+    // ===== Backup policy settings =====
     /// Auto-backup interval in hours (default 24, 0 = disabled)
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub backup_interval_hours: Option<u32>,
@@ -550,15 +569,17 @@ pub struct AppSettings {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub backup_retain_count: Option<u32>,
 
-    // ===== 终端设置 =====
-    /// 首选终端应用（可选，默认使用系统默认终端）
-    /// - macOS: "terminal" | "iterm2" | "warp" | "alacritty" | "kitty" | "ghostty" | "otty" | "wezterm" | "kaku"
+    // ===== Terminal settings =====
+    /// Preferred terminal app (optional; the system default terminal is used by default)
+    /// - macOS: "terminal" | "iterm2" | "warp" | "alacritty" | "kitty" | "ghostty" | "otty" |
+    ///   "wezterm" | "kaku"
     /// - Windows: "cmd" | "powershell" | "wt" (Windows Terminal)
-    /// - Linux: "gnome-terminal" | "konsole" | "xfce4-terminal" | "alacritty" | "kitty" | "ghostty"
+    /// - Linux: "gnome-terminal" | "konsole" | "xfce4-terminal" | "alacritty" | "kitty" |
+    ///   "ghostty"
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub preferred_terminal: Option<String>,
 
-    // ===== 本机自动迁移状态 =====
+    // ===== Local automatic migration state =====
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub local_migrations: Option<LocalMigrations>,
 }
@@ -639,13 +660,13 @@ impl Default for AppSettings {
 }
 
 impl AppSettings {
-    /// 额度百分比按「已用」写（默认按剩余）
+    /// Quota percentages are written as "used" (remaining by default)
     pub fn quota_shows_used(&self) -> bool {
         self.quota_display.as_deref() == Some("used")
     }
 
     fn settings_path() -> Option<PathBuf> {
-        // settings.json 保留用于旧版本迁移和无数据库场景
+        // settings.json is kept for migrating old versions and for no-database scenarios
         Some(
             crate::config::get_home_dir()
                 .join(crate::config::APP_CONFIG_DIR_NAME)
@@ -925,8 +946,9 @@ pub fn mark_codex_provider_template_migrated(
     })
 }
 
-/// 统一会话迁移标记是否覆盖指定目录。标记里没记目录（不应出现的旧格式）
-/// 视为不匹配——重跑迁移是幂等的，宁可重迁也不漏迁。
+/// Whether the unified session migration marker covers the given directory. A marker without a
+/// recorded directory (an old format that should not occur) is treated as not matching: rerunning
+/// the migration is idempotent, and it is better to migrate again than to miss.
 pub fn is_codex_official_history_unify_migrated_for_dir(codex_dir: &str) -> bool {
     get_settings()
         .local_migrations
@@ -935,10 +957,11 @@ pub fn is_codex_official_history_unify_migrated_for_dir(codex_dir: &str) -> bool
         .is_some_and(|migration| migration.codex_config_dir.as_deref() == Some(codex_dir))
 }
 
-/// 条件写入迁移完成标记：仅当此刻开关仍开启且迁移意愿仍在时才写。
-/// 检查与写入在 settings 写锁内原子完成，与关闭开关路径
-/// （`update_settings` / 清标记）串行，消除"迁移线程复查开关后、写标记前
-/// 用户恰好关闭开关"的竞态窗口。返回是否实际写入。
+/// Conditionally write the migration-complete marker: write only if the switch is still on and the
+/// migration intent is still present at this moment. The check and write are done atomically
+/// within the settings write lock, serialized with the switch-off path (`update_settings` / marker
+/// clearing), eliminating the race window where "the user turns the switch off after the migration
+/// thread rechecks it and before it writes the marker". Returns whether it actually wrote.
 pub fn mark_codex_official_history_unify_migrated_if_enabled(
     migration: CodexOfficialHistoryUnifyMigration,
 ) -> Result<bool, AppError> {
@@ -994,7 +1017,8 @@ pub fn clear_codex_unify_migrate_existing() -> Result<(), AppError> {
     })
 }
 
-/// 客户端地址（见 [`AppSettings::proxy_client_host`]），去掉首尾空白；没设或为空时是 `None`。
+/// Client address (see [`AppSettings::proxy_client_host`]), with leading and trailing whitespace
+/// removed; `None` when unset or empty.
 pub fn get_proxy_client_host() -> Option<String> {
     get_settings()
         .proxy_client_host
@@ -1009,8 +1033,8 @@ pub fn set_proxy_client_host(host: &str) -> Result<(), AppError> {
     })
 }
 
-/// 从文件重新加载设置到内存缓存
-/// 用于导入配置等场景，确保内存缓存与文件同步
+/// Reload settings from the file into the in-memory cache. Used in scenarios such as configuration
+/// import to keep the in-memory cache in sync with the file.
 pub fn reload_settings() -> Result<(), AppError> {
     let fresh_settings = AppSettings::load_from_file();
     let mut guard = settings_store().write().unwrap_or_else(|e| {
@@ -1115,12 +1139,12 @@ pub fn codex_stack_classic_subagents() -> bool {
         .codex_stack_classic_subagents
 }
 
-// ===== 当前供应商管理函数 =====
+// ===== Current provider management functions =====
 
-/// 获取指定应用类型的当前供应商 ID（从本地 settings 读取）
+/// Get the current provider ID of the given app type (read from local settings)
 ///
-/// 这是设备级别的设置，不随数据库同步。
-/// 如果本地没有设置，调用者应该 fallback 到数据库的 `is_current` 字段。
+/// This is a device-level setting and is not synced with the database. If not set locally, the
+/// caller should fall back to the database `is_current` field.
 pub fn get_current_provider(app_type: &AppType) -> Option<String> {
     let settings = settings_store().read().ok()?;
     match app_type {
@@ -1137,10 +1161,10 @@ pub fn get_current_provider(app_type: &AppType) -> Option<String> {
     }
 }
 
-/// 设置指定应用类型的当前供应商 ID（保存到本地 settings）
+/// Set the current provider ID of the given app type (saved to local settings)
 ///
-/// 这是设备级别的设置，不随数据库同步。
-/// 传入 `None` 会清除当前供应商设置。
+/// This is a device-level setting and is not synced with the database. Passing `None` clears the
+/// current provider setting.
 pub fn set_current_provider(app_type: &AppType, id: Option<&str>) -> Result<(), AppError> {
     let id_owned = id.map(|s| s.to_string());
     mutate_settings(|settings| match app_type {
@@ -1157,31 +1181,32 @@ pub fn set_current_provider(app_type: &AppType, id: Option<&str>) -> Result<(), 
     })
 }
 
-/// 获取有效的当前供应商 ID（验证存在性）
+/// Get the effective current provider ID (with existence check)
 ///
-/// 逻辑：
-/// 1. 从本地 settings 读取当前供应商 ID
-/// 2. 验证该 ID 在数据库中存在
-/// 3. 如果不存在则清理本地 settings，fallback 到数据库的 is_current
+/// Logic:
+/// 1. Read the current provider ID from local settings
+/// 2. Verify that the ID exists in the database
+/// 3. If it does not exist, clean up local settings and fall back to the database is_current
 ///
-/// 这确保了返回的 ID 一定是有效的（在数据库中存在）。
-/// 多设备云同步场景下，配置导入后本地 ID 可能失效，此函数会自动修复。
+/// This ensures the returned ID is always valid (exists in the database). In multi-device cloud
+/// sync scenarios, the local ID may become invalid after a configuration import, and this function
+/// repairs it automatically.
 pub fn get_effective_current_provider(
     db: &crate::database::Database,
     app_type: &AppType,
 ) -> Result<Option<String>, AppError> {
-    // 1. 从本地 settings 读取
+    // 1. Read from local settings
     if let Some(local_id) = get_current_provider(app_type) {
-        // 2. 验证该 ID 在数据库中存在
+        // 2. Verify that the ID exists in the database
         if db
             .get_provider_by_id(&local_id, app_type.as_str())?
             .is_some()
         {
-            // 存在，直接返回
+            // It exists, return directly
             return Ok(Some(local_id));
         }
 
-        // 3. 不存在，清理本地 settings
+        // 3. It does not exist, clean up local settings
         log::warn!(
             "本地 settings 中的供应商 {} ({}) 在数据库中不存在，将清理并 fallback 到数据库",
             local_id,
@@ -1190,13 +1215,13 @@ pub fn get_effective_current_provider(
         let _ = set_current_provider(app_type, None);
     }
 
-    // Fallback 到数据库的 is_current
+    // Fall back to the database is_current
     db.get_current_provider(app_type.as_str())
 }
 
-// ===== Skill 同步方式管理函数 =====
+// ===== Skill sync method management functions =====
 
-/// 获取 Skill 同步方式配置
+/// Get the Skill sync method configuration
 pub fn get_skill_sync_method() -> SyncMethod {
     settings_store()
         .read()
@@ -1207,9 +1232,9 @@ pub fn get_skill_sync_method() -> SyncMethod {
         .skill_sync_method
 }
 
-// ===== Skill 存储位置管理函数 =====
+// ===== Skill storage location management functions =====
 
-/// 获取 Skill 存储位置配置
+/// Get the Skill storage location configuration
 pub fn get_skill_storage_location() -> SkillStorageLocation {
     settings_store()
         .read()
@@ -1220,14 +1245,14 @@ pub fn get_skill_storage_location() -> SkillStorageLocation {
         .skill_storage_location
 }
 
-/// 设置 Skill 存储位置
+/// Set the Skill storage location
 pub fn set_skill_storage_location(location: SkillStorageLocation) -> Result<(), AppError> {
     mutate_settings(|s| {
         s.skill_storage_location = location;
     })
 }
 
-// ===== 备份策略管理函数 =====
+// ===== Backup policy management functions =====
 
 /// Get the effective auto-backup interval in hours (default 24)
 pub fn effective_backup_interval_hours() -> u32 {
@@ -1254,9 +1279,9 @@ pub fn effective_backup_retain_count() -> usize {
         .unwrap_or(10)
 }
 
-// ===== 终端设置管理函数 =====
+// ===== Terminal settings management functions =====
 
-/// 获取首选终端应用
+/// Get the preferred terminal app
 pub fn get_preferred_terminal() -> Option<String> {
     settings_store()
         .read()
@@ -1268,21 +1293,22 @@ pub fn get_preferred_terminal() -> Option<String> {
         .clone()
 }
 
-// ===== WebDAV 同步设置管理函数 =====
+// ===== WebDAV sync settings management functions =====
 
-/// 获取 WebDAV 同步设置
+/// Get the WebDAV sync settings
 pub fn get_webdav_sync_settings() -> Option<WebDavSyncSettings> {
     settings_store().read().ok()?.webdav_sync.clone()
 }
 
-/// 保存 WebDAV 同步设置
+/// Save the WebDAV sync settings
 pub fn set_webdav_sync_settings(settings: Option<WebDavSyncSettings>) -> Result<(), AppError> {
     mutate_settings(|current| {
         current.webdav_sync = settings;
     })
 }
 
-/// 仅更新 WebDAV 同步状态，避免覆写 credentials/root/profile 等字段
+/// Update only the WebDAV sync status, to avoid overwriting fields such as
+/// credentials/root/profile
 pub fn update_webdav_sync_status(status: WebDavSyncStatus) -> Result<(), AppError> {
     mutate_settings(|current| {
         if let Some(sync) = current.webdav_sync.as_mut() {
@@ -1291,7 +1317,7 @@ pub fn update_webdav_sync_status(status: WebDavSyncStatus) -> Result<(), AppErro
     })
 }
 
-// ===== S3 同步设置管理函数 =====
+// ===== S3 sync settings management functions =====
 
 pub fn get_s3_sync_settings() -> Option<S3SyncSettings> {
     settings_store().read().ok()?.s3_sync.clone()

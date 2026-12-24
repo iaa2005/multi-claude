@@ -12,17 +12,21 @@ import { SearchField } from "@/components/ui/search-field";
 import { cn } from "@/lib/utils";
 
 /**
- * MCP 与 Skills 共用的「应用矩阵」：行 = 服务器 / Skill，列 = 应用。
- * 中性勾选（不用绿色），写入失败显示 ⚠ 可重试；列头点开是批量弹层，批量后给撤销 toast。
+ * "App matrix" shared by MCP and Skills: rows = server / Skill, columns = apps.
+ * Neutral checkmarks (no green); write failures show a retryable ⚠; clicking a
+ * column header opens the batch popover, and after a batch an undo toast is
+ * shown.
  */
 
-// ─── 批量作用范围（只在这里决定） ─────────────────────────────────────────
+// ─── Batch scope (decided only here) ─────────────────────────────────────────
 export type BulkScopeKind = "all" | "search" | "filter";
 
 /**
- * 批量操作实际作用的行，以及弹层里怎么描述这个范围。
- * 列头批量只作用于当前搜索 / 筛选出的行（画板 McpBulk 的写法，有意改变旧版
- * 「搜索时也作用于全集」），弹层写明范围，执行后给撤销。
+ * The rows a batch operation actually acts on, and how the popover describes
+ * this scope. Column header batch acts only on the currently searched /
+ * filtered rows (the way of artboard McpBulk, deliberately changing the old
+ * "act on the whole set even while searching"); the popover states the scope,
+ * and undo is offered after execution.
  */
 export function resolveBulkScope<T>(
   allRows: readonly T[],
@@ -35,9 +39,11 @@ export function resolveBulkScope<T>(
   return { rows: visibleRows, kind: narrowedBy };
 }
 
-// ─── 列高亮（悬停 / 键盘焦点落在某一列时，列头跟着亮并显示应用名） ─────────────
+// ─── Column highlight (when hover / keyboard focus is on a column, its header
+// lights up and shows the app name) ─────────────
 /**
- * 只有列头订阅当前列；单元格只拿稳定的 setter，悬停时整张表不会重渲染。
+ * Only the header subscribes to the current column; cells get a stable setter,
+ * so hovering does not rerender the whole table.
  */
 const MatrixColumnSetterContext = React.createContext<
   (app: AppId, active: boolean) => void
@@ -62,7 +68,7 @@ export function MatrixColumnHighlight({
   );
 }
 
-/** 只认键盘焦点：鼠标点开批量弹层再关上时，焦点回到列头不该冒出名字 */
+/** Keyboard focus only: when the batch popover opened by mouse click is closed and focus returns to the header, the name should not pop up */
 function isKeyboardFocus(element: Element) {
   try {
     return element.matches(":focus-visible");
@@ -86,22 +92,24 @@ function useColumnTracking(app: AppId | undefined) {
   }, [app, setColumn]);
 }
 
-// ─── 单元格 ─────────────────────────────────────────────────────────────
+// ─── Cells ─────────────────────────────────────────────────────────────
 export type MatrixCellState = "on" | "off" | "fail";
 
 interface MatrixCellProps {
   state: MatrixCellState;
-  /** 所在列：悬停 / 聚焦时高亮这一列的列头 */
+  /** Column: highlight this column's header on hover / focus */
   app?: AppId;
-  /** 「serena · Codex：已启用」 */
+  /** "serena · Codex: enabled" */
   label: string;
   onClick: () => void;
   disabled?: boolean;
 }
 
 /**
- * 勾选框：开、关、写入失败三种状态是同一个 16px 圆角方框、同一个 28px 点击区，
- * 只换填充和里面的符号（关 = 淡描边空框，开 = 操作色实心 + 勾，失败 = 警告描边 + ⚠）。
+ * Checkbox: the three states on, off and write failed are the same 16px rounded
+ * box and the same 28px hit area, only the fill and inner symbol change (off =
+ * faint outlined empty box, on = solid action color + check, failed = warning
+ * outline + ⚠).
  */
 export function MatrixCell({
   state,
@@ -129,7 +137,9 @@ export function MatrixCell({
           <span
             aria-hidden="true"
             className={cn(
-              // 和 ui-checkbox 同一个外观：1.5px 描边、白底；开 = 主题色底 + 勾（勾从中心放大出来）
+              // Same look as ui-checkbox: 1.5px outline, white background; on =
+              // theme color background + check (the check grows from the
+              // center)
               "flex h-4 w-4 items-center justify-center rounded-[4px] border-[1.5px] transition-colors duration-150",
               state === "on" &&
                 "border-action bg-action text-action-fg group-hover/cell:border-action-hover group-hover/cell:bg-action-hover",
@@ -157,13 +167,14 @@ export function MatrixCell({
   );
 }
 
-// ─── 列头 + 批量弹层 ─────────────────────────────────────────────────────
+// ─── Column header + batch popover
+// ─────────────────────────────────────────────────────
 interface MatrixColumnHeaderProps {
   app: AppId;
-  /** 列头上的数字：全部行里启用了几个 */
+  /** Number in the column header: how many of all rows are enabled */
   enabledCount: number;
   totalCount: number;
-  /** 批量作用范围内的行数 / 已启用数 / 写入失败数 */
+  /** Number of rows in the batch scope / enabled / write failures */
   scopeTotal: number;
   scopeEnabled: number;
   scopeFailed: number;
@@ -172,11 +183,11 @@ interface MatrixColumnHeaderProps {
   noun: string;
   onEnableRest: () => void;
   onDisableAll: () => void;
-  /** 弹层里额外的文字按钮（Skills：「只看在 Codex 启用的」） */
+  /** Extra text button in the popover (Skills: "只看在 Codex 启用的" (show only those enabled in Codex)) */
   extraAction?: { label: string; onClick: () => void };
-  /** 标题旁的「?」（Pi：怎么算启用） */
+  /** "?" next to the title (Pi: how enablement is determined) */
   help?: { title: string; body: React.ReactNode };
-  /** 列头的 title（Pi 说明按目录判断） */
+  /** title of the column header (Pi explains it is judged by directory) */
   title?: string;
   disabled?: boolean;
 }
@@ -207,7 +218,8 @@ export function MatrixColumnHeader({
 
   const tracking = useColumnTracking(app);
   const activeColumn = React.useContext(MatrixActiveColumnContext);
-  // 悬停 / 键盘聚焦在这一列（列头或任一单元格）时亮起；弹层开着时名字已在弹层标题里
+  // Lights up on hover / keyboard focus on this column (header or any cell);
+  // when the popover is open the name is already in the popover title
   const highlighted = activeColumn === app || open;
   const showName = activeColumn === app && !open;
 
@@ -257,7 +269,8 @@ export function MatrixColumnHeader({
           </PopoverPrimitive.Trigger>
         </HoverTip>
         {showName && (
-          // 名字已在列头的无障碍名称里，这里只给眼睛看
+          // The name is already in the header's accessible name; here it is
+          // only for the eyes
           <span
             aria-hidden="true"
             data-testid="matrix-column-name"
@@ -347,13 +360,13 @@ export function MatrixColumnHeader({
   );
 }
 
-// ─── 搜索框 ─────────────────────────────────────────────────────────────
+// ─── Search box ─────────────────────────────────────────────────────────────
 interface MatrixSearchProps {
   value: string;
   onValueChange: (value: string) => void;
   placeholder: string;
   ariaLabel: string;
-  /** 有内容时读屏报「找到 N 个」 */
+  /** Screen reader announces "N found" when there is content */
   status?: string;
   className?: string;
   onEnter?: () => void;
@@ -396,7 +409,8 @@ export function MatrixSearch({
   );
 }
 
-// ─── 小徽标 ─────────────────────────────────────────────────────────────
+// ─── Small badges
+// ─────────────────────────────────────────────────────────────
 export function NeutralBadge({
   children,
   mono,
@@ -419,7 +433,7 @@ export function NeutralBadge({
   );
 }
 
-// ─── 可撤销的批量 toast ───────────────────────────────────────────────────
+// ─── Undoable batch toast ───────────────────────────────────────────────────
 export function showUndoToast(
   text: string,
   undoLabel: string,

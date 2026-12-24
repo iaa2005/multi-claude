@@ -2,11 +2,13 @@ import type { ToolKind } from "@/types";
 import type { SessionAppId } from "../utils";
 
 /**
- * 会话阅读页的 Agent 风格配置。
+ * Agent style config for the session reader page.
  *
- * 五家 Agent 共用同一套版式骨架，只用这份配置区分符号、动作叫法、主题色和合并规则；
- * 没有专属配置的来源（Hermes / OpenClaw / Grok Build / MiniMax Code）一律用 generic。
- * 主题色只用于提问竖条和助手 glyph，正文保持中性（决策 D4）。
+ * The five Agents share one layout skeleton, and only this config distinguishes
+ * symbols, action names, theme colors and merge rules; sources without a
+ * dedicated config (Hermes / OpenClaw / Grok Build / MiniMax Code) all use
+ * generic. The theme color is only used for the question's vertical bar and the
+ * assistant glyph; the body stays neutral (decision D4).
  */
 
 export type ReaderStyleId =
@@ -15,43 +17,43 @@ export type ReaderStyleId =
 
 export interface AgentReaderStyle {
   id: ReaderStyleId;
-  /** CSS 变量名，提问竖条、助手 glyph、链接 hover 用它 */
+  /** CSS variable name, used by the question bar, assistant glyph and link hover */
   accentVar: string;
-  /** 助手名前的符号；空串表示不画 */
+  /** Symbol before the assistant name; an empty string means don't draw it */
   assistantGlyph: string;
   userGlyph: string;
-  /** 步骤状态符 */
+  /** Step status symbol */
   step: {
     success: string;
     error: string;
     pending: string;
     interrupted: string;
   };
-  /** 结果行引出符：tree 用符号，box 用左边框，none 不画 */
+  /** Result line leader: tree uses a symbol, box uses a left border, none draws nothing */
   resultFrame: "tree" | "box" | "none";
   resultConnector: string;
   thinkingGlyph: string;
-  /** 思考行标签的 i18n key（sessionManager.reader.thinking.*） */
+  /** i18n key of the thinking row label (sessionManager.reader.thinking.*) */
   thinkingLabelKey: string;
-  /** 标题格式：call = Name(arg)；verb = 动词 + arg；icon = 符号 + Name arg */
+  /** Title format: call = Name(arg); verb = verb + arg; icon = symbol + Name arg */
   titleFormat: "call" | "verb" | "icon";
   /**
-   * 每类工具的动词/名称：固定字面（Agent 原生叫法，不翻译），
-   * 或以 `sessionManager.reader.verb.` 开头的 i18n key（generic 用）。
-   * 缺省时用工具原名。
+   * Verb/name for each tool type: a fixed literal (the Agent's native wording,
+   * not translated), or an i18n key starting with `sessionManager.reader.verb.`
+   * (used by generic). Defaults to the tool's raw name.
    */
   verbs: Partial<Record<ToolKind, string>>;
-  /** 合并规则 */
+  /** Merge rules */
   merge: { readSearchRuns: boolean; mcpSameServerRuns: boolean };
-  /** 元信息 */
+  /** Meta info */
   showDiffCounts: boolean;
   showStepCost: boolean;
   showExitCode: "always" | "nonzero";
-  /** 字体：步骤标题是否 mono */
+  /** Font: whether the step title is mono */
   monoTitles: boolean;
 }
 
-/** generic 动词的 i18n key 前缀；formatStepTitle 见到这个前缀才走翻译 */
+/** i18n key prefix of the generic verbs; formatStepTitle only translates when it sees this prefix */
 export const READER_VERB_I18N_PREFIX = "sessionManager.reader.verb.";
 
 const verbKey = (name: string) => `${READER_VERB_I18N_PREFIX}${name}`;
@@ -67,7 +69,8 @@ const claude: AgentReaderStyle = {
   thinkingGlyph: "✻",
   thinkingLabelKey: "sessionManager.reader.thinking.claude",
   titleFormat: "call",
-  // Claude 用工具原名（Bash / Read / Grep…），只有 Edit 按 CLI 显示为 Update（见 toolSummary）
+  // Claude uses the raw tool names (Bash / Read / Grep…), only Edit is shown as
+  // Update per the CLI (see toolSummary)
   verbs: {},
   merge: { readSearchRuns: false, mcpSameServerRuns: true },
   showDiffCounts: true,
@@ -170,7 +173,8 @@ const pi: AgentReaderStyle = {
   accentVar: "--agent-pi",
   assistantGlyph: "",
   userGlyph: "",
-  // Pi 原生用整块背景表状态；这里统一为圆点 + 左侧竖条着色
+  // Pi natively shows status with a whole background block; here it is unified
+  // to a dot + colored vertical bar on the left
   step: { success: "●", error: "●", pending: "●", interrupted: "●" },
   resultFrame: "none",
   resultConnector: "",
@@ -227,7 +231,7 @@ export const AGENT_READER_STYLES: Readonly<
   Record<ReaderStyleId, AgentReaderStyle>
 > = { claude, codex, gemini, opencode, pi, generic };
 
-/** 按会话来源取风格；没有专属配置的来源映射到 generic */
+/** Get the style by session source; sources without a dedicated config map to generic */
 export const getAgentReaderStyle = (
   providerId: string | null | undefined,
 ): AgentReaderStyle =>

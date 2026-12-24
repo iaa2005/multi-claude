@@ -39,7 +39,7 @@ export function UniversalProviderFormModal({
   const { t } = useTranslation();
   const isEditMode = !!editingProvider;
 
-  // 表单状态
+  // Form state
   const [selectedPreset, setSelectedPreset] =
     useState<UniversalProviderPreset | null>(null);
   const [name, setName] = useState("");
@@ -49,15 +49,15 @@ export function UniversalProviderFormModal({
   const [websiteUrl, setWebsiteUrl] = useState("");
   const [notes, setNotes] = useState("");
 
-  // 应用启用状态
+  // App enabled states
   const [claudeEnabled, setClaudeEnabled] = useState(true);
   const [codexEnabled, setCodexEnabled] = useState(true);
   const [geminiEnabled, setGeminiEnabled] = useState(true);
 
-  // 模型配置
+  // Model configuration
   const [models, setModels] = useState<UniversalProviderModels>({});
 
-  // 保存并同步确认弹窗
+  // Save-and-sync confirmation dialog
   const [syncConfirmOpen, setSyncConfirmOpen] = useState(false);
   const [pendingProvider, setPendingProvider] =
     useState<UniversalProvider | null>(null);
@@ -65,7 +65,7 @@ export function UniversalProviderFormModal({
   // Populate before paint so opening the panel never shows empty/stale fields.
   useLayoutEffect(() => {
     if (editingProvider) {
-      // 编辑模式：加载现有数据
+      // Edit mode: load the existing data
       setName(editingProvider.name);
       setBaseUrl(editingProvider.baseUrl);
       setApiKey(editingProvider.apiKey);
@@ -76,13 +76,14 @@ export function UniversalProviderFormModal({
       setGeminiEnabled(editingProvider.apps.gemini);
       setModels(editingProvider.models || {});
 
-      // 尝试匹配预设
+      // Try to match a preset
       const preset = universalProviderPresets.find(
         (p) => p.providerType === editingProvider.providerType,
       );
       setSelectedPreset(preset || null);
     } else {
-      // 新建模式：使用传入的预设或默认选择第一个预设
+      // Create mode: use the passed-in preset or select the first preset by
+      // default
       const defaultPreset = initialPreset || universalProviderPresets[0];
       setSelectedPreset(defaultPreset);
       setName(defaultPreset.name);
@@ -97,7 +98,7 @@ export function UniversalProviderFormModal({
     }
   }, [editingProvider, initialPreset, isOpen]);
 
-  // 选择预设
+  // Select a preset
   const handlePresetSelect = useCallback(
     (preset: UniversalProviderPreset) => {
       setSelectedPreset(preset);
@@ -112,7 +113,7 @@ export function UniversalProviderFormModal({
     [isEditMode],
   );
 
-  // 更新模型配置
+  // Update the model configuration
   const updateModel = useCallback(
     (app: "claude" | "codex" | "gemini", field: string, value: string) => {
       setModels((prev) => ({
@@ -126,7 +127,7 @@ export function UniversalProviderFormModal({
     [],
   );
 
-  // 计算 Claude 配置 JSON 预览
+  // Compute the Claude configuration JSON preview
   const claudeConfigJson = useMemo(() => {
     if (!claudeEnabled) return null;
     const model = models.claude?.model || "claude-sonnet-4-20250514";
@@ -145,12 +146,12 @@ export function UniversalProviderFormModal({
     };
   }, [claudeEnabled, baseUrl, apiKey, models.claude]);
 
-  // 计算 Codex 配置 JSON 预览
+  // Compute the Codex configuration JSON preview
   const codexConfigJson = useMemo(() => {
     if (!codexEnabled) return null;
     const model = models.codex?.model || "gpt-5.6-sol";
     const reasoningEffort = models.codex?.reasoningEffort || "high";
-    // 确保 base_url 以 /v1 结尾（Codex 使用 OpenAI 兼容 API）
+    // Make sure base_url ends with /v1 (Codex uses an OpenAI-compatible API)
     const codexBaseUrl = baseUrl.endsWith("/v1")
       ? baseUrl
       : `${baseUrl.replace(/\/+$/, "")}/v1`;
@@ -172,7 +173,7 @@ requires_openai_auth = true`;
     };
   }, [codexEnabled, baseUrl, apiKey, models.codex]);
 
-  // 计算 Gemini 配置 JSON 预览
+  // Compute the Gemini configuration JSON preview
   const geminiConfigJson = useMemo(() => {
     if (!geminiEnabled) return null;
     const model = models.gemini?.model || "gemini-2.5-pro";
@@ -185,7 +186,7 @@ requires_openai_auth = true`;
     };
   }, [geminiEnabled, baseUrl, apiKey, models.gemini]);
 
-  // 提交表单
+  // Submit the form
   const handleSubmit = useCallback(() => {
     if (!name.trim() || !baseUrl.trim() || !apiKey.trim()) {
       return;
@@ -214,7 +215,7 @@ requires_openai_auth = true`;
           name.trim(),
         );
 
-    // 如果是新建，更新应用启用状态和模型
+    // If creating, update the app enabled states and models
     if (!editingProvider) {
       provider.apps = {
         claude: claudeEnabled,
@@ -244,7 +245,7 @@ requires_openai_auth = true`;
     onClose,
   ]);
 
-  // 构建 provider 对象的辅助函数
+  // Helper that builds the provider object
   const buildProvider = useCallback((): UniversalProvider | null => {
     if (!name.trim() || !baseUrl.trim() || !apiKey.trim()) {
       return null;
@@ -273,7 +274,7 @@ requires_openai_auth = true`;
           name.trim(),
         );
 
-    // 如果是新建，更新应用启用状态和模型
+    // If creating, update the app enabled states and models
     if (!editingProvider) {
       provider.apps = {
         claude: claudeEnabled,
@@ -300,7 +301,7 @@ requires_openai_auth = true`;
     selectedPreset,
   ]);
 
-  // 打开保存并同步确认弹窗
+  // Open the save-and-sync confirmation dialog
   const handleSaveAndSyncClick = useCallback(() => {
     const provider = buildProvider();
     if (!provider || !onSaveAndSync) return;
@@ -309,7 +310,7 @@ requires_openai_auth = true`;
     setSyncConfirmOpen(true);
   }, [buildProvider, onSaveAndSync]);
 
-  // 确认保存并同步
+  // Confirm save and sync
   const confirmSaveAndSync = useCallback(() => {
     if (!pendingProvider || !onSaveAndSync) return;
 
@@ -356,7 +357,7 @@ requires_openai_auth = true`;
       footer={footer}
     >
       <div className="space-y-6">
-        {/* 预设选择（仅新建模式） */}
+        {/* Preset selection (create mode only) */}
         {!isEditMode && (
           <div className="space-y-3">
             <Label>
@@ -391,7 +392,7 @@ requires_openai_auth = true`;
           </div>
         )}
 
-        {/* 基本信息 */}
+        {/* Basic information */}
         <div className="space-y-4">
           <div className="space-y-2">
             <Label htmlFor="name">
@@ -477,7 +478,7 @@ requires_openai_auth = true`;
           </div>
         </div>
 
-        {/* 应用启用 */}
+        {/* App enablement */}
         <div className="space-y-3">
           <Label>
             {t("universalProvider.enabledApps", { defaultValue: "启用的应用" })}
@@ -516,13 +517,13 @@ requires_openai_auth = true`;
           </div>
         </div>
 
-        {/* 模型配置 */}
+        {/* Model configuration */}
         <div className="space-y-4">
           <Label>
             {t("universalProvider.modelConfig", { defaultValue: "模型配置" })}
           </Label>
 
-          {/* Claude 模型 */}
+          {/* Claude models */}
           {claudeEnabled && (
             <div className="space-y-3 rounded-lg border p-4">
               <div className="flex items-center gap-2 font-medium">
@@ -576,7 +577,7 @@ requires_openai_auth = true`;
             </div>
           )}
 
-          {/* Codex 模型 */}
+          {/* Codex models */}
           {codexEnabled && (
             <div className="space-y-3 rounded-lg border p-4">
               <div className="flex items-center gap-2 font-medium">
@@ -610,7 +611,7 @@ requires_openai_auth = true`;
             </div>
           )}
 
-          {/* Gemini 模型 */}
+          {/* Gemini models */}
           {geminiEnabled && (
             <div className="space-y-3 rounded-lg border p-4">
               <div className="flex items-center gap-2 font-medium">
@@ -633,7 +634,7 @@ requires_openai_auth = true`;
           )}
         </div>
 
-        {/* 配置 JSON 预览 */}
+        {/* Configuration JSON preview */}
         {isEditMode && (claudeEnabled || codexEnabled || geminiEnabled) && (
           <div className="space-y-4">
             <Label>
@@ -699,7 +700,7 @@ requires_openai_auth = true`;
         )}
       </div>
 
-      {/* 保存并同步确认弹窗 */}
+      {/* Save-and-sync confirmation dialog */}
       <ConfirmDialog
         isOpen={syncConfirmOpen}
         title={t("universalProvider.syncConfirmTitle", {

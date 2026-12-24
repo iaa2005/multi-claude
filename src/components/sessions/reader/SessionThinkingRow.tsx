@@ -8,7 +8,7 @@ import { BlockText } from "./SessionStepDetails";
 import { formatDuration, summarizeThinking } from "./toolSummary";
 import type { ThinkingStep } from "./turns";
 
-/** 字数显示：860 / 1.2k */
+/** Character count display: 860 / 1.2k */
 const formatChars = (count: number) =>
   count >= 1000 ? `${Number((count / 1000).toFixed(1))}k` : String(count);
 
@@ -19,8 +19,11 @@ export interface SessionThinkingRowProps {
 }
 
 /**
- * 思考行（规则 8、决策 D6）：默认一行「✻ 思考中… · 1.2k 字 · 8s」，有 summary 直接显示；
- * 点开斜体全文，预览之外按需取全文。redacted 只显示「思考内容不可见」，不可展开。
+ * Thinking row (rule 8, decision D6): by default one line "✻ 思考中… · 1.2k 字 ·
+ * 8s" (Thinking… · 1.2k chars · 8s), with the summary shown directly if
+ * present; click for the italic full text, fetched on demand beyond the
+ * preview. redacted only shows "思考内容不可见" (thinking content not visible) and
+ * can't be expanded.
  */
 export const SessionThinkingRow = memo(function SessionThinkingRow({
   step,

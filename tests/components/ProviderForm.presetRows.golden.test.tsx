@@ -1,31 +1,46 @@
 /**
- * 重构前的金标：锁定「从预设新增供应商时写进 DB 的行」。
+ * Golden test from before the refactor: locks "the row written into the DB when
+ * adding a provider from a preset".
  *
- * 渲染真实的 ProviderForm（新增模式，不传 initialData），在预设选择器里点中预设、
- * 填 API Key（有模板变量的一并填上）、提交，把 onSubmit 收到的载荷做稳定化后存快照：
- * - 先 JSON 往返一次（与 Tauri IPC 序列化一致：值为 undefined 的键不会进 DB）；
- * - settingsConfig 从 JSON 字符串解析成对象，便于读 diff；
- * - presetId 是按预设列表下标生成的（claude-N / codex-N），下标替换成 <index>，
- *   另行断言它仍指回被点中的预设，避免新增预设导致无关的快照抖动；
- * - meta 原样保留（commonConfigEnabled / apiFormat / endpointAutoSelect 等都在快照里）；
- * - apiKeyLocations 列出测试 Key 在行里出现的所有位置（含 TOML 字符串内），审 Key 落点用。
+ * Renders the real ProviderForm (add mode, no initialData), clicks a preset in
+ * the preset selector, fills the API Key (and template variables where
+ * present), submits, and snapshots the payload received by onSubmit after
+ * stabilizing it:
+ * - first a JSON round trip (consistent with Tauri IPC serialization: keys
+ *   whose value is undefined don't enter the DB);
+ * - settingsConfig is parsed from the JSON string into an object, to make diffs
+ *   readable;
+ * - presetId is generated from the preset list index (claude-N / codex-N); the
+ *   index is replaced with <index>, and it is asserted separately that it still
+ *   points back to the clicked preset, to avoid unrelated snapshot churn from
+ *   adding presets;
+ * - meta is kept as is (commonConfigEnabled / apiFormat / endpointAutoSelect
+ *   etc. are all in the snapshot);
+ * - apiKeyLocations lists every place the test Key appears in the row
+ *   (including inside TOML strings), for reviewing where the Key lands.
  *
- * 快照变了 = 行的形状变了：必须能说清原因再更新。
- * 更新方式：pnpm vitest run tests/components/ProviderForm.presetRows.golden.test.tsx -u
+ * Snapshot changed = the shape of the row changed: update only if you can
+ * explain why.
+ * To update: pnpm vitest run
+ * tests/components/ProviderForm.presetRows.golden.test.tsx -u
  *
- * 替身（均不改变行内容）：
- * - JsonEditor → textarea：CodeMirror 在 jsdom 下不可靠，它只回显 value；
- * - CodexOAuthSection → 空桩：新建官方卡不动登录方式 = 跟随 Codex 当前登录；
- * - OAuth hooks → 未登录；通用配置 hooks → 未勾选、片段为空，快照与片段无关。
+ * Stand-ins (none changes the row content):
+ * - JsonEditor → textarea: CodeMirror is unreliable under jsdom, it only echoes
+ *   value;
+ * - CodexOAuthSection → empty stub: a new official card with the login method
+ *   untouched = follow Codex's current login;
+ * - OAuth hooks → not logged in; common config hooks → unticked, empty snippet,
+ *   the snapshot is unrelated to snippets.
  *
- * 预设取舍：
- * - Claude「需要格式转换的 openai_chat」：OpenRouter 现在走 Anthropic 原生，
- *   GitHub Copilot 必须 OAuth 登录，选 Nvidia；
- * - Claude「上下文窗口类键」：Kimi For Coding（同时带 CLAUDE_CODE_MAX_CONTEXT_TOKENS
- *   和 CLAUDE_CODE_AUTO_COMPACT_WINDOW）；
- * - Codex「原生 Responses 第三方」：xAI (Grok)（category=third_party、显式
- *   apiFormat=openai_responses、目录带原生 Responses 专用字段）；
- * - Codex「openai_chat + 模型目录」：Nvidia（另带 codexChatReasoning）。
+ * Preset choices:
+ * - Claude "openai_chat needing format conversion": OpenRouter now uses native
+ *   Anthropic and GitHub Copilot requires OAuth login, so Nvidia is chosen;
+ * - Claude "context window type keys": Kimi For Coding (has both
+ *   CLAUDE_CODE_MAX_CONTEXT_TOKENS and CLAUDE_CODE_AUTO_COMPACT_WINDOW);
+ * - Codex "native Responses third party": xAI (Grok) (category=third_party,
+ *   explicit apiFormat=openai_responses, catalog with native Responses specific
+ *   fields);
+ * - Codex "openai_chat + model catalog": Nvidia (also has codexChatReasoning).
  */
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { QueryClientProvider } from "@tanstack/react-query";
@@ -116,11 +131,11 @@ vi.mock("@/lib/query", async (importOriginal) => {
 type GoldenAppId = "claude" | "codex";
 
 interface GoldenCase {
-  /** 预设显示名（即预设选择器里的按钮文本） */
+  /** Preset display name (the button text in the preset selector) */
   preset: string;
-  /** 是否在 API Key 输入框里填测试 Key（官方预设没有 Key） */
+  /** Whether to fill the test Key into the API Key input (official presets have no Key) */
   fillApiKey: boolean;
-  /** 模板变量输入（key → 值），按表单要求填写 */
+  /** Template variable input (key → value), filled as the form requires */
   templateValues?: Record<string, string>;
 }
 
@@ -150,8 +165,9 @@ const API_KEY_INPUT_ID: Record<GoldenAppId, string> = {
 };
 
 function presetNameAt(appId: GoldenAppId, index: number): string | undefined {
-  // 与 ProviderForm 的 presetEntries 生成方式一致：先按原数组下标编号再滤掉
-  // hidden，所以序号直接回查原数组（AddProviderDialog 也这样回查）
+  // Matches how ProviderForm generates presetEntries: number by the original
+  // array index first, then filter out hidden, so the index looks up the
+  // original array directly (AddProviderDialog looks it up the same way)
   return appId === "claude"
     ? providerPresets[index]?.name
     : codexProviderPresets[index]?.name;
@@ -194,8 +210,10 @@ function clickButtonIn(group: HTMLElement, label: string) {
 }
 
 /**
- * 同一家的多个版本合成一行：先点那一行，再选版本。套餐、地区都在变（完整网格）时
- * 分别点套餐和地区；只有一维在变时「版本」里的按钮只写那一维。
+ * Multiple versions of the same vendor merge into one row: click that row
+ * first, then pick the version. When both plan and region vary (complete grid)
+ * click plan and region separately; when only one dimension varies, the buttons
+ * under "Version" only write that dimension.
  */
 function clickPreset(appId: GoldenAppId, presetName: string) {
   const preset = (
@@ -236,7 +254,7 @@ function fillInputById(container: HTMLElement, id: string, value: string) {
   fireEvent.change(input!, { target: { value } });
 }
 
-/** 列出测试 Key 在行里出现的所有 JSON 路径（字符串内包含也算，例如 TOML 文本） */
+/** List every JSON path where the test Key appears in the row (containment within a string counts too, e.g. TOML text) */
 function findApiKeyLocations(value: unknown, path = ""): string[] {
   if (typeof value === "string") {
     return value.includes(TEST_API_KEY) ? [path] : [];
@@ -255,7 +273,8 @@ function findApiKeyLocations(value: unknown, path = ""): string[] {
 }
 
 function toGoldenRow(appId: GoldenAppId, values: ProviderFormValues) {
-  // JSON 往返：与 invoke 序列化一致，丢掉值为 undefined 的键
+  // JSON round trip: consistent with invoke serialization, dropping keys whose
+  // value is undefined
   const serialized = JSON.parse(JSON.stringify(values)) as Record<
     string,
     unknown
@@ -292,12 +311,14 @@ async function submitPresetRow(appId: GoldenAppId, testCase: GoldenCase) {
 
   await waitFor(() => expect(onSubmit).toHaveBeenCalledTimes(1));
   expect(toastMocks.error).not.toHaveBeenCalled();
-  // 软校验确认框没弹出：说明预设 + Key 已满足提交条件
+  // The soft validation confirmation dialog didn't pop up: it means preset +
+  // Key already satisfy the submit conditions
   expect(screen.queryByText("仍要保存")).not.toBeInTheDocument();
 
   const values = onSubmit.mock.calls[0][0] as ProviderFormValues;
 
-  // presetId 必须指回被点中的预设（快照里只保留形如 claude-<index> 的格式）
+  // presetId must point back to the clicked preset (the snapshot only keeps the
+  // format like claude-<index>)
   const presetIndex = Number(values.presetId?.replace(`${appId}-`, ""));
   expect(presetNameAt(appId, presetIndex)).toBe(testCase.preset);
 

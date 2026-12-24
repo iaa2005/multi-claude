@@ -25,7 +25,7 @@ interface RepoManagerPanelProps {
   skills: DiscoverableSkill[];
   onAdd: (repo: SkillRepo) => Promise<void>;
   onRemove: (owner: string, name: string) => Promise<void>;
-  /** 勾掉 = 停用（不参与发现），不删除 */
+  /** Unticking = disable (not used in discovery), not delete */
   onToggle?: (repo: SkillRepo, enabled: boolean) => Promise<void>;
   onClose: () => void;
 }
@@ -52,7 +52,7 @@ export function countRepoSkills(skills: DiscoverableSkill[], repo: SkillRepo) {
   ).length;
 }
 
-/** 仓库管理（右侧抽屉，宽 420）：添加、停用、删除 Skill 仓库。 */
+/** Repo management (right drawer, 420 wide): add, disable and delete Skill repos. */
 export function RepoManagerPanel({
   repos,
   skills,

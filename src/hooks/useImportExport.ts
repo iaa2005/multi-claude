@@ -96,9 +96,10 @@ export function useImportExport(
       }
 
       setBackupId(result.backupId ?? null);
-      // 导入成功后立即触发外部刷新（与 live 同步结果解耦）
-      // - 避免 sync 失败时 UI 不刷新
-      // - 避免依赖 setTimeout（组件卸载会取消）
+      // Trigger the external refresh immediately after a successful import
+      // (decoupled from the live sync result)
+      // - avoids the UI not refreshing when sync fails
+      // - avoids relying on setTimeout (component unmount would cancel it)
       void onImportSuccess?.();
 
       const syncResult = await syncCurrentProvidersLiveSafe();

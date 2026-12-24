@@ -1,19 +1,20 @@
 //! GitHub Copilot Authentication Module
 //!
-//! 实现 GitHub OAuth 设备码流程和 Copilot 令牌管理。
-//! 支持多账号认证，每个 Provider 可关联不同的 GitHub 账号。
+//! Implements the GitHub OAuth device code flow and Copilot token management. Supports
+//! multi-account authentication, and each Provider can be linked to a different GitHub account.
 //!
-//! ## 认证流程
-//! 1. 启动设备码流程，获取 device_code 和 user_code
-//! 2. 用户在浏览器中完成 GitHub 授权
-//! 3. 轮询获取 access_token
-//! 4. 使用 GitHub token 获取 Copilot token
-//! 5. 自动刷新 Copilot token（到期前 60 秒）
+//! ## Authentication flow
+//! 1. Start the device code flow and get device_code and user_code
+//! 2. The user completes GitHub authorization in the browser
+//! 3. Poll to get the access_token
+//! 4. Use the GitHub token to get a Copilot token
+//! 5. Refresh the Copilot token automatically (60 seconds before expiry)
 //!
-//! ## 多账号支持 (v3)
-//! - 每个 GitHub 账号独立存储 token
-//! - Provider 通过 meta.authBinding 关联账号
-//! - 自动迁移 v1 单账号格式到 v3 多账号 + 默认账号格式
+//! ## Multi-account support (v3)
+//! - Each GitHub account stores its token independently
+//! - A Provider is linked to an account through meta.authBinding
+//! - Automatically migrates the v1 single-account format to the v3 multi-account + default account
+//!   format
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -26,16 +27,16 @@ use tokio::sync::{Mutex, RwLock};
 
 use crate::proxy::error::ProxyError;
 
-/// GitHub OAuth 客户端 ID（VS Code）- 用于 github.com
+/// GitHub OAuth client ID (VS Code) - used for github.com
 const GITHUB_CLIENT_ID: &str = "Iv1.b507a08c87ecfe98";
 
-/// GitHub OAuth 客户端 ID（与 OpenCode 相同）- 在所有 GHES Copilot 实例上预注册
+/// GitHub OAuth client ID (same as OpenCode) - pre-registered on all GHES Copilot instances
 const GITHUB_CLIENT_ID_GHES: &str = "Ov23li8tweQw6odWQebz";
 
-/// 默认 GitHub 域名
+/// Default GitHub domain
 const DEFAULT_GITHUB_DOMAIN: &str = "github.com";
 
-/// 根据域名选择 OAuth 客户端 ID
+/// Choose the OAuth client ID by domain
 fn github_client_id(domain: &str) -> &'static str {
     if domain == DEFAULT_GITHUB_DOMAIN {
         GITHUB_CLIENT_ID
@@ -48,7 +49,7 @@ fn default_github_domain() -> String {
     DEFAULT_GITHUB_DOMAIN.to_string()
 }
 
-/// GitHub 设备码 URL
+/// GitHub device code URL
 fn github_device_code_url(domain: &str) -> String {
     format!("https://{domain}/login/device/code")
 }
@@ -58,7 +59,7 @@ fn github_oauth_token_url(domain: &str) -> String {
     format!("https://{domain}/login/oauth/access_token")
 }
 
-/// GitHub API 基础 URL（github.com 用 api.github.com，GHES 用 {domain}/api/v3）
+/// GitHub API base URL (api.github.com for github.com, {domain}/api/v3 for GHES)
 fn github_api_base(domain: &str) -> String {
     if domain == DEFAULT_GITHUB_DOMAIN {
         "https://api.github.com".to_string()
@@ -77,12 +78,12 @@ fn github_user_url(domain: &str) -> String {
     format!("{}/user", github_api_base(domain))
 }
 
-/// Copilot 使用量 API URL
+/// Copilot usage API URL
 fn copilot_usage_url(domain: &str) -> String {
     format!("{}/copilot_internal/user", github_api_base(domain))
 }
 
-/// Copilot API 基础地址（github.com 用 api.githubcopilot.com，GHES 用 copilot-api.{domain}）
+/// Copilot API base address (api.githubcopilot.com for github.com, copilot-api.{domain} for GHES)
 fn copilot_api_base(domain: &str) -> String {
     if domain == DEFAULT_GITHUB_DOMAIN {
         "https://api.githubcopilot.com".to_string()
@@ -91,30 +92,30 @@ fn copilot_api_base(domain: &str) -> String {
     }
 }
 
-/// Token 刷新提前量（秒）
+/// How far ahead of expiry the token is refreshed (seconds)
 const TOKEN_REFRESH_BUFFER_SECONDS: i64 = 60;
 
-/// 判断是否为 GitHub Enterprise Server（非 github.com）
+/// Check whether this is GitHub Enterprise Server (not github.com)
 fn is_ghes(domain: &str) -> bool {
     domain != DEFAULT_GITHUB_DOMAIN
 }
 
-/// 归一化 GitHub 域名（SSOT）：
-/// - 小写化
-/// - 剥离协议（https:// http://）
-/// - 剥离尾斜杠、path、query、fragment
-/// - 拒绝包含 userinfo（@）的输入
-/// - 保留端口号（如有）
+/// Normalize a GitHub domain (SSOT):
+/// - lowercase it
+/// - strip the protocol (https:// http://)
+/// - strip the trailing slash, path, query, fragment
+/// - reject input containing userinfo (@)
+/// - keep the port number (if any)
 fn normalize_github_domain(raw: &str) -> Result<String, CopilotAuthError> {
     let s = raw.trim();
-    // 剥离协议
+    // Strip the protocol
     let s = s
         .strip_prefix("https://")
         .or_else(|| s.strip_prefix("http://"))
         .unwrap_or(s);
-    // 取 host 部分（到第一个 / 或 ? 或 #）
+    // Take the host part (up to the first / or ? or #)
     let host = s.split(&['/', '?', '#'][..]).next().unwrap_or(s);
-    // 拒绝 userinfo
+    // Reject userinfo
     if host.contains('@') {
         return Err(CopilotAuthError::InvalidDomain(raw.to_string()));
     }
@@ -125,8 +126,9 @@ fn normalize_github_domain(raw: &str) -> Result<String, CopilotAuthError> {
     Ok(normalized)
 }
 
-/// 生成复合账号 ID，确保不同 GHES 实例的 user ID 不会冲突。
-/// github.com 账号保持原格式（向后兼容），GHES 账号使用 `domain:user_id` 格式。
+/// Generate a composite account ID, ensuring that user IDs of different GHES instances do not
+/// collide. github.com accounts keep the original format (backward compatible), GHES accounts use
+/// the `domain:user_id` format.
 fn composite_account_id(domain: &str, user_id: u64) -> String {
     if domain == DEFAULT_GITHUB_DOMAIN {
         user_id.to_string()
@@ -135,7 +137,7 @@ fn composite_account_id(domain: &str, user_id: u64) -> String {
     }
 }
 
-/// Copilot API Header 常量
+/// Copilot API header constants
 pub const COPILOT_EDITOR_VERSION: &str = "vscode/1.110.1";
 pub const COPILOT_PLUGIN_VERSION: &str = "copilot-chat/0.38.2";
 pub const COPILOT_USER_AGENT: &str = "GitHubCopilotChat/0.38.2";
@@ -206,64 +208,64 @@ pub fn build_copilot_request_headers(
     ])
 }
 
-/// Copilot 使用量响应
+/// Copilot usage response
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct CopilotUsageResponse {
-    /// Copilot 计划类型
+    /// Copilot plan type
     pub copilot_plan: String,
-    /// 配额重置日期
+    /// Quota reset date
     pub quota_reset_date: String,
-    /// 配额快照
+    /// Quota snapshots
     pub quota_snapshots: QuotaSnapshots,
-    /// API 端点信息 (用于动态获取 API URL)
+    /// API endpoint information (used to get the API URL dynamically)
     #[serde(default)]
     pub endpoints: Option<CopilotEndpoints>,
 }
 
-/// Copilot API 端点信息
+/// Copilot API endpoint information
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct CopilotEndpoints {
-    /// API 端点 URL
+    /// API endpoint URL
     pub api: String,
-    /// Telemetry 端点 URL
+    /// Telemetry endpoint URL
     #[serde(default)]
     pub telemetry: Option<String>,
 }
 
-/// 配额快照
+/// Quota snapshots
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct QuotaSnapshots {
-    /// Chat 配额
+    /// Chat quota
     pub chat: QuotaDetail,
-    /// Completions 配额
+    /// Completions quota
     pub completions: QuotaDetail,
-    /// Premium 交互配额
+    /// Premium interactions quota
     pub premium_interactions: QuotaDetail,
 }
 
-/// 配额详情
+/// Quota details
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct QuotaDetail {
-    /// 总配额
+    /// Total quota
     pub entitlement: i64,
-    /// 剩余配额
+    /// Remaining quota
     pub remaining: i64,
-    /// 剩余百分比
+    /// Remaining percentage
     pub percent_remaining: f64,
-    /// 是否无限
+    /// Whether it is unlimited
     pub unlimited: bool,
 }
 
-/// Copilot 可用模型
+/// Copilot available model
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct CopilotModel {
-    /// 模型 ID（用于 API 调用）
+    /// Model ID (used for API calls)
     pub id: String,
-    /// 模型显示名称
+    /// Model display name
     pub name: String,
-    /// 模型供应商
+    /// Model vendor
     pub vendor: String,
-    /// 是否在模型选择器中显示
+    /// Whether it is shown in the model picker
     pub model_picker_enabled: bool,
     /// Copilot-reported maximum prompt limit for this exact model ID.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -292,13 +294,13 @@ pub enum CopilotReasoningEffort {
     Ultra,
 }
 
-/// Copilot Models API 响应
+/// Copilot Models API response
 #[derive(Debug, Deserialize)]
 struct CopilotModelsResponse {
     data: Vec<CopilotModelsResponseItem>,
 }
 
-/// Copilot Models API 响应项
+/// Copilot Models API response item
 #[derive(Debug, Deserialize)]
 struct CopilotModelsResponseItem {
     id: String,
@@ -355,7 +357,7 @@ fn extract_copilot_reasoning_effort(
     )
 }
 
-/// Copilot 认证错误
+/// Copilot authentication error
 #[derive(Debug, thiserror::Error)]
 pub enum CopilotAuthError {
     #[error("设备码流程未启动")]
@@ -407,22 +409,22 @@ impl From<std::io::Error> for CopilotAuthError {
     }
 }
 
-/// GitHub 设备码响应
+/// GitHub device code response
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct GitHubDeviceCodeResponse {
-    /// 设备码（用于轮询）
+    /// Device code (used for polling)
     pub device_code: String,
-    /// 用户码（显示给用户）
+    /// User code (shown to the user)
     pub user_code: String,
-    /// 验证 URL
+    /// Verification URL
     pub verification_uri: String,
-    /// 过期时间（秒）
+    /// Expiry time (seconds)
     pub expires_in: u64,
-    /// 轮询间隔（秒）
+    /// Polling interval (seconds)
     pub interval: u64,
 }
 
-/// GitHub OAuth Token 响应
+/// GitHub OAuth Token response
 #[derive(Debug, Clone, Serialize, Deserialize)]
 struct GitHubOAuthResponse {
     access_token: Option<String>,
@@ -437,19 +439,19 @@ struct GitHubOAuthResponse {
 pub struct CopilotToken {
     /// JWT Token
     pub token: String,
-    /// 过期时间戳（Unix 秒）
+    /// Expiry timestamp (Unix seconds)
     pub expires_at: i64,
 }
 
 impl CopilotToken {
-    /// 检查令牌是否即将过期（提前 60 秒）
+    /// Check whether the token is about to expire (60 seconds ahead)
     pub fn is_expiring_soon(&self) -> bool {
         let now = chrono::Utc::now().timestamp();
         self.expires_at - now < TOKEN_REFRESH_BUFFER_SECONDS
     }
 }
 
-/// Copilot Token API 响应
+/// Copilot Token API response
 #[derive(Debug, Deserialize)]
 struct CopilotTokenResponse {
     token: String,
@@ -458,7 +460,7 @@ struct CopilotTokenResponse {
     refresh_in: Option<i64>,
 }
 
-/// GitHub 用户信息
+/// GitHub user information
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct GitHubUser {
     pub login: String,
@@ -466,22 +468,22 @@ pub struct GitHubUser {
     pub avatar_url: Option<String>,
 }
 
-/// GitHub 账号（公开信息，返回给前端）
+/// GitHub account (public information, returned to the frontend)
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct GitHubAccount {
-    /// GitHub 用户 ID（字符串形式，作为唯一标识）
+    /// GitHub user ID (as a string, used as the unique identifier)
     pub id: String,
-    /// GitHub 用户名
+    /// GitHub username
     pub login: String,
-    /// 头像 URL
+    /// Avatar URL
     pub avatar_url: Option<String>,
-    /// 认证时间戳
+    /// Authentication timestamp
     pub authenticated_at: i64,
-    /// GitHub 域名（github.com 或 GHES 域名）
+    /// GitHub domain (github.com or a GHES domain)
     #[serde(default = "default_github_domain")]
     pub github_domain: String,
-    /// 托管账号是否需要重新登录以补全缺失的凭据。
-    /// Codex：缺少持久化 id_token 的旧账号为 true；Copilot 恒为 false。
+    /// Whether the managed account needs to log in again to fill in missing credentials. Codex:
+    /// true for old accounts lacking a persisted id_token; Copilot is always false.
     #[serde(default)]
     pub reauth_required: bool,
 }
@@ -499,85 +501,88 @@ impl From<&GitHubAccountData> for GitHubAccount {
     }
 }
 
-/// Copilot 认证状态（支持多账号）
+/// Copilot authentication status (supports multiple accounts)
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct CopilotAuthStatus {
-    /// 所有已认证的账号
+    /// All authenticated accounts
     pub accounts: Vec<GitHubAccount>,
-    /// 默认账号 ID（显式状态，避免依赖 HashMap 顺序）
+    /// Default account ID (explicit state, to avoid relying on HashMap ordering)
     pub default_account_id: Option<String>,
-    /// 旧认证数据迁移失败时的状态消息（用于前端提示）
+    /// Status message when migration of old authentication data failed (for a prompt in the
+    /// frontend)
     pub migration_error: Option<String>,
-    /// 是否已认证（向后兼容：有任意账号即为 true）
+    /// Whether authenticated (backward compatible: true if there is any account)
     pub authenticated: bool,
-    /// GitHub 用户名（向后兼容：第一个账号的用户名）
+    /// GitHub username (backward compatible: the username of the first account)
     pub username: Option<String>,
-    /// Copilot 令牌过期时间（向后兼容：第一个账号的过期时间）
+    /// Copilot token expiry time (backward compatible: the expiry time of the first account)
     pub expires_at: Option<i64>,
 }
 
-/// 账号数据（内部存储结构）
+/// Account data (internal storage structure)
 #[derive(Debug, Clone, Serialize, Deserialize)]
 struct GitHubAccountData {
     /// GitHub OAuth Token
     ///
-    /// 安全说明：为了复用登录状态，本地会持久化该令牌。
-    /// 当前实现未接入系统钥匙串，依赖私有文件权限（Unix 下 0600）保护。
+    /// Security note: the token is persisted locally in order to reuse the login state. The
+    /// current implementation does not use the system keychain and relies on private file
+    /// permissions (0600 on Unix) for protection.
     pub github_token: String,
-    /// 用户信息
+    /// User information
     pub user: GitHubUser,
-    /// 认证时间戳
+    /// Authentication timestamp
     pub authenticated_at: i64,
-    /// GitHub 域名（github.com 或 GHES 域名）
+    /// GitHub domain (github.com or a GHES domain)
     #[serde(default = "default_github_domain")]
     pub github_domain: String,
 }
 
-/// 持久化存储结构（v3 多账号 + 默认账号格式）
+/// Persistent storage structure (v3 multi-account + default account format)
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
 struct CopilotAuthStore {
-    /// 存储格式版本（3 = 多账号 + 默认账号格式）
+    /// Storage format version (3 = multi-account + default account format)
     #[serde(default)]
     version: u32,
-    /// 多账号数据（key = GitHub user ID）
+    /// Multi-account data (key = GitHub user ID)
     #[serde(default)]
     accounts: HashMap<String, GitHubAccountData>,
-    /// 默认账号 ID
+    /// Default account ID
     #[serde(skip_serializing_if = "Option::is_none")]
     default_account_id: Option<String>,
-    /// 兼容 v1 单账号格式的字段
+    /// Fields for compatibility with the v1 single-account format
     #[serde(skip_serializing_if = "Option::is_none")]
     github_token: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     authenticated_at: Option<i64>,
 }
 
-/// Copilot 认证管理器（支持多账号）
+/// Copilot authentication manager (supports multiple accounts)
 pub struct CopilotAuthManager {
-    /// 所有 GitHub 账号（key = GitHub user ID）
+    /// All GitHub accounts (key = GitHub user ID)
     accounts: Arc<RwLock<HashMap<String, GitHubAccountData>>>,
-    /// 默认账号 ID
+    /// Default account ID
     default_account_id: Arc<RwLock<Option<String>>>,
-    /// 每个账号的刷新锁，避免并发刷新重复打 GitHub API
+    /// Per-account refresh lock, to avoid concurrent refreshes hitting the GitHub API repeatedly
     refresh_locks: Arc<RwLock<HashMap<String, Arc<Mutex<()>>>>>,
-    /// Copilot Token 缓存（key = GitHub user ID，内存缓存，自动刷新）
+    /// Copilot Token cache (key = GitHub user ID, in-memory cache, refreshed automatically)
     copilot_tokens: Arc<RwLock<HashMap<String, CopilotToken>>>,
-    /// Copilot Models 缓存（key = GitHub user ID，仅进程内复用）
+    /// Copilot Models cache (key = GitHub user ID, reused only within the process)
     copilot_models: Arc<RwLock<HashMap<String, Vec<CopilotModel>>>>,
-    /// Copilot API 端点缓存（key = GitHub user ID，从 /copilot_internal/user 获取）
+    /// Copilot API endpoint cache (key = GitHub user ID, fetched from /copilot_internal/user)
     api_endpoints: Arc<RwLock<HashMap<String, String>>>,
-    /// 每个账号的端点拉取锁，避免并发拉取重复打 GitHub API
+    /// Per-account endpoint fetch lock, to avoid concurrent fetches hitting the GitHub API
+    /// repeatedly
     endpoint_locks: Arc<RwLock<HashMap<String, Arc<Mutex<()>>>>>,
-    /// 存储路径
+    /// Storage path
     storage_path: PathBuf,
-    /// 待迁移的旧格式 token
+    /// Old-format token awaiting migration
     pending_migration: Arc<RwLock<Option<String>>>,
-    /// 旧认证数据迁移失败时的状态消息
+    /// Status message when migration of old authentication data failed
     migration_error: Arc<RwLock<Option<String>>>,
 }
 
 impl CopilotAuthManager {
-    /// 创建新的认证管理器
+    /// Create a new authentication manager
     pub fn new(data_dir: PathBuf) -> Self {
         let storage_path = data_dir.join("copilot_auth.json");
 
@@ -594,7 +599,7 @@ impl CopilotAuthManager {
             migration_error: Arc::new(RwLock::new(None)),
         };
 
-        // 尝试从磁盘加载（同步，不发起网络请求）
+        // Try to load from disk (synchronous, makes no network requests)
         if let Err(e) = manager.load_from_disk_sync() {
             log::warn!("[CopilotAuth] 加载存储失败: {e}");
         }
@@ -602,22 +607,22 @@ impl CopilotAuthManager {
         manager
     }
 
-    // ==================== 多账号管理方法 ====================
+    // ==================== Multi-account management methods ====================
 
-    /// 列出所有已认证的账号
+    /// List all authenticated accounts
     pub async fn list_accounts(&self) -> Vec<GitHubAccount> {
         let accounts = self.accounts.read().await.clone();
         let default_account_id = self.resolve_default_account_id().await;
         Self::sorted_accounts(&accounts, default_account_id.as_deref())
     }
 
-    /// 获取指定账号信息
+    /// Get the information of the specified account
     pub async fn get_account(&self, account_id: &str) -> Option<GitHubAccount> {
         let accounts = self.accounts.read().await;
         accounts.get(account_id).map(GitHubAccount::from)
     }
 
-    /// 移除指定账号
+    /// Remove the specified account
     pub async fn remove_account(&self, account_id: &str) -> Result<(), CopilotAuthError> {
         log::info!("[CopilotAuth] 移除账号: {account_id}");
 
@@ -628,7 +633,7 @@ impl CopilotAuthManager {
             }
         }
 
-        // 同时移除缓存的 Copilot token
+        // Also remove the cached Copilot token
         {
             let mut tokens = self.copilot_tokens.write().await;
             tokens.remove(account_id);
@@ -641,7 +646,7 @@ impl CopilotAuthManager {
             let mut refresh_locks = self.refresh_locks.write().await;
             refresh_locks.remove(account_id);
         }
-        // 清理 API 端点缓存
+        // Clean up the API endpoint cache
         {
             let mut api_endpoints = self.api_endpoints.write().await;
             api_endpoints.remove(account_id);
@@ -659,13 +664,13 @@ impl CopilotAuthManager {
             }
         }
 
-        // 持久化
+        // Persist
         self.save_to_disk().await?;
 
         Ok(())
     }
 
-    /// 添加新账号（内部方法，在 OAuth 完成后调用）
+    /// Add a new account (internal method, called after OAuth completes)
     async fn add_account_internal(
         &self,
         github_token: String,
@@ -705,7 +710,7 @@ impl CopilotAuthManager {
 
         self.set_migration_error(None).await;
 
-        // 持久化
+        // Persist
         self.save_to_disk().await?;
 
         log::info!("[CopilotAuth] 添加账号成功: {}", user.login);
@@ -713,7 +718,7 @@ impl CopilotAuthManager {
         Ok(account)
     }
 
-    /// 设置默认账号
+    /// Set the default account
     pub async fn set_default_account(&self, account_id: &str) -> Result<(), CopilotAuthError> {
         {
             let accounts = self.accounts.read().await;
@@ -731,9 +736,9 @@ impl CopilotAuthManager {
         Ok(())
     }
 
-    // ==================== 设备码流程 ====================
+    // ==================== Device code flow ====================
 
-    /// 启动设备码流程
+    /// Start the device code flow
     pub async fn start_device_flow(
         &self,
         github_domain: Option<&str>,
@@ -776,7 +781,7 @@ impl CopilotAuthManager {
         Ok(device_code)
     }
 
-    /// 轮询获取 OAuth Token（返回新添加的账号，如果成功）
+    /// Poll to get the OAuth Token (returns the newly added account if successful)
     pub async fn poll_for_token(
         &self,
         device_code: &str,
@@ -805,7 +810,7 @@ impl CopilotAuthManager {
             .await
             .map_err(|e| CopilotAuthError::ParseError(e.to_string()))?;
 
-        // 检查错误
+        // Check for errors
         if let Some(error) = oauth_response.error {
             return match error.as_str() {
                 "authorization_pending" => Err(CopilotAuthError::AuthorizationPending),
@@ -820,22 +825,24 @@ impl CopilotAuthManager {
             };
         }
 
-        // 获取 access_token
+        // Get the access_token
         let access_token = oauth_response
             .access_token
             .ok_or_else(|| CopilotAuthError::ParseError("缺少 access_token".to_string()))?;
 
         log::info!("[CopilotAuth] OAuth Token 获取成功");
 
-        // 获取用户信息
+        // Get the user information
         let user = self
             .fetch_user_info_with_token(&access_token, &domain)
             .await?;
 
-        // GHES 无需换取 Copilot Token，直接使用 OAuth token 作为 Bearer
-        // 参考 OpenCode 的实现：GHE Copilot 直接用 OAuth token 调用 copilot-api.{domain}
+        // GHES does not need to exchange for a Copilot Token; the OAuth token is used directly as
+        // Bearer
+        // Following the OpenCode implementation: GHE Copilot calls copilot-api.{domain} directly
+        // with the OAuth token
         if !is_ghes(&domain) {
-            // github.com：验证 Copilot 订阅（获取 Copilot Token）
+            // github.com: verify the Copilot subscription (get a Copilot Token)
             self.fetch_copilot_token_with_github_token(
                 &access_token,
                 &user.id.to_string(),
@@ -846,7 +853,7 @@ impl CopilotAuthManager {
             log::info!("[CopilotAuth] GHES 账号，跳过 Copilot Token 兑换，直接使用 OAuth token");
         }
 
-        // 添加账号
+        // Add the account
         let account = self
             .add_account_internal(access_token, user, domain)
             .await?;
@@ -854,17 +861,18 @@ impl CopilotAuthManager {
         Ok(Some(account))
     }
 
-    // ==================== Token 获取方法 ====================
+    // ==================== Token retrieval methods ====================
 
-    /// 获取指定账号的有效 Copilot Token（自动刷新）
+    /// Get a valid Copilot Token for the specified account (refreshed automatically)
     pub async fn get_valid_token_for_account(
         &self,
         account_id: &str,
     ) -> Result<String, CopilotAuthError> {
-        // 确保迁移完成
+        // Make sure migration has completed
         self.ensure_migration_complete().await?;
 
-        // GHES 账号直接使用 GitHub OAuth token，无需 Copilot token 交换
+        // GHES accounts use the GitHub OAuth token directly, with no Copilot token exchange
+        // needed
         let domain = self.get_account_domain(account_id).await;
         if is_ghes(&domain) {
             let accounts = self.accounts.read().await;
@@ -874,7 +882,7 @@ impl CopilotAuthManager {
                 .ok_or_else(|| CopilotAuthError::AccountNotFound(account_id.to_string()));
         }
 
-        // 检查缓存的 token
+        // Check the cached token
         {
             let tokens = self.copilot_tokens.read().await;
             if let Some(copilot_token) = tokens.get(account_id) {
@@ -884,13 +892,14 @@ impl CopilotAuthManager {
             }
         }
 
-        // 需要刷新
+        // Needs refreshing
         log::info!("[CopilotAuth] 账号 {account_id} 的 Copilot Token 需要刷新");
 
         let refresh_lock = self.get_refresh_lock(account_id).await;
         let _refresh_guard = refresh_lock.lock().await;
 
-        // double-check：等待锁期间可能已由其他请求刷新完成
+        // double-check: another request may have finished the refresh while we waited for the
+        // lock
         {
             let tokens = self.copilot_tokens.read().await;
             if let Some(copilot_token) = tokens.get(account_id) {
@@ -900,7 +909,7 @@ impl CopilotAuthManager {
             }
         }
 
-        // 获取账号的 GitHub token
+        // Get the account's GitHub token
         let (github_token, domain) = {
             let accounts = self.accounts.read().await;
             let account = accounts
@@ -909,20 +918,20 @@ impl CopilotAuthManager {
             (account.github_token.clone(), account.github_domain.clone())
         };
 
-        // 刷新 Copilot token
+        // Refresh the Copilot token
         self.fetch_copilot_token_with_github_token(&github_token, account_id, &domain)
             .await?;
 
-        // 返回新 token
+        // Return the new token
         let tokens = self.copilot_tokens.read().await;
         tokens.get(account_id).map(|t| t.token.clone()).ok_or(
             CopilotAuthError::CopilotTokenFetchFailed("刷新后仍无令牌".to_string()),
         )
     }
 
-    /// 获取有效的 Copilot Token（向后兼容：使用第一个账号）
+    /// Get a valid Copilot Token (backward compatible: uses the first account)
     pub async fn get_valid_token(&self) -> Result<String, CopilotAuthError> {
-        // 确保迁移完成
+        // Make sure migration has completed
         self.ensure_migration_complete().await?;
 
         match self.resolve_default_account_id().await {
@@ -931,9 +940,9 @@ impl CopilotAuthManager {
         }
     }
 
-    // ==================== 模型和使用量 ====================
+    // ==================== Models and usage ====================
 
-    /// 获取指定账号的 Copilot 可用模型列表
+    /// Get the list of available Copilot models for the specified account
     pub async fn fetch_models_for_account(
         &self,
         account_id: &str,
@@ -973,11 +982,11 @@ impl CopilotAuthManager {
     ) -> Result<Vec<CopilotModel>, CopilotAuthError> {
         let copilot_token = self.get_valid_token_for_account(account_id).await?;
 
-        // 使用 get_api_endpoint() 动态解析 Copilot API 基础 URL。
-        // 对于 github.com 账号，会查询 /copilot_internal/user 获取 endpoints.api 字段。
-        // 对于 GHES 账号，/copilot_internal/user 可能不返回 endpoints——此时
-        // get_api_endpoint() 会回退到 copilot_api_base(&domain)，与之前的静态 URL
-        // 拼接结果一致。该回退行为是安全且符合预期的。
+        // Use get_api_endpoint() to resolve the Copilot API base URL dynamically. For github.com
+        // accounts it queries /copilot_internal/user to get the endpoints.api field. For GHES
+        // accounts, /copilot_internal/user may not return endpoints; in that case
+        // get_api_endpoint() falls back to copilot_api_base(&domain), which matches the result of
+        // the previous static URL concatenation. This fallback behavior is safe and expected.
         let api_base = self.get_api_endpoint(account_id).await;
         let models_url = format!("{}/models", api_base);
 
@@ -1051,7 +1060,7 @@ impl CopilotAuthManager {
         ))
     }
 
-    /// 获取 Copilot 可用模型列表（向后兼容：使用第一个账号）
+    /// Get the list of available Copilot models (backward compatible: uses the first account)
     pub async fn fetch_models(&self) -> Result<Vec<CopilotModel>, CopilotAuthError> {
         match self.resolve_default_account_id().await {
             Some(id) => self.fetch_models_for_account(&id).await,
@@ -1083,7 +1092,7 @@ impl CopilotAuthManager {
         }
     }
 
-    /// 获取指定账号的 Copilot 使用量信息
+    /// Get the Copilot usage information of the specified account
     pub async fn fetch_usage_for_account(
         &self,
         account_id: &str,
@@ -1126,11 +1135,11 @@ impl CopilotAuthManager {
             .await
             .map_err(|e| CopilotAuthError::ParseError(e.to_string()))?;
 
-        // 存储动态 API 端点（如果有）
+        // Store the dynamic API endpoint (if any)
         if let Some(ref endpoints) = usage.endpoints {
             let mut api_endpoints = self.api_endpoints.write().await;
             api_endpoints.insert(account_id.to_string(), endpoints.api.clone());
-            // 使用 debug 级别避免在日志中暴露企业内部域名
+            // Use the debug level to avoid exposing internal company domains in the logs
             log::debug!("[CopilotAuth] 账号 {account_id} 已保存动态 API 端点");
         }
 
@@ -1143,7 +1152,7 @@ impl CopilotAuthManager {
         Ok(usage)
     }
 
-    /// 获取 Copilot 使用量信息（向后兼容：使用第一个账号）
+    /// Get the Copilot usage information (backward compatible: uses the first account)
     pub async fn fetch_usage(&self) -> Result<CopilotUsageResponse, CopilotAuthError> {
         match self.resolve_default_account_id().await {
             Some(id) => self.fetch_usage_for_account(&id).await,
@@ -1151,9 +1160,10 @@ impl CopilotAuthManager {
         }
     }
 
-    // ==================== 状态查询 ====================
+    // ==================== Status queries ====================
 
-    /// 获取指定账号的 API 端点（缓存命中直接返回，未命中则从 API 惰性拉取）
+    /// Get the API endpoint of the specified account (returned directly on a cache hit, fetched
+    /// lazily from the API on a miss)
     pub async fn get_api_endpoint(&self, account_id: &str) -> String {
         let _ = self.ensure_migration_complete().await;
 
@@ -1164,11 +1174,12 @@ impl CopilotAuthManager {
             }
         }
 
-        // 用锁串行化同一账号的并发拉取，避免对 GitHub API 的重复请求
+        // Use a lock to serialize concurrent fetches for the same account, avoiding duplicate
+        // requests to the GitHub API
         let lock = self.get_endpoint_lock(account_id).await;
         let _guard = lock.lock().await;
 
-        // 持锁后二次检查：可能已由其他请求填充
+        // Check again while holding the lock: another request may have filled it already
         {
             let endpoints = self.api_endpoints.read().await;
             if let Some(endpoint) = endpoints.get(account_id) {
@@ -1188,14 +1199,14 @@ impl CopilotAuthManager {
         }
     }
 
-    /// 获取默认账号的 API 端点
+    /// Get the API endpoint of the default account
     pub async fn get_default_api_endpoint(&self) -> String {
         let _ = self.ensure_migration_complete().await;
 
         match self.resolve_default_account_id().await {
             Some(id) => self.get_api_endpoint(&id).await,
             None => {
-                // 无账号时回退到 github.com 的默认端点
+                // Fall back to the default github.com endpoint when there is no account
                 copilot_api_base(DEFAULT_GITHUB_DOMAIN)
             }
         }
@@ -1244,7 +1255,7 @@ impl CopilotAuthManager {
             None => copilot_api_base(&domain),
         };
 
-        // 缓存端点（包括默认值），避免重复请求
+        // Cache the endpoint (including the default value) to avoid repeated requests
         let mut api_endpoints = self.api_endpoints.write().await;
         api_endpoints.insert(account_id.to_string(), endpoint.clone());
         log::debug!("[CopilotAuth] 账号 {account_id} 已缓存 API 端点");
@@ -1268,9 +1279,9 @@ impl CopilotAuthManager {
         )
     }
 
-    /// 获取认证状态（支持多账号）
+    /// Get the authentication status (supports multiple accounts)
     pub async fn get_status(&self) -> CopilotAuthStatus {
-        // 确保迁移完成
+        // Make sure migration has completed
         let _ = self.ensure_migration_complete().await;
 
         let accounts = self.accounts.read().await.clone();
@@ -1286,7 +1297,7 @@ impl CopilotAuthManager {
             .map(|a| a.user.login.clone())
             .or_else(|| account_list.first().map(|a| a.login.clone()));
 
-        // 获取默认账号的过期时间
+        // Get the expiry time of the default account
         let expires_at = default_account_id
             .as_ref()
             .and_then(|id| copilot_tokens.get(id))
@@ -1302,17 +1313,18 @@ impl CopilotAuthManager {
         }
     }
 
-    /// 检查是否已认证（有任意账号）
+    /// Check whether authenticated (there is any account)
     pub async fn is_authenticated(&self) -> bool {
         let accounts = self.accounts.read().await;
         !accounts.is_empty()
     }
 
-    /// 清除所有认证（登出所有账号）
+    /// Clear all authentication (log out all accounts)
     pub async fn clear_auth(&self) -> Result<(), CopilotAuthError> {
         log::info!("[CopilotAuth] 清除所有认证");
 
-        // 先清理内存状态，确保即使文件删除失败用户也能看到已登出
+        // Clear the in-memory state first, so that the user sees being logged out even if
+        // deleting the file fails
         {
             let mut accounts = self.accounts.write().await;
             accounts.clear();
@@ -1334,7 +1346,7 @@ impl CopilotAuthManager {
             let mut refresh_locks = self.refresh_locks.write().await;
             refresh_locks.clear();
         }
-        // 清理 API 端点缓存
+        // Clean up the API endpoint cache
         {
             let mut api_endpoints = self.api_endpoints.write().await;
             api_endpoints.clear();
@@ -1344,7 +1356,7 @@ impl CopilotAuthManager {
             endpoint_locks.clear();
         }
 
-        // 最后删除存储文件
+        // Delete the storage file last
         if self.storage_path.exists() {
             std::fs::remove_file(&self.storage_path)?;
         }
@@ -1352,7 +1364,7 @@ impl CopilotAuthManager {
         Ok(())
     }
 
-    // ==================== 内部方法 ====================
+    // ==================== Internal methods ====================
 
     fn fallback_default_account_id(
         accounts: &HashMap<String, GitHubAccountData>,
@@ -1398,7 +1410,7 @@ impl CopilotAuthManager {
         Self::fallback_default_account_id(&accounts)
     }
 
-    /// 获取指定账号的 GitHub 域名
+    /// Get the GitHub domain of the specified account
     async fn get_account_domain(&self, account_id: &str) -> String {
         let accounts = self.accounts.read().await;
         accounts
@@ -1483,7 +1495,7 @@ impl CopilotAuthManager {
         Ok(())
     }
 
-    /// 使用指定 token 获取 GitHub 用户信息
+    /// Get GitHub user information with the specified token
     async fn fetch_user_info_with_token(
         &self,
         github_token: &str,
@@ -1512,7 +1524,7 @@ impl CopilotAuthManager {
         Ok(user)
     }
 
-    /// 使用 GitHub token 获取 Copilot Token
+    /// Get a Copilot Token with the GitHub token
     async fn fetch_copilot_token_with_github_token(
         &self,
         github_token: &str,
@@ -1568,9 +1580,9 @@ impl CopilotAuthManager {
         Ok(())
     }
 
-    // ==================== 存储和迁移 ====================
+    // ==================== Storage and migration ====================
 
-    /// 从磁盘加载（仅加载 token，不发起网络请求）
+    /// Load from disk (only loads tokens, makes no network requests)
     fn load_from_disk_sync(&self) -> Result<(), CopilotAuthError> {
         if !self.storage_path.exists() {
             return Ok(());
@@ -1581,7 +1593,7 @@ impl CopilotAuthManager {
             .map_err(|e| CopilotAuthError::ParseError(e.to_string()))?;
 
         if store.version >= 2 {
-            // v2 多账号格式
+            // v2 multi-account format
             if let Ok(mut accounts) = self.accounts.try_write() {
                 *accounts = store.accounts;
                 log::info!("[CopilotAuth] 从磁盘加载 {} 个账号", accounts.len());
@@ -1595,7 +1607,7 @@ impl CopilotAuthManager {
                 }
             }
         } else if store.github_token.is_some() {
-            // v1 单账号格式，标记待迁移
+            // v1 single-account format, mark as awaiting migration
             log::info!("[CopilotAuth] 检测到旧格式，将在首次访问时迁移");
             if let Ok(mut pending) = self.pending_migration.try_write() {
                 *pending = store.github_token;
@@ -1605,7 +1617,7 @@ impl CopilotAuthManager {
         Ok(())
     }
 
-    /// 确保迁移完成
+    /// Make sure migration has completed
     async fn ensure_migration_complete(&self) -> Result<(), CopilotAuthError> {
         let pending = {
             let guard = self.pending_migration.read().await;
@@ -1615,7 +1627,7 @@ impl CopilotAuthManager {
         if let Some(legacy_token) = pending {
             log::info!("[CopilotAuth] 执行旧格式迁移");
 
-            // 获取用户信息
+            // Get the user information
             match self
                 .fetch_user_info_with_token(&legacy_token, DEFAULT_GITHUB_DOMAIN)
                 .await
@@ -1623,7 +1635,7 @@ impl CopilotAuthManager {
                 Ok(user) => {
                     let account_id = composite_account_id(DEFAULT_GITHUB_DOMAIN, user.id);
 
-                    // 尝试获取 Copilot token 验证订阅
+                    // Try to get a Copilot token to verify the subscription
                     if let Err(e) = self
                         .fetch_copilot_token_with_github_token(
                             &legacy_token,
@@ -1635,7 +1647,7 @@ impl CopilotAuthManager {
                         log::warn!("[CopilotAuth] 迁移时验证 Copilot 订阅失败: {e}");
                     }
 
-                    // 添加账号
+                    // Add the account
                     self.add_account_internal(
                         legacy_token,
                         user,
@@ -1655,7 +1667,7 @@ impl CopilotAuthManager {
                 }
             }
 
-            // 清除待迁移标记
+            // Clear the pending migration marker
             {
                 let mut pending = self.pending_migration.write().await;
                 *pending = None;
@@ -1665,7 +1677,7 @@ impl CopilotAuthManager {
         Ok(())
     }
 
-    /// 保存到磁盘
+    /// Save to disk
     async fn save_to_disk(&self) -> Result<(), CopilotAuthError> {
         let accounts = self.accounts.read().await.clone();
         let default_account_id = self.resolve_default_account_id().await;
@@ -1830,21 +1842,22 @@ mod tests {
     fn test_copilot_token_expiry() {
         let now = chrono::Utc::now().timestamp();
 
-        // 未过期的 token (1小时后过期，不在60秒缓冲期内)
+        // A token that has not expired (expires in 1 hour, not within the 60-second buffer
+        // window)
         let token = CopilotToken {
             token: "test".to_string(),
             expires_at: now + 3600,
         };
         assert!(!token.is_expiring_soon());
 
-        // 即将过期的 token (30秒后过期，在60秒缓冲期内)
+        // A token about to expire (expires in 30 seconds, within the 60-second buffer window)
         let token = CopilotToken {
             token: "test".to_string(),
             expires_at: now + 30,
         };
         assert!(token.is_expiring_soon());
 
-        // 已过期的 token (也在缓冲期内)
+        // An expired token (also within the buffer window)
         let token = CopilotToken {
             token: "test".to_string(),
             expires_at: now - 100,
@@ -1934,14 +1947,14 @@ mod tests {
 
     #[test]
     fn test_legacy_format_detection() {
-        // 旧格式（v1）
+        // Old format (v1)
         let legacy_json = r#"{
             "github_token": "gho_legacy_token",
             "authenticated_at": 1700000000
         }"#;
 
         let store: CopilotAuthStore = serde_json::from_str(legacy_json).unwrap();
-        assert_eq!(store.version, 0); // 默认值
+        assert_eq!(store.version, 0); // Default value
         assert!(store.github_token.is_some());
         assert!(store.accounts.is_empty());
     }
@@ -2215,7 +2228,7 @@ mod tests {
         let temp_dir = tempdir().unwrap();
         let manager = CopilotAuthManager::new(temp_dir.path().to_path_buf());
 
-        // 手动设置 api_endpoints 缓存
+        // Set the api_endpoints cache manually
         {
             let mut api_endpoints = manager.api_endpoints.write().await;
             api_endpoints.insert(
@@ -2242,12 +2255,12 @@ mod tests {
         let temp_dir = tempdir().unwrap();
         let manager = CopilotAuthManager::new(temp_dir.path().to_path_buf());
 
-        // 设置默认账号
+        // Set the default account
         {
             let mut default_account_id = manager.default_account_id.write().await;
             *default_account_id = Some("12345".to_string());
         }
-        // 添加账号数据
+        // Add account data
         {
             let mut accounts = manager.accounts.write().await;
             accounts.insert(
@@ -2264,7 +2277,7 @@ mod tests {
                 },
             );
         }
-        // 设置 API endpoint 缓存
+        // Set the API endpoint cache
         {
             let mut api_endpoints = manager.api_endpoints.write().await;
             api_endpoints.insert(
@@ -2282,7 +2295,7 @@ mod tests {
         let temp_dir = tempdir().unwrap();
         let manager = CopilotAuthManager::new(temp_dir.path().to_path_buf());
 
-        // 添加账号数据
+        // Add account data
         {
             let mut accounts = manager.accounts.write().await;
             accounts.insert(
@@ -2299,7 +2312,7 @@ mod tests {
                 },
             );
         }
-        // 设置 API endpoint 缓存
+        // Set the API endpoint cache
         {
             let mut api_endpoints = manager.api_endpoints.write().await;
             api_endpoints.insert(
@@ -2308,16 +2321,16 @@ mod tests {
             );
         }
 
-        // 确认缓存存在
+        // Confirm the cache exists
         {
             let api_endpoints = manager.api_endpoints.read().await;
             assert!(api_endpoints.contains_key("12345"));
         }
 
-        // 移除账号
+        // Remove the account
         manager.remove_account("12345").await.unwrap();
 
-        // 确认缓存已清理
+        // Confirm the cache has been cleaned up
         {
             let api_endpoints = manager.api_endpoints.read().await;
             assert!(!api_endpoints.contains_key("12345"));
@@ -2329,7 +2342,7 @@ mod tests {
         let temp_dir = tempdir().unwrap();
         let manager = CopilotAuthManager::new(temp_dir.path().to_path_buf());
 
-        // 添加多个账号的 API endpoint 缓存
+        // Add API endpoint caches for several accounts
         {
             let mut api_endpoints = manager.api_endpoints.write().await;
             api_endpoints.insert(
@@ -2342,16 +2355,16 @@ mod tests {
             );
         }
 
-        // 确认缓存存在
+        // Confirm the caches exist
         {
             let api_endpoints = manager.api_endpoints.read().await;
             assert_eq!(api_endpoints.len(), 2);
         }
 
-        // 清除所有认证
+        // Clear all authentication
         manager.clear_auth().await.unwrap();
 
-        // 确认缓存已清空
+        // Confirm the cache has been emptied
         {
             let api_endpoints = manager.api_endpoints.read().await;
             assert!(api_endpoints.is_empty());
@@ -2413,7 +2426,7 @@ mod tests {
 
     #[tokio::test]
     async fn test_get_api_endpoint_cache_hit_skips_fetch() {
-        // 缓存命中时应直接返回，不发起网络请求
+        // On a cache hit it should return directly without making a network request
         let temp_dir = tempdir().unwrap();
         let manager = CopilotAuthManager::new(temp_dir.path().to_path_buf());
 
@@ -2423,7 +2436,7 @@ mod tests {
             api_endpoints.insert("12345".to_string(), enterprise_endpoint.clone());
         }
 
-        // 即使没有账号数据，缓存命中也应直接返回
+        // A cache hit should return directly even without account data
         let endpoint = manager.get_api_endpoint("12345").await;
         assert_eq!(endpoint, enterprise_endpoint);
     }
@@ -2439,7 +2452,8 @@ mod tests {
 
     #[tokio::test]
     async fn test_fetch_and_cache_endpoint_requires_account() {
-        // 账号不存在时 fetch_and_cache_endpoint 应返回 AccountNotFound 错误
+        // fetch_and_cache_endpoint should return an AccountNotFound error when the account does
+        // not exist
         let temp_dir = tempdir().unwrap();
         let manager = CopilotAuthManager::new(temp_dir.path().to_path_buf());
 
@@ -2453,14 +2467,14 @@ mod tests {
 
     #[test]
     fn test_normalize_github_domain() {
-        // 基本用法
+        // Basic usage
         assert_eq!(normalize_github_domain("github.com").unwrap(), "github.com");
         assert_eq!(
             normalize_github_domain("company.ghe.com").unwrap(),
             "company.ghe.com"
         );
 
-        // 剥离协议
+        // Strip the protocol
         assert_eq!(
             normalize_github_domain("https://company.ghe.com").unwrap(),
             "company.ghe.com"
@@ -2470,14 +2484,14 @@ mod tests {
             "company.ghe.com"
         );
 
-        // 小写化
+        // Lowercasing
         assert_eq!(normalize_github_domain("GitHub.COM").unwrap(), "github.com");
         assert_eq!(
             normalize_github_domain("Company.GHE.Com").unwrap(),
             "company.ghe.com"
         );
 
-        // 剥离尾斜杠和 path
+        // Strip the trailing slash and path
         assert_eq!(
             normalize_github_domain("company.ghe.com/").unwrap(),
             "company.ghe.com"
@@ -2487,7 +2501,7 @@ mod tests {
             "company.ghe.com"
         );
 
-        // 剥离 query 和 fragment
+        // Strip the query and fragment
         assert_eq!(
             normalize_github_domain("company.ghe.com?foo=bar").unwrap(),
             "company.ghe.com"
@@ -2497,32 +2511,32 @@ mod tests {
             "company.ghe.com"
         );
 
-        // 保留端口
+        // Keep the port
         assert_eq!(
             normalize_github_domain("company.ghe.com:8443").unwrap(),
             "company.ghe.com:8443"
         );
 
-        // 拒绝 userinfo
+        // Reject userinfo
         assert!(normalize_github_domain("user@company.ghe.com").is_err());
 
-        // 拒绝空输入
+        // Reject empty input
         assert!(normalize_github_domain("").is_err());
         assert!(normalize_github_domain("   ").is_err());
     }
 
     #[test]
     fn test_composite_account_id() {
-        // github.com 保持原格式（向后兼容）
+        // github.com keeps the original format (backward compatible)
         assert_eq!(composite_account_id("github.com", 12345), "12345");
 
-        // GHES 使用复合格式
+        // GHES uses the composite format
         assert_eq!(
             composite_account_id("company.ghe.com", 12345),
             "company.ghe.com:12345"
         );
 
-        // 不同 GHES 实例，相同 user ID，不冲突
+        // Different GHES instances with the same user ID do not collide
         assert_ne!(
             composite_account_id("a.ghe.com", 1),
             composite_account_id("b.ghe.com", 1)

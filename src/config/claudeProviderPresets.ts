@@ -1,5 +1,5 @@
 /**
- * 预设供应商配置模板
+ * Preset provider configuration templates
  */
 import { ProviderCategory } from "../types";
 import type { PresetFamilyFields } from "./presetFamilies";
@@ -12,14 +12,14 @@ export interface TemplateValueConfig {
 }
 
 /**
- * 预设供应商的视觉主题配置
+ * Visual theme config of a preset provider
  */
 export interface PresetTheme {
-  /** 图标类型：'claude' | 'codex' | 'gemini' | 'generic' */
+  /** Icon type: 'claude' | 'codex' | 'gemini' | 'generic' */
   icon?: "claude" | "codex" | "gemini" | "generic";
-  /** 背景色（选中状态），支持 Tailwind 类名或 hex 颜色 */
+  /** Background color (selected state), supports Tailwind class names or hex colors */
   backgroundColor?: string;
-  /** 文字色（选中状态），支持 Tailwind 类名或 hex 颜色 */
+  /** Text color (selected state), supports Tailwind class names or hex colors */
   textColor?: string;
 }
 
@@ -27,50 +27,60 @@ export interface ProviderPreset extends PresetFamilyFields {
   name: string;
   nameKey?: string; // i18n key for localized display name
   websiteUrl: string;
-  // 新增：第三方/聚合等可单独配置获取 API Key 的链接
+  // New: third-party/aggregator and similar providers can configure a separate
+  // link for obtaining an API Key
   apiKeyUrl?: string;
   settingsConfig: object;
-  isOfficial?: boolean; // 标识是否为官方预设
-  isPartner?: boolean; // 标识是否为商业合作伙伴
-  primePartner?: boolean; // 旧版的置顶合作伙伴标记；v7 起界面不再读取，新预设不写
-  partnerPromotionKey?: string; // 合作伙伴促销信息的 i18n key
-  category?: ProviderCategory; // 新增：分类
-  // 新增：指定该预设所使用的 API Key 字段名（默认 ANTHROPIC_AUTH_TOKEN）
+  isOfficial?: boolean; // Marks whether this is an official preset
+  isPartner?: boolean; // Marks whether this is a commercial partner
+  primePartner?: boolean; // Old pinned-partner flag; the UI no longer reads it from v7 on, and new presets do not write it
+  partnerPromotionKey?: string; // i18n key of the partner promotion text
+  category?: ProviderCategory; // New: category
+  // New: the API Key field name used by this preset (defaults to
+  // ANTHROPIC_AUTH_TOKEN)
   apiKeyField?: "ANTHROPIC_AUTH_TOKEN" | "ANTHROPIC_API_KEY";
-  // 新增：模板变量定义，用于动态替换配置中的值
-  templateValues?: Record<string, TemplateValueConfig>; // editorValue 存储编辑器中的实时输入值
-  // 新增：请求地址候选列表（用于地址管理/测速）
+  // New: template variable definitions, used to replace values in the config
+  // dynamically
+  templateValues?: Record<string, TemplateValueConfig>; // editorValue stores the live input value in the editor
+  // New: list of candidate request URLs (used for address management/speed
+  // test)
   endpointCandidates?: string[];
-  // 新增：视觉主题配置
+  // New: visual theme config
   theme?: PresetTheme;
-  // 图标配置
-  icon?: string; // 图标名称
-  iconColor?: string; // 图标颜色
+  // Icon config
+  icon?: string; // Icon name
+  iconColor?: string; // Icon color
 
-  // Claude API 格式（仅 Claude 供应商使用）
-  // - "anthropic" (默认): Anthropic Messages API 格式，直接透传
-  // - "openai_chat": OpenAI Chat Completions 格式，需要格式转换
-  // - "openai_responses": OpenAI Responses API 格式，需要格式转换
-  // - "gemini_native": Gemini Native generateContent API 格式，需要格式转换
+  // Claude API format (used only by Claude providers)
+  // - "anthropic" (default): Anthropic Messages API format, passed through
+  //   directly
+  // - "openai_chat": OpenAI Chat Completions format, needs format conversion
+  // - "openai_responses": OpenAI Responses API format, needs format conversion
+  // - "gemini_native": Gemini Native generateContent API format, needs format
+  //   conversion
   apiFormat?:
     | "anthropic"
     | "openai_chat"
     | "openai_responses"
     | "gemini_native";
 
-  // 供应商类型标识（用于特殊供应商检测）
-  // - "github_copilot": GitHub Copilot 供应商（需要 OAuth 认证）
-  // - "codex_oauth": OpenAI Codex via ChatGPT Plus/Pro 反代（需要 OAuth 认证）
+  // Provider type identifier (used for detecting special providers)
+  // - "github_copilot": GitHub Copilot provider (needs OAuth authentication)
+  // - "codex_oauth": OpenAI Codex via ChatGPT Plus/Pro reverse proxy (needs
+  //   OAuth authentication)
   providerType?: "github_copilot" | "codex_oauth" | "xai_oauth";
 
-  // 是否需要 OAuth 认证（而非 API Key）
+  // Whether OAuth authentication is needed (rather than an API Key)
   requiresOAuth?: boolean;
 
-  // 是否在 UI 中隐藏该预设（预设仍存在，仅不在列表中显示）
+  // Whether to hide this preset in the UI (the preset still exists, it is just
+  // not shown in the list)
   hidden?: boolean;
 
-  // 获取模型列表使用的完整 URL（覆写自动候选逻辑）
-  // 缺省时后端基于 baseURL 自动尝试 /v1/models、/models 以及剥离已知兼容子路径后的变体。
+  // Full URL used to fetch the model list (overrides the automatic candidate
+  // logic)
+  // When absent, the backend automatically tries /v1/models, /models and the
+  // variants with known compatibility subpaths stripped, based on baseURL.
   modelsUrl?: string;
 }
 
@@ -81,7 +91,7 @@ export const providerPresets: ProviderPreset[] = [
     settingsConfig: {
       env: {},
     },
-    isOfficial: true, // 明确标识为官方预设
+    isOfficial: true, // Explicitly marked as an official preset
     category: "official",
     theme: {
       icon: "claude",
@@ -91,7 +101,9 @@ export const providerPresets: ProviderPreset[] = [
     icon: "anthropic",
     iconColor: "#D4915D",
   },
-  // ===== 赞助商预设：文件顺序与 README 赞助商表对齐（仅维护约定；应用内一律按显示名排序，不置顶）=====
+  // ===== Sponsor presets: file order matches the README sponsor table (a
+  // maintenance convention only; the app always sorts by display name, with no
+  // pinning) =====
   {
     name: "Kimi",
     family: "kimi",
@@ -115,7 +127,8 @@ export const providerPresets: ProviderPreset[] = [
     icon: "kimi",
     iconColor: "#6366F1",
   },
-  // API 开放平台海外/Global 变体：platform.kimi.ai + api.moonshot.ai 端点
+  // Overseas/Global variant of the API open platform: platform.kimi.ai +
+  // api.moonshot.ai endpoint
   {
     name: "Kimi Global",
     family: "kimi",
@@ -149,14 +162,19 @@ export const providerPresets: ProviderPreset[] = [
       env: {
         ANTHROPIC_BASE_URL: "https://api.kimi.com/coding/",
         ANTHROPIC_AUTH_TOKEN: "",
-        // CLAUDE_CODE_MAX_CONTEXT_TOKENS 只对非 claude- 前缀模型 id 生效，
-        // 必须显式路由端点别名 kimi-for-coding（与 codex/hermes/opencode 预设一致）
+        // CLAUDE_CODE_MAX_CONTEXT_TOKENS takes effect only for model ids
+        // without the claude- prefix, so the routing endpoint alias
+        // kimi-for-coding must be set explicitly (consistent with the
+        // codex/hermes/opencode presets)
         ANTHROPIC_MODEL: "kimi-for-coding",
         ANTHROPIC_DEFAULT_HAIKU_MODEL: "kimi-for-coding",
         ANTHROPIC_DEFAULT_SONNET_MODEL: "kimi-for-coding",
         ANTHROPIC_DEFAULT_OPUS_MODEL: "kimi-for-coding",
-        // 双键钉 256K：压缩窗口=min(模型窗口,值)，与窗口同值时行为等价于不设，
-        // 但显式钉住可屏蔽远程实验下发的更小压缩点；调整直接改 JSON，不出表单字段
+        // Both keys pinned to 256K: compaction window = min(model window,
+        // value); when equal to the window the behavior is the same as not
+        // setting it, but pinning it explicitly blocks a smaller compaction
+        // point delivered by remote experiments. Adjust it by editing the JSON
+        // directly; no form field is exposed
         CLAUDE_CODE_MAX_CONTEXT_TOKENS: "262144",
         CLAUDE_CODE_AUTO_COMPACT_WINDOW: "262144",
       },
@@ -197,7 +215,7 @@ export const providerPresets: ProviderPreset[] = [
         ANTHROPIC_AUTH_TOKEN: "",
       },
     },
-    // 请求地址候选（用于地址管理/测速）
+    // Candidate request URLs (used for address management/speed test)
     endpointCandidates: [
       "https://www.packyapi.ai",
       "https://cf.api.fan",
@@ -205,8 +223,8 @@ export const providerPresets: ProviderPreset[] = [
       "https://www.packyapi.com",
     ],
     category: "third_party",
-    isPartner: true, // 合作伙伴
-    partnerPromotionKey: "packycode", // 促销信息 i18n key
+    isPartner: true, // Partner
+    partnerPromotionKey: "packycode", // Promotion text i18n key
     icon: "packycode",
   },
   {
@@ -252,8 +270,8 @@ export const providerPresets: ProviderPreset[] = [
     },
     endpointCandidates: ["https://api.aicodemirror.ai/api/claudecode"],
     category: "third_party",
-    isPartner: true, // 合作伙伴
-    partnerPromotionKey: "aicodemirror", // 促销信息 i18n key
+    isPartner: true, // Partner
+    partnerPromotionKey: "aicodemirror", // Promotion text i18n key
     icon: "aicodemirror",
     iconColor: "#000000",
   },
@@ -365,14 +383,14 @@ export const providerPresets: ProviderPreset[] = [
         ANTHROPIC_AUTH_TOKEN: "",
       },
     },
-    // 请求地址候选（用于地址管理/测速）
+    // Candidate request URLs (used for address management/speed test)
     endpointCandidates: [
       "https://api.aigocode.dev",
       "https://api.aigocode.app",
     ],
     category: "third_party",
-    isPartner: true, // 合作伙伴
-    partnerPromotionKey: "aigocode", // 促销信息 i18n key
+    isPartner: true, // Partner
+    partnerPromotionKey: "aigocode", // Promotion text i18n key
     icon: "aigocode",
     iconColor: "#5B7FFF",
   },
@@ -405,8 +423,8 @@ export const providerPresets: ProviderPreset[] = [
     },
     endpointCandidates: ["https://api.aicoding.inc"],
     category: "third_party",
-    isPartner: true, // 合作伙伴
-    partnerPromotionKey: "aicoding", // 促销信息 i18n key
+    isPartner: true, // Partner
+    partnerPromotionKey: "aicoding", // Promotion text i18n key
     icon: "aicoding",
     iconColor: "#000000",
   },
@@ -426,13 +444,19 @@ export const providerPresets: ProviderPreset[] = [
     icon: "subrouter",
   },
   {
-    // FluxA AgentMarket 以合作价转售的百度智能云 TokenPlan：产品页写明
-    // "purchase it through AgentMarket, then use Baidu AI Cloud's endpoint and
-    // API key directly"，端点取其所链的百度国际站 Token Plan Enterprise 文档
-    // （2026-09-16 版）team 专属基址 —— 与国内个人版 qianfan.baidubce.com/
-    // .../personal 是两套部署，勿合并。阵容与窗口按 FluxA 产品页模型表
-    // （glm-5.2 500k ≠ 国内版千帆平台 1M，国际 team 部署口径，勿按国内预设
-    // "修正"）；标注 Coming soon 的 deepseek-v4-pro-0813 / glm-5.3 不收
+    // Baidu AI Cloud TokenPlan resold by FluxA AgentMarket at a partner price:
+    // the product page says "purchase it through AgentMarket, then use Baidu AI
+    // Cloud's endpoint and
+    // API key directly", and the endpoint is taken from the Token Plan
+    // Enterprise document of Baidu's international site that it links to
+    // (version of 2026-09-16), the team-specific base URL -- which is a
+    // different deployment from the domestic personal edition
+    // qianfan.baidubce.com/
+    // .../personal, do not merge them. The lineup and windows follow the model
+    // table on the FluxA product page (glm-5.2 500k ≠ the domestic Qianfan
+    // platform's 1M, this is the international team deployment's definition; do
+    // not "correct" it after the domestic preset); deepseek-v4-pro-0813 /
+    // glm-5.3, marked Coming soon, are not included
     name: "FluxA Token Plan",
     websiteUrl: "https://agentmarket.fluxapay.xyz/",
     apiKeyUrl: "https://agentmarket.fluxapay.xyz/marketplace/tokenplans",
@@ -765,8 +789,8 @@ export const providerPresets: ProviderPreset[] = [
     },
     endpointCandidates: ["https://api.modelverse.cn"],
     category: "aggregator",
-    isPartner: true, // 合作伙伴
-    partnerPromotionKey: "ucloud", // 促销信息 i18n key
+    isPartner: true, // Partner
+    partnerPromotionKey: "ucloud", // Promotion text i18n key
     icon: "ucloud",
     iconColor: "#000000",
   },
@@ -786,8 +810,8 @@ export const providerPresets: ProviderPreset[] = [
     },
     endpointCandidates: ["https://cp.compshare.cn"],
     category: "aggregator",
-    isPartner: true, // 合作伙伴
-    partnerPromotionKey: "ucloud", // 促销信息 i18n key（复用）
+    isPartner: true, // Partner
+    partnerPromotionKey: "ucloud", // Promotion text i18n key (reused)
     icon: "ucloud",
     iconColor: "#000000",
   },
@@ -822,8 +846,8 @@ export const providerPresets: ProviderPreset[] = [
       "https://node-cf.sssaicodeapi.com/api",
     ],
     category: "third_party",
-    isPartner: true, // 合作伙伴
-    partnerPromotionKey: "sssaicode", // 促销信息 i18n key
+    isPartner: true, // Partner
+    partnerPromotionKey: "sssaicode", // Promotion text i18n key
     icon: "sssaicode",
     iconColor: "#000000",
   },
@@ -855,8 +879,8 @@ export const providerPresets: ProviderPreset[] = [
     },
     endpointCandidates: ["https://www.micuapi.ai"],
     category: "third_party",
-    isPartner: true, // 合作伙伴
-    partnerPromotionKey: "micu", // 促销信息 i18n key
+    isPartner: true, // Partner
+    partnerPromotionKey: "micu", // Promotion text i18n key
     icon: "micu",
     iconColor: "#000000",
   },
@@ -893,8 +917,8 @@ export const providerPresets: ProviderPreset[] = [
       "https://api-bwg.cubence.com",
     ],
     category: "third_party",
-    isPartner: true, // 合作伙伴
-    partnerPromotionKey: "cubence", // 促销信息 i18n key
+    isPartner: true, // Partner
+    partnerPromotionKey: "cubence", // Promotion text i18n key
     icon: "cubence",
     iconColor: "#000000",
   },
@@ -910,8 +934,8 @@ export const providerPresets: ProviderPreset[] = [
     },
     endpointCandidates: ["https://cn.crazyrouter.com"],
     category: "third_party",
-    isPartner: true, // 合作伙伴
-    partnerPromotionKey: "crazyrouter", // 促销信息 i18n key
+    isPartner: true, // Partner
+    partnerPromotionKey: "crazyrouter", // Promotion text i18n key
     icon: "crazyrouter",
     iconColor: "#000000",
   },
@@ -925,11 +949,12 @@ export const providerPresets: ProviderPreset[] = [
         ANTHROPIC_AUTH_TOKEN: "",
       },
     },
-    // 请求地址候选（用于地址管理/测速），用户可自行选择/覆盖
+    // Candidate request URLs (used for address management/speed test); the user
+    // can choose/override
     endpointCandidates: ["https://www.dmxapi.cn", "https://api.dmxapi.cn"],
     category: "aggregator",
-    isPartner: true, // 合作伙伴
-    partnerPromotionKey: "dmxapi", // 促销信息 i18n key
+    isPartner: true, // Partner
+    partnerPromotionKey: "dmxapi", // Promotion text i18n key
     icon: "dmxapi",
   },
   {
@@ -973,7 +998,7 @@ export const providerPresets: ProviderPreset[] = [
     name: "XycAi",
     websiteUrl: "https://xycai.us",
     apiKeyUrl: "https://xycai.us/register?aff=Uhu9",
-    // 说明：该供应商使用 ANTHROPIC_API_KEY（而非 ANTHROPIC_AUTH_TOKEN）
+    // Note: this provider uses ANTHROPIC_API_KEY (not ANTHROPIC_AUTH_TOKEN)
     apiKeyField: "ANTHROPIC_API_KEY",
     settingsConfig: {
       env: {
@@ -987,13 +1012,15 @@ export const providerPresets: ProviderPreset[] = [
     partnerPromotionKey: "xycai",
     icon: "xycai",
   },
-  // ===== 非赞助商预设：应用内展示按显示名排序，此处文件顺序不影响展示 =====
+  // ===== Non-sponsor presets: the app displays them sorted by display name, so
+  // the file order here does not affect display =====
   {
     name: "Tu-zi",
     nameKey: "providerForm.presets.tuzi",
     websiteUrl: "https://api.tu-zi.com",
     apiKeyUrl: "https://api.tu-zi.com/token",
-    // 兔子文档要求 Claude Code 用 ANTHROPIC_API_KEY（x-api-key）而非 AUTH_TOKEN
+    // The Tuzi (`兔子`, "rabbit") documentation requires Claude Code to use
+    // ANTHROPIC_API_KEY (x-api-key) rather than AUTH_TOKEN
     apiKeyField: "ANTHROPIC_API_KEY",
     settingsConfig: {
       env: {
@@ -1043,10 +1070,12 @@ export const providerPresets: ProviderPreset[] = [
     icon: "atlascloud",
   },
   {
-    // 平台「模型 API 文档」写明 Claude 协议须禁用所有 beta 参数，Claude Code
-    // 要设 CLAUDE_CODE_DISABLE_EXPERIMENTAL_BETAS。模型市场只有 sonnet-5 /
-    // opus-5 两款 Claude、没有 Haiku，后台 Haiku 档改指 sonnet-5。
-    // AK 只能调已在模型市场订阅的模型。
+    // The platform's "模型 API 文档" (model API documentation) states that the
+    // Claude protocol must disable all beta parameters, so Claude Code has to
+    // set CLAUDE_CODE_DISABLE_EXPERIMENTAL_BETAS. The model market has only two
+    // Claude models, sonnet-5 / opus-5, and no Haiku, so the background Haiku
+    // tier is pointed to sonnet-5 instead.
+    // An AK can only call models already subscribed in the model market.
     name: "Soshow",
     websiteUrl: "https://aimarket.so-show.com",
     apiKeyUrl: "https://aimarket.so-show.com/workbench/access-key",
@@ -1096,7 +1125,8 @@ export const providerPresets: ProviderPreset[] = [
       },
     },
     category: "cn_official",
-    // Anthropic 兼容层挂在 /anthropic 子路径；/models 是根上独立端点
+    // The Anthropic compatibility layer is mounted on the /anthropic subpath;
+    // /models is a separate endpoint at the root
     modelsUrl: "https://api.deepseek.com/models",
     icon: "deepseek",
     iconColor: "#1E88E5",
@@ -1108,10 +1138,13 @@ export const providerPresets: ProviderPreset[] = [
     websiteUrl: "https://opencode.ai/go",
     apiKeyUrl: "https://opencode.ai/go",
     partnerPromotionKey: "opencode_go",
-    // Go 网关 /v1/messages 只认 x-api-key（Bearer 被静默忽略），
-    // 必须用 ANTHROPIC_API_KEY，不能换回 ANTHROPIC_AUTH_TOKEN。
-    // 直连 Anthropic 端点可用除 grok-4.5 外的全部 Go 模型；
-    // Chat 组模型（DeepSeek/GLM/Kimi 等）依赖网关服务端格式转换（未见文档承诺）。
+    // The Go gateway's /v1/messages only accepts x-api-key (Bearer is silently
+    // ignored), so ANTHROPIC_API_KEY must be used and it cannot be switched
+    // back to ANTHROPIC_AUTH_TOKEN.
+    // Connecting directly to the Anthropic endpoint, all Go models except
+    // grok-4.5 are usable; the Chat group models (DeepSeek/GLM/Kimi and others)
+    // depend on server-side format conversion by the gateway (not promised in
+    // any documentation).
     apiKeyField: "ANTHROPIC_API_KEY",
     settingsConfig: {
       env: {
@@ -1129,9 +1162,11 @@ export const providerPresets: ProviderPreset[] = [
     iconColor: "#211E1E",
   },
   {
-    // Zen 按量网关：Claude 模型原生走 /v1/messages，直连不需要路由。
-    // 和 Go 一样只认 x-api-key（Bearer 报 Missing API key）。
-    // 免费模型只能在 OpenCode 里用（外部调用 403 FreeTierError），默认不用。
+    // Zen pay-as-you-go gateway: Claude models use /v1/messages natively, so a
+    // direct connection needs no routing.
+    // Like Go, it only accepts x-api-key (Bearer reports Missing API key).
+    // The free models can only be used inside OpenCode (external calls get 403
+    // FreeTierError), so they are not used by default.
     name: "OpenCode Zen",
     family: "opencode",
     planKey: "payg",
@@ -1154,10 +1189,12 @@ export const providerPresets: ProviderPreset[] = [
     iconColor: "#211E1E",
   },
   {
-    // 腾讯云 Token Plan 个人版（1823/130060，2026-08-21 版）：通用 + Hy 两
-    // 系列共用同一端点与 API Key；Auto 智能路由的调用 ID 是 tc-code-latest。
-    // 注意与 TokenHub 按量 API 市场（1823 线，如 Hunyuan 预设的 /v1 端点）
-    // 是两条产品线，订阅 Key 只能走 /plan 端点
+    // Tencent Cloud Token Plan personal edition (1823/130060, version of
+    // 2026-08-21): the two series, general + Hy, share the same endpoint and
+    // API Key; the call ID of Auto smart routing is tc-code-latest.
+    // Note that it is a separate product line from the TokenHub pay-as-you-go
+    // API market (the 1823 line, such as the /v1 endpoint of the Hunyuan
+    // preset); a subscription Key can only go through the /plan endpoint
     name: "Tencent Token Plan",
     family: "tencent",
     planKey: "tokenPlan",
@@ -1177,19 +1214,25 @@ export const providerPresets: ProviderPreset[] = [
     },
     category: "cn_official",
     endpointCandidates: ["https://api.lkeap.cloud.tencent.com/plan/anthropic"],
-    // /plan/v3/models 真 Key 实测可用（2026-08-31，返回套餐内 19 个模型含
-    // 别名）；企业/国际端点无 /models（404），故仅此预设覆写
+    // /plan/v3/models tested with a real Key and it works (2026-08-31, returns
+    // 19 models included in the plan, with aliases); the
+    // enterprise/international endpoints have no /models (404), so only this
+    // preset overrides it
     modelsUrl: "https://api.lkeap.cloud.tencent.com/plan/v3/models",
     icon: "tencent",
     iconColor: "#0052D9",
   },
   {
-    // 国际站（新加坡地域）个人版（intl 1300/81315，2026-08-20 版）：
-    // Auto 的调用 ID 是 auto（与国内个人版 tc-code-latest 不同），模型阵容
-    // 也与国内不同（无 GLM-5/5.1/Hy3，多 GLM-5.2/MiniMax-M3）。端点用国际站
-    // 文档钦定的 tencentcloudmaas.com 域（DNS 实测解析新加坡节点）；国内站
-    // 文档对新加坡地域给的是 tokenhub-intl.tencentmaas.com，Key 按站独立、
-    // 不跨站通用，故互不作候选
+    // International site (Singapore region) personal edition (intl 1300/81315,
+    // version of 2026-08-20): the call ID of Auto is auto (unlike the domestic
+    // personal edition's tc-code-latest), and the model lineup also differs
+    // from the domestic one (no GLM-5/5.1/Hy3, but with GLM-5.2/MiniMax-M3).
+    // The endpoint uses the tencentcloudmaas.com domain designated by the
+    // international site's documentation (DNS resolution measured to a
+    // Singapore node); the domestic site's documentation gives
+    // tokenhub-intl.tencentmaas.com for the Singapore region. Keys are
+    // independent per site and not valid across sites, so neither is a
+    // candidate for the other
     name: "Tencent Token Plan (Intl)",
     family: "tencent",
     planKey: "tokenPlan",
@@ -1215,9 +1258,11 @@ export const providerPresets: ProviderPreset[] = [
     iconColor: "#0052D9",
   },
   {
-    // Token Plan 企业版专业套餐（1823/130659，2026-08-25 版）：广州地域端点
-    // 为国内站文档钦定的 tencentmaas.com；新加坡地域模型阵容不同且 Key 不
-    // 跨站，见 (Intl) 预设
+    // Token Plan enterprise professional package (1823/130659, version of
+    // 2026-08-25): the Guangzhou region endpoint is the tencentmaas.com one
+    // designated by the domestic site's documentation; the Singapore region has
+    // a different model lineup and Keys do not work across sites, see the
+    // (Intl) preset
     name: "Tencent Token Plan Enterprise Pro",
     family: "tencent",
     planKey: "enterprisePro",
@@ -1235,9 +1280,11 @@ export const providerPresets: ProviderPreset[] = [
       },
     },
     category: "cn_official",
-    // 广州地域为默认端点；国内站企业套餐另可选新加坡地域（1823/130659、
-    // 131173 双地域表：tokenhub-intl.tencentmaas.com，需开通新加坡地域，
-    // 不支持跨地域调用，故仅作候选端点）
+    // The Guangzhou region is the default endpoint; the domestic site's
+    // enterprise packages can also choose the Singapore region (the two-region
+    // table in 1823/130659, 131173: tokenhub-intl.tencentmaas.com, requires
+    // activating the Singapore region, cross-region calls not supported, so it
+    // is only a candidate endpoint)
     endpointCandidates: [
       "https://tokenhub.tencentmaas.com/plan/anthropic",
       "https://tokenhub-intl.tencentmaas.com/plan/anthropic",
@@ -1246,9 +1293,10 @@ export const providerPresets: ProviderPreset[] = [
     iconColor: "#0052D9",
   },
   {
-    // 国际站企业版专业套餐（intl 1300/81489，2026-08-26 版）：新加坡地域，
-    // 模型阵容为广州地域的子集（无 GLM-5/5.1/5-Turbo、Kimi-K2.6、
-    // MiniMax-M2.7）
+    // International site enterprise professional package (intl 1300/81489,
+    // version of 2026-08-26): Singapore region, with a model lineup that is a
+    // subset of the Guangzhou region's (no GLM-5/5.1/5-Turbo, Kimi-K2.6,
+    // MiniMax-M2.7)
     name: "Tencent Token Plan Enterprise Pro (Intl)",
     family: "tencent",
     planKey: "enterprisePro",
@@ -1267,9 +1315,11 @@ export const providerPresets: ProviderPreset[] = [
       },
     },
     category: "cn_official",
-    // 新加坡地域为默认端点；国际站企业套餐另可选广州地域（1300/81489、
-    // 81490 双地域表：tokenhub.tencentcloudmaas.com，需开通广州地域，
-    // 不支持跨地域调用，故仅作候选端点）
+    // The Singapore region is the default endpoint; the international site's
+    // enterprise packages can also choose the Guangzhou region (the two-region
+    // table in 1300/81489, 81490: tokenhub.tencentcloudmaas.com, requires
+    // activating the Guangzhou region, cross-region calls not supported, so it
+    // is only a candidate endpoint)
     endpointCandidates: [
       "https://tokenhub-intl.tencentcloudmaas.com/plan/anthropic",
       "https://tokenhub.tencentcloudmaas.com/plan/anthropic",
@@ -1278,7 +1328,8 @@ export const providerPresets: ProviderPreset[] = [
     iconColor: "#0052D9",
   },
   {
-    // Token Plan 企业版轻享套餐（1823/131173，2026-08-28 版）：仅 Auto 模型
+    // Token Plan enterprise light package (1823/131173, version of 2026-08-28):
+    // Auto model only
     name: "Tencent Token Plan Enterprise Lite",
     family: "tencent",
     planKey: "enterpriseLite",
@@ -1296,9 +1347,11 @@ export const providerPresets: ProviderPreset[] = [
       },
     },
     category: "cn_official",
-    // 广州地域为默认端点；国内站企业套餐另可选新加坡地域（1823/130659、
-    // 131173 双地域表：tokenhub-intl.tencentmaas.com，需开通新加坡地域，
-    // 不支持跨地域调用，故仅作候选端点）
+    // The Guangzhou region is the default endpoint; the domestic site's
+    // enterprise packages can also choose the Singapore region (the two-region
+    // table in 1823/130659, 131173: tokenhub-intl.tencentmaas.com, requires
+    // activating the Singapore region, cross-region calls not supported, so it
+    // is only a candidate endpoint)
     endpointCandidates: [
       "https://tokenhub.tencentmaas.com/plan/anthropic",
       "https://tokenhub-intl.tencentmaas.com/plan/anthropic",
@@ -1307,8 +1360,8 @@ export const providerPresets: ProviderPreset[] = [
     iconColor: "#0052D9",
   },
   {
-    // 国际站企业版轻享套餐（intl 1300/81490）：新加坡地域（资源调度范围为
-    // Global），仅 Auto 模型
+    // International site enterprise light package (intl 1300/81490): Singapore
+    // region (resource scheduling scope is Global), Auto model only
     name: "Tencent Token Plan Enterprise Lite (Intl)",
     family: "tencent",
     planKey: "enterpriseLite",
@@ -1327,9 +1380,11 @@ export const providerPresets: ProviderPreset[] = [
       },
     },
     category: "cn_official",
-    // 新加坡地域为默认端点；国际站企业套餐另可选广州地域（1300/81489、
-    // 81490 双地域表：tokenhub.tencentcloudmaas.com，需开通广州地域，
-    // 不支持跨地域调用，故仅作候选端点）
+    // The Singapore region is the default endpoint; the international site's
+    // enterprise packages can also choose the Guangzhou region (the two-region
+    // table in 1300/81489, 81490: tokenhub.tencentcloudmaas.com, requires
+    // activating the Guangzhou region, cross-region calls not supported, so it
+    // is only a candidate endpoint)
     endpointCandidates: [
       "https://tokenhub-intl.tencentcloudmaas.com/plan/anthropic",
       "https://tokenhub.tencentcloudmaas.com/plan/anthropic",
@@ -1400,9 +1455,11 @@ export const providerPresets: ProviderPreset[] = [
     iconColor: "#2932E1",
   },
   {
-    // Token Plan 个人版：2026-07-13 起替代 Coding Plan 发售（存量 Coding
-    // Plan 可用至到期，旧预设保留）。模型=官方 Claude Code 接入页
-    // （2026-07-30 版）全角色 deepseek-v4-pro；Key 是订阅页专属 Key
+    // Token Plan personal edition: sold in place of Coding Plan from 2026-07-13
+    // (existing Coding Plans remain usable until expiry, and the old preset is
+    // kept). Models = deepseek-v4-pro for all roles, per the official Claude
+    // Code setup page (version of 2026-07-30); the Key is the dedicated Key
+    // from the subscription page
     name: "Baidu Qianfan Token Plan",
     family: "baidu-qianfan",
     planKey: "tokenPlan",
@@ -1441,8 +1498,9 @@ export const providerPresets: ProviderPreset[] = [
         ANTHROPIC_DEFAULT_HAIKU_MODEL: "qwen3.8-flash",
         ANTHROPIC_DEFAULT_SONNET_MODEL: "qwen3.7-plus",
         ANTHROPIC_DEFAULT_OPUS_MODEL: "qwen3.8-max",
-        // 模型 id 非 claude-* 时 Claude Code 按 200K 默认窗口处理，必须显式
-        // 钉住官方值：qwen3.8 系 context_window = 983616
+        // When the model id is not claude-*, Claude Code treats it with the
+        // default 200K window, so the official value must be pinned explicitly:
+        // for the qwen3.8 series context_window = 983616
         CLAUDE_CODE_MAX_CONTEXT_TOKENS: "983616",
       },
     },
@@ -1483,7 +1541,8 @@ export const providerPresets: ProviderPreset[] = [
         ANTHROPIC_DEFAULT_HAIKU_MODEL: "qwen3.8-flash",
         ANTHROPIC_DEFAULT_SONNET_MODEL: "qwen3.7-plus",
         ANTHROPIC_DEFAULT_OPUS_MODEL: "qwen3.8-max",
-        // 官方 Token Plan 配置同样钉窗口：qwen3.8 系 context_window = 983616
+        // The official Token Plan config pins the window too: for the qwen3.8
+        // series context_window = 983616
         CLAUDE_CODE_MAX_CONTEXT_TOKENS: "983616",
       },
     },
@@ -1491,10 +1550,13 @@ export const providerPresets: ProviderPreset[] = [
     icon: "qianwenai",
     iconColor: "#624AFF",
   },
-  // ===== QwenCloud（DashScope 国际站）=====
-  // 与上面国内百炼是两套独立站点：域名、控制台、密钥互不通用。
-  // 三条线各有专属 base_url 与专属 API Key，官方文档明示密钥类型与
-  // base_url 不匹配会 401，因此拆成三个预设而非共用一条加候选地址。
+  // ===== QwenCloud (DashScope international site) =====
+  // It and the domestic Bailian above are two independent sites: domains,
+  // consoles and keys are not interchangeable.
+  // Each of the three lines has its own base_url and dedicated API Key, and the
+  // official documentation states that a mismatch between key type and base_url
+  // gives 401, so they are split into three presets instead of sharing one with
+  // candidate addresses.
   {
     name: "QwenCloud",
     family: "qwencloud",
@@ -1553,7 +1615,8 @@ export const providerPresets: ProviderPreset[] = [
         ANTHROPIC_DEFAULT_HAIKU_MODEL: "qwen3.8-flash",
         ANTHROPIC_DEFAULT_SONNET_MODEL: "qwen3.7-plus",
         ANTHROPIC_DEFAULT_OPUS_MODEL: "qwen3.8-max",
-        // 官方 Claude Code 配置钉的窗口：qwen3.8 系 context_window = 983616
+        // The window pinned by the official Claude Code config: for the qwen3.8
+        // series context_window = 983616
         CLAUDE_CODE_MAX_CONTEXT_TOKENS: "983616",
       },
     },
@@ -1751,7 +1814,7 @@ export const providerPresets: ProviderPreset[] = [
     name: "AiHubMix",
     websiteUrl: "https://aihubmix.com",
     apiKeyUrl: "https://aihubmix.com",
-    // 说明：该供应商使用 ANTHROPIC_API_KEY（而非 ANTHROPIC_AUTH_TOKEN）
+    // Note: this provider uses ANTHROPIC_API_KEY (not ANTHROPIC_AUTH_TOKEN)
     apiKeyField: "ANTHROPIC_API_KEY",
     settingsConfig: {
       env: {
@@ -1759,7 +1822,8 @@ export const providerPresets: ProviderPreset[] = [
         ANTHROPIC_API_KEY: "",
       },
     },
-    // 请求地址候选（用于地址管理/测速），用户可自行选择/覆盖
+    // Candidate request URLs (used for address management/speed test); the user
+    // can choose/override
     endpointCandidates: ["https://aihubmix.com", "https://api.aihubmix.com"],
     category: "aggregator",
     icon: "aihubmix",
@@ -1853,13 +1917,17 @@ export const providerPresets: ProviderPreset[] = [
     name: "Baseten",
     websiteUrl: "https://www.baseten.co",
     apiKeyUrl: "https://app.baseten.co/settings/api_keys",
-    // Anthropic Messages 端点 /v1/messages（docs.baseten.co/development/
-    // model-apis/overview，2026-10-14 核对）官方标注 beta，生产推荐 Chat
-    // Completions；冒烟不过就改 apiFormat: "openai_chat"，地址不变。鉴权只认
-    // Authorization: Bearer / Api-Key，不认 x-api-key（Messages OpenAPI 原文），
-    // 默认的 AUTH_TOKEN 正好发 Bearer。模型 ID 是固定版本、无 latest 别名；
-    // haiku 用小模型 GLM-5.3-Flash（-Fast 是同权重独享算力的高价版）。
-    // 根路径 + /v1/models 即模型列表（无 Key 401），不覆写 modelsUrl
+    // The Anthropic Messages endpoint /v1/messages
+    // (docs.baseten.co/development/ model-apis/overview, checked 2026-10-14) is
+    // officially marked beta, with Chat Completions recommended for production;
+    // if the smoke test fails, change to apiFormat: "openai_chat", with the
+    // address unchanged. Authentication only accepts Authorization: Bearer /
+    // Api-Key, not x-api-key (verbatim from the Messages OpenAPI), and the
+    // default AUTH_TOKEN sends exactly Bearer. Model IDs are fixed versions
+    // with no latest alias; haiku uses the small model GLM-5.3-Flash (-Fast is
+    // the higher-priced version with the same weights and dedicated compute).
+    // The root path + /v1/models is the model list (401 without a Key), so
+    // modelsUrl is not overridden
     settingsConfig: {
       env: {
         ANTHROPIC_BASE_URL: "https://inference.baseten.co",
@@ -1889,8 +1957,10 @@ export const providerPresets: ProviderPreset[] = [
     },
     category: "aggregator",
     endpointCandidates: ["https://api.novita.ai/anthropic"],
-    // Anthropic 兼容层在 /anthropic 子路径，OpenAI 侧却在 /openai/v1；剥后缀
-    // 后的根路径没有 /models（实测 404），通用候选够不到，故覆写
+    // The Anthropic compatibility layer is on the /anthropic subpath, but the
+    // OpenAI side is on /openai/v1; the root path left after stripping the
+    // suffix has no /models (measured 404), which the generic candidates cannot
+    // reach, hence the override
     modelsUrl: "https://api.novita.ai/openai/v1/models",
     icon: "novita",
     iconColor: "#000000",
@@ -1899,12 +1969,15 @@ export const providerPresets: ProviderPreset[] = [
     name: "Ollama Cloud",
     websiteUrl: "https://ollama.com",
     apiKeyUrl: "https://ollama.com/settings/keys",
-    // 官方 Claude Code 直连文档（docs.ollama.com/integrations/claude-code，
-    // 2026-10-14 核对）：base 为 https://ollama.com、Key 填 AUTH_TOKEN、
-    // ANTHROPIC_API_KEY 置空。云端只认 Authorization: Bearer，不认单独的
-    // x-api-key（docs.ollama.com/api/anthropic-compatibility），默认的
-    // AUTH_TOKEN 正好是 Bearer。兼容层不支持 cache_control 与 count_tokens。
-    // 模型 ID 调 API 时不带 :cloud 后缀（docs.ollama.com/cloud）
+    // Official Claude Code direct connection document
+    // (docs.ollama.com/integrations/claude-code, checked 2026-10-14): base is
+    // https://ollama.com, the Key goes into AUTH_TOKEN, and ANTHROPIC_API_KEY
+    // is set to empty. The cloud only accepts Authorization: Bearer and not a
+    // standalone x-api-key (docs.ollama.com/api/anthropic-compatibility), and
+    // the default AUTH_TOKEN is exactly Bearer. The compatibility layer does
+    // not support cache_control or count_tokens.
+    // When calling the API, model IDs do not take the :cloud suffix
+    // (docs.ollama.com/cloud)
     settingsConfig: {
       env: {
         ANTHROPIC_BASE_URL: "https://ollama.com",
@@ -1917,22 +1990,27 @@ export const providerPresets: ProviderPreset[] = [
       },
     },
     category: "cloud_provider",
-    // api.ollama.com / www.ollama.com 都 301/308 跳回 ollama.com，不另列候选
+    // api.ollama.com / www.ollama.com both 301/308 redirect back to ollama.com,
+    // so they are not listed as candidates
     endpointCandidates: ["https://ollama.com"],
     icon: "ollama",
   },
   {
     name: "Meta Model API",
     websiteUrl: "https://dev.meta.ai",
-    // Key 在 dev.meta.ai 登录后的「API keys」标签页（dev.meta.ai/docs/
-    // authentication.md，2026-10-14 核对），没有独立的 Key 页面
+    // The Key is on the "API keys" tab after logging in at dev.meta.ai
+    // (dev.meta.ai/docs/ authentication.md, checked 2026-10-14); there is no
+    // standalone Key page
     apiKeyUrl: "https://dev.meta.ai",
-    // 官方 Claude Code 接入文档（dev.meta.ai/docs/coding-agents.md，2026-10-14
-    // 核对）原样：base 不带 /v1（Claude Code 自己拼 /v1/messages），只认
-    // Authorization: Bearer，Key 填 AUTH_TOKEN 而非 ANTHROPIC_API_KEY
-    //（x-api-key）；五个模型变量全部钉到 Muse，主循环/opus 用 Wonder、
-    // sonnet/haiku/子代理用 Spark 1.3。两个 -contributor 版本会拿用户内容训练
-    // 模型，禁收。根路径 + /v1/models 即模型列表（无 Key 401），不覆写 modelsUrl
+    // Official Claude Code setup document (dev.meta.ai/docs/coding-agents.md,
+    // checked 2026-10-14), verbatim: base without /v1 (Claude Code appends
+    // /v1/messages itself), only Authorization: Bearer is accepted, and the Key
+    // goes into AUTH_TOKEN rather than ANTHROPIC_API_KEY (x-api-key); all five
+    // model variables are pinned to Muse, with Wonder for the main loop/opus
+    // and Spark 1.3 for sonnet/haiku/subagents. The two -contributor versions
+    // train models on user content and are forbidden. The root path +
+    // /v1/models is the model list (401 without a Key), so modelsUrl is not
+    // overridden
     settingsConfig: {
       env: {
         ANTHROPIC_BASE_URL: "https://api.meta.ai",
@@ -1942,10 +2020,12 @@ export const providerPresets: ProviderPreset[] = [
         ANTHROPIC_DEFAULT_SONNET_MODEL: "muse-spark-1.3",
         ANTHROPIC_DEFAULT_HAIKU_MODEL: "muse-spark-1.3",
         CLAUDE_CODE_SUBAGENT_MODEL: "muse-spark-1.3",
-        // 非第一方 host 默认关闭 MCP 工具搜索，官方要求打开
+        // Non-first-party hosts turn MCP tool search off by default, and the
+        // vendor requires turning it on
         ENABLE_TOOL_SEARCH: "true",
-        // 模型 id 非 claude-* 时 Claude Code 按 200K 默认窗口处理，必须显式
-        // 钉住官方值：两款模型窗口均为 1048576（dev.meta.ai/docs/models.md）
+        // When the model id is not claude-*, Claude Code treats it with the
+        // default 200K window, so the official value must be pinned explicitly:
+        // both models have a window of 1048576 (dev.meta.ai/docs/models.md)
         CLAUDE_CODE_MAX_CONTEXT_TOKENS: "1048576",
       },
     },
@@ -1957,13 +2037,16 @@ export const providerPresets: ProviderPreset[] = [
     name: "DeepInfra",
     websiteUrl: "https://deepinfra.com",
     apiKeyUrl: "https://deepinfra.com/dash/api_keys",
-    // 官方 Claude Code 接入文档（docs.deepinfra.com/integrations/anthropic.md，
-    // 2026-10-14 核对）：base 为 /anthropic、不带 /v1，Bearer 与 x-api-key 都
-    // 收，默认的 AUTH_TOKEN 即可。档位与 ANTHROPIC_MODEL 照抄官方表：opus
-    // V4 Pro 0813、sonnet/主循环 V4 Flash 0731、haiku Ling-3.0-flash；不带日期
-    // 的 V4 Pro/Flash 是已被取代的早期预览，不用。官方另写的 fable、子代理与
-    // 最大输出变量照仓库惯例不加。/anthropic/v1/models 404，通用候选剥掉
-    // /anthropic 后的 /v1/models 公开可读，不覆写 modelsUrl
+    // Official Claude Code setup document
+    // (docs.deepinfra.com/integrations/anthropic.md, checked 2026-10-14): base
+    // is /anthropic, without /v1; both Bearer and x-api-key are accepted, so
+    // the default AUTH_TOKEN is fine. Tiers and ANTHROPIC_MODEL copy the
+    // official table: opus V4 Pro 0813, sonnet/main loop V4 Flash 0731, haiku
+    // Ling-3.0-flash; the undated V4 Pro/Flash are superseded early previews
+    // and are not used. The fable, subagent and max output variables that the
+    // vendor also writes are not added, following the repository convention.
+    // /anthropic/v1/models returns 404; the generic candidate /v1/models with
+    // /anthropic stripped is publicly readable, so modelsUrl is not overridden
     settingsConfig: {
       env: {
         ANTHROPIC_BASE_URL: "https://api.deepinfra.com/anthropic",
@@ -1982,14 +2065,19 @@ export const providerPresets: ProviderPreset[] = [
     websiteUrl: "https://vercel.com/ai-gateway",
     apiKeyUrl:
       "https://vercel.com/d?to=%2F%5Bteam%5D%2F%7E%2Fai-gateway%2Fapi-keys",
-    // 官方 Claude Code 接入文档（vercel.com/docs/ai-gateway/coding-agents/
-    // claude-code，2026-10-14 核对）：base 为 /claude-code、不带 /v1（SDK 自拼
-    // /v1/messages，再加即 404），Key 放 AUTH_TOKEN 发 Bearer，并要求把
-    // ANTHROPIC_API_KEY 置空。模型 ID 带 anthropic/ 前缀，档位取平台目录同日
-    // 最新的 Sonnet / Opus / Haiku 5.5（均 1M）。官方 CLI 另写的
-    // CLAUDE_CODE_ENABLE_GATEWAY_MODEL_DISCOVERY 照仓库惯例不加。
-    // /claude-code/v1/models 返回带 claude-code/…[1m] 显示前后缀的 ID，改用
-    // /coding-agent/v1/models（公开可读、ID 干净、只含语言模型）
+    // Official Claude Code setup document
+    // (vercel.com/docs/ai-gateway/coding-agents/ claude-code, checked
+    // 2026-10-14): base is /claude-code, without /v1 (the SDK appends
+    // /v1/messages itself, and adding it gives 404), the Key goes into
+    // AUTH_TOKEN to send Bearer, and ANTHROPIC_API_KEY is required to be set to
+    // empty. Model IDs carry the anthropic/ prefix, and the tiers take the
+    // newest Sonnet / Opus / Haiku 5.5 in the platform catalog on the same day
+    // (all 1M). The CLAUDE_CODE_ENABLE_GATEWAY_MODEL_DISCOVERY that the
+    // official CLI also writes is not added, following the repository
+    // convention.
+    // /claude-code/v1/models returns IDs with claude-code/…[1m] display
+    // prefixes and suffixes, so /coding-agent/v1/models is used instead
+    // (publicly readable, clean IDs, language models only)
     settingsConfig: {
       env: {
         ANTHROPIC_BASE_URL: "https://ai-gateway.vercel.sh/claude-code",
@@ -2010,14 +2098,17 @@ export const providerPresets: ProviderPreset[] = [
     name: "Nebius Token Factory",
     websiteUrl: "https://nebius.com/token-factory",
     apiKeyUrl: "https://tokenfactory.nebius.com/project/api-keys",
-    // 原 Nebius AI Studio。官方 OpenAPI（api.tokenfactory.nebius.com/
-    // openapi.json，2026-10-14 核对）只有 /v1/chat/completions、/v1/responses
-    // 等 OpenAI 路径，鉴权只声明 HTTPBearer；POST /v1/messages 实测 404，没有
-    // Anthropic 端点，只能走 openai_chat 路由。base 不带 /v1，适配器自拼
-    // /v1/chat/completions（同 Nvidia）。模型取官方公开目录
-    // tokenfactory.nebius.com/api/public/models_info 同日快照，用固定版本 ID：
-    // 主力 GLM-5.3、haiku 档 GLM-5.3-Flash（均 1024000 窗口）。通用候选的
-    // /v1/models 存在（无 Key 401），不覆写 modelsUrl
+    // Formerly Nebius AI Studio. The official OpenAPI
+    // (api.tokenfactory.nebius.com/ openapi.json, checked 2026-10-14) only has
+    // OpenAI paths such as /v1/chat/completions and /v1/responses, and declares
+    // only HTTPBearer for authentication; POST /v1/messages measured 404, there
+    // is no Anthropic endpoint, so only openai_chat routing is possible. base
+    // without /v1; the adapter appends /v1/chat/completions itself (same as
+    // Nvidia). Models are taken from the same-day snapshot of the official
+    // public catalog tokenfactory.nebius.com/api/public/models_info, using
+    // fixed-version IDs: main model GLM-5.3, haiku tier GLM-5.3-Flash (both
+    // with a 1024000 window). The /v1/models of the generic candidates exists
+    // (401 without a Key), so modelsUrl is not overridden
     settingsConfig: {
       env: {
         ANTHROPIC_BASE_URL: "https://api.tokenfactory.nebius.com",
@@ -2036,14 +2127,19 @@ export const providerPresets: ProviderPreset[] = [
     name: "Groq",
     websiteUrl: "https://groq.com",
     apiKeyUrl: "https://console.groq.com/keys",
-    // OpenAI 兼容 base 为 https://api.groq.com/openai/v1（console.groq.com/
-    // docs/openai，2026-10-14 核对），Bearer 鉴权。/anthropic/v1/models 已在线
-    // 但 POST /anthropic/v1/messages 实测 404，官方文档与 changelog 均未提
-    // Anthropic 端点，只能走 openai_chat 路由；适配器拼出 /openai/v1/v1/... 后
-    // 去重 /v1/v1，落到 /openai/v1/chat/completions。base 以 /v1 结尾，模型列表
-    // 自动探测 {base}/models（无 Key 401），不写 modelsUrl。编程可用的自助
-    // Production 模型只有 gpt-oss 两款（console.groq.com/docs/models 同日）：
-    // 主力 120b、haiku 档 20b；qwen3.8-27b 为 Preview 且最大输出仅 16384，不收
+    // The OpenAI-compatible base is https://api.groq.com/openai/v1
+    // (console.groq.com/ docs/openai, checked 2026-10-14), with Bearer
+    // authentication. /anthropic/v1/models is online, but POST
+    // /anthropic/v1/messages measured 404, and neither the official
+    // documentation nor the changelog mentions an Anthropic endpoint, so only
+    // openai_chat routing is possible; after the adapter builds
+    // /openai/v1/v1/... it deduplicates /v1/v1, landing on
+    // /openai/v1/chat/completions. base ends in /v1, and the model list is
+    // probed automatically at {base}/models (401 without a Key), so modelsUrl
+    // is not written. The only self-service Production models usable for coding
+    // are the two gpt-oss models (console.groq.com/docs/models, same day): main
+    // 120b, haiku tier 20b; qwen3.8-27b is Preview with a maximum output of
+    // only 16384 and is not included
     settingsConfig: {
       env: {
         ANTHROPIC_BASE_URL: "https://api.groq.com/openai/v1",
@@ -2052,9 +2148,10 @@ export const providerPresets: ProviderPreset[] = [
         ANTHROPIC_DEFAULT_HAIKU_MODEL: "openai/gpt-oss-20b",
         ANTHROPIC_DEFAULT_SONNET_MODEL: "openai/gpt-oss-120b",
         ANTHROPIC_DEFAULT_OPUS_MODEL: "openai/gpt-oss-120b",
-        // 模型 id 非 claude-* 时 Claude Code 按 200K 默认窗口处理，必须显式
-        // 钉住官方值：gpt-oss 两款 context window = 131072
-        //（console.groq.com/docs/model/openai/gpt-oss-120b）
+        // When the model id is not claude-*, Claude Code treats it with the
+        // default 200K window, so the official value must be pinned explicitly:
+        // both gpt-oss models have context window = 131072
+        // (console.groq.com/docs/model/openai/gpt-oss-120b)
         CLAUDE_CODE_MAX_CONTEXT_TOKENS: "131072",
       },
     },
@@ -2066,17 +2163,26 @@ export const providerPresets: ProviderPreset[] = [
     name: "SambaNova",
     websiteUrl: "https://sambanova.ai",
     apiKeyUrl: "https://cloud.sambanova.ai/apis",
-    // 官方 Claude Code 接入文档 Option A 直连（docs.sambanova.ai/docs/en/
-    // integrations/claude-code，2026-10-14 核对）：base 为 https://api.sambanova.ai、
-    // 不带 /v1（文档排错表写明带 /v1 会 404；实测 /v1/v1/messages 404、
-    // /v1/messages 无 Key 401）。Bearer 与 x-api-key 都收，默认的 AUTH_TOKEN 即可。
-    // 模型照官方文档全档 MiniMax-M3（Preview，官方说可能短期下架，届时改用
-    // Production 的 gpt-oss-120b）；官方强调 haiku 档也要设，否则后台任务失败。
-    // 不加 [1M] 后缀：窗口按 200K 默认处理，比平台声明的 1048576 保守，
-    // context-1m beta 头上游是否接受未证实。OpenAPI 写明 v1 的 thinking
-    // enabled/adaptive 返回 400，与官方文档说可直连矛盾，未经真 Key 实测。
-    // DeepSeek-V3.1 最大输出仅 7168，低于 Claude Code 默认 max_tokens，不用。
-    // /v1/models 公开可读，默认探测即可，不写 modelsUrl
+    // Official Claude Code setup document, Option A direct connection
+    // (docs.sambanova.ai/docs/en/ integrations/claude-code, checked
+    // 2026-10-14): base is https://api.sambanova.ai, without /v1 (the
+    // troubleshooting table in the document says including /v1 gives 404;
+    // measured: /v1/v1/messages 404, /v1/messages 401 without a Key). Both
+    // Bearer and x-api-key are accepted, so the default AUTH_TOKEN is fine.
+    // Models follow the official document with MiniMax-M3 for all tiers
+    // (Preview; the vendor says it may be taken down in the short term, in
+    // which case switch to the Production gpt-oss-120b); the vendor stresses
+    // that the haiku tier must be set too, otherwise background tasks fail.
+    // No [1M] suffix is added: the window is handled as the default 200K, more
+    // conservative than the 1048576 declared by the platform, and whether the
+    // upstream accepts the context-1m beta header is unconfirmed. The OpenAPI
+    // states that thinking enabled/adaptive on v1 returns 400, which
+    // contradicts the official document saying it can be connected directly;
+    // not tested with a real Key.
+    // DeepSeek-V3.1 has a maximum output of only 7168, below Claude Code's
+    // default max_tokens, so it is not used.
+    // /v1/models is publicly readable, so the default probing is enough and
+    // modelsUrl is not written
     settingsConfig: {
       env: {
         ANTHROPIC_BASE_URL: "https://api.sambanova.ai",
@@ -2094,20 +2200,28 @@ export const providerPresets: ProviderPreset[] = [
     name: "DigitalOcean",
     websiteUrl: "https://www.digitalocean.com/products/ai-platform",
     apiKeyUrl: "https://cloud.digitalocean.com/model-studio/manage-keys",
-    // 原 Gradient，现名 DigitalOcean AI Platform，推理服务文档里叫 Inference。
-    // 官方 Coding Agents 文档（docs.digitalocean.com/products/inference/how-to/
-    // use-with-coding-agents，2026-10-14 核对）：base 为 https://inference.do-ai.run、
-    // 不带 /v1（另一篇 Messages 文档写 .../v1/messages 是完整路径，照填会拼成
-    // /v1/v1/messages，实测 404；/v1/messages 无 Key 401）。API 参考的 Messages
-    // 示例用 Bearer，默认的 AUTH_TOKEN 即可；Key 以 doo-v1- 开头。排障表写明
-    // BETA 标记会导致鉴权失败，须设 CLAUDE_CODE_DISABLE_EXPERIMENTAL_BETAS。
-    // 官方配置只设 base、用 haiku/sonnet/opus/fable 别名，API 参考说 model 可填
-    // claude-opus-4-6 这类 Claude 原生 ID，故不写四档模型变量，按原生 ID 透传，
-    // Claude Code 能照常识别 1M 窗口与思考档位；新原生 ID（如 Sonnet / Haiku
-    // 5.5）能否被映射未经真 Key 实测。Tier 1 / Tier 2 账号用不了任何 Anthropic
-    // 模型（docs.digitalocean.com/products/inference/details/limits）。
-    // /v1/messages/count_tokens 实测 404。/v1/models 存在（无 Key 401），默认
-    // 探测即可，不写 modelsUrl
+    // Formerly Gradient, now called DigitalOcean AI Platform; the inference
+    // service is called Inference in the documentation.
+    // Official Coding Agents document
+    // (docs.digitalocean.com/products/inference/how-to/ use-with-coding-agents,
+    // checked 2026-10-14): base is https://inference.do-ai.run, without /v1
+    // (another Messages document writes .../v1/messages, which is the full
+    // path; filling it in as is would build /v1/v1/messages, measured 404;
+    // /v1/messages 401 without a Key). The Messages example in the API
+    // reference uses Bearer, so the default AUTH_TOKEN is fine; the Key starts
+    // with doo-v1-. The troubleshooting table states that BETA flags cause
+    // authentication failure, so CLAUDE_CODE_DISABLE_EXPERIMENTAL_BETAS must be
+    // set.
+    // The official config only sets base and uses the haiku/sonnet/opus/fable
+    // aliases, and the API reference says model can be a native Claude ID such
+    // as claude-opus-4-6, so the four tier model variables are not written and
+    // native IDs pass through; Claude Code can then recognize the 1M window and
+    // thinking levels as usual. Whether new native IDs (such as Sonnet / Haiku
+    // 5.5) can be mapped has not been tested with a real Key. Tier 1 / Tier 2
+    // accounts cannot use any Anthropic model
+    // (docs.digitalocean.com/products/inference/details/limits).
+    // /v1/messages/count_tokens measured 404. /v1/models exists (401 without a
+    // Key), so the default probing is enough and modelsUrl is not written
     settingsConfig: {
       env: {
         ANTHROPIC_BASE_URL: "https://inference.do-ai.run",
@@ -2123,18 +2237,25 @@ export const providerPresets: ProviderPreset[] = [
     websiteUrl: "https://huggingface.co/inference/models",
     apiKeyUrl:
       "https://huggingface.co/settings/tokens/new?ownUserPermissions=inference.serverless.write&tokenType=fineGrained",
-    // Inference Providers 路由。官方 Claude Code 接入文档（huggingface.co/docs/
-    // inference-providers/integrations/claude-code，2026-10-14 核对）：base 为
-    // https://router.huggingface.co、不带 /v1（实测 GET /v1/messages 与
-    // /v1/messages/count_tokens 均 405，路由存在）。Key 用勾选 "Make calls to
-    // Inference Providers" 的 fine-grained token，示例发 Bearer，默认的
-    // AUTH_TOKEN 即可；只发 x-api-key 能否通过未证实。模型 ID 一律钉上游
-    // :baseten：文档说写明上游即确定路由，不写按吞吐挑选并自动切换，上游一变
-    // prompt cache 前缀就丢；代价是没有故障转移，Baseten 挂了请求直接失败。
-    // Baseten 同时提供这几款且窗口均为 1048576（公开 /v1/models 同日快照）。
-    // 非 claude- 前缀 ID 默认按 200K 算，照官方 hf-claude 启动器写
-    // CLAUDE_CODE_MAX_CONTEXT_TOKENS。/v1/models 公开可读（返回的 ID 不带上游
-    // 后缀），默认探测即可，不写 modelsUrl
+    // Inference Providers routing. Official Claude Code setup document
+    // (huggingface.co/docs/ inference-providers/integrations/claude-code,
+    // checked 2026-10-14): base is https://router.huggingface.co, without /v1
+    // (measured: GET /v1/messages and /v1/messages/count_tokens both 405, so
+    // the routes exist). The Key is a fine-grained token with "Make calls to
+    // Inference Providers" checked; the example sends Bearer, so the default
+    // AUTH_TOKEN is fine; whether sending only x-api-key passes is unconfirmed.
+    // Model IDs are all pinned to the upstream :baseten: the documentation says
+    // that specifying the upstream makes the route deterministic, while
+    // omitting it picks by throughput and switches automatically, and the
+    // prompt cache prefix is lost as soon as the upstream changes. The cost is
+    // that there is no failover: if Baseten is down the request simply fails.
+    // Baseten offers all of these models and their windows are all 1048576
+    // (same-day snapshot of the public /v1/models).
+    // IDs without the claude- prefix are counted as 200K by default, so
+    // CLAUDE_CODE_MAX_CONTEXT_TOKENS is written following the official
+    // hf-claude launcher. /v1/models is publicly readable (the returned IDs
+    // carry no upstream suffix), so the default probing is enough and modelsUrl
+    // is not written
     settingsConfig: {
       env: {
         ANTHROPIC_BASE_URL: "https://router.huggingface.co",
@@ -2153,24 +2274,36 @@ export const providerPresets: ProviderPreset[] = [
   {
     name: "Microsoft Foundry",
     websiteUrl: "https://azure.microsoft.com/en-us/products/ai-foundry",
-    // Key 和 Target URI 都在 Foundry 门户 Build → Models → 部署的 Details 标签页
-    //（Azure 门户里是资源的 Keys and Endpoint），没有直达 Key 的页面
+    // Both the Key and the Target URI are on the Details tab under Build →
+    // Models → deployment in the Foundry portal (in the Azure portal it is the
+    // resource's Keys and Endpoint); there is no page that leads directly to
+    // the Key
     apiKeyUrl: "https://ai.azure.com/",
-    // 原名 Azure AI Foundry。官方部署文档（learn.microsoft.com/en-us/azure/
-    // foundry/foundry-models/how-to/use-foundry-models-claude，2026-10-14 核对）：
-    // base 为 https://<资源名>.services.ai.azure.com/anthropic、不带 /v1（实测
-    // /anthropic/v1/messages 无 Key 401，少了 /v1 则 404），资源名由用户填。
-    // REST 示例发 x-api-key，Anthropic 文档（platform.claude.com/docs/en/
-    // build-with-claude/claude-in-microsoft-foundry）与官方 foundry-sdk 同，故
-    // Key 填 ANTHROPIC_API_KEY；Hermes 有用户报 x-api-key 401、Bearer 可用
-    //（hermes-agent #26970 / #29414），未经真 Key 实测。模型名填的是部署名，
-    // 默认等于模型 ID，部署后不能改，自定义了名字须同步改；Mythos 系列只认
-    // Entra，不收。走 ANTHROPIC_BASE_URL 时 Claude Code 当普通网关，而
-    // cloud_provider 不会自动补 AUTO_MODE_SERVER=0，故手写。Foundry 不支持
-    // Models API（文档同上），「获取模型列表」会失败，不写 modelsUrl。原生
-    // CLAUDE_CODE_USE_FOUNDRY 模式没有 BASE_URL，走不了本地路由，不用。须付费
-    // Azure 订阅并在 Marketplace 订阅 Claude，学生、试用、CSP 订阅不可用；开了
-    // ZDR 的订阅调用 Covered Model 返回 400
+    // Formerly Azure AI Foundry. Official deployment document
+    // (learn.microsoft.com/en-us/azure/
+    // foundry/foundry-models/how-to/use-foundry-models-claude, checked
+    // 2026-10-14):
+    // base is https://<resource-name>.services.ai.azure.com/anthropic, without
+    // /v1 (measured: /anthropic/v1/messages 401 without a Key, 404 without
+    // /v1), with the resource name filled in by the user.
+    // The REST example sends x-api-key, and Anthropic's document
+    // (platform.claude.com/docs/en/
+    // build-with-claude/claude-in-microsoft-foundry) agrees with the official
+    // foundry-sdk, so the Key goes into ANTHROPIC_API_KEY; a Hermes user
+    // reports x-api-key 401 while Bearer works (hermes-agent #26970 / #29414),
+    // not tested with a real Key. The model name to fill in is the deployment
+    // name, which defaults to the model ID and cannot be changed after
+    // deployment, so a custom name must be changed here to match; the Mythos
+    // series only accepts Entra and is not included. With ANTHROPIC_BASE_URL
+    // Claude Code treats it as an ordinary gateway, and cloud_provider does not
+    // automatically add AUTO_MODE_SERVER=0, so it is written by hand. Foundry
+    // does not support the Models API (same document), so "获取模型列表" (fetch model
+    // list) fails and modelsUrl is not written. The native
+    // CLAUDE_CODE_USE_FOUNDRY mode has no BASE_URL and cannot go through local
+    // routing, so it is not used. It requires a paid Azure subscription and
+    // subscribing to Claude in the Marketplace; student, trial and CSP
+    // subscriptions are not eligible; a subscription with ZDR enabled returns
+    // 400 when calling a Covered Model
     apiKeyField: "ANTHROPIC_API_KEY",
     settingsConfig: {
       env: {
@@ -2199,21 +2332,29 @@ export const providerPresets: ProviderPreset[] = [
     name: "Fireworks AI",
     websiteUrl: "https://fireworks.ai",
     apiKeyUrl: "https://app.fireworks.ai/settings/users/api-keys",
-    // 官方 Anthropic 兼容文档（docs.fireworks.ai/tools-sdks/
-    // anthropic-compatibility，2026-10-14 核对）：base 为
-    // https://api.fireworks.ai/inference、不带 /v1（实测 /inference/v1/messages
-    // 未知模型 404 "Model not found"、/inference/messages 404 "Path not found"），
-    // Bearer 鉴权；文档说 Key 放 ANTHROPIC_API_KEY 可能触发 "Not logged in"，
-    // 故用默认的 AUTH_TOKEN。模型 ID 写全名 accounts/fireworks/models/<id>：
-    // 官方 Claude Code 示例即全名，短 ID 并非每款都能解析（glm-5p2 短 ID 404、
-    // 全名 401）。不用会漂移的 glm-latest / kimi-latest 别名，按官方 Open Models
-    // 页（docs.fireworks.ai/nexus/open-models）写它们当前指向的固定 ID；分档照
-    // 官方推荐模型页（docs.fireworks.ai/guides/recommended-models）：Kimi K3 顶
-    // Opus、DeepSeek V4.1 Flash 顶 Haiku、GLM 5.3 做编程主力。GLM 5.3 只收文本，
-    // 默认档贴图会失败。兼容层不支持 cache_control 与服务端工具，
-    // count_tokens 实测 404，max_tokens 必填。仅美国节点 us.api.fireworks.ai
-    // 标准档贵约 50%（docs.fireworks.ai/serverless/pricing），不放进候选。
-    // /inference/v1/models 无 Key 401、路径存在，默认探测即可，不写 modelsUrl
+    // Official Anthropic compatibility document (docs.fireworks.ai/tools-sdks/
+    // anthropic-compatibility, checked 2026-10-14): base is
+    // https://api.fireworks.ai/inference, without /v1 (measured:
+    // /inference/v1/messages with an unknown model 404 "Model not found",
+    // /inference/messages 404 "Path not found"), Bearer authentication; the
+    // documentation says putting the Key in ANTHROPIC_API_KEY may trigger "Not
+    // logged in", so the default AUTH_TOKEN is used. Model IDs are written in
+    // full as accounts/fireworks/models/<id>:
+    // the official Claude Code example uses the full name, and not every short
+    // ID resolves (the short ID glm-5p2 gives 404, the full name 401). The
+    // drifting aliases glm-latest / kimi-latest are not used; instead the fixed
+    // IDs they currently point to are written, per the official Open Models
+    // page (docs.fireworks.ai/nexus/open-models). Tiering follows the official
+    // recommended models page (docs.fireworks.ai/guides/recommended-models):
+    // Kimi K3 as Opus, DeepSeek V4.1 Flash as Haiku, GLM 5.3 as the coding
+    // workhorse. GLM 5.3 accepts text only, so pasting an image at the default
+    // tier fails. The compatibility layer does not support cache_control or
+    // server-side tools, count_tokens measured 404, and max_tokens is required.
+    // The US-only node us.api.fireworks.ai is about 50% more expensive on the
+    // standard tier (docs.fireworks.ai/serverless/pricing), so it is not put in
+    // the candidates.
+    // /inference/v1/models returns 401 without a Key and the path exists, so
+    // the default probing is enough and modelsUrl is not written
     settingsConfig: {
       env: {
         ANTHROPIC_BASE_URL: "https://api.fireworks.ai/inference",
@@ -2232,18 +2373,24 @@ export const providerPresets: ProviderPreset[] = [
     name: "Mistral AI",
     websiteUrl: "https://mistral.ai",
     apiKeyUrl: "https://console.mistral.ai/api-keys",
-    // 官方 OpenAPI（docs.mistral.ai/openapi.yaml，2026-10-14 核对）只列
-    // /v1/chat/completions，鉴权为 Bearer。/v1/messages 与 /v1/responses 无 Key
-    // 实测 401（不是 404，网关配了路由），但文档与 changelog 均未提，未经真 Key
-    // 实测前只走 openai_chat 路由；base 不带 /v1，适配器自拼
-    // /v1/chat/completions（同 Nebius）。模型取官方模型表（docs.mistral.ai/
-    // models.md 同日），用固定版本 ID：主力 Mistral Medium 3.5、haiku 档
-    // Mistral Small 4，均为 GA。Devstral 全系已下线（官方替代即这两款）；
-    // Codestral 定位补全 / FIM，不做 Agent 主力。ChatCompletionRequest 不收
-    // 额外字段且没有 stream_options，转换层给流式请求加的
-    // stream_options.include_usage 会不会被 422 拒、开推理后 content 变成
-    // thinking/text 分块数组能否解析，均未经真 Key 实测。/v1/models 无 Key 401，
-    // 默认探测即可，不写 modelsUrl
+    // The official OpenAPI (docs.mistral.ai/openapi.yaml, checked 2026-10-14)
+    // only lists /v1/chat/completions, with Bearer authentication. /v1/messages
+    // and /v1/responses measured 401 without a Key (not 404, so the gateway has
+    // the routes configured), but neither the documentation nor the changelog
+    // mentions them, so until tested with a real Key only openai_chat routing
+    // is used; base without /v1, the adapter appends /v1/chat/completions
+    // itself (same as Nebius). Models are taken from the official model table
+    // (docs.mistral.ai/ models.md, same day), using fixed-version IDs: main
+    // model Mistral Medium 3.5, haiku tier Mistral Small 4, both GA. The whole
+    // Devstral series has been taken offline (these two are the official
+    // replacements); Codestral is positioned for completion / FIM and is not
+    // used as the agent workhorse. ChatCompletionRequest does not accept extra
+    // fields and has no stream_options; whether the
+    // stream_options.include_usage that the conversion layer adds to streaming
+    // requests will be rejected with 422, and whether content turned into an
+    // array of thinking/text chunks when reasoning is on can be parsed, have
+    // both not been tested with a real Key. /v1/models returns 401 without a
+    // Key, so the default probing is enough and modelsUrl is not written
     settingsConfig: {
       env: {
         ANTHROPIC_BASE_URL: "https://api.mistral.ai",
@@ -2252,9 +2399,11 @@ export const providerPresets: ProviderPreset[] = [
         ANTHROPIC_DEFAULT_HAIKU_MODEL: "mistral-small-2603",
         ANTHROPIC_DEFAULT_SONNET_MODEL: "mistral-medium-3-5",
         ANTHROPIC_DEFAULT_OPUS_MODEL: "mistral-medium-3-5",
-        // 两款窗口官方只写「256k」（模型卡 docs.mistral.ai/models/
-        // mistral-medium-3-5-26-04.md、mistral-small-4-0-26-03.md 同日），规则是
-        // prompt + max_tokens ≤ 窗口；models.dev 记 262144，取较小的 256000 钉住
+        // The vendor only writes "256k" for both windows (model cards
+        // docs.mistral.ai/models/ mistral-medium-3-5-26-04.md and
+        // mistral-small-4-0-26-03.md, same day), and the rule is prompt +
+        // max_tokens ≤ window; models.dev records 262144, so the smaller 256000
+        // is pinned
         CLAUDE_CODE_MAX_CONTEXT_TOKENS: "256000",
         CLAUDE_CODE_AUTO_COMPACT_WINDOW: "256000",
       },
@@ -2263,32 +2412,45 @@ export const providerPresets: ProviderPreset[] = [
     apiFormat: "openai_chat",
     endpointCandidates: ["https://api.mistral.ai"],
     icon: "mistral",
-    // 先隐藏：上面两条转换层风险（stream_options 可能 422、推理分块数组）
-    // 真 Key 冒烟通过前不在列表里展示
+    // Hidden for now: the two conversion layer risks above (stream_options may
+    // give 422, reasoning chunk arrays) mean it is not shown in the list until
+    // a real-Key smoke test passes
     hidden: true,
   },
   {
     name: "Cloudflare AI Gateway",
     websiteUrl: "https://developers.cloudflare.com/ai-gateway/",
-    // 网关设置页 dash.cloudflare.com/?to=/:account/ai/ai-gateway 也能建 token
-    //（developers.cloudflare.com/ai-gateway/get-started，2026-10-14 核对）
+    // A token can also be created on the gateway settings page
+    // dash.cloudflare.com/?to=/:account/ai/ai-gateway
+    // (developers.cloudflare.com/ai-gateway/get-started, checked 2026-10-14)
     apiKeyUrl: "https://dash.cloudflare.com/profile/api-tokens",
-    // 走厂商原生透传端点：base 为 https://gateway.ai.cloudflare.com/v1/<账户 ID>/
-    // <网关 ID>/anthropic、不带 /v1（官方 Claude Code 接入页 developers.
-    // cloudflare.com/ai-gateway/integrations/coding-agents/claude-code，
-    // 2026-10-14 核对）。该页写法是 ANTHROPIC_API_KEY 填网关 token 再加
-    // ANTHROPIC_CUSTOM_HEADERS 的 cf-aig-authorization 头，但本地路由不转发自定义
-    // 头，靠它鉴权的卡进路由会 401；官方 Claude Desktop 接入页（…/coding-agents/
-    // claude-desktop 同日）对同一端点写的是 Bearer 直接带网关 token（Key 是自己
-    // 的 Anthropic Key 时才另加该头），故用默认的 AUTH_TOKEN 发 Bearer，只填一次
-    // token、路由模式也能用。未经真 Key 实测：Unified Billing 页说请求带了厂商
-    // Key 会原样转给厂商，Bearer 网关 token 会不会被当成 Anthropic Key 转发。
-    // 网关 ID 默认 default（首个带鉴权的请求自动创建，get-started 同日），token
-    // 须有 AI Gateway Run 权限。走 Unified Billing 预充值（充值收 5%，推理按厂商
-    // 原价）或 BYOK 存自家 Key。模型用 Anthropic 原生连字符 ID（点号 ID 属于 REST
-    // 统一 API，这里不用），三款窗口均 1M（developers.cloudflare.com/ai/models
-    // 同日）。走 ANTHROPIC_BASE_URL 时 Claude Code 当普通网关，而 cloud_provider
-    // 不会自动补 AUTO_MODE_SERVER=0，故手写（同 Microsoft Foundry）
+    // Uses the vendor's native passthrough endpoint: base is
+    // https://gateway.ai.cloudflare.com/v1/<account ID>/
+    // <gateway ID>/anthropic, without /v1 (official Claude Code setup page
+    // developers.
+    // cloudflare.com/ai-gateway/integrations/coding-agents/claude-code, checked
+    // 2026-10-14). That page puts the gateway token in ANTHROPIC_API_KEY and
+    // then adds a cf-aig-authorization header via ANTHROPIC_CUSTOM_HEADERS, but
+    // local routing does not forward custom headers, so a card relying on it
+    // for authentication would get 401 when routed. The official Claude Desktop
+    // setup page (…/coding-agents/ claude-desktop, same day) says for the same
+    // endpoint to send the gateway token directly as Bearer (the header is
+    // added only when the Key is your own Anthropic Key), so the default
+    // AUTH_TOKEN is used to send Bearer: the token is filled in only once, and
+    // routing mode works too. Not tested with a real Key: the Unified Billing
+    // page says that a vendor Key carried in the request is forwarded to the
+    // vendor as is, so whether a Bearer gateway token will be taken as an
+    // Anthropic Key and forwarded is unknown.
+    // The gateway ID defaults to default (created automatically by the first
+    // authenticated request, get-started, same day), and the token needs AI
+    // Gateway Run permission. Uses either Unified Billing prepayment (5%
+    // charged on top-up, inference at the vendor's list price) or BYOK storing
+    // your own Key. Models use Anthropic's native hyphenated IDs (dotted IDs
+    // belong to the unified REST API and are not used here), and all three have
+    // 1M windows (developers.cloudflare.com/ai/models, same day). With
+    // ANTHROPIC_BASE_URL Claude Code treats it as an ordinary gateway, and
+    // cloud_provider does not automatically add AUTO_MODE_SERVER=0, so it is
+    // written by hand (same as Microsoft Foundry)
     settingsConfig: {
       env: {
         ANTHROPIC_BASE_URL:
@@ -2341,8 +2503,9 @@ export const providerPresets: ProviderPreset[] = [
     websiteUrl: "https://openai.com/chatgpt/pricing",
     settingsConfig: {
       env: {
-        // base_url 由代理后端强制重写为 chatgpt.com/backend-api/codex
-        // 用户无需配置
+        // base_url is forcibly rewritten by the proxy backend to
+        // chatgpt.com/backend-api/codex
+        // The user does not need to configure it
         ANTHROPIC_BASE_URL: "https://chatgpt.com/backend-api/codex",
         ANTHROPIC_MODEL: "gpt-5.6-sol",
         ANTHROPIC_DEFAULT_HAIKU_MODEL: "gpt-5.6-luna",
@@ -2515,7 +2678,8 @@ export const providerPresets: ProviderPreset[] = [
       env: {
         ANTHROPIC_BASE_URL:
           "https://bedrock-runtime.${AWS_REGION}.amazonaws.com",
-        // Claude Code 只从这个变量读 Bedrock API Key，顶层 apiKey 它不认
+        // Claude Code reads the Bedrock API Key only from this variable; it
+        // does not accept the top-level apiKey
         AWS_BEARER_TOKEN_BEDROCK: "",
         AWS_REGION: "${AWS_REGION}",
         ANTHROPIC_MODEL: "global.anthropic.claude-opus-5",
@@ -2553,8 +2717,9 @@ export const providerPresets: ProviderPreset[] = [
     },
     category: "aggregator",
     endpointCandidates: ["https://api.jiekou.ai/anthropic"],
-    // 同 Novita：Anthropic 在 /anthropic、OpenAI 在 /openai/v1，根路径无
-    // /models（实测 404），通用候选够不到，故覆写
+    // Same as Novita: Anthropic is on /anthropic and OpenAI on /openai/v1, and
+    // the root path has no /models (measured 404), which the generic candidates
+    // cannot reach, hence the override
     modelsUrl: "https://api.jiekou.ai/openai/v1/models",
     icon: "jiekou",
     iconColor: "#000000",
@@ -2600,7 +2765,8 @@ export const providerPresets: ProviderPreset[] = [
     apiKeyUrl: "https://moark.com/dashboard/tokens",
     settingsConfig: {
       env: {
-        // 官方文档（CC Switch 快速配置）指定 Claude Code 走 Anthropic 原生入口
+        // The official documentation (CC Switch quick configuration) designates
+        // Claude Code to use the Anthropic native entry
         ANTHROPIC_BASE_URL: "https://moark.com/anthropic",
         ANTHROPIC_AUTH_TOKEN: "",
         ANTHROPIC_MODEL: "deepseek-v4-flash-0731",

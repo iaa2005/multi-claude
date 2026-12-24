@@ -54,7 +54,7 @@ describe("useClientPagination + TablePagination", () => {
     await user.click(screen.getByRole("button", { name: "usage.nextPage" }));
     expect(screen.getByText("row-21")).toBeInTheDocument();
 
-    // 输入页码跳到最后一页：只剩 5 行
+    // Enter a page number to jump to the last page: only 5 rows left
     const input = screen.getByRole("textbox", {
       name: "usage.pageInputPlaceholder",
     });
@@ -65,7 +65,7 @@ describe("useClientPagination + TablePagination", () => {
       screen.getByRole("button", { name: "usage.nextPage" }),
     ).toBeDisabled();
 
-    // 超出范围的页码不生效
+    // An out-of-range page number has no effect
     await user.clear(input);
     await user.type(input, "9{Enter}");
     expect(screen.getByText("row-41")).toBeInTheDocument();

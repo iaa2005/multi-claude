@@ -12,27 +12,31 @@ use tokio::sync::RwLock;
 
 pub struct XaiOAuthState(pub Arc<RwLock<XaiOAuthManager>>);
 
-/// 查询 xAI OAuth (SuperGrok 反代) 订阅额度的共享核心
+/// Shared core for querying the xAI OAuth (SuperGrok reverse proxy) subscription quota
 ///
-/// 与 `get_codex_oauth_quota` 平行：数据走 cc-switch 自管的 xAI OAuth token，
-/// 而非 Grok CLI 的 ~/.grok/auth.json。两者是同一个 OAuth client
-/// （client_id 与 Grok CLI 一致），token 对 grok.com 账单端点等效，因此
-/// 复用 `subscription_grok::query_grok_quota`，协议与 Grok CLI 路径完全一致。
+/// Parallel to `get_codex_oauth_quota`: the data uses the xAI OAuth token managed by cc-switch
+/// itself, not the Grok CLI's ~/.grok/auth.json. Both are the same OAuth client (the client_id
+/// matches the Grok CLI's) and the token is equivalent for the grok.com billing endpoint, so it
+/// reuses `subscription_grok::query_grok_quota`, with exactly the same protocol as the Grok CLI
+/// path.
 ///
-/// 供两处调用：`get_xai_oauth_quota` 命令（前端 footer）与
-/// `commands::provider` 的 official_subscription 分支（用量脚本/托盘路径，
-/// xai_oauth 供应商的额度属绑定的 SuperGrok 账号而非所在 app 的 CLI 凭据）。
+/// Called from two places: the `get_xai_oauth_quota` command (frontend footer) and the
+/// official_subscription branch of `commands::provider` (usage script / tray path; the quota of an
+/// xai_oauth provider belongs to the bound SuperGrok account, not the CLI credentials of the app
+/// it lives in).
 ///
-/// - `account_id` 未指定时回退到 `XaiOAuthManager` 的默认账号
-/// - 没有任何账号时返回 `not_found`，前端 `SubscriptionQuotaView` 会静默不渲染
-/// - 瞬时传输失败以 `Err` 传播（前端 reject → retry + 保留上次成功值）
+/// - Falls back to the default account of `XaiOAuthManager` when `account_id` is not specified
+/// - Returns `not_found` when there is no account at all, and the frontend `SubscriptionQuotaView`
+///   silently renders nothing
+/// - Transient transport failures propagate as `Err` (frontend reject → retry + keep the last
+///   successful value)
 pub(crate) async fn query_xai_oauth_quota_for(
     state: &XaiOAuthState,
     account_id: Option<String>,
 ) -> Result<SubscriptionQuota, String> {
     let manager = state.0.read().await;
 
-    // 解析最终使用的账号 ID：显式 > 默认账号 > 无账号 (not_found)
+    // Resolve the account ID finally used: explicit > default account > no account (not_found)
     let resolved = match account_id
         .as_deref()
         .map(str::trim)
@@ -45,7 +49,7 @@ pub(crate) async fn query_xai_oauth_quota_for(
         return Ok(SubscriptionQuota::not_found("xai_oauth"));
     };
 
-    // 获取（必要时自动刷新）access_token
+    // Get the access_token (refreshing automatically if necessary)
     let token = match manager.get_valid_token_for_account(&id).await {
         Ok(t) => t,
         Err(e) => {
@@ -65,7 +69,7 @@ pub(crate) async fn query_xai_oauth_quota_for(
     .await
 }
 
-/// 查询 xAI OAuth (SuperGrok 反代) 订阅额度
+/// Query the xAI OAuth (SuperGrok reverse proxy) subscription quota
 #[tauri::command(rename_all = "camelCase")]
 pub async fn get_xai_oauth_quota(
     account_id: Option<String>,

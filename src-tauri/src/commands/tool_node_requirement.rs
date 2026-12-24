@@ -1,27 +1,31 @@
-//! 升级前的 Node 版本检查。npm 包的新版本在 `engines.node` 里抬高 Node 要求后（OpenClaw
-//! 2026.9.3 起要 24.16+），用旧 Node 升级必然失败：OpenClaw 自己的 `update` 预检和包的
-//! preinstall 都会拒绝；没有自带检查的包则会被 npm 照装、装完跑不起来。所以「应用」页
-//! 提前标出来、不给升级按钮，执行升级前再查一次。认不出、查不到时一律放行。
+//! Node version check before upgrading. After a new version of an npm package raises the Node
+//! requirement in `engines.node` (OpenClaw needs 24.16+ from 2026.9.3), upgrading with an old Node
+//! is bound to fail: both OpenClaw's own `update` precheck and the package's preinstall refuse; a
+//! package without its own check gets installed by npm anyway and then won't run. So the "应用"
+//! (Apps) page flags it in advance without offering an upgrade button, and it is checked again
+//! before the upgrade runs. Whenever it can't be recognized or looked up, let it through.
 
 use super::*;
 
-/// 新版本要求的 Node 和升级会用到的 Node 对不上。
+/// The Node required by the new version doesn't match the Node the upgrade would use.
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
 pub struct NodeRequirementGap {
-    /// 目标版本的 `engines.node`，原样展示。
+    /// The target version's `engines.node`, shown as is.
     required: String,
-    /// 升级会用到的 node 的版本（不带 `v`）。
+    /// The version of the node the upgrade would use (without `v`).
     current: String,
 }
 
-/// 升级到 `target` 会不会被 Node 版本挡住。只看 npm 包、且默认那处由 node 运行的安装。
+/// Whether upgrading to `target` would be blocked by the Node version. Only looks at npm packages
+/// whose default install is run by node.
 pub(super) async fn update_node_gap(
     client: &reqwest::Client,
     tool: &str,
     target: &str,
 ) -> Option<NodeRequirementGap> {
     let package = npm_package_for(tool)?;
-    // MiniMax Code 的官方 installer 在系统 Node 不达标时会自带一份 Node。
+    // MiniMax Code's official installer bundles its own Node when the system Node doesn't
+    // qualify.
     if tool == "mcode" {
         return None;
     }
@@ -40,7 +44,8 @@ pub(super) async fn update_node_gap(
     }
 }
 
-/// 执行升级前的检查：目标是 `latest`（`npm i -g <pkg>@latest` 与各家 self-update 的稳定通道）。
+/// Check before running an upgrade: the target is `latest` (`npm i -g <pkg>@latest` and the stable
+/// channel of each vendor's self-update).
 pub(super) async fn ensure_update_node(tool: &str) -> Result<(), String> {
     let Some(package) = npm_package_for(tool) else {
         return Ok(());
@@ -64,8 +69,9 @@ pub(super) async fn ensure_update_node(tool: &str) -> Result<(), String> {
     }
 }
 
-/// 升级默认那处时用到的 node 版本：与锚定升级同源，先找安装旁边的 node，再按 PATH 找。
-/// 默认那处不由 node 运行（原生二进制、Homebrew 管、bun）时返回 None。
+/// The node version used when upgrading the default install: same source as the anchored upgrade,
+/// first look for the node next to the install, then on PATH. Returns None when the default
+/// install is not run by node (native binary, managed by Homebrew, bun).
 fn update_node_version(tool: &str) -> Option<String> {
     let installs = enumerate_tool_installations(tool);
     let inst = default_install(&installs)?;
@@ -110,7 +116,8 @@ fn update_node_version(tool: &str) -> Option<String> {
     VERSION_RE.find(&text).map(|m| m.as_str().to_string())
 }
 
-/// 读 `<package>@<version>` 的 `engines.node`。单个版本的元数据，不是整份 packument。
+/// Read `engines.node` of `<package>@<version>`. Metadata of a single version, not the whole
+/// packument.
 async fn fetch_engines_node(
     client: &reqwest::Client,
     package: &str,
@@ -154,8 +161,9 @@ impl Bound {
     }
 }
 
-/// `version` 是否满足 npm 版本范围 `range`。支持比较符、`^`、`~`、x 通配、`a - b` 与 `||`；
-/// 认不出的写法返回 None，调用方按「不确定」放行。
+/// Whether `version` satisfies the npm version range `range`. Supports comparators, `^`, `~`, x
+/// wildcards, `a - b` and `||`; returns None for unrecognized forms, and the caller lets it
+/// through as "uncertain".
 fn node_range_satisfied(range: &str, version: &str) -> Option<bool> {
     let (version, _) = parse_semver(version.trim().trim_start_matches('v'))?;
     let mut unknown = false;
@@ -176,7 +184,8 @@ fn comparator_set_admits(set: &str, version: Core) -> Option<bool> {
         bounds.extend(comparator(">=", &parse_partial(low)?)?);
         bounds.extend(comparator("<=", &parse_partial(high)?)?);
     } else {
-        // `>= 24` 这种比较符与版本之间带空格的写法也合法。
+        // Forms with a space between the comparator and the version, such as `>= 24`, are also
+        // valid.
         let mut pending: Option<&str> = None;
         for token in tokens {
             let (op, rest) = split_operator(token);
@@ -207,7 +216,8 @@ fn split_operator(token: &str) -> (&str, &str) {
     ("", token)
 }
 
-/// `24` / `24.16` / `24.16.0` / `24.x` / `*` → 写出来的那几段；`v` 前缀与预发布段忽略。
+/// `24` / `24.16` / `24.16.0` / `24.x` / `*` → the segments written out; the `v` prefix and
+/// prerelease part are ignored.
 fn parse_partial(raw: &str) -> Option<Vec<u64>> {
     let core = raw.trim_start_matches('v').split(['-', '+']).next()?;
     let mut parts = Vec::new();
@@ -223,7 +233,7 @@ fn parse_partial(raw: &str) -> Option<Vec<u64>> {
 fn comparator(op: &str, parts: &[u64]) -> Option<Vec<Bound>> {
     let at = |i: usize| parts.get(i).copied().unwrap_or(0);
     let floor = [at(0), at(1), at(2)];
-    // 最后写出的那段 +1、其后归零：`24` → 25.0.0，`24.16` → 24.17.0。
+    // The last written segment +1, those after it zeroed: `24` → 25.0.0, `24.16` → 24.17.0.
     let next = || {
         let mut core = floor;
         core[parts.len() - 1] += 1;
@@ -302,7 +312,8 @@ mod tests {
     fn unknown_syntax_never_blocks() {
         assert_eq!(node_range_satisfied("node >= 20", "18.0.0"), None);
         assert_eq!(node_range_satisfied(">=", "18.0.0"), None);
-        // 一侧认不出、另一侧满足时仍算满足。
+        // When one side is unrecognized and the other side is satisfied, it still counts as
+        // satisfied.
         assert_eq!(node_range_satisfied("lts/* || >=18", "20.0.0"), Some(true));
         assert_eq!(node_range_satisfied(">=20", "not-a-version"), None);
     }

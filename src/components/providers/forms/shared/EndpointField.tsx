@@ -12,7 +12,7 @@ interface EndpointFieldProps {
   onChange: (value: string) => void;
   placeholder: string;
   hint?: string;
-  /** 填写说明放进字段名后的「?」，不占页面；和 `hint` 二选一。 */
+  /** The filling instructions go into the "?" after the field name and take no page space; use either this or `hint`. */
   help?: string;
   showManageButton?: boolean;
   onManageClick?: () => void;

@@ -15,21 +15,25 @@ import { useSettingsQuery } from "@/lib/query";
 import { settingsApi } from "@/lib/api";
 import { markSeen } from "@/lib/whatsNew";
 
-/** 首次运行欢迎提示：仅当后端启动阶段保留 firstRunNoticeConfirmed 为空时弹出。 */
+/** First-run welcome notice: pops up only when the backend startup stage left firstRunNoticeConfirmed empty. */
 export function FirstRunNoticeDialog() {
   const { t } = useTranslation();
   const queryClient = useQueryClient();
   const { data: settings } = useSettingsQuery();
 
-  // 后端启动时已经决定好要不要弹：条件不满足的话字段会立即被写成 true，
-  // 所以前端这里只需要判空即可——与其他既有确认标记的模式一致。
+  // The backend has already decided at startup whether to show it: when the
+  // conditions aren't met the field is written to true immediately, so the
+  // frontend only needs to check for empty, consistent with the pattern of
+  // other existing confirmation flags.
   const isOpen = settings != null && settings.firstRunNoticeConfirmed !== true;
 
   const handleAcknowledge = async () => {
     if (!settings) return;
     try {
       const { webdavSync: _, ...rest } = settings;
-      // 新装用户看的就是新界面、新版本，「界面改版了」弹窗和更新摘要一并记成已看过
+      // A newly installed user sees the new UI and new version anyway, so the
+      // "界面改版了" (the UI has been redesigned) popup and the update summary are
+      // recorded as seen as well
       const version = await getVersion().catch(() => undefined);
       await settingsApi.save({
         ...rest,

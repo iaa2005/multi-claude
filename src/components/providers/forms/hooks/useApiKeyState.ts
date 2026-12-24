@@ -16,8 +16,8 @@ interface UseApiKeyStateProps {
 }
 
 /**
- * 管理 API Key 输入状态
- * 自动同步 API Key 和 JSON 配置
+ * Manage the API Key input state.
+ * Automatically syncs the API Key and the JSON config
  */
 export function useApiKeyState({
   initialConfig,
@@ -34,8 +34,10 @@ export function useApiKeyState({
     return "";
   });
 
-  // 当外部通过 form.reset / 读取 live 等方式更新配置时，同步回 API Key 状态
-  // - 仅在 JSON 可解析时同步，避免用户编辑 JSON 过程中因临时无效导致输入框闪烁
+  // When the config is updated externally via form.reset / reading live etc.,
+  // sync back to the API Key state
+  // - Only sync when the JSON is parseable, to avoid the input flickering when
+  //   the JSON is temporarily invalid while the user edits it
   useEffect(() => {
     if (!initialConfig) return;
 
@@ -45,7 +47,7 @@ export function useApiKeyState({
       return;
     }
 
-    // 从配置中提取 API Key（如果不存在则返回空字符串）
+    // Extract the API Key from the config (empty string if it doesn't exist)
     const extracted = getApiKeyFromConfig(initialConfig, appType);
     if (extracted !== apiKey) {
       setApiKey(extracted);
@@ -60,10 +62,14 @@ export function useApiKeyState({
         initialConfig || "{}",
         key.trim(),
         {
-          // 最佳实践：仅在"非官方/非云厂商类别"时补齐缺失字段
-          // - 官方类别：不创建字段（UI 也会禁用输入框）
-          // - 云厂商类别：通常使用专用鉴权字段，不自动创建 Anthropic key
-          // - 未传入 category：按历史导入/自定义 provider 处理，允许补齐
+          // Best practice: only fill in missing fields for "non-official /
+          // non-cloud-vendor categories"
+          // - Official category: don't create fields (the UI also disables the
+          //   input)
+          // - Cloud vendor category: usually uses dedicated auth fields, don't
+          //   auto-create the Anthropic key
+          // - No category passed: handle as a historically imported / custom
+          //   provider, filling is allowed
           createIfMissing:
             category !== "official" && category !== "cloud_provider",
           appType,

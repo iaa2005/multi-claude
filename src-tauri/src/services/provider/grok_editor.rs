@@ -1,13 +1,17 @@
-//! Grok Build 供应商编辑器：底部的 config.toml 就是「切到这个供应商之后 config.toml 的样子」。
+//! Grok Build provider editor: the config.toml at the bottom is "what config.toml looks like after
+//! switching to this provider".
 //!
-//! - 显示：在内存里对当前 live 做一次切换投影（和切换用同一个补丁）：`models.default` 和
-//!   MultiClaude 写的模型表换成这个供应商的，其余部分是 live 原样。
-//! - 保存：`models.default` 和模型表写回这个供应商的行（行里其余内容原样保留）；其余改动
-//!   是 Grok Build 的全局设置，经引擎写进 live，只改用户动过的键。编辑的是直连模式下的
-//!   当前供应商时，模型表在同一次写入里也换进 live。
-//! - 三方比较：同 Codex 编辑器（`editor_toml`）。
+//! - Display: a switch projection applied to the current live in memory (using the same patch as
+//!   switching): `models.default` and the model table MultiClaude writes are replaced by this
+//!   provider's, and the rest is as in live.
+//! - Save: `models.default` and the model table are written back to this provider's row (the rest
+//!   of the row is kept as is); the other changes are Grok Build global settings, written into
+//!   live through the engine, changing only keys the user touched. When editing the current
+//!   provider in direct mode, the model table is also swapped into live in the same write.
+//! - Three-way comparison: same as the Codex editor (`editor_toml`).
 //!
-//! 改动的粒度：顶层的值；顶层表里的每个键；`[model.*]` 里 MultiClaude 的表以外的每张表。
+//! Granularity of changes: top-level values; each key in top-level tables; each table in
+//! `[model.*]` other than MultiClaude's tables.
 
 use serde_json::{Map, Value};
 use toml_edit::DocumentMut;
@@ -35,7 +39,8 @@ fn parse_text(text: &str, what: &str) -> Result<DocumentMut, AppError> {
     )
 }
 
-/// 全局设置的每个位置：`models.default` 和 `cc_tables`（MultiClaude 写的模型表）不算。
+/// Every location of global settings: `models.default` and `cc_tables` (the model tables
+/// MultiClaude writes) do not count.
 fn entries(doc: &DocumentMut, cc_tables: &[&str]) -> Vec<Entry> {
     let mut entries = Vec::new();
     for (key, item) in doc.as_table().iter() {
@@ -62,10 +67,12 @@ fn entries(doc: &DocumentMut, cc_tables: &[&str]) -> Vec<Entry> {
     entries
 }
 
-/// 编辑器显示的内容。`settings_config` 是这个供应商的行；`category` 用来认出官方卡。
+/// What the editor displays. `settings_config` is this provider's row; `category` is used to
+/// recognize official cards.
 ///
-/// 行本身过不了校验（比如旧版回填后 `models.default` 指不到表，行里又有多张表）时照原样
-/// 显示行的内容，让用户在编辑器里改好；保存时再校验。
+/// When the row itself fails validation (e.g. after old backfill `models.default` points to no
+/// table while the row has several tables), show the row content as is so the user can fix it in
+/// the editor; validate again on save.
 pub fn view(
     state: &AppState,
     settings_config: &Value,
@@ -105,7 +112,8 @@ pub fn view(
     })
 }
 
-/// 行里 MultiClaude 的表名（按投影的规则解析；解析不了按 `models.default`）。
+/// MultiClaude's table name in the row (parsed by the projection rules; by `models.default` if it
+/// cannot be parsed).
 fn row_table_name(settings: &Value) -> Option<String> {
     if let Ok(projection) = GrokProjection::of(settings, false) {
         return projection.table_name().map(str::to_string);
@@ -119,7 +127,7 @@ fn row_table_name(settings: &Value) -> Option<String> {
         .map(str::to_string)
 }
 
-/// 行里保存着、但不随切换生效的全局设置。
+/// Global settings stored in the row that do not take effect with switching.
 fn inactive_fields(
     row_text: &str,
     display: &DocumentMut,
@@ -133,14 +141,15 @@ fn inactive_fields(
     editor_toml::inactive_fields(entries(&row, &cc_tables), display)
 }
 
-/// 一次编辑器保存：存进行的内容，和要写进 live 的全局改动。
+/// One editor save: the content stored into the row, and the global changes to write into live.
 pub(crate) struct GrokEditorPlan {
     pub row_settings: Value,
     pub edits: TomlEdits,
 }
 
-/// 把编辑器里的配置拆开：`models.default` 和模型表换进行（行里其余内容原样保留），其余
-/// 部分和 `base` 比，得出用户改过的全局设置。官方卡没有模型表，行原样保留。
+/// Splits the config in the editor: `models.default` and the model table are swapped into the row
+/// (the rest of the row is kept as is), and the other parts are compared with `base` to get the
+/// global settings the user changed. Official cards have no model table, so the row is kept as is.
 pub(crate) fn plan_save(
     stored_row: Option<&Value>,
     edited: &Value,
@@ -176,8 +185,9 @@ pub(crate) fn plan_save(
     })
 }
 
-/// 把编辑器里的 `models.default` 和模型表存回行：行里原来 MultiClaude 的表换成编辑器的，
-/// 其余内容原样保留（降级后旧版会整份使用这些行）。
+/// Stores the editor's `models.default` and model table back into the row: MultiClaude's original
+/// table in the row is replaced by the editor's, the rest is kept as is (old versions use these
+/// rows whole after a downgrade).
 fn store_into_row(
     stored_row: Option<&Value>,
     edited: &Value,
@@ -199,9 +209,10 @@ fn store_into_row(
     Ok(row)
 }
 
-/// 把编辑器保存的改动写进 live。`key_fields` 有值时（直连模式下编辑当前供应商）模型表在
-/// 同一次写入里换成它的；`prev` 是编辑前的行，没有写入记录时用来推断旧表。`set_pointer`
-/// 为新增第一个供应商，指针随操作落定。
+/// Writes the changes saved by the editor into live. When `key_fields` has a value (editing the
+/// current provider in direct mode), the model table is swapped to its one in the same write;
+/// `prev` is the row before editing, used to infer the old table when there is no write record.
+/// `set_pointer` is for adding the first provider, and the pointer settles with the operation.
 pub(crate) fn write_live(
     db: &Database,
     edits: &TomlEdits,
@@ -300,7 +311,8 @@ model = "m"
             ConflictPolicy::Refuse,
         )
         .unwrap();
-        // 显示里原来的 grok-4.5 和新的 grok-4.6 都是 MultiClaude 的表，不算全局改动。
+        // Both the original grok-4.5 in the display and the new grok-4.6 are MultiClaude's tables
+        // and do not count as global changes.
         assert!(plan.edits.is_empty(), "{:?}", plan.edits.paths());
         let row: toml::Table =
             toml::from_str(plan.row_settings["config"].as_str().unwrap()).unwrap();

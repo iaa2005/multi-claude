@@ -25,9 +25,10 @@ fn read_config_text() -> Result<String, AppError> {
 
 fn json_server_to_grokbuild_toml_table(server_spec: &Value) -> Result<toml_edit::Table, AppError> {
     let mut table = json_server_to_toml_table(server_spec)?;
-    // Grok infers transport from `command` or `url` and uses `headers`, while
-    // the shared converter writes `http_headers` (and no longer writes `type`).
-    // `remove("type")` 保留为防御：兼容旧版规范或显式传入的 type。
+    // Grok infers transport from `command` or `url` and uses `headers`, while the shared
+    // converter writes `http_headers` (and no longer writes `type`).
+    // `remove("type")` is kept as a defense: compatibility with old specs or an explicitly passed
+    // type.
     table.remove("type");
     if let Some(headers) = table.remove("http_headers") {
         table.insert("headers", headers);
@@ -149,15 +150,17 @@ pub fn sync_single_server_to_grokbuild(
             AppError::McpValidation(format!("解析 Grok Build config.toml 失败: {e}"))
         })?
     };
-    // 若 mcp_servers 缺失或存在但不是 table（如 `mcp_servers = "x"` / `[]`），
-    // 用空 table 归一化，避免后续 `doc["mcp_servers"][id] = …` 对非 table 索引
-    // 触发 toml_edit 的 IndexMut panic。用户手写的 config.toml 不可信。
-    // 判定走不可变的 `as_table_like`：借可变引用只为判空，会逼着下面再 get_mut 一次。
+    // If mcp_servers is missing, or exists but is not a table (e.g. `mcp_servers = "x"` / `[]`),
+    // normalize it with an empty table, so that the later `doc["mcp_servers"][id] = …` does not
+    // index a non-table and trigger toml_edit's IndexMut panic. A user's hand-written config.toml
+    // cannot be trusted. The check uses the immutable `as_table_like`: borrowing mutably just to
+    // test for emptiness would force another get_mut below.
     if doc
         .get("mcp_servers")
         .is_none_or(|item| item.as_table_like().is_none())
     {
-        // 归一化会丢掉用户手写的那个非表值，必须留痕。
+        // Normalizing discards the non-table value the user wrote by hand, so a trace must be
+        // left.
         if doc.get("mcp_servers").is_some_and(|item| !item.is_none()) {
             log::warn!("Grok Build config.toml 的 mcp_servers 不是表，已重置为空表");
         }
@@ -192,11 +195,12 @@ pub fn remove_server_from_grokbuild(id: &str) -> Result<(), AppError> {
             return Ok(());
         }
     };
-    // 与写入侧对称使用 as_table_like_mut：inline table 形态下 as_table_mut 返回
-    // None，删除会静默失效——界面显示已移除，Grok Build 下次启动仍会加载它。
+    // Uses as_table_like_mut, symmetrically with the write side: for the inline table form
+    // as_table_mut returns None and the deletion silently fails: the UI shows it as removed, but
+    // Grok Build still loads it on the next start.
     if let Some(item) = doc.get_mut("mcp_servers") {
-        // `Item::None` 是 toml_edit 的占位形态，不是用户写下的值——对它告警是噪音。
-        // 必须在取可变借用之前算出来。
+        // `Item::None` is toml_edit's placeholder form, not a value the user wrote, so warning
+        // about it is noise. It must be computed before taking the mutable borrow.
         let user_authored = !item.is_none();
         match item.as_table_like_mut() {
             Some(servers) => {

@@ -79,7 +79,8 @@ export const handlers = [
   http.post(`${TAURI_ENDPOINT}/peek_pending_deeplink`, () =>
     success(peekPendingDeepLink()),
   ),
-  // 默认下载失败：确认框退回内置图标或首字母
+  // By default the download fails: the confirmation dialog falls back to the
+  // built-in icon or the initial letter
   http.post(`${TAURI_ENDPOINT}/fetch_deeplink_icon`, () => success(null)),
   http.post(`${TAURI_ENDPOINT}/ack_pending_deeplink`, async ({ request }) => {
     const { id } = await withJson<{ id: number }>(request);
@@ -122,8 +123,9 @@ export const handlers = [
     return success(true);
   }),
 
-  // 编辑器显示：测试里没有真实的 live 文件，关键字段直接取这一行（等于切到它之后的
-  // 样子），不列出不生效的字段。
+  // Editor display: there is no real live file in tests, so the key fields are
+  // taken directly from this row (equal to how it looks after switching to it),
+  // and fields that don't take effect aren't listed.
   http.post(
     `${TAURI_ENDPOINT}/get_provider_editor_view`,
     async ({ request }) => {
@@ -226,7 +228,8 @@ export const handlers = [
     return success(targets.map((app) => ({ app, ok: true })));
   }),
 
-  // Skills / 用量：新加的只读或重投影命令，测试里默认都成功
+  // Skills / usage: the newly added read-only or reprojection commands all
+  // succeed by default in tests
   http.post(`${TAURI_ENDPOINT}/resync_skills_to_apps`, () => success([])),
   http.post(`${TAURI_ENDPOINT}/get_cc_switch_skills_dir`, () =>
     success("/home/test/.cc-switch/skills"),
@@ -432,7 +435,8 @@ export const handlers = [
   ),
   http.post(`${TAURI_ENDPOINT}/get_failover_queue`, () => success([])),
 
-  // 模式行：默认都在直连，直连那家就是当前供应商
+  // Mode row: all direct by default, and the direct provider is the current
+  // provider
   http.post(`${TAURI_ENDPOINT}/get_app_mode`, async ({ request }) => {
     const { appType } = await withJson<{ appType: AppId }>(request);
     return success({
@@ -485,7 +489,8 @@ export const handlers = [
   http.post(`${TAURI_ENDPOINT}/reset_circuit_breaker`, () => success(true)),
   http.post(`${TAURI_ENDPOINT}/get_circuit_breaker_stats`, () => success(null)),
 
-  // 侧栏：今日花费、授权中心提醒；「应用」页：Claude Desktop 接入状态
+  // Sidebar: today's spend, Auth center reminder; "应用" (Apps) page: Claude
+  // Desktop integration status
   http.post(`${TAURI_ENDPOINT}/get_usage_summary`, () =>
     success({
       totalRequests: 0,
@@ -499,7 +504,7 @@ export const handlers = [
       cacheHitRate: 0,
     }),
   ),
-  // 会话阅读页头部：没有导入过用量时不显示
+  // Session reader page header: not shown when no usage has been imported
   http.post(`${TAURI_ENDPOINT}/get_session_usage_summary`, () =>
     success({
       totalRequests: 0,
@@ -522,7 +527,8 @@ export const handlers = [
       accounts: [],
     });
   }),
-  // 应用页页头的「提示词：X ›」会读各应用的提示词列表
+  // The "提示词：X ›" (Prompts: X ›) in the app page header reads each app's prompt
+  // list
   http.post(`${TAURI_ENDPOINT}/get_prompts`, () => success({})),
   http.post(
     `${TAURI_ENDPOINT}/get_prompt_file_location`,

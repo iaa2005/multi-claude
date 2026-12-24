@@ -14,17 +14,24 @@ import { useLatestRef } from "./useLatestRef";
 const FILLED_TOAST_ID = "model-metadata-filled";
 
 /**
- * 表单从拉取列表里选中模型后，调 `fill(modelId, apply)` 补这一行空着的参数。
+ * After the form selects a model from the fetched list, call `fill(modelId,
+ * apply)` to fill in the empty parameters of that row.
  *
- * `apply(metadata)` 把参数补进当时仍是这个模型的那一行并提交，返回是否真的改动
- * 了字段。它会被调用最多两次：当场一次（同地址预设 + 已缓存的 models.dev），
- * models.dev 数据晚到时再一次，所以调用方先提交「改模型 ID」，`apply` 读最新的
- * 行、确认模型没被用户改掉、只补空字段。有改动时由这里提示用户核对；同一轮里
- * 补了几个模型（批量添加、两次先后到达）只合并成一条提示。从选择弹窗加入的模型
- * 传 `silent`：弹窗里已经显示过这些参数，不再提示。
+ * `apply(metadata)` fills the parameters into the row that is still this model
+ * at that time and commits, returning whether any field was actually changed.
+ * It is called at most twice: once right away (same-address preset + cached
+ * models.dev), and once more when models.dev data arrives late, so the caller
+ * first commits the "model ID change", and `apply` reads the latest row,
+ * confirms the model wasn't changed by the user and only fills empty fields.
+ * When something changed, the user is prompted here to check it; several models
+ * filled in the same round (batch add, two arrivals one after the other) are
+ * merged into one notice. Models added from the selection popup pass `silent`:
+ * the popup already showed these parameters, so no further notice.
  *
- * `prefetch` 为真（已经拉过模型列表）时提前下载 models.dev，和价格导入共用同
- * 一份查询缓存；离线或下载失败时只用预设里的值，不打扰用户。
+ * When `prefetch` is true (the model list has already been fetched), download
+ * models.dev ahead of time, sharing the same query cache with price import;
+ * when offline or the download fails, only the preset values are used, without
+ * disturbing the user.
  */
 export function useModelMetadataFill({
   baseUrl,
@@ -37,7 +44,8 @@ export function useModelMetadataFill({
 }) {
   const { t } = useTranslation();
   const queryClient = useQueryClient();
-  // 只下载不订阅：表单不读这份数据，数据到了也不必重渲染。
+  // Download only, don't subscribe: the form doesn't read this data, so there
+  // is no need to re-render when it arrives.
   useEffect(() => {
     if (prefetch) void queryClient.prefetchQuery(modelsDevQueryOptions);
   }, [prefetch, queryClient]);
@@ -100,7 +108,7 @@ export function useModelMetadataFill({
       modelId: string,
       apply: (metadata: ResolvedModelMetadata) => boolean,
       options?: {
-        /** 这一行实际请求的地址（模型级覆盖时传入），默认用表单的地址。 */
+        /** The address this row actually requests (passed in when overridden at the model level); defaults to the form's address. */
         baseUrl?: string;
         silent?: boolean;
       },
@@ -124,7 +132,8 @@ export function useModelMetadataFill({
         .fetchQuery(modelsDevQueryOptions)
         .then((data) => run(resolve(data)))
         .catch(() => {
-          // 离线或 models.dev 不可用：保持预设值补过的样子。
+          // Offline or models.dev unavailable: keep things as filled by the
+          // preset values.
         });
     },
     [baseUrlRef, notify, presetsRef, queryClient],

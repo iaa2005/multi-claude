@@ -1,15 +1,17 @@
 import { toast as sonnerToast, type ExternalToast } from "sonner";
 
 /**
- * sonner 的 toast，加一层去重：同一句话还在屏幕上时再弹一次，就原地刷新那条（计时重来），
- * 不再往上叠一摞一样的（反复点「检查更新」之类的按钮）。
- * 其余用法和 sonner 完全一样，业务代码统一从这里 import。
+ * sonner's toast with a deduplication layer: showing the same sentence while it
+ * is still on screen refreshes it in place (timer restarts), instead of
+ * stacking identical ones (buttons like "检查更新" (Check for updates) clicked
+ * repeatedly). Otherwise usage is exactly the same as sonner, and business code
+ * imports from here.
  */
 
 type Kind = "success" | "error" | "info" | "warning";
 type Message = Parameters<typeof sonnerToast.success>[0];
 
-/** 和 <Toaster duration> 一致 */
+/** Consistent with <Toaster duration> */
 const DEFAULT_DURATION = 2000;
 const active = new Map<string, { id: string | number; until: number }>();
 

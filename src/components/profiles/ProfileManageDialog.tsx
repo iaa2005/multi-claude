@@ -30,10 +30,11 @@ type PendingConfirm = {
 };
 
 /**
- * 项目管理对话框（纯快照式）
+ * Project management dialog (pure snapshot)
  *
- * 项目列表全应用共享，重命名/删除作用于共享实体。
- * 快照内容由切换时的自动保存维护，不提供手动重拍入口。
+ * The project list is shared across all apps; rename/delete act on the shared
+ * entity. Snapshot content is maintained by automatic saving on switching; no
+ * manual re-capture entry is offered.
  */
 export function ProfileManageDialog({
   isOpen,

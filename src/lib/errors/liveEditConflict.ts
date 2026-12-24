@@ -1,16 +1,17 @@
 import { extractErrorMessage } from "@/utils/errorUtils";
 
-/** 后端 `LiveWriteError::EditConflict` 的错误码。 */
+/** Error code of the backend `LiveWriteError::EditConflict`. */
 export const LIVE_EDIT_CONFLICT_CODE = "LIVE_EDIT_CONFLICT";
 
 export interface LiveEditConflict {
-  /** 编辑期间被别的程序改过的键路径，比如 `hooks`、`env.DEBUG`。 */
+  /** Key paths changed by another program during editing, e.g. `hooks`, `env.DEBUG`. */
   keys: string[];
 }
 
 /**
- * 编辑器保存时，这些键在窗口打开之后被别的程序（比如 Claude Code）改过。
- * 后端返回 JSON 字符串，前端据此让用户选保留哪一边。
+ * On editor save, these keys had been changed by another program (e.g. Claude
+ * Code) after the window was opened. The backend returns a JSON string, and the
+ * frontend uses it to let the user choose which side to keep.
  */
 export function parseLiveEditConflict(error: unknown): LiveEditConflict | null {
   const message = extractErrorMessage(error);

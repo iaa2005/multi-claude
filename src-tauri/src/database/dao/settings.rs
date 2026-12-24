@@ -1,6 +1,6 @@
-//! 通用设置数据访问对象
+//! General settings data access object
 //!
-//! 提供键值对形式的通用设置存储。
+//! Provides general settings storage as key-value pairs.
 
 use crate::database::{lock_conn, Database};
 use crate::error::AppError;
@@ -13,7 +13,7 @@ impl Database {
         format!("common_config_{app_type}_cleared")
     }
 
-    /// 获取设置值
+    /// Get a setting value
     pub fn get_setting(&self, key: &str) -> Result<Option<String>, AppError> {
         let conn = lock_conn!(self.conn);
         let mut stmt = conn
@@ -33,11 +33,12 @@ impl Database {
         }
     }
 
-    /// 以布尔语义读取 flag：`"true"` 或 `"1"` → true，其它全部 false。
+    /// Read a flag with boolean semantics: `"true"` or `"1"` -> true, everything else false.
     ///
-    /// 用于一次性启动 flag（`official_providers_seeded` / `first_run_notice_shown` 等）。
-    /// 与 `is_legacy_common_config_migrated` 等只认 `"true"` 的历史辅助函数**不同**——
-    /// 这里同时接受 `"1"` 是为了兼容 `init_default_official_providers` 既有写法。
+    /// Used for one-time startup flags (`official_providers_seeded` / `first_run_notice_shown`,
+    /// etc.). **Unlike** older helpers such as `is_legacy_common_config_migrated` that only accept
+    /// `"true"`, this also accepts `"1"` for compatibility with the existing approach in
+    /// `init_default_official_providers`.
     pub fn get_bool_flag(&self, key: &str) -> Result<bool, AppError> {
         Ok(matches!(
             self.get_setting(key)?.as_deref(),
@@ -45,7 +46,7 @@ impl Database {
         ))
     }
 
-    /// 设置值
+    /// Set a value
     pub fn set_setting(&self, key: &str, value: &str) -> Result<(), AppError> {
         let conn = lock_conn!(self.conn);
         conn.execute(
@@ -56,14 +57,14 @@ impl Database {
         Ok(())
     }
 
-    // --- 通用配置片段 (Common Config Snippet) ---
+    // --- Common Config Snippet ---
 
-    /// 获取通用配置片段
+    /// Get the common config snippet
     pub fn get_config_snippet(&self, app_type: &str) -> Result<Option<String>, AppError> {
         self.get_setting(&format!("common_config_{app_type}"))
     }
 
-    /// 检查通用配置片段是否被用户显式清空
+    /// Check whether the common config snippet was explicitly cleared by the user
     pub fn is_config_snippet_cleared(&self, app_type: &str) -> Result<bool, AppError> {
         Ok(self
             .get_setting(&Self::config_snippet_cleared_key(app_type))?
@@ -71,7 +72,7 @@ impl Database {
             == Some("true"))
     }
 
-    /// 设置通用配置片段是否被显式清空
+    /// Set whether the common config snippet was explicitly cleared
     pub fn set_config_snippet_cleared(
         &self,
         app_type: &str,
@@ -88,13 +89,14 @@ impl Database {
         }
     }
 
-    /// 当前是否允许从 live 配置自动抽取通用配置片段
+    /// Whether automatically extracting the common config snippet from the live config is
+    /// currently allowed
     pub fn should_auto_extract_config_snippet(&self, app_type: &str) -> Result<bool, AppError> {
         Ok(self.get_config_snippet(app_type)?.is_none()
             && !self.is_config_snippet_cleared(app_type)?)
     }
 
-    /// 检查历史通用配置迁移是否已经执行过
+    /// Check whether the legacy common config migration has already been run
     pub fn is_legacy_common_config_migrated(&self) -> Result<bool, AppError> {
         Ok(self
             .get_setting(Self::LEGACY_COMMON_CONFIG_MIGRATED_KEY)?
@@ -102,7 +104,7 @@ impl Database {
             == Some("true"))
     }
 
-    /// 标记历史通用配置迁移已经执行完成
+    /// Mark the legacy common config migration as completed
     pub fn set_legacy_common_config_migrated(&self, migrated: bool) -> Result<(), AppError> {
         if migrated {
             self.set_setting(Self::LEGACY_COMMON_CONFIG_MIGRATED_KEY, "true")
@@ -117,7 +119,7 @@ impl Database {
         }
     }
 
-    /// 设置通用配置片段
+    /// Set the common config snippet
     pub fn set_config_snippet(
         &self,
         app_type: &str,
@@ -127,7 +129,7 @@ impl Database {
         if let Some(value) = snippet {
             self.set_setting(&key, &value)
         } else {
-            // 如果为 None 则删除
+            // If None, delete it
             let conn = lock_conn!(self.conn);
             conn.execute("DELETE FROM settings WHERE key = ?1", params![key])
                 .map_err(|e| AppError::Database(e.to_string()))?;
@@ -135,30 +137,30 @@ impl Database {
         }
     }
 
-    // --- 全局出站代理 ---
+    // --- Global outbound proxy ---
 
-    /// 全局代理 URL 的存储键名
+    /// Storage key name for the global proxy URL
     const GLOBAL_PROXY_URL_KEY: &'static str = "global_proxy_url";
 
-    /// 获取全局出站代理 URL
+    /// Get the global outbound proxy URL
     ///
-    /// 返回 None 表示未配置或已清除代理（直连）
-    /// 返回 Some(url) 表示已配置代理
+    /// Returning None means the proxy is not configured or has been cleared (direct)
+    /// Returning Some(url) means a proxy is configured
     pub fn get_global_proxy_url(&self) -> Result<Option<String>, AppError> {
         self.get_setting(Self::GLOBAL_PROXY_URL_KEY)
     }
 
-    /// 设置全局出站代理 URL
+    /// Set the global outbound proxy URL
     ///
-    /// - 传入非空字符串：启用代理
-    /// - 传入空字符串或 None：清除代理设置（直连）
+    /// - Pass a non-empty string: enable the proxy
+    /// - Pass an empty string or None: clear the proxy setting (direct)
     pub fn set_global_proxy_url(&self, url: Option<&str>) -> Result<(), AppError> {
         match url {
             Some(u) if !u.trim().is_empty() => {
                 self.set_setting(Self::GLOBAL_PROXY_URL_KEY, u.trim())
             }
             _ => {
-                // 清除代理设置
+                // Clear the proxy setting
                 let conn = lock_conn!(self.conn);
                 conn.execute(
                     "DELETE FROM settings WHERE key = ?1",
@@ -170,12 +172,12 @@ impl Database {
         }
     }
 
-    // --- 代理接管状态管理（已废弃，使用 proxy_config.enabled 替代）---
+    // --- Proxy takeover state management (deprecated, use proxy_config.enabled instead) ---
 
-    /// 获取指定应用的代理接管状态
+    /// Get the proxy takeover status of the specified app
     ///
-    /// **已废弃**: 请使用 `proxy_config.enabled` 字段替代
-    /// 此方法仅用于数据库迁移时读取旧数据
+    /// **Deprecated**: use the `proxy_config.enabled` field instead
+    /// This method is only used to read old data during database migration
     #[deprecated(since = "3.9.0", note = "使用 get_proxy_config_for_app().enabled 替代")]
     pub fn get_proxy_takeover_enabled(&self, app_type: &str) -> Result<bool, AppError> {
         let key = format!("proxy_takeover_{app_type}");
@@ -185,9 +187,9 @@ impl Database {
         }
     }
 
-    /// 设置指定应用的代理接管状态
+    /// Set the proxy takeover status of the specified app
     ///
-    /// **已废弃**: 请使用 `proxy_config.enabled` 字段替代
+    /// **Deprecated**: use the `proxy_config.enabled` field instead
     #[deprecated(
         since = "3.9.0",
         note = "使用 update_proxy_config_for_app() 修改 enabled 字段"
@@ -202,9 +204,9 @@ impl Database {
         self.set_setting(&key, value)
     }
 
-    /// 检查是否有任一应用开启了代理接管
+    /// Check whether any app has proxy takeover enabled
     ///
-    /// **已废弃**: 请使用 `is_live_takeover_active()` 替代
+    /// **Deprecated**: use `is_live_takeover_active()` instead
     #[deprecated(since = "3.9.0", note = "使用 is_live_takeover_active() 替代")]
     pub fn has_any_proxy_takeover(&self) -> Result<bool, AppError> {
         let conn = lock_conn!(self.conn);
@@ -218,9 +220,9 @@ impl Database {
         Ok(count > 0)
     }
 
-    /// 清除所有代理接管状态（将所有 proxy_takeover_* 设置为 false）
+    /// Clear all proxy takeover states (set every proxy_takeover_* to false)
     ///
-    /// **已废弃**: settings 表不再用于存储代理状态
+    /// **Deprecated**: the settings table is no longer used to store proxy state
     #[deprecated(
         since = "3.9.0",
         note = "使用 update_proxy_config_for_app() 清除各应用的 enabled 字段"
@@ -236,11 +238,11 @@ impl Database {
         Ok(())
     }
 
-    // --- 整流器配置 ---
+    // --- Rectifier configuration ---
 
-    /// 获取整流器配置
+    /// Get the rectifier configuration
     ///
-    /// 返回整流器配置，如果不存在则返回默认值（全部开启）
+    /// Returns the rectifier configuration, or the default if it does not exist (all enabled)
     pub fn get_rectifier_config(&self) -> Result<crate::proxy::types::RectifierConfig, AppError> {
         match self.get_setting("rectifier_config")? {
             Some(json) => serde_json::from_str(&json)
@@ -249,7 +251,7 @@ impl Database {
         }
     }
 
-    /// 更新整流器配置
+    /// Update the rectifier configuration
     pub fn set_rectifier_config(
         &self,
         config: &crate::proxy::types::RectifierConfig,
@@ -259,11 +261,12 @@ impl Database {
         self.set_setting("rectifier_config", &json)
     }
 
-    // --- 优化器配置 ---
+    // --- Optimizer configuration ---
 
-    /// 获取优化器配置
+    /// Get the optimizer configuration
     ///
-    /// 返回优化器配置，如果不存在则返回默认值（默认关闭）
+    /// Returns the optimizer configuration, or the default if it does not exist (disabled by
+    /// default)
     pub fn get_optimizer_config(&self) -> Result<crate::proxy::types::OptimizerConfig, AppError> {
         match self.get_setting("optimizer_config")? {
             Some(json) => serde_json::from_str(&json)
@@ -272,7 +275,7 @@ impl Database {
         }
     }
 
-    /// 更新优化器配置
+    /// Update the optimizer configuration
     pub fn set_optimizer_config(
         &self,
         config: &crate::proxy::types::OptimizerConfig,
@@ -282,11 +285,11 @@ impl Database {
         self.set_setting("optimizer_config", &json)
     }
 
-    // --- Copilot 优化器配置 ---
+    // --- Copilot optimizer configuration ---
 
-    /// 获取 Copilot 优化器配置
+    /// Get the Copilot optimizer configuration
     ///
-    /// 返回配置，如果不存在则返回默认值（默认开启）
+    /// Returns the configuration, or the default if it does not exist (enabled by default)
     pub fn get_copilot_optimizer_config(
         &self,
     ) -> Result<crate::proxy::types::CopilotOptimizerConfig, AppError> {
@@ -297,7 +300,7 @@ impl Database {
         }
     }
 
-    /// 更新 Copilot 优化器配置
+    /// Update the Copilot optimizer configuration
     pub fn set_copilot_optimizer_config(
         &self,
         config: &crate::proxy::types::CopilotOptimizerConfig,
@@ -307,9 +310,9 @@ impl Database {
         self.set_setting("copilot_optimizer_config", &json)
     }
 
-    // --- 日志配置 ---
+    // --- Log configuration ---
 
-    /// 获取日志配置
+    /// Get the log configuration
     pub fn get_log_config(&self) -> Result<crate::proxy::types::LogConfig, AppError> {
         match self.get_setting("log_config")? {
             Some(json) => serde_json::from_str(&json)
@@ -318,7 +321,7 @@ impl Database {
         }
     }
 
-    /// 更新日志配置
+    /// Update the log configuration
     pub fn set_log_config(&self, config: &crate::proxy::types::LogConfig) -> Result<(), AppError> {
         let json = serde_json::to_string(config)
             .map_err(|e| AppError::Database(format!("序列化日志配置失败: {e}")))?;

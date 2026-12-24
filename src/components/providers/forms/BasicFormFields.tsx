@@ -25,7 +25,8 @@ import type { UseFormReturn } from "react-hook-form";
 import type { ProviderFormData } from "@/lib/schemas/provider";
 
 /**
- * 必填标签：红色「*」画在伪元素里（不进标签文字），输入框另带 aria-required 给读屏。
+ * Required label: the red "*" is drawn in a pseudo-element (not in the label
+ * text), and the input additionally carries aria-required for screen readers.
  */
 export const REQUIRED_LABEL =
   "after:ms-0.5 after:text-danger-text after:content-['*']";
@@ -54,7 +55,7 @@ export function BasicFormFields({
     const meta = getIconMetadata(icon);
     form.setValue("icon", icon);
     form.setValue("iconColor", meta?.defaultColor ?? "");
-    // 单选：点了就是选好了，不用再找「完成」
+    // Single choice: clicking means selected, no need to find "完成" (Done)
     setIconDialogOpen(false);
   };
 
@@ -132,7 +133,7 @@ export function BasicFormFields({
       {/* Slot for additional fields between icon and name */}
       {beforeNameSlot}
 
-      {/* 基础信息 - 网格布局 */}
+      {/* Basic info - grid layout */}
       <div className="grid grid-cols-2 gap-4">
         <FormField
           control={form.control}

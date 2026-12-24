@@ -1,7 +1,7 @@
-//! 官方订阅额度查询服务
+//! Official subscription quota query service
 //!
-//! 读取 CLI 工具的已有 OAuth 凭据，查询官方订阅额度。
-//! 第一层：仅读取凭据，不实现登录/刷新。
+//! Reads the existing OAuth credentials of CLI tools and queries the official subscription quota.
+//! Layer one: only reads credentials; login/refresh is not implemented.
 
 use serde::{Deserialize, Serialize};
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -10,39 +10,40 @@ use std::collections::{HashMap, HashSet};
 
 use crate::config;
 
-// ── 数据类型 ──────────────────────────────────────────────
+// ── Data types ──────────────────────────────────────────────
 
-/// 凭据状态
+/// Credential status
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum CredentialStatus {
     Valid,
     Expired,
-    /// 访问令牌过期，但刷新令牌还能用：客户端下次运行时自己会换新的，不用重新登录。
+    /// The access token has expired but the refresh token still works: the client gets a new one
+    /// by itself the next time it runs, no need to log in again.
     RefreshPending,
     NotFound,
     ParseError,
 }
 
-/// 单个限速窗口（如 5小时会话、7天周期）
+/// A single rate limit window (such as a 5-hour session or a 7-day cycle)
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct QuotaTier {
-    /// 窗口标识：five_hour, seven_day, seven_day_fable, seven_day_opus 等
+    /// Window identifier: five_hour, seven_day, seven_day_fable, seven_day_opus and so on
     pub name: String,
-    /// 使用百分比 0–100
+    /// Usage percentage 0–100
     pub utilization: f64,
-    /// ISO 8601 重置时间
+    /// ISO 8601 reset time
     pub resets_at: Option<String>,
-    /// ZenMux: 已用额度（USD）
+    /// ZenMux: amount used (USD)
     #[serde(skip_serializing_if = "Option::is_none")]
     pub used_value_usd: Option<f64>,
-    /// ZenMux: 窗口上限（USD）
+    /// ZenMux: window limit (USD)
     #[serde(skip_serializing_if = "Option::is_none")]
     pub max_value_usd: Option<f64>,
 }
 
-/// 超额使用信息
+/// Extra usage information
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ExtraUsage {
@@ -53,16 +54,18 @@ pub struct ExtraUsage {
     pub currency: Option<String>,
 }
 
-/// ChatGPT 订阅存下的限额重置次数（Codex「存下重置、需要时再用」）
+/// Number of limit resets saved on the ChatGPT subscription (Codex "save a reset, use it when
+/// needed")
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ResetCredits {
-    /// 每一次可用重置的到期时间（ISO 8601），先到期的在前，不过期的是 None 排最后；
-    /// 长度就是可用次数（只收 available 且查询时还没过期的）
+    /// Expiry time of each available reset (ISO 8601), the earliest first, with non-expiring ones
+    /// as None sorted last; the length is the number of available resets (only those that are
+    /// available and not yet expired at query time are collected)
     pub expires_at: Vec<Option<String>>,
 }
 
-/// 订阅额度查询结果
+/// Subscription quota query result
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SubscriptionQuota {
@@ -72,10 +75,12 @@ pub struct SubscriptionQuota {
     pub success: bool,
     pub tiers: Vec<QuotaTier>,
     pub extra_usage: Option<ExtraUsage>,
-    /// 只有 ChatGPT 订阅（codex / codex_oauth）有；没查到时为 None，不影响额度本身
+    /// Only ChatGPT subscriptions (codex / codex_oauth) have it; None when it could not be
+    /// queried, which does not affect the quota itself
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub reset_credits: Option<ResetCredits>,
-    /// ChatGPT 订阅买的 Codex Credits 余额（额度用完后才扣）；没有、不限量或为 0 时为 None
+    /// Balance of Codex Credits bought on the ChatGPT subscription (only deducted after the quota
+    /// is used up); None when there is none, it is unlimited, or it is 0
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub credits_balance: Option<f64>,
     pub error: Option<String>,
@@ -114,9 +119,9 @@ impl SubscriptionQuota {
     }
 }
 
-// ── Claude 凭据读取 ──────────────────────────────────────
+// ── Claude credential reading ──────────────────────────────────────
 
-/// Claude OAuth 凭据文件中的嵌套结构
+/// Nested structure in the Claude OAuth credentials file
 #[derive(Deserialize)]
 struct ClaudeOAuthEntry {
     #[serde(rename = "accessToken")]
@@ -129,17 +134,17 @@ struct ClaudeOAuthEntry {
     refresh_token_expires_at: Option<serde_json::Value>,
 }
 
-/// 读取 Claude OAuth 凭据
+/// Read Claude OAuth credentials
 ///
-/// 按优先级尝试以下来源：
+/// Tries the following sources in priority order:
 /// 1. macOS Keychain (service: "Claude Code-credentials")
-/// 2. 凭据文件 ~/.claude/.credentials.json
+/// 2. Credentials file ~/.claude/.credentials.json
 ///
-/// JSON 格式（两种 key 都兼容）：
+/// JSON format (both keys are supported):
 /// {"claudeAiOauth": {"accessToken": "...", "expiresAt": ...}}
 /// {"claude.ai_oauth": {"accessToken": "...", "expiresAt": ...}}
 fn read_claude_credentials() -> (Option<String>, CredentialStatus, Option<String>) {
-    // 来源 1: macOS Keychain
+    // Source 1: macOS Keychain
     #[cfg(target_os = "macos")]
     {
         if let Some(result) = read_claude_credentials_from_keychain() {
@@ -147,11 +152,11 @@ fn read_claude_credentials() -> (Option<String>, CredentialStatus, Option<String
         }
     }
 
-    // 来源 2: 凭据文件
+    // Source 2: credentials file
     read_claude_credentials_from_file()
 }
 
-/// 从 macOS Keychain 读取 Claude 凭据
+/// Read Claude credentials from the macOS Keychain
 #[cfg(target_os = "macos")]
 fn read_claude_credentials_from_keychain(
 ) -> Option<(Option<String>, CredentialStatus, Option<String>)> {
@@ -166,7 +171,7 @@ fn read_claude_credentials_from_keychain(
         .ok()?;
 
     if !output.status.success() {
-        return None; // Keychain 中无此条目，回退到文件
+        return None; // No such entry in the Keychain, fall back to the file
     }
 
     let json_str = String::from_utf8(output.stdout).ok()?;
@@ -178,7 +183,7 @@ fn read_claude_credentials_from_keychain(
     Some(parse_claude_credentials_json(json_str))
 }
 
-/// 从文件读取 Claude 凭据
+/// Read Claude credentials from the file
 fn read_claude_credentials_from_file() -> (Option<String>, CredentialStatus, Option<String>) {
     let cred_path = config::get_claude_config_dir().join(".credentials.json");
 
@@ -200,7 +205,7 @@ fn read_claude_credentials_from_file() -> (Option<String>, CredentialStatus, Opt
     parse_claude_credentials_json(&content)
 }
 
-/// 解析 Claude 凭据 JSON（Keychain 和文件共用）
+/// Parse the Claude credentials JSON (shared by Keychain and file)
 fn parse_claude_credentials_json(
     content: &str,
 ) -> (Option<String>, CredentialStatus, Option<String>) {
@@ -215,7 +220,7 @@ fn parse_claude_credentials_json(
         }
     };
 
-    // 兼容两种 key 名
+    // Support both key names
     let entry_value = parsed
         .get("claudeAiOauth")
         .or_else(|| parsed.get("claude.ai_oauth"));
@@ -253,11 +258,12 @@ fn parse_claude_credentials_json(
         }
     };
 
-    // 检查 token 是否过期
+    // Check whether the token has expired
     if let Some(expires_at) = entry.expires_at {
         if is_token_expired(&expires_at) {
-            // 访问令牌几小时一换，Claude Code 下次运行时用刷新令牌换新的；
-            // 刷新令牌还在就不算登录过期。
+            // The access token is replaced every few hours, and Claude Code gets a new one with
+            // the refresh token the next time it runs; as long as the refresh token is there, the
+            // login does not count as expired.
             let refreshable = entry.refresh_token.is_some_and(|t| !t.is_empty())
                 && !entry
                     .refresh_token_expires_at
@@ -285,7 +291,8 @@ fn parse_claude_credentials_json(
     (Some(access_token), CredentialStatus::Valid, None)
 }
 
-/// 判断 token 是否过期，兼容 Unix 时间戳（秒/毫秒）和 ISO 字符串
+/// Decide whether the token has expired, supporting both Unix timestamps (seconds/milliseconds)
+/// and ISO strings
 fn is_token_expired(expires_at: &serde_json::Value) -> bool {
     let now_secs = SystemTime::now()
         .duration_since(UNIX_EPOCH)
@@ -295,7 +302,7 @@ fn is_token_expired(expires_at: &serde_json::Value) -> bool {
     match expires_at {
         serde_json::Value::Number(n) => {
             if let Some(ts) = n.as_u64() {
-                // 区分秒和毫秒（毫秒级时间戳大于 1e12）
+                // Tell seconds from milliseconds (a millisecond timestamp is greater than 1e12)
                 let ts_secs = if ts > 1_000_000_000_000 {
                     ts / 1000
                 } else {
@@ -307,37 +314,37 @@ fn is_token_expired(expires_at: &serde_json::Value) -> bool {
             }
         }
         serde_json::Value::String(s) => {
-            // 尝试解析 ISO 8601 格式
+            // Try to parse the ISO 8601 format
             if let Ok(dt) = chrono::DateTime::parse_from_rfc3339(s) {
                 (dt.timestamp() as u64) < now_secs
             } else if let Ok(dt) = chrono::NaiveDateTime::parse_from_str(s, "%Y-%m-%dT%H:%M:%S%.f")
             {
                 (dt.and_utc().timestamp() as u64) < now_secs
             } else {
-                false // 无法解析时不视为过期
+                false // Not treated as expired when it cannot be parsed
             }
         }
         _ => false,
     }
 }
 
-// ── Claude API 查询 ──────────────────────────────────────
+// ── Claude API query ──────────────────────────────────────
 
-/// Claude OAuth 用量 API 响应中的单个窗口
+/// A single window in the Claude OAuth usage API response
 #[derive(Deserialize)]
 struct ApiUsageWindow {
     utilization: Option<f64>,
     resets_at: Option<String>,
 }
 
-/// `limits[]` 中的窗口使用 `percent`，而非旧顶层窗口的 `utilization`。
+/// Windows in `limits[]` use `percent` rather than the `utilization` of the old top-level windows.
 #[derive(Deserialize)]
 struct ApiScopedUsageWindow {
     percent: f64,
     resets_at: Option<String>,
 }
 
-/// Claude OAuth 用量 API 响应中的超额用量
+/// Extra usage in the Claude OAuth usage API response
 #[derive(Deserialize)]
 struct ApiExtraUsage {
     is_enabled: Option<bool>,
@@ -347,36 +354,38 @@ struct ApiExtraUsage {
     currency: Option<String>,
 }
 
-/// 已知的 Claude 用量窗口名称；未知的旧格式窗口仍保留原名称。
+/// Known Claude usage window names; unknown old-format windows still keep their original name.
 pub const TIER_FIVE_HOUR: &str = "five_hour";
 pub const TIER_SEVEN_DAY: &str = "seven_day";
-/// 内部统一名称：Fable 实际由 `limits[].scope.model` 标识。
+/// Internal unified name: Fable is actually identified by `limits[].scope.model`.
 pub const TIER_SEVEN_DAY_FABLE: &str = "seven_day_fable";
 pub const TIER_SEVEN_DAY_OPUS: &str = "seven_day_opus";
 pub const TIER_SEVEN_DAY_SONNET: &str = "seven_day_sonnet";
 
-/// Coding Plan（Kimi / MiniMax）的周窗口 tier 名。与 `coding_plan::query_*`
-/// 写入、tray 渲染、commands::provider 扁平化三处共用同一标识。
+/// Tier name of the weekly window of Coding Plan (Kimi / MiniMax). The same identifier is shared
+/// by three places: written by `coding_plan::query_*`, rendered by the tray, and flattened in
+/// commands::provider.
 pub const TIER_WEEKLY_LIMIT: &str = "weekly_limit";
 
-/// 月窗口 tier 名。火山方舟 Agent Plan / Coding Plan 有 5h / 周 / 月 三个展示
-/// 窗口（Kimi / MiniMax 只有 5h + 周），月窗口共用此标识；前端 `TIER_I18N_KEYS`
-/// 映射到 `subscription.monthly`。
+/// Tier name of the monthly window. Volcano Ark Agent Plan / Coding Plan has three display
+/// windows, 5h / week / month (Kimi / MiniMax only have 5h + week); the monthly windows share this
+/// identifier. The frontend `TIER_I18N_KEYS` maps it to `subscription.monthly`.
 pub const TIER_MONTHLY: &str = "monthly";
 
-/// Codex 免费方案的 30 天（月）滚动窗口 tier 名。付费方案的次要窗口是 7 天
-/// (`seven_day`)，免费方案则是 30 天。由 `window_seconds_to_tier_name` 产出、
-/// tray 的月分组渲染、前端 `TIER_I18N_KEYS` 映射到 `subscription.thirtyDay`
-/// 三处共用同一标识。见 #3651。
+/// Tier name of the 30-day (monthly) rolling window of the Codex free plan. The secondary window
+/// of paid plans is 7 days (`seven_day`), while the free plan's is 30 days. Three places share the
+/// same identifier: produced by `window_seconds_to_tier_name`, rendered in the tray's monthly
+/// group, and mapped by the frontend `TIER_I18N_KEYS` to `subscription.thirtyDay`. See #3651.
 pub const TIER_THIRTY_DAY: &str = "30_day";
 
-/// Grok credit 额度窗口的兜底 tier 名。Grok 账单接口只返回一个 credit 用量
-/// 窗口，`subscription_grok::tier_name_for_reset` 按重置距离优先映射到
-/// `weekly_limit` / `monthly`，两者都不匹配时用此标识；前端 `TIER_I18N_KEYS`
-/// 映射到 `subscription.credits`，tray 归入 "c" 分组。
+/// Fallback tier name for the Grok credit quota window. The Grok billing endpoint returns only one
+/// credit usage window; `subscription_grok::tier_name_for_reset` preferably maps it to
+/// `weekly_limit` / `monthly` by the distance to reset, and uses this identifier when neither
+/// matches. The frontend `TIER_I18N_KEYS` maps it to `subscription.credits`, and the tray puts it
+/// in the "c" group.
 pub const TIER_CREDITS: &str = "credits";
 
-/// Gemini 用量分组名称（按模型而非时间窗口）。`classify_gemini_model` 输出。
+/// Gemini usage group names (by model rather than time window). Output by `classify_gemini_model`.
 pub const TIER_GEMINI_PRO: &str = "gemini_pro";
 pub const TIER_GEMINI_FLASH: &str = "gemini_flash";
 pub const TIER_GEMINI_FLASH_LITE: &str = "gemini_flash_lite";
@@ -389,11 +398,12 @@ const KNOWN_TIERS: &[&str] = &[
     TIER_SEVEN_DAY_SONNET,
 ];
 
-/// 查询 Claude 官方订阅额度
+/// Query the Claude official subscription quota
 ///
-/// 瞬时传输失败（网络/超时/读体中断）返回 `Err`（前端 reject → retry + 保留上次
-/// 成功值）；确定性失败（鉴权/非 2xx/响应体非法 JSON）返回 `Ok(success:false)`。
-/// codex/gemini 两个查询函数遵守同一约定。
+/// Transient transport failures (network/timeout/interrupted body read) return `Err` (the frontend
+/// rejects → retries + keeps the last successful value); deterministic failures
+/// (authentication/non-2xx/invalid JSON in the response body) return `Ok(success:false)`.
+/// The two query functions for codex/gemini follow the same contract.
 async fn query_claude_quota(access_token: &str) -> Result<SubscriptionQuota, String> {
     let client = crate::proxy::http_client::get();
 
@@ -430,8 +440,10 @@ async fn query_claude_quota(access_token: &str) -> Result<SubscriptionQuota, Str
         ));
     }
 
-    // 先 bytes() 再解析：读体失败（超时/连接中断）是瞬时 → Err；拿到完整响应体
-    // 后解析失败才是确定性。reqwest 的 json() 把读体错误也包成 decode，无法区分。
+    // Call bytes() first and then parse: a failed body read (timeout/connection interrupted) is
+    // transient → Err; only a parse failure after the complete response body has been received is
+    // deterministic. reqwest's json() wraps body read errors as decode errors too, so they cannot
+    // be told apart.
     let raw = match resp.bytes().await {
         Ok(b) => b,
         Err(e) => return Err(format!("Failed to read API response: {e}")),
@@ -450,9 +462,10 @@ async fn query_claude_quota(access_token: &str) -> Result<SubscriptionQuota, Str
     Ok(parse_claude_quota(&body))
 }
 
-/// 兼容旧顶层窗口与新版模型专属周限额，保持查询、缓存和 UI 共用 QuotaTier。
+/// Support both the old top-level windows and the new per-model weekly limits, so that queries,
+/// cache and UI share QuotaTier.
 fn parse_claude_quota(body: &serde_json::Value) -> SubscriptionQuota {
-    // 解析已知的 tier 窗口
+    // Parse the known tier windows
     let mut tiers = Vec::new();
     for &tier_name in KNOWN_TIERS {
         if let Some(window) = body.get(tier_name) {
@@ -470,7 +483,7 @@ fn parse_claude_quota(body: &serde_json::Value) -> SubscriptionQuota {
         }
     }
 
-    // 也解析未知窗口（API 可能返回新的窗口类型）
+    // Also parse unknown windows (the API may return new window types)
     if let Some(obj) = body.as_object() {
         for (key, value) in obj {
             if key == "extra_usage" || key == "limits" || KNOWN_TIERS.contains(&key.as_str()) {
@@ -490,13 +503,15 @@ fn parse_claude_quota(body: &serde_json::Value) -> SubscriptionQuota {
         }
     }
 
-    // 新版模型专属额度覆盖同名旧窗口。逐条解析，单个异常项目不影响其余额度。
+    // The new per-model quota overrides the old window of the same name. Parse entry by entry, so
+    // that one abnormal item does not affect the other quotas.
     let mut scoped_tiers = HashSet::new();
     if let Some(limits) = body.get("limits").and_then(serde_json::Value::as_array) {
         for limit in limits {
             if limit.get("kind").and_then(serde_json::Value::as_str) != Some("weekly_scoped")
                 || limit.get("group").and_then(serde_json::Value::as_str) != Some("weekly")
-                // 不把特定使用场景的子限额合并进整个模型的周限额。
+                // Do not merge the sub-limit of a particular usage scenario into the weekly limit
+                // of the whole model.
                 || limit.pointer("/scope/surface").is_some_and(|v| !v.is_null())
             {
                 continue;
@@ -522,8 +537,9 @@ fn parse_claude_quota(body: &serde_json::Value) -> SubscriptionQuota {
             {
                 continue;
             }
-            // 与 Claude Code 一致：不按 is_active 过滤。0% / resets_at:null
-            // 也可能是有效的模型额度；不存在的额度由接口省略。
+            // Consistent with Claude Code: do not filter by is_active. 0% / resets_at:null can
+            // also be a valid model quota; a quota that does not exist is omitted by the
+            // endpoint.
             let tier = QuotaTier {
                 name: tier_name.to_string(),
                 utilization: window.percent,
@@ -545,7 +561,7 @@ fn parse_claude_quota(body: &serde_json::Value) -> SubscriptionQuota {
             .unwrap_or(KNOWN_TIERS.len())
     });
 
-    // 解析超额使用
+    // Parse extra usage
     let extra_usage = body.get("extra_usage").and_then(|v| {
         serde_json::from_value::<ApiExtraUsage>(v.clone())
             .ok()
@@ -572,7 +588,7 @@ fn parse_claude_quota(body: &serde_json::Value) -> SubscriptionQuota {
     }
 }
 
-// ── Codex 凭据读取 ──────────────────────────────────────
+// ── Codex credential reading ──────────────────────────────────────
 
 #[derive(Deserialize)]
 struct CodexAuthJson {
@@ -595,13 +611,13 @@ pub(crate) type CodexCredentials = (
     Option<String>,
 );
 
-/// 读取 Codex OAuth 凭据
+/// Read Codex OAuth credentials
 ///
-/// 按优先级尝试以下来源：
-/// 1. macOS Keychain (service: "Codex Auth"，账户按 Codex 配置目录区分)
-/// 2. 凭据文件 ~/.codex/auth.json
+/// Tries the following sources in priority order:
+/// 1. macOS Keychain (service: "Codex Auth", accounts distinguished by Codex config directory)
+/// 2. Credentials file ~/.codex/auth.json
 ///
-/// 仅 auth_mode == "chatgpt" (OAuth) 时有效，API key 模式不支持用量查询。
+/// Only valid when auth_mode == "chatgpt" (OAuth); API key mode does not support usage queries.
 fn read_codex_credentials() -> CodexCredentials {
     #[cfg(target_os = "macos")]
     {
@@ -613,7 +629,7 @@ fn read_codex_credentials() -> CodexCredentials {
     read_codex_credentials_from_file()
 }
 
-/// 从 macOS Keychain 读取 Codex 凭据
+/// Read Codex credentials from the macOS Keychain
 #[cfg(target_os = "macos")]
 fn read_codex_credentials_from_keychain() -> Option<CodexCredentials> {
     read_codex_keychain_secret()
@@ -622,9 +638,10 @@ fn read_codex_credentials_from_keychain() -> Option<CodexCredentials> {
         .map(|json_str| parse_codex_credentials_json(&json_str))
 }
 
-/// Codex 在 Keychain 里存登录用的账户名：`cli|` 加规范化后的 Codex 配置目录路径的
-/// SHA-256 十六进制前 16 位（codex-rs `login/src/auth/storage.rs` 的 `compute_store_key`）。
-/// 规范化失败时用原路径，和上游一致。
+/// The account name Codex uses to store the login in the Keychain: `cli|` plus the first 16 hex
+/// characters of the SHA-256 of the canonicalized Codex config directory path (`compute_store_key`
+/// in codex-rs `login/src/auth/storage.rs`).
+/// When canonicalization fails, the original path is used, consistent with upstream.
 #[cfg(target_os = "macos")]
 fn codex_keychain_account(codex_home: &std::path::Path) -> String {
     let canonical = codex_home
@@ -634,15 +651,17 @@ fn codex_keychain_account(codex_home: &std::path::Path) -> String {
     format!("cli|{}", &hex[..16])
 }
 
-/// `security` 找不到条目时的退出码（errSecItemNotFound）。
+/// The exit code of `security` when the entry is not found (errSecItemNotFound).
 #[cfg(target_os = "macos")]
 const SECURITY_ITEM_NOT_FOUND: i32 = 44;
 
-/// Keychain 里当前 Codex 配置目录的登录 JSON。服务名所有配置目录共用，必须带上账户名：
-/// 只按服务名查，本机有别的配置目录的登录时 `security` 返回第一条匹配的。
+/// The login JSON of the current Codex config directory in the Keychain. The service name is
+/// shared by all config directories, so the account name must be included: querying by service
+/// name only, `security` returns the first match when the machine has logins of other config
+/// directories.
 ///
-/// `Ok(None)`：确定没有这一条。`Err`：读不出来（访问被拒、`security` 跑不起来），
-/// 不知道里面有什么。
+/// `Ok(None)`: the entry definitely does not exist. `Err`: it cannot be read (access denied,
+/// `security` fails to run), and what is inside is unknown.
 #[cfg(target_os = "macos")]
 fn read_codex_keychain_secret() -> Result<Option<String>, String> {
     let account = codex_keychain_account(&crate::codex_config::get_codex_config_dir());
@@ -672,7 +691,7 @@ fn read_codex_keychain_secret() -> Result<Option<String>, String> {
     Ok((!secret.is_empty()).then(|| secret.to_string()))
 }
 
-/// 从文件读取 Codex 凭据
+/// Read Codex credentials from the file
 fn read_codex_credentials_from_file() -> CodexCredentials {
     let auth_path = crate::codex_config::get_codex_auth_path();
 
@@ -695,18 +714,21 @@ fn read_codex_credentials_from_file() -> CodexCredentials {
     parse_codex_credentials_json(&content)
 }
 
-/// 系统钥匙串里 Codex 的登录（`cli_auth_credentials_store` 为 keyring / auto 时 Codex 存在
-/// 这里）。
+/// Codex's login in the system keychain (where Codex stores it when `cli_auth_credentials_store`
+/// is keyring / auto).
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) enum CodexKeychainLogin {
-    // 只有 macOS 读得到钥匙串，其他平台的正式构建里只会出现 Unknown。
+    // Only macOS can read the keychain; on other platforms only Unknown appears in release
+    // builds.
     #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
     Found(serde_json::Value),
-    /// 确定没有，或者内容不是 JSON（Codex 自己也读不了，auto 模式同样退回 `auth.json`）。
+    /// Definitely absent, or the content is not JSON (Codex cannot read it either, and auto mode
+    /// likewise falls back to `auth.json`).
     #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
     Missing,
-    /// 读不出来：不是 macOS（Windows、Linux 的凭据库 MultiClaude 读不了），或者 macOS 上
-    /// 访问被拒。Codex 看到的可能是另一个登录，不能拿 `auth.json` 顶替。
+    /// Cannot be read: not macOS (MultiClaude cannot read the Windows and Linux credential
+    /// stores), or access was denied on macOS. Codex may see a different login, so `auth.json`
+    /// cannot stand in.
     Unknown,
 }
 
@@ -729,7 +751,7 @@ pub(crate) fn read_codex_keychain_login() -> CodexKeychainLogin {
     }
 }
 
-/// 解析 Codex 凭据 JSON（Keychain 和文件共用）
+/// Parse the Codex credentials JSON (shared by Keychain and file)
 pub(crate) fn parse_codex_credentials_json(content: &str) -> CodexCredentials {
     let auth: CodexAuthJson = match serde_json::from_str(content) {
         Ok(a) => a,
@@ -743,7 +765,7 @@ pub(crate) fn parse_codex_credentials_json(content: &str) -> CodexCredentials {
         }
     };
 
-    // 仅 OAuth 模式有用量数据
+    // Only OAuth mode has usage data
     if auth.auth_mode.as_deref() != Some("chatgpt") {
         return (
             None,
@@ -777,7 +799,7 @@ pub(crate) fn parse_codex_credentials_json(content: &str) -> CodexCredentials {
         }
     };
 
-    // 检查 token 是否可能过期（距上次刷新 > 8 天）
+    // Check whether the token may have expired (more than 8 days since the last refresh)
     if let Some(ref last_refresh) = auth.last_refresh {
         if is_codex_token_stale(last_refresh) {
             return (
@@ -797,7 +819,8 @@ pub(crate) fn parse_codex_credentials_json(content: &str) -> CodexCredentials {
     )
 }
 
-/// 判断 Codex token 是否可能过期（Codex CLI 在 >8 天时自动刷新）
+/// Decide whether the Codex token may have expired (the Codex CLI refreshes automatically after >8
+/// days)
 fn is_codex_token_stale(last_refresh: &str) -> bool {
     let now_secs = SystemTime::now()
         .duration_since(UNIX_EPOCH)
@@ -812,7 +835,7 @@ fn is_codex_token_stale(last_refresh: &str) -> bool {
     }
 }
 
-// ── Codex API 查询 ──────────────────────────────────────
+// ── Codex API query ──────────────────────────────────────
 
 #[derive(Deserialize)]
 struct CodexRateLimitWindow {
@@ -830,12 +853,14 @@ struct CodexRateLimit {
 #[derive(Deserialize)]
 struct CodexUsageResponse {
     rate_limit: Option<CodexRateLimit>,
-    /// 原样收下再挑字段：形状不对时只是不显示余额，不能让整份额度解析失败
+    /// Accept as is and pick the fields afterwards: a wrong shape only means the balance is not
+    /// shown, and must not make parsing of the whole quota fail
     credits: Option<serde_json::Value>,
 }
 
-/// `wham/usage` 的 `credits`：`{has_credits, unlimited, balance}`，balance 实测是字符串
-/// （"62500"），也收数字（同 CodexBar）。不限量、没有或为 0 时不显示
+/// `credits` of `wham/usage`: `{has_credits, unlimited, balance}`; balance is measured to be a
+/// string ("62500"), and numbers are accepted too (same as CodexBar). Not shown when unlimited,
+/// absent or 0
 fn parse_codex_credits_balance(credits: &serde_json::Value) -> Option<f64> {
     if credits.get("has_credits").and_then(|v| v.as_bool()) != Some(true)
         || credits.get("unlimited").and_then(|v| v.as_bool()) == Some(true)
@@ -850,14 +875,17 @@ fn parse_codex_credits_balance(credits: &serde_json::Value) -> Option<f64> {
     (balance.is_finite() && balance > 0.0).then_some(balance)
 }
 
-/// 根据窗口秒数映射到 tier 名称（与 Claude 的命名兼容以复用前端 i18n）
+/// Map the window seconds to a tier name (compatible with Claude's naming so the frontend i18n can
+/// be reused)
 fn window_seconds_to_tier_name(secs: i64) -> String {
     match secs {
         18000 => TIER_FIVE_HOUR.to_string(),
         604800 => TIER_SEVEN_DAY.to_string(),
-        // Codex 免费方案的 30 天窗口。显式映射到常量，与 tray 月分组、前端
-        // TIER_I18N_KEYS 保持同一标识（否则动态回退虽也得到 "30_day"，但字符串
-        // 分散在多处、易和托盘/前端白名单脱节）。见 #3651。
+        // The 30-day window of the Codex free plan. Mapped explicitly to the constant, keeping
+        // the same identifier as the tray's monthly group and the frontend TIER_I18N_KEYS
+        // (otherwise, although the dynamic fallback would also yield "30_day", the string would
+        // be scattered in several places and easily drift from the tray/frontend allowlists). See
+        // #3651.
         2_592_000 => TIER_THIRTY_DAY.to_string(),
         s => {
             let hours = s / 3600;
@@ -870,7 +898,7 @@ fn window_seconds_to_tier_name(secs: i64) -> String {
     }
 }
 
-/// Unix 时间戳（秒）转 ISO 8601 字符串
+/// Convert a Unix timestamp (seconds) to an ISO 8601 string
 fn unix_ts_to_iso(ts: i64) -> Option<String> {
     chrono::DateTime::from_timestamp(ts, 0).map(|dt| dt.to_rfc3339())
 }
@@ -887,8 +915,8 @@ struct CodexResetCreditEntry {
     expires_at: Option<String>,
 }
 
-/// 解析 `wham/rate-limit-reset-credits`：不信 `available_count`，自己按
-/// status == "available" 且没过期来数（同 CodexBar），先到期的排前面
+/// Parse `wham/rate-limit-reset-credits`: do not trust `available_count`; count them ourselves as
+/// status == "available" and not expired (same as CodexBar), with the earliest expiry first
 fn parse_codex_reset_credits(
     raw: &[u8],
     now: chrono::DateTime<chrono::Utc>,
@@ -900,7 +928,8 @@ fn parse_codex_reset_credits(
         .filter(|credit| credit.status.as_deref() == Some("available"))
         .filter_map(|credit| match credit.expires_at {
             None => Some(None),
-            // 认不出的到期时间当作不过期，宁可多显示一次也不吞掉
+            // An unrecognizable expiry time is treated as non-expiring; better to show one extra
+            // than to swallow it
             Some(raw) => match chrono::DateTime::parse_from_rfc3339(&raw) {
                 Ok(at) => {
                     let at = at.with_timezone(&chrono::Utc);
@@ -910,7 +939,7 @@ fn parse_codex_reset_credits(
             },
         })
         .collect();
-    // None（不过期）排最后
+    // None (non-expiring) sorts last
     expiries.sort_by_key(|at| (at.is_none(), *at));
     Some(ResetCredits {
         expires_at: expiries
@@ -920,7 +949,8 @@ fn parse_codex_reset_credits(
     })
 }
 
-/// 查存下的限额重置次数。附带查询：任何失败都只返回 None，不连累额度本身
+/// Query the number of saved limit resets. A supplementary query: any failure just returns None
+/// and does not drag down the quota itself
 async fn query_codex_reset_credits(
     access_token: &str,
     account_id: Option<&str>,
@@ -947,11 +977,14 @@ async fn query_codex_reset_credits(
     parse_codex_reset_credits(&raw, chrono::Utc::now())
 }
 
-/// 查询 Codex / ChatGPT 反代订阅额度（连同存下的重置次数，两个请求并行）
+/// Query the Codex / ChatGPT reverse proxy subscription quota (together with the saved reset
+/// count, the two requests in parallel)
 ///
-/// 参数化 `tool_label` 和 `expired_message` 让该函数可被两个调用点共用：
-/// - `"codex"` + "Please re-login with Codex CLI."（CLI 凭据路径）
-/// - `"codex_oauth"` + "Please re-login via cc-switch."（cc-switch 自管 OAuth 路径）
+/// `tool_label` and `expired_message` are parameterized so that two call sites can share this
+/// function:
+/// - `"codex"` + "Please re-login with Codex CLI." (CLI credential path)
+/// - `"codex_oauth"` + "Please re-login via cc-switch." (path of the OAuth managed by cc-switch
+///   itself)
 pub(crate) async fn query_codex_quota(
     access_token: &str,
     account_id: Option<&str>,
@@ -1062,14 +1095,14 @@ async fn query_codex_usage(
     })
 }
 
-// ── Gemini 凭据读取 ──────────────────────────────────────
+// ── Gemini credential reading ──────────────────────────────────────
 
-/// Gemini OAuth 凭据文件格式（~/.gemini/oauth_creds.json）
+/// Gemini OAuth credentials file format (~/.gemini/oauth_creds.json)
 #[derive(Deserialize)]
 struct GeminiOAuthCredsFile {
     access_token: Option<String>,
     refresh_token: Option<String>,
-    expiry_date: Option<i64>, // 毫秒时间戳
+    expiry_date: Option<i64>, // Millisecond timestamp
 }
 
 /// (access_token, refresh_token, status, message)
@@ -1080,13 +1113,14 @@ type GeminiCredentials = (
     Option<String>,
 );
 
-/// 读取 Gemini OAuth 凭据
+/// Read Gemini OAuth credentials
 ///
-/// 按优先级尝试以下来源：
+/// Tries the following sources in priority order:
 /// 1. macOS Keychain (service: "gemini-cli-oauth", account: "main-account")
-/// 2. 凭据文件 ~/.gemini/oauth_creds.json（遗留格式）
+/// 2. Credentials file ~/.gemini/oauth_creds.json (legacy format)
 ///
-/// 仅 OAuth 认证模式（`oauth-personal`）有效；API key 模式无法查询官方用量。
+/// Only valid for the OAuth authentication mode (`oauth-personal`); official usage cannot be
+/// queried in API key mode.
 fn read_gemini_credentials() -> GeminiCredentials {
     #[cfg(target_os = "macos")]
     {
@@ -1098,7 +1132,7 @@ fn read_gemini_credentials() -> GeminiCredentials {
     read_gemini_credentials_from_file()
 }
 
-/// 从 macOS Keychain 读取 Gemini 凭据
+/// Read Gemini credentials from the macOS Keychain
 #[cfg(target_os = "macos")]
 fn read_gemini_credentials_from_keychain() -> Option<GeminiCredentials> {
     let output = std::process::Command::new("security")
@@ -1126,11 +1160,12 @@ fn read_gemini_credentials_from_keychain() -> Option<GeminiCredentials> {
     Some(parse_gemini_keychain_json(json_str))
 }
 
-/// 解析 Keychain 格式的 Gemini 凭据
+/// Parse Gemini credentials in the Keychain format
 ///
-/// Keychain 格式（keytar）：
+/// Keychain format (keytar):
 /// ```json
-/// { "token": { "accessToken": "...", "refreshToken": "...", "expiresAt": 1234 }, "updatedAt": ... }
+/// { "token": { "accessToken": "...", "refreshToken": "...", "expiresAt": 1234 }, "updatedAt": ...
+/// }
 /// ```
 #[cfg(target_os = "macos")]
 fn parse_gemini_keychain_json(content: &str) -> GeminiCredentials {
@@ -1149,7 +1184,7 @@ fn parse_gemini_keychain_json(content: &str) -> GeminiCredentials {
     let token = match parsed.get("token") {
         Some(t) => t,
         None => {
-            // Keychain 中可能是扁平格式，尝试文件格式解析
+            // The Keychain may hold the flat format, so try parsing it as the file format
             return parse_gemini_file_json(content);
         }
     };
@@ -1166,7 +1201,7 @@ fn parse_gemini_keychain_json(content: &str) -> GeminiCredentials {
 
     match access_token {
         Some(at) if !at.is_empty() => {
-            // expiresAt 是毫秒时间戳
+            // expiresAt is a millisecond timestamp
             if let Some(exp_ms) = expires_at {
                 if exp_ms < now_millis() {
                     return (
@@ -1188,7 +1223,7 @@ fn parse_gemini_keychain_json(content: &str) -> GeminiCredentials {
     }
 }
 
-/// 从文件读取 Gemini 凭据
+/// Read Gemini credentials from the file
 fn read_gemini_credentials_from_file() -> GeminiCredentials {
     let cred_path = crate::gemini_config::get_gemini_dir().join("oauth_creds.json");
     if !cred_path.exists() {
@@ -1210,9 +1245,9 @@ fn read_gemini_credentials_from_file() -> GeminiCredentials {
     parse_gemini_file_json(&content)
 }
 
-/// 解析文件格式的 Gemini 凭据
+/// Parse Gemini credentials in the file format
 ///
-/// 文件格式（oauth_creds.json）：
+/// File format (oauth_creds.json):
 /// ```json
 /// { "access_token": "...", "refresh_token": "...", "expiry_date": 1234 }
 /// ```
@@ -1241,7 +1276,7 @@ fn parse_gemini_file_json(content: &str) -> GeminiCredentials {
         }
     };
 
-    // expiry_date 是毫秒时间戳
+    // expiry_date is a millisecond timestamp
     if let Some(exp_ms) = creds.expiry_date {
         if exp_ms < now_millis() {
             return (
@@ -1261,17 +1296,19 @@ fn parse_gemini_file_json(content: &str) -> GeminiCredentials {
     )
 }
 
-// ── Gemini Token 刷新 ──────────────────────────────────────
+// ── Gemini token refresh ──────────────────────────────────────
 
-/// Gemini OAuth Client 凭据（公开值，来自 Gemini CLI 源码 google-gemini/gemini-cli）
+/// Gemini OAuth client credentials (public values, from the Gemini CLI source
+/// google-gemini/gemini-cli)
 const GEMINI_OAUTH_CLIENT_ID: &str =
     "681255809395-oo8ft2oprdrnp9e3aqf6av3hmdib135j.apps.googleusercontent.com";
 const GEMINI_OAUTH_CLIENT_SECRET: &str = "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";
 
-/// 使用 refresh_token 刷新 Gemini access token
+/// Refresh the Gemini access token using the refresh_token
 ///
-/// Google OAuth access_token 仅有 ~1h 有效期，需要定期用 refresh_token 刷新。
-/// refresh_token 本身不过期（除非用户撤销授权）。
+/// A Google OAuth access_token is only valid for ~1h and needs to be refreshed periodically with
+/// the refresh_token.
+/// The refresh_token itself does not expire (unless the user revokes the authorization).
 async fn refresh_gemini_token(refresh_token: &str) -> Option<String> {
     let client = crate::proxy::http_client::get();
 
@@ -1296,16 +1333,16 @@ async fn refresh_gemini_token(refresh_token: &str) -> Option<String> {
     body.get("access_token")?.as_str().map(String::from)
 }
 
-// ── Gemini API 查询 ──────────────────────────────────────
+// ── Gemini API query ──────────────────────────────────────
 
-/// loadCodeAssist 响应
+/// loadCodeAssist response
 #[derive(Deserialize)]
 struct GeminiLoadCodeAssistResponse {
     #[serde(rename = "cloudaicompanionProject")]
     cloudaicompanion_project: Option<serde_json::Value>,
 }
 
-/// 配额 bucket
+/// Quota bucket
 #[derive(Deserialize)]
 struct GeminiBucketInfo {
     #[serde(rename = "remainingFraction")]
@@ -1316,13 +1353,13 @@ struct GeminiBucketInfo {
     model_id: Option<String>,
 }
 
-/// retrieveUserQuota 响应
+/// retrieveUserQuota response
 #[derive(Deserialize)]
 struct GeminiQuotaResponse {
     buckets: Option<Vec<GeminiBucketInfo>>,
 }
 
-/// 从 loadCodeAssist 响应中提取项目 ID
+/// Extract the project ID from the loadCodeAssist response
 fn extract_project_id(value: &serde_json::Value) -> Option<String> {
     match value {
         serde_json::Value::String(s) => Some(s.clone()),
@@ -1335,7 +1372,7 @@ fn extract_project_id(value: &serde_json::Value) -> Option<String> {
     }
 }
 
-/// 将 Gemini 模型 ID 分类为 Pro / Flash / Flash Lite
+/// Classify a Gemini model ID as Pro / Flash / Flash Lite
 fn classify_gemini_model(model_id: &str) -> &str {
     if model_id.contains("flash-lite") {
         TIER_GEMINI_FLASH_LITE
@@ -1348,15 +1385,15 @@ fn classify_gemini_model(model_id: &str) -> &str {
     }
 }
 
-/// 查询 Gemini 官方订阅额度
+/// Query the Gemini official subscription quota
 ///
-/// 两步 API 调用：
-/// 1. loadCodeAssist → 获取 cloudaicompanionProject
-/// 2. retrieveUserQuota → 获取按模型分桶的配额数据
+/// Two API calls:
+/// 1. loadCodeAssist → get cloudaicompanionProject
+/// 2. retrieveUserQuota → get the quota data bucketed by model
 async fn query_gemini_quota(access_token: &str) -> Result<SubscriptionQuota, String> {
     let client = crate::proxy::http_client::get();
 
-    // ── Step 1: loadCodeAssist 获取项目 ID ──
+    // ── Step 1: loadCodeAssist to get the project ID ──
     let load_resp = client
         .post("https://cloudcode-pa.googleapis.com/v1internal:loadCodeAssist")
         .header("Authorization", format!("Bearer {access_token}"))
@@ -1415,7 +1452,7 @@ async fn query_gemini_quota(access_token: &str) -> Result<SubscriptionQuota, Str
         .as_ref()
         .and_then(extract_project_id);
 
-    // ── Step 2: retrieveUserQuota 获取配额 ──
+    // ── Step 2: retrieveUserQuota to get the quota ──
     let mut quota_body = serde_json::json!({});
     if let Some(ref pid) = project_id {
         quota_body["project"] = serde_json::Value::String(pid.clone());
@@ -1469,7 +1506,7 @@ async fn query_gemini_quota(access_token: &str) -> Result<SubscriptionQuota, Str
         }
     };
 
-    // ── 按模型分类汇总，每类取最低 remainingFraction ──
+    // ── Summarize by model category, taking the lowest remainingFraction of each ──
     let mut category_map: HashMap<String, (f64, Option<String>)> = HashMap::new();
 
     if let Some(buckets) = quota_data.buckets {
@@ -1490,7 +1527,7 @@ async fn query_gemini_quota(access_token: &str) -> Result<SubscriptionQuota, Str
         }
     }
 
-    // 转换为 tiers（remainingFraction → utilization: 已用百分比）
+    // Convert to tiers (remainingFraction → utilization: percentage used)
     let sort_order = |name: &str| -> usize {
         match name {
             TIER_GEMINI_PRO => 0,
@@ -1527,13 +1564,14 @@ async fn query_gemini_quota(access_token: &str) -> Result<SubscriptionQuota, Str
     })
 }
 
-// ── 入口函数 ──────────────────────────────────────────────
+// ── Entry function ──────────────────────────────────────────────
 
-/// 查询指定 CLI 工具的官方订阅额度
+/// Query the official subscription quota of the specified CLI tool
 ///
-/// 瞬时传输失败以 `Err` 传播（前端 reject → retry + 保留上次成功值）。Expired
-/// 分支的"过期也试一把"重试同样用 `?` 传播瞬时错误——不能折叠成"已过期"，
-/// 否则一次网络抖动会被误报成确定性的凭据过期。
+/// Transient transport failures propagate as `Err` (the frontend rejects → retries + keeps the
+/// last successful value). The "try even if expired" retry in the Expired branch likewise
+/// propagates transient errors with `?` -- they must not be collapsed into "expired", otherwise
+/// one network hiccup would be falsely reported as a deterministic credential expiry.
 pub async fn get_subscription_quota(tool: &str) -> Result<SubscriptionQuota, String> {
     match tool {
         "claude" => {
@@ -1547,7 +1585,7 @@ pub async fn get_subscription_quota(tool: &str) -> Result<SubscriptionQuota, Str
                     message.unwrap_or_else(|| "Failed to parse credentials".to_string()),
                 )),
                 CredentialStatus::Expired | CredentialStatus::RefreshPending => {
-                    // 即使过期也尝试调用 API（token 可能实际上仍有效）
+                    // Try calling the API even if expired (the token may actually still be valid)
                     if let Some(token) = token {
                         let result = query_claude_quota(&token).await?;
                         if result.success {
@@ -1577,7 +1615,7 @@ pub async fn get_subscription_quota(tool: &str) -> Result<SubscriptionQuota, Str
                     message.unwrap_or_else(|| "Failed to parse credentials".to_string()),
                 )),
                 CredentialStatus::Expired | CredentialStatus::RefreshPending => {
-                    // 即使可能过期也尝试调用 API
+                    // Try calling the API even if it may be expired
                     if let Some(token) = token {
                         let result = query_codex_quota(
                             &token,
@@ -1619,13 +1657,14 @@ pub async fn get_subscription_quota(tool: &str) -> Result<SubscriptionQuota, Str
                     message.unwrap_or_else(|| "Failed to parse credentials".to_string()),
                 )),
                 CredentialStatus::Expired | CredentialStatus::RefreshPending => {
-                    // Gemini access_token 仅 ~1h 有效，尝试用 refresh_token 刷新
+                    // A Gemini access_token is only valid for ~1h; try refreshing it with the
+                    // refresh_token
                     if let Some(ref rt) = refresh_token {
                         if let Some(new_token) = refresh_gemini_token(rt).await {
                             return query_gemini_quota(&new_token).await;
                         }
                     }
-                    // 刷新失败，尝试用旧 token
+                    // Refresh failed, try the old token
                     if let Some(ref token) = token {
                         let result = query_gemini_quota(token).await?;
                         if result.success {
@@ -1649,7 +1688,7 @@ pub async fn get_subscription_quota(tool: &str) -> Result<SubscriptionQuota, Str
     }
 }
 
-// ── 辅助函数 ──────────────────────────────────────────────
+// ── Helper functions ──────────────────────────────────────────────
 
 fn now_millis() -> i64 {
     SystemTime::now()
@@ -1678,7 +1717,8 @@ mod tests {
             ]
         }"#;
         let credits = parse_codex_reset_credits(raw, now).unwrap();
-        // b 已过期、c 已用掉；剩下按到期先后，不过期的排最后
+        // b has expired and c has been used; the rest are ordered by expiry, with non-expiring
+        // ones last
         assert_eq!(credits.expires_at.len(), 3);
         assert!(credits.expires_at[0]
             .as_deref()
@@ -1697,7 +1737,7 @@ mod tests {
         let empty = parse_codex_reset_credits(br#"{"available_count":0,"credits":[]}"#, now);
         assert_eq!(empty.unwrap().expires_at.len(), 0);
         assert!(parse_codex_reset_credits(b"<html>", now).is_none());
-        // 新序列化的字段对旧缓存是可选的
+        // Newly serialized fields are optional for old caches
         let quota: SubscriptionQuota = serde_json::from_str(
             r#"{"tool":"codex","credentialStatus":"valid","credentialMessage":null,
                 "success":true,"tiers":[],"extraUsage":null,"error":null,"queriedAt":1}"#,
@@ -1713,7 +1753,7 @@ mod tests {
             let body: CodexUsageResponse = serde_json::from_str(raw).unwrap();
             body.credits.as_ref().and_then(parse_codex_credits_balance)
         };
-        // 实测形状：balance 是字符串
+        // Measured shape: balance is a string
         assert_eq!(
             parse(
                 r#"{"credits":{"has_credits":true,"unlimited":false,"overage_limit_reached":false,
@@ -1725,7 +1765,8 @@ mod tests {
             parse(r#"{"credits":{"has_credits":true,"unlimited":false,"balance":42.5}}"#),
             Some(42.5)
         );
-        // 0、不限量、没有、缺字段、形状不对：都不显示，也不让额度解析失败
+        // 0, unlimited, absent, missing field, wrong shape: none are shown, and none make quota
+        // parsing fail
         assert_eq!(
             parse(r#"{"credits":{"has_credits":true,"unlimited":false,"balance":"0"}}"#),
             None
@@ -1743,8 +1784,9 @@ mod tests {
         assert_eq!(parse(r#"{}"#), None);
     }
 
-    /// 和 codex-rs `compute_store_key` 同一算法：路径不存在时按原样算，存在时先规范化
-    /// （符号链接和它指向的目录是同一个账户）。
+    /// Same algorithm as codex-rs `compute_store_key`: computed on the path as is when it does not
+    /// exist, and canonicalized first when it does (a symlink and the directory it points to are
+    /// the same account).
     #[cfg(target_os = "macos")]
     #[test]
     fn codex_keychain_account_matches_codex() {
@@ -1779,14 +1821,15 @@ mod tests {
             })),
             CredentialStatus::RefreshPending
         ));
-        // 旧版凭据没有刷新令牌的过期时间：有刷新令牌就按能刷新算。
+        // Old credentials have no expiry time for the refresh token: having a refresh token
+        // counts as being able to refresh.
         assert!(matches!(
             status(serde_json::json!({
                 "accessToken": "a", "expiresAt": past, "refreshToken": "r"
             })),
             CredentialStatus::RefreshPending
         ));
-        // 刷新令牌也过期了 / 根本没有：真的要重新登录。
+        // The refresh token has expired too / does not exist at all: a re-login is really needed.
         assert!(matches!(
             status(serde_json::json!({
                 "accessToken": "a", "expiresAt": past,
@@ -1868,7 +1911,7 @@ mod tests {
         assert_eq!(tier.name, TIER_SEVEN_DAY_FABLE);
         assert_eq!(tier.utilization, 37.5);
         assert_eq!(tier.resets_at.as_deref(), Some("2026-09-12T00:00:00Z"));
-        // 前端与缓存使用同一份 camelCase 数据，无需额外字段。
+        // The frontend and the cache use the same camelCase data, with no extra fields needed.
         let serialized = serde_json::to_value(&quota).unwrap();
         assert_eq!(serialized["tiers"][2]["resetsAt"], "2026-09-12T00:00:00Z");
     }
@@ -1956,13 +1999,15 @@ mod tests {
 
     #[test]
     fn window_seconds_map_to_expected_tier_names() {
-        // 官方特例窗口
+        // Official special-case window
         assert_eq!(window_seconds_to_tier_name(18000), TIER_FIVE_HOUR);
         assert_eq!(window_seconds_to_tier_name(604800), TIER_SEVEN_DAY);
-        // Codex 免费方案的次要窗口是 30 天（30 * 24 * 3600 = 2_592_000 秒）。
-        // 前端 TIER_I18N_KEYS 与 tray 月分组都需要认得 "30_day"，见 #3651。
+        // The secondary window of the Codex free plan is 30 days (30 * 24 * 3600 = 2_592_000
+        // seconds).
+        // Both the frontend TIER_I18N_KEYS and the tray's monthly group need to recognize
+        // "30_day", see #3651.
         assert_eq!(window_seconds_to_tier_name(2_592_000), TIER_THIRTY_DAY);
-        // 其他窗口按小时/天回退命名
+        // Other windows are named by the hour/day fallback
         assert_eq!(window_seconds_to_tier_name(3600), "1_hour");
         assert_eq!(window_seconds_to_tier_name(86400), "1_day");
     }

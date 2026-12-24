@@ -2,14 +2,18 @@ const isRecord = (value: unknown): value is Record<string, unknown> =>
   typeof value === "object" && value !== null && !Array.isArray(value);
 
 /**
- * auto mode 的服务端检查只有官方端点支持，经网关时 Claude Code 每个会话都会弹一次需要
- * 确认的提示；设成 "0" 改用 Claude Code 自己的检查，提示不再出现。
+ * The server-side check of auto mode is only supported by the official
+ * endpoint; through a gateway, Claude Code pops up a notice needing
+ * confirmation in every session. Set to "0" to use Claude Code's own check
+ * instead, and the notice no longer appears.
  */
 export const CLAUDE_AUTO_MODE_SERVER_ENV = "CLAUDE_CODE_AUTO_MODE_SERVER";
 
 /**
- * 新增 Claude 供应商时补上网关默认值：除官方和云服务商（Bedrock、Vertex 直连，服务端
- * 检查随平台上线）外，默认关掉 auto mode 的服务端检查。预设自己写了的以预设为准。
+ * Fill in the gateway default when adding a Claude provider: except for
+ * official and cloud providers (Bedrock, Vertex direct, where the server-side
+ * check ships with the platform), turn off the server-side check of auto mode
+ * by default. A preset that writes it itself takes precedence.
  */
 export function withClaudeGatewayDefaults(
   fields: Record<string, unknown>,
@@ -26,9 +30,11 @@ export function withClaudeGatewayDefaults(
 }
 
 /**
- * 新增 Claude 供应商时，把预设的字段（只有关键字段和独有字段）套在当前 live 上显示，
- * 和切过去之后的结果一致：预设的顶层键、`env` 键覆盖 live 的同名键，其余保持 live 的
- * 内容和顺序。关键字段怎么认由后端决定，这里只做覆盖。
+ * When adding a Claude provider, lay the preset's fields (only key fields and
+ * exclusive fields) over the current live for display, matching the result
+ * after switching: the preset's top-level keys and `env` keys override the
+ * same-named keys of live, and the rest keeps live's content and order. How key
+ * fields are recognized is decided by the backend; this only does the overlay.
  */
 export function overlayClaudeProviderFields(
   base: Record<string, unknown>,

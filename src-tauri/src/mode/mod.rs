@@ -1,5 +1,5 @@
-//! 客户端文件的设备本地状态（`live-state.json`）、直连 / 代理两种模式，以及多文件操作
-//! 的写前意图和崩溃恢复。
+//! Device-local state of client files (`live-state.json`), the direct / proxy modes, and the
+//! pre-write intent and crash recovery of multi-file operations.
 
 pub mod contract;
 pub mod controller;

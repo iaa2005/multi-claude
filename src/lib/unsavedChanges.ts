@@ -2,22 +2,25 @@ import { useCallback, useEffect, useRef } from "react";
 import type { SyntheticEvent } from "react";
 
 /**
- * 整页编辑器的「未保存改动」登记。
+ * "Unsaved changes" registration of full-page editors.
  *
- * 编辑器只盖住内容区，侧栏、托盘、⌘, 仍能离开当前页，离开会卸载编辑器、丢掉草稿。
- * 编辑器把用户动过表单登记在这里，外壳的导航入口离开前先问一句。
- * 保存成功或关闭后编辑器卸载，登记随之撤销。
+ * The editor covers only the content area; the sidebar, tray and ⌘, can still
+ * leave the current page, which unmounts the editor and discards the draft. The
+ * editor registers here that the user touched the form, and the shell's
+ * navigation entries ask first before leaving. After a successful save or close
+ * the editor unmounts and the registration is withdrawn.
  */
 const dirtyEditors = new Set<object>();
 
 export const hasUnsavedChanges = () => dirtyEditors.size > 0;
 
-/** 用户确认放弃后清空登记，随后的导航不再重复询问 */
+/** Clear the registration after the user confirms discarding, so later navigation does not ask again */
 export const discardUnsavedChanges = () => dirtyEditors.clear();
 
 /**
- * 这些控件被点一下就算改了：勾选、开关、单选、下拉选项、分段按钮。
- * 只切换显示的控件（显示密钥、表单 / JSON）放在 `data-unsaved-ignore` 里排除。
+ * These controls count as a change once clicked: checkboxes, switches, radios,
+ * dropdown options, segmented buttons. Controls that only toggle display (show
+ * key, form / JSON) are excluded by placing them in `data-unsaved-ignore`.
  */
 const EDIT_CONTROL_SELECTOR = [
   '[role="checkbox"]',
@@ -30,9 +33,11 @@ const EDIT_CONTROL_SELECTOR = [
 ].join(",");
 
 /**
- * 挂到编辑器内容区：文字输入、原生选择变化、以及点到上面那些控件时登记为有未保存改动。
- * React 的合成事件沿组件树冒泡，渲染到 body 的下拉选项也能收到。
- * `enabled` 为 false 时不登记（例如新增供应商还在选预设）。
+ * Attached to the editor content area: registers unsaved changes on text input,
+ * native select changes and clicks on the controls above. React synthetic
+ * events bubble along the component tree, so dropdown options rendered into
+ * body are received too. When `enabled` is false nothing is registered (e.g.
+ * adding a provider while still choosing a preset).
  */
 export function useUnsavedChangesTracker(enabled = true) {
   const token = useRef({}).current;

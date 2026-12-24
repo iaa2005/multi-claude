@@ -14,10 +14,14 @@ import type {
 } from "./quotaRules";
 
 /**
- * 一行写不下的额度（存下了好几次重置）：整行（卡片上是那一段）是按钮，点开逐条列出明细
- * （每一次的到期日，同一天到期的并成一条）。授权中心、卡片额度列和展开的额度条共用。
+ * Quota that doesn't fit on one line (several stored resets): the whole line
+ * (that segment on a card) is a button that opens to list the details one by
+ * one (the expiry date of each, same-day expiries merged into one). Shared by
+ * the auth center, the card quota column and the expanded quota bar.
  *
- * `className` 给按钮，用调用方原来那一行的排版；左右各外扩 4px 留出悬停底色，文字不挪位。
+ * `className` goes to the button, using the layout of the caller's original
+ * line; it extends 4px on each side to leave room for the hover background
+ * without moving the text.
  */
 export function QuotaBreakdownRow({
   line,
@@ -29,7 +33,7 @@ export function QuotaBreakdownRow({
   line: QuotaLine;
   breakdown: QuotaBreakdown;
   className?: string;
-  /** 弹窗和按钮哪边对齐：卡片额度列靠右，用 end */
+  /** Which side of the button the popup aligns with: the card quota column is on the right, so use end */
   align?: "start" | "end";
   children: ReactNode;
 }) {
@@ -39,7 +43,7 @@ export function QuotaBreakdownRow({
         <button
           type="button"
           aria-label={breakdown.openLabel}
-          // 卡片上别让点击冒到卡片
+          // On cards, don't let the click bubble to the card
           onClick={(event) => event.stopPropagation()}
           className={cn(
             className,
@@ -73,7 +77,7 @@ export function QuotaBreakdownRow({
   );
 }
 
-/** 跟在说明文字后面的 ⌄，点开时翻过来 */
+/** The ⌄ after the description text, flipped when open */
 export function QuotaBreakdownChevron() {
   return (
     <ChevronDown

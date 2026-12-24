@@ -83,7 +83,7 @@ export function EnvWarningBanner({
         closeButton: true,
       });
 
-      // 清空选择并通知父组件
+      // Clear the selection and notify the parent component
       setSelectedConflicts(new Set());
       onDeleted();
     } catch (error) {

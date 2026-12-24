@@ -166,7 +166,8 @@ function App() {
   const [settingsSection, setSettingsSection] =
     useState<SettingsSection>("general");
   const [appConfigScrollTarget, setAppConfigScrollTarget] = useState<AppId>();
-  // 进设置前停留的页面：设置目录里的「← 返回」回到这里
+  // The page you were on before entering settings: the "← 返回" (Back) in the
+  // settings directory returns here
   const settingsReturnViewRef = useRef<View>("providers");
   const [openclawConfigTab, setOpenclawConfigTab] =
     useState<OpenClawConfigTab>("env");
@@ -174,13 +175,16 @@ function App() {
     PROMPT_APP_IDS.includes(sharedFeatureApp) ? sharedFeatureApp : "claude",
   );
   const [isAddOpen, setIsAddOpen] = useState(false);
-  // 供应商搜索面板：页头按钮和 ⌘F 都能打开；换应用或离开供应商页就收起
+  // Provider search panel: opened by both the header button and ⌘F; collapsed
+  // when changing app or leaving the provider page
   const [providerSearchOpen, setProviderSearchOpen] = useState(false);
   useEffect(() => {
     setProviderSearchOpen(false);
   }, [activeApp, currentView]);
-  // 供应商页顶部正在看的那格（直连 / 路由 / 聚合），由 SwitchModePanel 报上来。打开新增、
-  // 编辑时记下当时那格，表单按它选布局：在聚合那格打开就是聚合的简化表单。
+  // The tab currently viewed at the top of the provider page (direct / routing
+  // / aggregation), reported by SwitchModePanel. The tab at the time of opening
+  // add or edit is recorded, and the form picks its layout from it: opened in
+  // the aggregation tab, it is the simplified aggregation form.
   const [providerModeView, setProviderModeView] = useState<{
     app: AppId;
     view: AppMode;
@@ -190,7 +194,8 @@ function App() {
     (app: AppId, view: AppMode) => setProviderModeView({ app, view }),
     [],
   );
-  // 托盘里点了直连下需要路由的那家：打开应用页后弹「需要路由」对话框
+  // A provider that requires routing was clicked in the tray while in direct
+  // mode: after opening the app page, show the "需要路由" (routing required) dialog
   const [trayNeedsRoute, setTrayNeedsRoute] = useState<{
     app: AppId;
     providerId: string;
@@ -205,7 +210,8 @@ function App() {
   }, [currentView]);
 
   const { data: settingsData } = useSettingsQuery();
-  // Windows 一律去掉系统标题栏，用页头里的应用内窗口按钮；Linux 由设置决定
+  // On Windows the system title bar is always removed and the in-app window
+  // buttons in the header are used; on Linux the setting decides
   const useAppWindowControls =
     isWindows() || (isLinux() && (settingsData?.useAppWindowControls ?? false));
   const visibleApps = useMemo<VisibleApps>(
@@ -226,7 +232,9 @@ function App() {
     }
   }, [visibleApps, activeApp]);
 
-  // 启动后把其他可见应用的供应商列表预取进缓存：第一次切过去直接有数据，不先画骨架
+  // After startup, prefetch the provider lists of the other visible apps into
+  // the cache: the first switch over has data right away without drawing a
+  // skeleton first
   const providersPrefetchedRef = useRef(false);
   useEffect(() => {
     if (!settingsData || providersPrefetchedRef.current) return;
@@ -238,7 +246,9 @@ function App() {
     }
   }, [settingsData, visibleApps, activeApp, queryClient]);
 
-  // 「启动时检查应用更新」（默认关）：打开了才在后台查一次，查到新版本侧栏「应用」上出现圆点
+  // "启动时检查应用更新" (check for app updates at startup, off by default): only when
+  // on is a check run once in the background; if a new version is found, a dot
+  // appears on "应用" (Apps) in the sidebar
   const checkToolUpdatesOnStartup =
     settingsData?.checkToolUpdatesOnStartup ?? false;
   const toolUpdatesAvailable = useToolUpdatesAvailable();
@@ -249,7 +259,8 @@ function App() {
     void checkToolUpdatesInBackground();
   }, [checkToolUpdatesOnStartup]);
 
-  // 启动时没能接上路由 / 聚合、已退回直连的应用：在对应的应用页提示一次并给「重试」
+  // Apps that failed to attach to routing / aggregation at startup and fell
+  // back to direct: notify once on the corresponding app page with "重试" (retry)
   const [startupFailures, setStartupFailures] = useState<
     StartupAttachFailure[]
   >([]);
@@ -262,7 +273,8 @@ function App() {
       .catch(() => undefined);
   }, []);
 
-  // 应用专属页（工作区、记忆…）只属于它的应用；换了应用就回到供应商页
+  // App-specific pages (workspace, memory, ...) belong only to their app;
+  // changing app returns to the provider page
   useEffect(() => {
     if (isAppPage(currentView) && !appPageBelongsTo(currentView, activeApp)) {
       setCurrentView("providers");
@@ -301,7 +313,8 @@ function App() {
 
   const { isRunning: isProxyRunning, takeoverStatus } = useProxyStatus();
   const proxyAppId = isProxyAppId(activeApp) ? activeApp : null;
-  // 换了应用、新面板还没报上来时为 undefined：表单按应用实际生效的模式
+  // undefined when the app has changed and the new panel hasn't reported yet:
+  // the form follows the mode actually in effect for the app
   const currentModeView =
     providerModeView?.app === activeApp ? providerModeView.view : undefined;
   const openAddProvider = (modeView: AppMode | undefined) => {
@@ -441,8 +454,10 @@ function App() {
     }
   });
 
-  // 应用项目后刷新相关缓存（providers 由既有 provider-switched 监听承接；
-  // proxy 状态由后端直接改 DB，不走 mutation，必须显式刷新）
+  // Refresh the related caches after applying a project (providers are handled
+  // by the existing provider-switched listener; proxy state is changed directly
+  // in the DB by the backend without going through a mutation, so it must be
+  // refreshed explicitly)
   useTauriEvent("profile-applied", async () => {
     await queryClient.invalidateQueries({ queryKey: ["profiles"] });
     await queryClient.invalidateQueries({ queryKey: ["mcp", "all"] });
@@ -502,7 +517,8 @@ function App() {
   );
 
   useEffect(() => {
-    // settingsData 未加载时跳过，避免用 fallback false 覆盖 Rust 侧已设好的装饰状态
+    // Skip while settingsData isn't loaded, so the false fallback doesn't
+    // override the decoration state already set on the Rust side
     if (!settingsData) return;
 
     const syncWindowDecorations = async () => {
@@ -628,18 +644,23 @@ function App() {
     currentViewRef.current = currentView;
   }, [currentView]);
 
-  // ─── 导航 ───────────────────────────────────────────────────────────────
-  // MCP / Skills / 提示词在进行中的操作会锁住导航（卸载面板会丢掉进行中的状态）
+  // ─── Navigation
+  // ───────────────────────────────────────────────────────────────
+  // Operations in progress on MCP / Skills / Prompts lock navigation
+  // (unmounting the panel would lose the in-progress state)
 
-  // 添加 / 编辑 / 用量脚本面板只盖住内容区，侧栏还能点。离开当前页就把它们关掉：
-  // 面板的 appId 跟着 activeApp 走，开着切应用会把 A 应用的供应商保存进 B 应用
+  // The add / edit / usage script panels only cover the content area, so the
+  // sidebar is still clickable. Close them when leaving the current page: the
+  // panel's appId follows activeApp, and switching apps while it is open would
+  // save app A's provider into app B
   const closeProviderPanels = () => {
     setIsAddOpen(false);
     setEditingProvider(null);
     setUsageProvider(null);
   };
 
-  // 整页编辑器里有未保存的修改：先确认，确认放弃后再执行这次导航
+  // There are unsaved changes in the full-page editor: confirm first, and
+  // perform this navigation only after discarding is confirmed
   const [pendingLeave, setPendingLeave] = useState<(() => void) | null>(null);
   const confirmLeave = (proceed: () => void) => {
     if (!hasUnsavedChanges()) return false;
@@ -681,12 +702,14 @@ function App() {
       return;
     }
     if (managementBusyRef.current) return;
-    // 再点当前页不会离开：不弹确认，也不能清掉编辑页的未保存登记
+    // Clicking the current page again doesn't leave it: don't show the
+    // confirmation, and don't clear the editor page's unsaved registration
+    // either
     if (currentViewRef.current === page) return;
     if (confirmLeave(() => openPage(page))) return;
     closeProviderPanels();
     if (page === "prompts" && currentViewRef.current !== "prompts") {
-      // 提示词页默认选中侧栏里最后选的那个应用
+      // The prompts page selects by default the app last chosen in the sidebar
       setPromptsApp(
         PROMPT_APP_IDS.includes(sharedFeatureApp) ? sharedFeatureApp : "claude",
       );
@@ -703,7 +726,8 @@ function App() {
       }
       if (!navigation.app) return;
       selectApp(navigation.app);
-      // 托盘先换应用：新应用那格还没报上来，按它实际生效的模式
+      // The tray changes app first: the new app's tab hasn't been reported yet,
+      // so go by the mode actually in effect for it
       if (navigation.intent === "add") openAddProvider(undefined);
       if (navigation.intent === "needsRoute" && navigation.providerId) {
         setTrayNeedsRoute({
@@ -716,9 +740,11 @@ function App() {
     if (managementBusyRef.current || !confirmLeave(navigate)) navigate();
   });
 
-  // 侧栏、⌘K 进用量统计看全部应用；只有应用页 ⋯ 进来时带应用筛选
+  // Entering usage statistics from the sidebar or ⌘K shows all apps; only entry
+  // from an app page's ⋯ carries an app filter
   const openPageFromNav = (page: GlobalPage | "settings") => {
-    // 「设置」上的绿点说的是 MultiClaude 有新版本，点进去直接到「关于」里的更新按钮
+    // The green dot on "设置" (Settings) means MultiClaude has a new version;
+    // clicking goes straight to the update button in "关于" (About)
     if (page === "settings" && hasUpdate) {
       openSettings("about");
       return;
@@ -854,7 +880,8 @@ function App() {
       try {
         await deleteProvider(provider.id);
       } catch {
-        // useDeleteProviderMutation 的 onError 已经弹了错误 toast；确认框照样关掉
+        // onError of useDeleteProviderMutation already showed an error toast;
+        // close the confirmation dialog anyway
       }
     }
     setConfirmAction(null);
@@ -917,7 +944,7 @@ function App() {
       settingsConfig: deepClone(provider.settingsConfig),
       websiteUrl: provider.websiteUrl,
       category: provider.category,
-      sortIndex: newSortIndex, // 复制原 sortIndex + 1
+      sortIndex: newSortIndex, // Copy the original sortIndex + 1
       meta: provider.meta ? deepClone(provider.meta) : undefined,
       icon: provider.icon,
       iconColor: provider.iconColor,
@@ -1006,7 +1033,7 @@ function App() {
               defaultValue: "排序更新失败",
             }),
           );
-          return; // 如果排序更新失败，不继续添加
+          return; // If updating the order fails, don't go on to add
         }
       }
     }
@@ -1099,9 +1126,10 @@ function App() {
     }
   };
 
-  // ─── 应用页 ─────────────────────────────────────────────────────────────
+  // ─── App page ─────────────────────────────────────────────────────────────
 
-  // 应用页 ⋯ →「查看此应用的用量」：带上这个应用的筛选（Claude Desktop 的流量并在 Claude 里）
+  // App page ⋯ → "查看此应用的用量" (view this app's usage): carry this app's filter
+  // (Claude Desktop traffic is merged into Claude)
   const usageAppOf = (app: AppId): AppTypeFilter | null => {
     const type = app === "claude-desktop" ? "claude" : app;
     return (KNOWN_APP_TYPES as ReadonlyArray<string>).includes(type)
@@ -1229,8 +1257,10 @@ function App() {
     />
   );
 
-  // OpenClaw / Hermes 没有模式 tab，那一行放它们自己的页面导航。
-  // 换整块内容的是页面导航，用下划线页签；分段控件只留给模式和页内筛选。
+  // OpenClaw / Hermes have no mode tabs, so that row holds their own page
+  // navigation.
+  // What swaps the whole content block is page navigation, using underlined
+  // tabs; segmented controls are reserved for modes and in-page filters.
   const renderAppSegments = () => {
     if (activeApp === "openclaw") {
       return (
@@ -1380,7 +1410,7 @@ function App() {
         case "openclawConfig":
           return (
             <>
-              {/* 二级页签：小一号、不画整行底线，挂在一级页签下面 */}
+              {/* Second-level tabs: one size smaller, without a full-width baseline, hung under the first-level tabs */}
               <div className="shrink-0 px-6 pt-1">
                 <PageTabs
                   size="sm"
@@ -1438,7 +1468,8 @@ function App() {
     );
   };
 
-  // ─── 全局页 ─────────────────────────────────────────────────────────────
+  // ─── Global pages
+  // ─────────────────────────────────────────────────────────────
 
   const renderGlobalPage = () => {
     switch (currentView) {
@@ -1485,7 +1516,8 @@ function App() {
         );
       case "skills":
       case "skillsDiscovery":
-        // 「已安装 / 发现」合成一页；旧的 skillsDiscovery 视图直接打开「发现」段
+        // "已安装 / 发现" (Installed / Discover) merged into one page; the old
+        // skillsDiscovery view opens the "发现" (Discover) section directly
         return (
           <UnifiedSkillsPanel
             initialView={
@@ -1511,7 +1543,8 @@ function App() {
           </div>
         );
       case "sessions":
-        // 页头（含 ⋯ 菜单）由会话页自己画：菜单里的操作都在页面状态里
+        // The header (including the ⋯ menu) is drawn by the session page
+        // itself: the menu's actions all live in page state
         return (
           <SessionManagerPage
             key={sharedFeatureApp}
@@ -1653,7 +1686,8 @@ function App() {
             : t("confirm.deleteProvider")
         }
         message={confirmActionMessage}
-        // 「移除」只是从应用配置里拿掉、MultiClaude 里还留着，可以再加回去，不用红色
+        // "移除" (Remove) only takes it out of the app config; it remains in
+        // MultiClaude and can be added back, so don't use red
         variant={confirmAction?.action === "remove" ? "info" : "destructive"}
         onConfirm={() => void handleConfirmAction()}
         onCancel={() => setConfirmAction(null)}

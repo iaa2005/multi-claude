@@ -23,14 +23,14 @@ interface UsageDataSourcesSheetProps {
   onOpenChange: (open: boolean) => void;
   sessionAutoSyncEnabled: boolean;
   onSessionAutoSyncEnabledChange?: (next: boolean) => void;
-  /** 「刚刚同步」「N 分钟前同步」；还没手动同步过时为空 */
+  /** 「刚刚同步」 (Just synced) / 「N 分钟前同步」 (synced N minutes ago); empty when there has been no manual sync yet */
   syncedLabel?: string;
   syncing: boolean;
   onSyncNow: () => void;
-  /** 打开设置 → 本地路由（「记录请求用量」开关在那里） */
+  /** Open Settings → Local routing (the 「记录请求用量」 (Record request usage) toggle is there) */
   onOpenRoutingSettings?: () => void;
   rebuildingCodex: boolean;
-  /** 只负责打开确认框；确认框里写清后果 */
+  /** Only opens the confirmation dialog; the dialog spells out the consequences */
   onRebuildCodex: () => void;
 }
 
@@ -80,7 +80,7 @@ function LoggingStatus() {
   );
 }
 
-/** 「数据来源」抽屉（v7 S6）：会话日志扫描、路由请求日志（只读）、Codex 用量维护。 */
+/** 「数据来源」 (Data sources) drawer (v7 S6): session log scanning, routing request log (read-only), Codex usage maintenance. */
 export function UsageDataSourcesSheet({
   open,
   onOpenChange,

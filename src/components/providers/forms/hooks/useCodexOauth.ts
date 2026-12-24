@@ -1,9 +1,10 @@
 import { useManagedAuth } from "./useManagedAuth";
 
 /**
- * Codex OAuth (ChatGPT Plus/Pro) 认证 hook
+ * Codex OAuth (ChatGPT Plus/Pro) authentication hook
  *
- * 复用通用 useManagedAuth，仅指定 provider 为 "codex_oauth"
+ * Reuses the generic useManagedAuth, only specifying "codex_oauth" as the
+ * provider
  */
 export function useCodexOauth() {
   return useManagedAuth("codex_oauth");

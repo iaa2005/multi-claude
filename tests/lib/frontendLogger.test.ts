@@ -70,22 +70,24 @@ describe("frontendLogger", () => {
   });
 
   it("serializes object-shaped rejection reasons without exposing secrets", () => {
-    // 两层脱敏契约：
-    //  - 属性名一级：命中敏感名(含复数/数组/嵌套)整个值一律隐藏；
-    //  - 值一级：任意位置的“不透明密钥形状”按形状隐藏；
-    //  - 文本一级：序列化后 `"name":"value"` 的裸密钥由正则兜底。
+    // Two-level redaction contract:
+    //  - Property name level: when a sensitive name matches (including
+    //    plural/array/nested), the whole value is hidden;
+    //  - Value level: an "opaque secret shape" anywhere is hidden by shape;
+    //  - Text level: a bare secret in serialized `"name":"value"` is
+    //    backstopped by a regex.
     reportFrontendError("unhandledrejection", {
       code: 500,
-      message: "auth failed", // 良性文本保留(值含 "auth" 但非 name:value)
-      key: "short-secret", // 裸 key 标量(非不透明) → 属性名层
-      token: "object-secret", // 标量命名 → 属性名层
-      tokens: ["k-9f3a7c2b1e"], // 复数+数组(短值) → 属性名层(去尾 s + 整体隐藏)
-      auth: ["opaque-credential"], // 数组 → 属性名层
+      message: "auth failed", // Benign text is kept (the value contains "auth" but isn't name:value)
+      key: "short-secret", // Bare key scalar (not opaque) → property name level
+      token: "object-secret", // Scalar naming → property name level
+      tokens: ["k-9f3a7c2b1e"], // Plural + array (short values) → property name level (strip trailing s + hide the whole thing)
+      auth: ["opaque-credential"], // Array → property name level
       credential: "AIzaRealCredential123",
-      nested: { detail: "ghp_abcdef123456" }, // 非敏感名，靠不透明形状
-      values: ["eyJhbGciOiJIUzI1NiJ9.cGF5bG9hZA.c2lnbmF0dXJl"], // 数组内不透明形状
-      multiline: "line1\nsk-ant-api03-multiline-secret", // 串内不透明形状
-      session: { activeTab: "providers", scrollPos: 120 }, // 良性状态原样保留
+      nested: { detail: "ghp_abcdef123456" }, // Non-sensitive name, relies on the opaque shape
+      values: ["eyJhbGciOiJIUzI1NiJ9.cGF5bG9hZA.c2lnbmF0dXJl"], // Opaque shape inside an array
+      multiline: "line1\nsk-ant-api03-multiline-secret", // Opaque shape inside a string
+      session: { activeTab: "providers", scrollPos: 120 }, // Benign status is kept as is
     });
 
     const [message] = writeErrorLog.mock.calls[0];
@@ -110,7 +112,8 @@ describe("frontendLogger", () => {
   });
 
   it("applies property-level redaction to stringified-JSON rejection reasons", () => {
-    // 字符串形态的 JSON 不能只靠文本正则——数组/复数/裸标量字段会漏。
+    // JSON in string form can't rely on text regexes alone: array/plural/bare
+    // scalar fields would be missed.
     reportFrontendError(
       "unhandledrejection",
       '{"tokens":["k-9f3a7c2b1e"],"auth":["opaque-credential"],"key":"short-secret","keepMe":"visible"}',
@@ -134,8 +137,9 @@ describe("frontendLogger", () => {
   });
 
   it("applies property-level redaction to JSON wrapped in an Error message", () => {
-    // throw new Error(JSON.stringify(payload)) 会把凭据藏进 message，
-    // 而 error.stack 第一行原样吐出 message —— 必须先对 message 结构化脱敏。
+    // throw new Error(JSON.stringify(payload)) hides credentials in message,
+    // and the first line of error.stack spits message out verbatim: message
+    // must be structurally redacted first.
     reportFrontendError(
       "unhandledrejection",
       new Error(
@@ -152,7 +156,8 @@ describe("frontendLogger", () => {
   });
 
   it("omits oversized JSON error strings instead of leaking truncated fields", () => {
-    // 合法但超长的 JSON 若先截断再 parse，必成非法 JSON 而退回文本层，数组字段泄漏。
+    // Valid but very long JSON truncated before parsing inevitably becomes
+    // invalid JSON and falls back to the text level, leaking array fields.
     const padding = "x".repeat(20_000);
     reportFrontendError(
       "unhandledrejection",
@@ -177,8 +182,9 @@ describe("frontendLogger", () => {
   });
 
   it("redacts array credentials in prefix+JSON rejection strings", () => {
-    // 前缀 + JSON：`redactStructuredString` 的 startsWith 门被前缀挡掉，退回文本层。
-    // 文本层的容器正则必须在这个统一出口兜住 `"tokens":[...]`。
+    // Prefix + JSON: the startsWith gate of `redactStructuredString` is blocked
+    // by the prefix, falling back to the text level. The container regex at the
+    // text level must catch `"tokens":[...]` at this unified exit.
     reportFrontendError(
       "unhandledrejection",
       'Load failed: {"tokens":["ak_live_7f3d9b21c8e4"]}',
@@ -229,7 +235,9 @@ describe("frontendLogger", () => {
   });
 
   it("redacts container values only under sensitive keys", () => {
-    // 容器正则只对敏感键生效：普通数组/对象(items/config)与后缀含 key 的词(monkey)不误伤。
+    // The container regex only applies to sensitive keys: ordinary
+    // arrays/objects (items/config) and words with a key suffix (monkey) aren't
+    // wrongly affected.
     const redacted = redactFrontendLogText(
       '{"tokens":["k-secret-1"],"monkey":["visible-a"],"items":["visible-b"],"config":{"theme":"dark"}}',
     );
@@ -241,8 +249,10 @@ describe("frontendLogger", () => {
   });
 
   it("preserves native WebKit-style stack frames for JSON-wrapped errors", () => {
-    // macOS/Linux 的 WKWebView 用 `fn@file:line:col` 格式，且 stack 不含 message。
-    // 旧的 `/^\s+at\s/` 过滤会把整段栈丢掉；新实现须补脱敏头并保留原生栈。
+    // WKWebView on macOS/Linux uses the `fn@file:line:col` format, and stack
+    // doesn't include message. The old `/^\s+at\s/` filter would drop the whole
+    // stack; the new implementation must add a redacted header and keep the
+    // native stack.
     const err = new Error('{"tokens":["k-9f3a7c2b1e"]}');
     Object.defineProperty(err, "stack", {
       value:
@@ -254,13 +264,15 @@ describe("frontendLogger", () => {
 
     const [message] = writeErrorLog.mock.calls[0];
     expect(message).not.toContain("k-9f3a7c2b1e");
-    expect(message).toContain('"tokens":"[REDACTED]"'); // 脱敏 message 头
-    expect(message).toContain("handleClick@tauri://localhost"); // 原生栈帧保留
+    expect(message).toContain('"tokens":"[REDACTED]"'); // Redacted message header
+    expect(message).toContain("handleClick@tauri://localhost"); // Native stack frames are kept
     expect(message).toContain("dispatch@tauri://localhost");
   });
 
   it("replaces every occurrence of the raw message in a V8-style stack", () => {
-    // message 若在 stack 里出现多次(eval/匿名帧回显)，字面量替换必须全部换掉，零残留。
+    // If message appears several times in stack (echoed by eval/anonymous
+    // frames), the literal replacement must replace all of them, leaving zero
+    // residue.
     const err = new Error('{"tokens":["k-9f3a7c2b1e"]}');
     Object.defineProperty(err, "stack", {
       value:
@@ -273,7 +285,7 @@ describe("frontendLogger", () => {
 
     const [message] = writeErrorLog.mock.calls[0];
     expect(message).not.toContain("k-9f3a7c2b1e");
-    expect(message).toContain("at run (index.js:10:5)"); // 栈帧保留
+    expect(message).toContain("at run (index.js:10:5)"); // Stack frames are kept
   });
 
   it("redacts standalone secret shapes in ordinary error text", () => {

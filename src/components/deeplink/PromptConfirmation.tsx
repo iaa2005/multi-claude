@@ -10,7 +10,7 @@ export function PromptConfirmation({
   onEnableAfterImportChange,
 }: {
   request: DeepLinkImportRequest;
-  /** 导入后是否立即启用：用户在确认框里决定，链接里的 enabled 只是初始值 */
+  /** Whether to enable immediately after import: decided by the user in the confirmation dialog; the enabled in the link is only the initial value */
   enableAfterImport: boolean;
   onEnableAfterImportChange: (enabled: boolean) => void;
 }) {

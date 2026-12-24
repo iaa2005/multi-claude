@@ -5,7 +5,7 @@ export interface ProxyConfig {
   request_timeout: number;
   enable_logging: boolean;
   live_takeover_active?: boolean;
-  // 超时配置
+  // Timeout config
   streaming_first_byte_timeout: number;
   streaming_idle_timeout: number;
   non_streaming_timeout: number;
@@ -53,58 +53,63 @@ export interface ProxyTakeoverStatus {
   hermes: boolean;
 }
 
-/** 应用当前的连接方式。 */
+/** The app's current connection method. */
 export type AppMode = "direct" | "route" | "stack";
 
-/** 应用页模式行用的状态（后端 `get_app_mode`）。 */
+/** Status used by the mode row on the app page (backend `get_app_mode`). */
 export interface AppModeView {
   mode: AppMode;
-  /** 客户端文件指着代理（MultiClaude 运行时为真） */
+  /** The client files point at the proxy (true while MultiClaude is running) */
   attached: boolean;
-  /** 路由目标；直连模式下是上次路由的那家 */
+  /** Routing target; in direct mode, the one last routed to */
   routeProviderId: string | null;
-  /** 直连那家：直连时写进客户端的、回到直连时写回的 */
+  /** The direct provider: what is written into the client in direct mode and written back on returning to direct */
   directProviderId: string | null;
 }
 
-/** 启动时没能接上代理、已退回直连的应用。 */
+/** Apps that couldn't connect to the proxy at startup and have fallen back to direct. */
 export interface StartupAttachFailure {
   appType: string;
   stack: boolean;
   error: string;
 }
 
-/** Stack 模型：名单里的一家和它发布给客户端的模型 id。 */
+/** Stack model: a provider in the member list and the model ids it publishes to the client. */
 export interface ProxyStackMember {
   providerId: string;
   modelIds: string[];
-  /** 发布的模型明细。Codex 的模型由目录条目描述，这里为空。 */
+  /** Details of the published models. Codex's models are described by catalog entries, so this is empty. */
   models?: ProxyStackModel[];
-  /** 这家是默认那家（代理路由）：模型走默认路由，`modelIds` 等默认换到别家后才发布。 */
+  /** This provider is the default one (the proxy route): models go through the default route, and `modelIds` are published only after the default moves to another. */
   route: boolean;
 }
 
-/** Stack 里一家发布的一个模型。 */
+/** A model published by a provider in the Stack. */
 export interface ProxyStackModel {
-  /** 发布给客户端的 id（带保留前缀）。 */
+  /** The id published to the client (with the reserved prefix). */
   id: string;
-  /** 选择器里显示的名字：`<显示名>（<供应商名>）`。 */
+  /** Name shown in the selector: `<display name> (<provider name>)`. */
   displayName: string;
-  /** 发往上游的模型名。 */
+  /** Model name sent upstream. */
   upstream: string;
-  /** 1M 上下文能力。 */
+  /** 1M context capability. */
   supports1m: boolean;
-  /** 用户填写的窗口（token 数）。 */
+  /** The window filled in by the user (number of tokens). */
   contextWindow?: number;
-  /** 这个模型顶哪一档（`anthropicFamilyTier`）。只有 Claude Desktop 的聚合 id 带角色。 */
+  /** Which tier this model stands in for (`anthropicFamilyTier`). Only Claude Desktop's aggregation ids carry a role. */
   tier?: string;
 }
 
 /**
- * Codex Stack 模型客户端看不到或看不全：`routeOwnsCatalog` 路由供应商使用自己的模型目录文件，
- * Stack 模型不发布；官方做路由时官方模型列表暂未取到：`officialModelsBundled` 暂用 Codex
- * 自带的列表（可能缺账号专属的模型），`officialModelsUnavailable` Stack 模型暂不可用；
- * `officialModelsOutdated` 本机 Codex 太旧，拉到的官方列表里没有能选的模型。
+ * Codex Stack models that the client can't see or can't see in full:
+ * `routeOwnsCatalog` means the routed provider uses its own model catalog file
+ * and Stack models aren't published; when the official side is routed and the
+ * official model list hasn't been fetched yet: `officialModelsBundled`
+ * temporarily uses Codex's bundled list (account-specific models may be
+ * missing), `officialModelsUnavailable` means Stack models are unavailable for
+ * now;
+ * `officialModelsOutdated` means the local Codex is too old and the fetched
+ * official list has no selectable model.
  */
 export type ProxyStackNotice =
   | "routeOwnsCatalog"
@@ -113,8 +118,9 @@ export type ProxyStackNotice =
   | "officialModelsOutdated";
 
 /**
- * 官方模型列表没取到的原因（`officialModelsBundled` / `officialModelsUnavailable` 时）：先是官方
- * 列表的，不可用时再跟 Codex 自带列表的。
+ * Why the official model list wasn't obtained (with `officialModelsBundled` /
+ * `officialModelsUnavailable`): first that of the official list, followed by
+ * that of Codex's bundled list when it is unavailable.
  */
 export type ProxyStackNoticeReason =
   | "noLogin"
@@ -128,8 +134,10 @@ export type ProxyStackNoticeReason =
   | "nothingUsable";
 
 /**
- * 还在用旧模型列表的 Codex 客户端（它们只在启动时读模型目录）：`daemon` 是 `codex` 命令行连的
- * 托管守护进程，可以一键重启；`others` 是桌面版、编辑器插件，要用户自己彻底退出再开。
+ * Codex clients still using the old model list (they only read the model
+ * catalog at startup): `daemon` is the managed daemon the `codex` command line
+ * connects to, which can be restarted with one click; `others` are the desktop
+ * app and editor extensions, which the user must quit completely and reopen.
  */
 export interface CodexStaleClients {
   daemon: boolean;
@@ -137,28 +145,30 @@ export interface CodexStaleClients {
   /** File-store account changed after startup; the process may cache the old login. */
   auth?: boolean;
   /**
-   * 看不到桌面版、编辑器插件的进程（Windows）：`others` 只表示上次确认之后目录或登录变了，
-   * 不知道有没有开着。关掉提示时要告诉后端（`acknowledgeCodexStaleClients`）。
+   * Processes of the desktop app and editor extensions can't be seen (Windows):
+   * `others` only means the catalog or login changed since the last
+   * acknowledgement, without knowing whether any is open. The backend must be
+   * told when the notice is dismissed (`acknowledgeCodexStaleClients`).
    */
   unverified?: boolean;
 }
 
-/** Stack 模式的状态、名单和提示。 */
+/** Status, member list and notices of Stack mode. */
 export interface ProxyStack {
-  /** 在 Stack 模式（代理模式且 Stack 模式开着）。 */
+  /** In Stack mode (proxy mode with Stack mode on). */
   active: boolean;
   members: ProxyStackMember[];
   notice?: ProxyStackNotice;
   noticeReasons?: ProxyStackNoticeReason[];
   staleClients?: CodexStaleClients;
-  /** `staleClients` 对应的目录和登录：关掉提示后这个值变了（同一个供应商上又改了目录），重新显示。 */
+  /** The catalog and login that `staleClients` corresponds to: if this value changes after the notice is dismissed (the catalog was changed again on the same provider), show it again. */
   staleRevision?: string;
 }
 
-/** 重启 Codex 守护进程的结果：`notRunning` 表示它没在运行，什么都没做。 */
+/** Result of restarting the Codex daemon: `notRunning` means it wasn't running and nothing was done. */
 export type CodexDaemonRestartOutcome = "restarted" | "notRunning";
 
-/** 增删 Stack 模型失败。`partial` 为真：已部分写入，下次操作或重启 MultiClaude 时补完。 */
+/** Adding or removing a Stack model failed. `partial` true: partially written, to be completed on the next operation or after restarting MultiClaude. */
 export interface ProxyStackWriteError {
   partial: boolean;
   message: string;
@@ -175,7 +185,7 @@ export interface ProviderHealth {
   updated_at: string;
 }
 
-// 熔断器相关类型
+// Circuit breaker related types
 export interface CircuitBreakerConfig {
   failureThreshold: number;
   successThreshold: number;
@@ -194,7 +204,7 @@ export interface CircuitBreakerStats {
   failedRequests: number;
 }
 
-// 供应商健康状态枚举
+// Provider health status enum
 export enum ProviderHealthStatus {
   Healthy = "healthy",
   Degraded = "degraded",
@@ -202,7 +212,7 @@ export enum ProviderHealthStatus {
   Unknown = "unknown",
 }
 
-// 扩展 ProviderHealth 以包含前端计算的状态
+// Extends ProviderHealth to include the status computed by the frontend
 export interface ProviderHealthWithStatus extends ProviderHealth {
   status: ProviderHealthStatus;
   circuitState?: CircuitState;
@@ -220,7 +230,7 @@ export interface ProxyUsageRecord {
   timestamp: string;
 }
 
-// 故障转移队列条目
+// Failover queue entry
 export interface FailoverQueueItem {
   providerId: string;
   providerName: string;
@@ -228,7 +238,7 @@ export interface FailoverQueueItem {
   sortIndex?: number;
 }
 
-// 全局代理配置（统一字段，三行镜像）
+// Global proxy config (unified fields, mirrored in three rows)
 export interface GlobalProxyConfig {
   proxyEnabled: boolean;
   listenAddress: string;
@@ -236,7 +246,7 @@ export interface GlobalProxyConfig {
   enableLogging: boolean;
 }
 
-// 应用级代理配置（每个 app 独立）
+// App-level proxy config (independent per app)
 export interface AppProxyConfig {
   appType: string;
   enabled: boolean;

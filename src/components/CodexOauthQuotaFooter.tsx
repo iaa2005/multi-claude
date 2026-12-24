@@ -7,16 +7,18 @@ import { useQuotaDisplay } from "@/components/quota/useQuotaDisplay";
 interface CodexOauthQuotaFooterProps {
   meta?: ProviderMeta;
   inline?: boolean;
-  /** 是否为当前激活的供应商 */
+  /** Whether it is the currently active provider */
   isCurrent?: boolean;
   autoQueryInterval?: number;
 }
 
 /**
- * Codex OAuth (ChatGPT Plus/Pro 反代) 订阅额度 footer
+ * Codex OAuth (ChatGPT Plus/Pro reverse proxy) subscription quota footer
  *
- * 复用 SubscriptionQuotaView 的全部渲染逻辑（5 状态 × inline/expanded）。
- * 数据源切换为 cc-switch 自管的 OAuth token 而非 Codex CLI 凭据。
+ * Reuses all the rendering logic of SubscriptionQuotaView (5 states ×
+ * inline/expanded).
+ * The data source is switched to the OAuth token managed by cc-switch instead
+ * of Codex CLI credentials.
  */
 const CodexOauthQuotaFooter: React.FC<CodexOauthQuotaFooterProps> = ({
   meta,

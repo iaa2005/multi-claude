@@ -1,6 +1,6 @@
-//! Schema 定义和迁移
+//! Schema definition and migrations
 //!
-//! 负责数据库表结构的创建和版本迁移。
+//! Responsible for creating the database table structure and for version migrations.
 
 use super::{lock_conn, Database, SCHEMA_VERSION};
 use crate::error::AppError;
@@ -14,15 +14,15 @@ struct LegacySkillMigrationRow {
 }
 
 impl Database {
-    /// 创建所有数据库表
+    /// Create all database tables
     pub(crate) fn create_tables(&self) -> Result<(), AppError> {
         let conn = lock_conn!(self.conn);
         Self::create_tables_on_conn(&conn)
     }
 
-    /// 在指定连接上创建表（供迁移和测试使用）
+    /// Create the tables on the given connection (used by migrations and tests)
     pub(crate) fn create_tables_on_conn(conn: &Connection) -> Result<(), AppError> {
-        // 1. Providers 表
+        // 1. Providers table
         conn.execute(
             "CREATE TABLE IF NOT EXISTS providers (
                 id TEXT NOT NULL,
@@ -45,7 +45,7 @@ impl Database {
         )
         .map_err(|e| AppError::Database(e.to_string()))?;
 
-        // 2. Provider Endpoints 表
+        // 2. Provider Endpoints table
         conn.execute(
             "CREATE TABLE IF NOT EXISTS provider_endpoints (
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -59,7 +59,7 @@ impl Database {
         )
         .map_err(|e| AppError::Database(e.to_string()))?;
 
-        // 3. MCP Servers 表
+        // 3. MCP Servers table
         conn.execute(
             "CREATE TABLE IF NOT EXISTS mcp_servers (
             id TEXT PRIMARY KEY, name TEXT NOT NULL, server_config TEXT NOT NULL,
@@ -75,14 +75,14 @@ impl Database {
         )
         .map_err(|e| AppError::Database(e.to_string()))?;
 
-        // 4. Prompts 表
+        // 4. Prompts table
         conn.execute("CREATE TABLE IF NOT EXISTS prompts (
             id TEXT NOT NULL, app_type TEXT NOT NULL, name TEXT NOT NULL, content TEXT NOT NULL,
             description TEXT, enabled BOOLEAN NOT NULL DEFAULT 1, created_at INTEGER, updated_at INTEGER,
             PRIMARY KEY (id, app_type)
         )", []).map_err(|e| AppError::Database(e.to_string()))?;
 
-        // 5. Skills 表（v3.10.0+ 统一结构）
+        // 5. Skills table (unified structure since v3.10.0+)
         conn.execute(
             "CREATE TABLE IF NOT EXISTS skills (
             id TEXT PRIMARY KEY,
@@ -108,7 +108,7 @@ impl Database {
         )
         .map_err(|e| AppError::Database(e.to_string()))?;
 
-        // 6. Skill Repos 表
+        // 6. Skill Repos table
         conn.execute(
             "CREATE TABLE IF NOT EXISTS skill_repos (
             owner TEXT NOT NULL, name TEXT NOT NULL, branch TEXT NOT NULL DEFAULT 'main',
@@ -118,14 +118,14 @@ impl Database {
         )
         .map_err(|e| AppError::Database(e.to_string()))?;
 
-        // 7. Settings 表
+        // 7. Settings table
         conn.execute(
             "CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT)",
             [],
         )
         .map_err(|e| AppError::Database(e.to_string()))?;
 
-        // 8. Proxy Config 表（三行结构，app_type 主键）
+        // 8. Proxy Config table (three-row structure, app_type as primary key)
         conn.execute("CREATE TABLE IF NOT EXISTS proxy_config (
             app_type TEXT PRIMARY KEY CHECK (app_type IN ('claude','codex','gemini','grokbuild')),
             proxy_enabled INTEGER NOT NULL DEFAULT 0, listen_address TEXT NOT NULL DEFAULT '127.0.0.1',
@@ -141,11 +141,13 @@ impl Database {
             created_at TEXT NOT NULL DEFAULT (datetime('now')), updated_at TEXT NOT NULL DEFAULT (datetime('now'))
         )", []).map_err(|e| AppError::Database(e.to_string()))?;
 
-        // 初始化三行数据（每应用不同默认值）
+        // Initialize the three rows of data (different defaults per app)
         //
-        // 兼容旧数据库：
-        // - 老版本 proxy_config 是单例表（没有 app_type 列），此时不能执行三行 seed insert；
-        // - 旧表会在 apply_schema_migrations() 中迁移为三行结构后再插入。
+        // Compatibility with old databases:
+        // - In old versions proxy_config was a singleton table (no app_type column), so the
+        //   three-row seed insert cannot be run at this point;
+        // - The old table is migrated to the three-row structure in apply_schema_migrations(),
+        //   and the rows are inserted afterwards.
         if Self::has_column(conn, "proxy_config", "app_type")? {
             conn.execute(
                 "INSERT OR IGNORE INTO proxy_config (app_type, max_retries,
@@ -185,7 +187,7 @@ impl Database {
             .map_err(|e| AppError::Database(e.to_string()))?;
         }
 
-        // 9. Provider Health 表
+        // 9. Provider Health table
         conn.execute("CREATE TABLE IF NOT EXISTS provider_health (
             provider_id TEXT NOT NULL, app_type TEXT NOT NULL, is_healthy INTEGER NOT NULL DEFAULT 1,
             consecutive_failures INTEGER NOT NULL DEFAULT 0, last_success_at TEXT, last_failure_at TEXT,
@@ -194,9 +196,10 @@ impl Database {
             FOREIGN KEY (provider_id, app_type) REFERENCES providers(id, app_type) ON DELETE CASCADE
         )", []).map_err(|e| AppError::Database(e.to_string()))?;
 
-        // 10. Proxy Request Logs 表
-        // pricing_model = 写入时实际用于计价的模型名（pricing_model_source 解析结果），
-        // 回填按它重算；NULL 表示 v11 之前的历史行，'' 表示未计价的错误行。
+        // 10. Proxy Request Logs table
+        // pricing_model = the model name actually used for pricing at write time (the result of
+        // resolving pricing_model_source), and backfill recalculates from it; NULL means a
+        // historical row from before v11, '' means an unpriced error row.
         conn.execute("CREATE TABLE IF NOT EXISTS proxy_request_logs (
             request_id TEXT PRIMARY KEY, provider_id TEXT NOT NULL, app_type TEXT NOT NULL, model TEXT NOT NULL,
             request_model TEXT,
@@ -234,7 +237,7 @@ impl Database {
         .map_err(|e| AppError::Database(e.to_string()))?;
         Self::create_request_logs_usage_indexes_if_supported(conn)?;
 
-        // 11. Model Pricing 表
+        // 11. Model Pricing table
         conn.execute(
             "CREATE TABLE IF NOT EXISTS model_pricing (
             model_id TEXT PRIMARY KEY, display_name TEXT NOT NULL,
@@ -246,7 +249,7 @@ impl Database {
         )
         .map_err(|e| AppError::Database(e.to_string()))?;
 
-        // 12. Stream Check Logs 表
+        // 12. Stream Check Logs table
         conn.execute("CREATE TABLE IF NOT EXISTS stream_check_logs (
             id INTEGER PRIMARY KEY AUTOINCREMENT, provider_id TEXT NOT NULL, provider_name TEXT NOT NULL,
             app_type TEXT NOT NULL, status TEXT NOT NULL, success INTEGER NOT NULL, message TEXT NOT NULL,
@@ -261,9 +264,9 @@ impl Database {
         )
         .map_err(|e| AppError::Database(e.to_string()))?;
 
-        // 注意：circuit_breaker_config 已合并到 proxy_config 表中
+        // Note: circuit_breaker_config has been merged into the proxy_config table
 
-        // 16. Proxy Live Backup 表 (Live 配置备份)
+        // 16. Proxy Live Backup table (live config backup)
         conn.execute(
             "CREATE TABLE IF NOT EXISTS proxy_live_backup (
             app_type TEXT PRIMARY KEY, original_config TEXT NOT NULL, backed_up_at TEXT NOT NULL
@@ -272,10 +275,11 @@ impl Database {
         )
         .map_err(|e| AppError::Database(e.to_string()))?;
 
-        // 17. Usage Daily Rollups 表 (日聚合统计)
-        // request_model 保留路由接管的「客户端别名 → 真实模型」映射维度，
-        // pricing_model 保留写入时的计价基准（request 计价模式下与 model 分叉），
-        // 否则明细被 prune 后接管计费不可审计；历史行迁移时填 ''（未知）。
+        // 17. Usage Daily Rollups table (daily aggregated statistics)
+        // request_model keeps the routing takeover's "client alias -> real model" mapping
+        // dimension, and pricing_model keeps the pricing basis at write time (it diverges from
+        // model in request pricing mode); otherwise takeover billing cannot be audited once the
+        // detail rows are pruned. Historical rows get '' (unknown) during migration.
         conn.execute(
             "CREATE TABLE IF NOT EXISTS usage_daily_rollups (
                 date TEXT NOT NULL,
@@ -299,13 +303,15 @@ impl Database {
         )
         .map_err(|e| AppError::Database(e.to_string()))?;
 
-        // 18. Session Log Sync 表 (会话日志同步状态)
+        // 18. Session Log Sync table (session log sync state)
         //
-        // last_byte_offset：Claude 路径的字节游标（seek 增量读）；NULL 表示
-        // 尚无字节游标（旧行号游标或非 Claude 路径行），此时回退全量读。
-        // last_tail_fingerprint：游标边界前尾部字节的指纹，用于识别文件被
-        // 外部重写（同尺寸/更大的替换无法靠 size 检测）；NULL 表示无指纹
-        // 可校验，按纯追加处理。
+        // last_byte_offset: byte cursor for the Claude path (seek for incremental reads); NULL
+        // means there is no byte cursor yet (an old line-number cursor, or a row for a non-Claude
+        // path), in which case fall back to a full read.
+        // last_tail_fingerprint: fingerprint of the trailing bytes before the cursor boundary,
+        // used to detect that the file was rewritten externally (a replacement of the same or
+        // larger size cannot be detected by size); NULL means there is no fingerprint to verify,
+        // so treat it as a pure append.
         conn.execute(
             "CREATE TABLE IF NOT EXISTS session_log_sync (
                 file_path TEXT PRIMARY KEY,
@@ -339,8 +345,9 @@ impl Database {
         )
         .map_err(|e| AppError::Database(e.to_string()))?;
 
-        // 19. Profiles 表（全应用共享的项目实体，payload 按 app 分槽快照
-        //     供应商/MCP/Skills/Prompt；各应用分组的 current 标记在 settings 表）
+        // 19. Profiles table (project entity shared by all apps; payload snapshots
+        //     providers/MCP/Skills/Prompt in per-app slots; the current marker of each app group
+        //     is in the settings table)
         conn.execute(
             "CREATE TABLE IF NOT EXISTS profiles (
                 id TEXT PRIMARY KEY,
@@ -354,8 +361,9 @@ impl Database {
         )
         .map_err(|e| AppError::Database(e.to_string()))?;
 
-        // 修复跑过未发布开发版的库：current 标记曾是全局 key，现按应用分组
-        // （随 v12 定稿为 current_profile_id_<scope>，不单独 bump 版本）
+        // Repair databases that ran an unreleased development build: the current marker used to
+        // be a global key and is now per app group (finalized with v12 as
+        // current_profile_id_<scope>, without a separate version bump)
         if conn
             .execute(
                 "INSERT OR REPLACE INTO settings (key, value)
@@ -368,13 +376,14 @@ impl Database {
             let _ = conn.execute("DELETE FROM settings WHERE key = 'current_profile_id'", []);
         }
 
-        // 尝试添加 live_takeover_active 列到 proxy_config 表
+        // Try to add the live_takeover_active column to the proxy_config table
         let _ = conn.execute(
             "ALTER TABLE proxy_config ADD COLUMN live_takeover_active INTEGER NOT NULL DEFAULT 0",
             [],
         );
 
-        // 尝试添加基础配置列到 proxy_config 表（兼容 v3.9.0-2 升级）
+        // Try to add the basic config columns to the proxy_config table (compatibility for
+        // upgrades from v3.9.0-2)
         let _ = conn.execute(
             "ALTER TABLE proxy_config ADD COLUMN proxy_enabled INTEGER NOT NULL DEFAULT 0",
             [],
@@ -392,7 +401,7 @@ impl Database {
             [],
         );
 
-        // 尝试添加超时配置列到 proxy_config 表
+        // Try to add the timeout config columns to the proxy_config table
         let _ = conn.execute(
             "ALTER TABLE proxy_config ADD COLUMN streaming_first_byte_timeout INTEGER NOT NULL DEFAULT 60",
             [],
@@ -406,15 +415,17 @@ impl Database {
             [],
         );
 
-        // 兼容：若旧版 proxy_config 仍为单例结构（无 app_type），则在启动时直接转换为三行结构
-        // 说明：user_version=2 时不会再触发 v1->v2 迁移，但新代码查询依赖 app_type 列。
+        // Compatibility: if an old proxy_config is still the singleton structure (no app_type),
+        // convert it directly to the three-row structure at startup
+        // Note: the v1->v2 migration is not triggered again when user_version=2, but queries in
+        // the new code depend on the app_type column.
         if Self::table_exists(conn, "proxy_config")?
             && !Self::has_column(conn, "proxy_config", "app_type")?
         {
             Self::migrate_proxy_config_to_per_app(conn)?;
         }
 
-        // 确保 in_failover_queue 列存在（对于已存在的 v2 数据库）
+        // Make sure the in_failover_queue column exists (for existing v2 databases)
         Self::add_column_if_missing(
             conn,
             "providers",
@@ -422,11 +433,11 @@ impl Database {
             "BOOLEAN NOT NULL DEFAULT 0",
         )?;
 
-        // 删除旧的 failover_queue 表（如果存在）
+        // Drop the old failover_queue table (if it exists)
         let _ = conn.execute("DROP INDEX IF EXISTS idx_failover_queue_order", []);
         let _ = conn.execute("DROP TABLE IF EXISTS failover_queue", []);
 
-        // 为故障转移队列创建索引（基于 providers 表）
+        // Create the index for the failover queue (based on the providers table)
         let _ = conn.execute(
             "CREATE INDEX IF NOT EXISTS idx_providers_failover
              ON providers(app_type, in_failover_queue, sort_index)",
@@ -436,13 +447,13 @@ impl Database {
         Ok(())
     }
 
-    /// 应用 Schema 迁移
+    /// Apply schema migrations
     pub(crate) fn apply_schema_migrations(&self) -> Result<(), AppError> {
         let conn = lock_conn!(self.conn);
         Self::apply_schema_migrations_on_conn(&conn)
     }
 
-    /// 在指定连接上应用 Schema 迁移
+    /// Apply schema migrations on the given connection
     pub(crate) fn apply_schema_migrations_on_conn(conn: &Connection) -> Result<(), AppError> {
         conn.execute("SAVEPOINT schema_migration;", [])
             .map_err(|e| AppError::Database(format!("开启迁移 savepoint 失败: {e}")))?;
@@ -602,9 +613,9 @@ impl Database {
         }
     }
 
-    /// v0 -> v1 迁移：补齐所有缺失列
+    /// v0 -> v1 migration: add all missing columns
     fn migrate_v0_to_v1(conn: &Connection) -> Result<(), AppError> {
-        // providers 表
+        // providers table
         Self::add_column_if_missing(conn, "providers", "category", "TEXT")?;
         Self::add_column_if_missing(conn, "providers", "created_at", "INTEGER")?;
         Self::add_column_if_missing(conn, "providers", "sort_index", "INTEGER")?;
@@ -619,10 +630,10 @@ impl Database {
             "BOOLEAN NOT NULL DEFAULT 0",
         )?;
 
-        // provider_endpoints 表
+        // provider_endpoints table
         Self::add_column_if_missing(conn, "provider_endpoints", "added_at", "INTEGER")?;
 
-        // mcp_servers 表
+        // mcp_servers table
         Self::add_column_if_missing(conn, "mcp_servers", "description", "TEXT")?;
         Self::add_column_if_missing(conn, "mcp_servers", "homepage", "TEXT")?;
         Self::add_column_if_missing(conn, "mcp_servers", "docs", "TEXT")?;
@@ -640,16 +651,16 @@ impl Database {
             "BOOLEAN NOT NULL DEFAULT 0",
         )?;
 
-        // prompts 表
+        // prompts table
         Self::add_column_if_missing(conn, "prompts", "description", "TEXT")?;
         Self::add_column_if_missing(conn, "prompts", "enabled", "BOOLEAN NOT NULL DEFAULT 1")?;
         Self::add_column_if_missing(conn, "prompts", "created_at", "INTEGER")?;
         Self::add_column_if_missing(conn, "prompts", "updated_at", "INTEGER")?;
 
-        // skills 表
+        // skills table
         Self::add_column_if_missing(conn, "skills", "installed_at", "INTEGER NOT NULL DEFAULT 0")?;
 
-        // skill_repos 表
+        // skill_repos table
         Self::add_column_if_missing(
             conn,
             "skill_repos",
@@ -657,14 +668,16 @@ impl Database {
             "TEXT NOT NULL DEFAULT 'main'",
         )?;
         Self::add_column_if_missing(conn, "skill_repos", "enabled", "BOOLEAN NOT NULL DEFAULT 1")?;
-        // 注意: skills_path 字段已被移除，因为现在支持全仓库递归扫描
+        // Note: the skills_path field has been removed, because recursive scanning of the whole
+        // repository is now supported
 
         Ok(())
     }
 
-    /// v1 -> v2 迁移：添加使用统计表和完整字段，重构 skills 表
+    /// v1 -> v2 migration: add the usage statistics tables and the full set of fields, restructure
+    /// the skills table
     fn migrate_v1_to_v2(conn: &Connection) -> Result<(), AppError> {
-        // providers 表字段
+        // providers table fields
         Self::add_column_if_missing(
             conn,
             "providers",
@@ -681,9 +694,9 @@ impl Database {
             "BOOLEAN NOT NULL DEFAULT 0",
         )?;
 
-        // 添加代理超时配置字段
+        // Add the proxy timeout config fields
         if Self::table_exists(conn, "proxy_config")? {
-            // 兼容旧版本缺失的基础字段
+            // Compatibility with basic fields missing in old versions
             Self::add_column_if_missing(
                 conn,
                 "proxy_config",
@@ -729,13 +742,13 @@ impl Database {
             )?;
         }
 
-        // 删除旧的 failover_queue 表（如果存在）
+        // Drop the old failover_queue table (if it exists)
         conn.execute("DROP INDEX IF EXISTS idx_failover_queue_order", [])
             .map_err(|e| AppError::Database(format!("删除 failover_queue 索引失败: {e}")))?;
         conn.execute("DROP TABLE IF EXISTS failover_queue", [])
             .map_err(|e| AppError::Database(format!("删除 failover_queue 表失败: {e}")))?;
 
-        // 创建 failover 索引
+        // Create the failover index
         conn.execute(
             "CREATE INDEX IF NOT EXISTS idx_providers_failover
              ON providers(app_type, in_failover_queue, sort_index)",
@@ -743,7 +756,7 @@ impl Database {
         )
         .map_err(|e| AppError::Database(format!("创建 failover 索引失败: {e}")))?;
 
-        // proxy_request_logs 表
+        // proxy_request_logs table
         conn.execute("CREATE TABLE IF NOT EXISTS proxy_request_logs (
             request_id TEXT PRIMARY KEY, provider_id TEXT NOT NULL, app_type TEXT NOT NULL, model TEXT NOT NULL,
             request_model TEXT,
@@ -758,7 +771,7 @@ impl Database {
             cost_multiplier TEXT NOT NULL DEFAULT '1.0', created_at INTEGER NOT NULL
         )", [])?;
 
-        // 为已存在的表添加新字段
+        // Add new fields to existing tables
         Self::add_column_if_missing(conn, "proxy_request_logs", "provider_type", "TEXT")?;
         Self::add_column_if_missing(
             conn,
@@ -775,7 +788,7 @@ impl Database {
         Self::add_column_if_missing(conn, "proxy_request_logs", "first_token_ms", "INTEGER")?;
         Self::add_column_if_missing(conn, "proxy_request_logs", "duration_ms", "INTEGER")?;
 
-        // model_pricing 表
+        // model_pricing table
         conn.execute(
             "CREATE TABLE IF NOT EXISTS model_pricing (
             model_id TEXT PRIMARY KEY, display_name TEXT NOT NULL,
@@ -786,35 +799,35 @@ impl Database {
             [],
         )?;
 
-        // 清空并重新插入模型定价
+        // Clear and reinsert model pricing
         conn.execute("DELETE FROM model_pricing", [])
             .map_err(|e| AppError::Database(format!("清空模型定价失败: {e}")))?;
         Self::seed_model_pricing(conn)?;
 
-        // 重构 skills 表（添加 app_type 字段）
+        // Restructure the skills table (add the app_type field)
         Self::migrate_skills_table(conn)?;
 
-        // 重构 proxy_config 为三行结构（每应用独立配置）
+        // Restructure proxy_config into the three-row structure (independent config per app)
         Self::migrate_proxy_config_to_per_app(conn)?;
 
         Ok(())
     }
 
-    /// 将 proxy_config 迁移为三行结构（每应用独立配置）
+    /// Migrate proxy_config to the three-row structure (independent config per app)
     fn migrate_proxy_config_to_per_app(conn: &Connection) -> Result<(), AppError> {
-        // 检查是否已经是新表结构（幂等性）
+        // Check whether the table already has the new structure (idempotency)
         if !Self::table_exists(conn, "proxy_config")? {
-            // 表不存在，跳过迁移（新安装）
+            // Table does not exist, skip the migration (fresh install)
             return Ok(());
         }
 
         if Self::has_column(conn, "proxy_config", "app_type")? {
-            // 已经是三行结构，跳过迁移
+            // Already the three-row structure, skip the migration
             log::info!("proxy_config 已经是三行结构，跳过迁移");
             return Ok(());
         }
 
-        // 读取旧配置
+        // Read the old config
         let old_config = conn
             .query_row(
                 "SELECT listen_address, listen_port, max_retries, enable_logging,
@@ -905,7 +918,7 @@ impl Database {
             ),
         ];
 
-        // 创建新表
+        // Create the new table
         conn.execute("DROP TABLE IF EXISTS proxy_config_new", [])?;
         conn.execute("CREATE TABLE proxy_config_new (
             app_type TEXT PRIMARY KEY CHECK (app_type IN ('claude','codex','gemini','grokbuild')),
@@ -923,7 +936,7 @@ impl Database {
             created_at TEXT NOT NULL DEFAULT (datetime('now')), updated_at TEXT NOT NULL DEFAULT (datetime('now'))
         )", [])?;
 
-        // 插入三行配置
+        // Insert the three config rows
         for (app, takeover, failover, retries, fb, idle, cb_f, cb_s, cb_t, cb_r, cb_m) in apps {
             conn.execute(
                 "INSERT INTO proxy_config_new (app_type, proxy_enabled, listen_address, listen_port, enable_logging,
@@ -937,7 +950,7 @@ impl Database {
             ).map_err(|e| AppError::Database(format!("插入 {app} 配置失败: {e}")))?;
         }
 
-        // 替换表并清理
+        // Replace the table and clean up
         conn.execute("DROP TABLE IF EXISTS proxy_config", [])?;
         conn.execute("ALTER TABLE proxy_config_new RENAME TO proxy_config", [])?;
         conn.execute("DROP TABLE IF EXISTS circuit_breaker_config", [])?;
@@ -951,12 +964,15 @@ impl Database {
         Ok(())
     }
 
-    /// 迁移 skills 表：从单 key 主键改为 (directory, app_type) 复合主键
+    /// Migrate the skills table: change from a single-key primary key to a composite primary key
+    /// (directory, app_type)
     fn migrate_skills_table(conn: &Connection) -> Result<(), AppError> {
-        // v3 结构（统一管理架构）已经是更高版本的 skills 表：
-        // - 主键为 id
-        // - 包含 enabled_claude / enabled_codex / enabled_gemini 等列
-        // 在这种情况下，不应再执行 v1 -> v2 的迁移逻辑，否则会因列不匹配而失败。
+        // The v3 structure (unified management architecture) is already a higher version of the
+        // skills table:
+        // - The primary key is id
+        // - It has columns such as enabled_claude / enabled_codex / enabled_gemini
+        // In that case the v1 -> v2 migration logic must not run again, otherwise it fails
+        // because the columns do not match.
         if Self::has_column(conn, "skills", "enabled_claude")?
             || Self::has_column(conn, "skills", "id")?
         {
@@ -964,7 +980,7 @@ impl Database {
             return Ok(());
         }
 
-        // 检查是否已经是新表结构
+        // Check whether the table already has the new structure
         if Self::has_column(conn, "skills", "app_type")? {
             log::info!("skills 表已经包含 app_type 字段，跳过迁移");
             return Ok(());
@@ -972,11 +988,11 @@ impl Database {
 
         log::info!("开始迁移 skills 表...");
 
-        // 1. 重命名旧表
+        // 1. Rename the old table
         conn.execute("ALTER TABLE skills RENAME TO skills_old", [])
             .map_err(|e| AppError::Database(format!("重命名旧 skills 表失败: {e}")))?;
 
-        // 2. 创建新表
+        // 2. Create the new table
         conn.execute(
             "CREATE TABLE skills (
                 directory TEXT NOT NULL,
@@ -989,8 +1005,8 @@ impl Database {
         )
         .map_err(|e| AppError::Database(format!("创建新 skills 表失败: {e}")))?;
 
-        // 3. 迁移数据：解析 key 格式（如 "claude:my-skill" 或 "codex:foo"）
-        //    旧数据如果没有前缀，默认为 claude
+        // 3. Migrate the data: parse the key format (such as "claude:my-skill" or "codex:foo");
+        //    old data without a prefix defaults to claude
         let mut stmt = conn
             .prepare("SELECT key, installed, installed_at FROM skills_old")
             .map_err(|e| AppError::Database(format!("查询旧 skills 数据失败: {e}")))?;
@@ -1010,10 +1026,10 @@ impl Database {
         let count = old_skills.len();
 
         for (key, installed, installed_at) in old_skills {
-            // 解析 key: "app:directory" 或 "directory"（默认 claude）
+            // Parse the key: "app:directory" or "directory" (defaults to claude)
             let (app_type, directory) = if let Some(idx) = key.find(':') {
                 let (app, dir) = key.split_at(idx);
-                (app.to_string(), dir[1..].to_string()) // 跳过冒号
+                (app.to_string(), dir[1..].to_string()) // Skip the colon
             } else {
                 ("claude".to_string(), key.clone())
             };
@@ -1027,7 +1043,7 @@ impl Database {
             })?;
         }
 
-        // 4. 删除旧表
+        // 4. Drop the old table
         conn.execute("DROP TABLE skills_old", [])
             .map_err(|e| AppError::Database(format!("删除旧 skills 表失败: {e}")))?;
 
@@ -1035,16 +1051,20 @@ impl Database {
         Ok(())
     }
 
-    /// v2 -> v3 迁移：Skills 统一管理架构
+    /// v2 -> v3 migration: unified Skills management architecture
     ///
-    /// 将 skills 表从 (directory, app_type) 复合主键结构迁移到统一的 id 主键结构，
-    /// 支持三应用启用标志（enabled_claude, enabled_codex, enabled_gemini）。
+    /// Migrates the skills table from a composite primary key (directory, app_type) structure to a
+    /// unified id primary key structure, with enable flags for three apps (enabled_claude,
+    /// enabled_codex, enabled_gemini).
     ///
-    /// 迁移策略：
-    /// 1. 旧数据库只存储安装记录，真正的 skill 文件在文件系统
-    /// 2. 直接重建新表结构，后续由 SkillService 在首次启动时扫描文件系统重建数据
+    /// Migration strategy:
+    /// 1. The old database only stores installation records; the actual skill files are in the
+    ///    file system
+    /// 2. Rebuild the new table structure directly; SkillService later rebuilds the data by
+    ///    scanning the file system on first startup
     fn migrate_v2_to_v3(conn: &Connection) -> Result<(), AppError> {
-        // 检查是否已经是新结构（通过检查是否有 enabled_claude 列）
+        // Check whether the table already has the new structure (by checking for the
+        // enabled_claude column)
         if Self::has_column(conn, "skills", "enabled_claude")? {
             log::info!("skills 表已经是 v3 结构，跳过迁移");
             return Ok(());
@@ -1052,7 +1072,7 @@ impl Database {
 
         log::info!("开始迁移 skills 表到 v3 结构（统一管理架构）...");
 
-        // 1. 备份旧数据（用于日志和后续启动迁移）
+        // 1. Back up the old data (for logging and the later startup migration)
         let old_count: i64 = conn
             .query_row("SELECT COUNT(*) FROM skills", [], |row| row.get(0))
             .unwrap_or(0);
@@ -1077,9 +1097,12 @@ impl Database {
         let snapshot_json = serde_json::to_string(&snapshot_rows)
             .map_err(|e| AppError::Database(format!("序列化旧 skills 快照失败: {e}")))?;
 
-        // 标记：需要在启动后从文件系统扫描并重建 Skills 数据
-        // 说明：v3 结构将 Skills 的 SSOT 迁移到 ~/.cc-switch/skills/，
-        // 旧表只存“安装记录”，无法直接无损迁移到新结构，因此改为启动后扫描 app 目录导入。
+        // Flag: the Skills data needs to be scanned from the file system and rebuilt after
+        // startup
+        // Note: the v3 structure moves the Skills SSOT to ~/.cc-switch/skills/. The old table
+        // only stores "installation records" and cannot be migrated losslessly to the new
+        // structure directly, so instead the app directories are scanned and imported after
+        // startup.
         let _ = conn.execute(
             "INSERT OR REPLACE INTO settings (key, value) VALUES ('skills_ssot_migration_pending', 'true')",
             [],
@@ -1089,11 +1112,11 @@ impl Database {
             [snapshot_json],
         );
 
-        // 2. 删除旧表
+        // 2. Drop the old table
         conn.execute("DROP TABLE IF EXISTS skills", [])
             .map_err(|e| AppError::Database(format!("删除旧 skills 表失败: {e}")))?;
 
-        // 3. 创建新表
+        // 3. Create the new table
         conn.execute(
             "CREATE TABLE skills (
                 id TEXT PRIMARY KEY,
@@ -1121,11 +1144,11 @@ impl Database {
         Ok(())
     }
 
-    /// v3 -> v4 迁移：添加 OpenCode 支持
+    /// v3 -> v4 migration: add OpenCode support
     ///
-    /// 为 mcp_servers 和 skills 表添加 enabled_opencode 列。
+    /// Adds the enabled_opencode column to the mcp_servers and skills tables.
     fn migrate_v3_to_v4(conn: &Connection) -> Result<(), AppError> {
-        // 为 mcp_servers 表添加 enabled_opencode 列
+        // Add the enabled_opencode column to the mcp_servers table
         Self::add_column_if_missing(
             conn,
             "mcp_servers",
@@ -1133,7 +1156,7 @@ impl Database {
             "BOOLEAN NOT NULL DEFAULT 0",
         )?;
 
-        // 为 skills 表添加 enabled_opencode 列
+        // Add the enabled_opencode column to the skills table
         Self::add_column_if_missing(
             conn,
             "skills",
@@ -1145,7 +1168,7 @@ impl Database {
         Ok(())
     }
 
-    /// v4 -> v5 迁移：新增计费模式配置与请求模型字段
+    /// v4 -> v5 migration: add the pricing mode config and the request model field
     fn migrate_v4_to_v5(conn: &Connection) -> Result<(), AppError> {
         if Self::table_exists(conn, "proxy_config")? {
             Self::add_column_if_missing(
@@ -1169,9 +1192,9 @@ impl Database {
         Ok(())
     }
 
-    /// v5 -> v6 迁移：添加使用量日聚合表 + 统一 Copilot 模板类型
+    /// v5 -> v6 migration: add the daily usage rollup table + unify the Copilot template type
     fn migrate_v5_to_v6(conn: &Connection) -> Result<(), AppError> {
-        // 1. 添加使用量日聚合表
+        // 1. Add the daily usage rollup table
         conn.execute(
             "CREATE TABLE IF NOT EXISTS usage_daily_rollups (
                 date TEXT NOT NULL,
@@ -1192,7 +1215,7 @@ impl Database {
         )
         .map_err(|e| AppError::Database(format!("创建 usage_daily_rollups 表失败: {e}")))?;
 
-        // 2. 统一 Copilot 模板类型为 github_copilot
+        // 2. Unify the Copilot template type to github_copilot
         let mut stmt = conn
             .prepare("SELECT id, app_type, meta FROM providers")
             .map_err(|e| AppError::Database(e.to_string()))?;
@@ -1244,7 +1267,7 @@ impl Database {
         Ok(())
     }
 
-    /// v6 -> v7: Skills 更新检测支持（content_hash + updated_at）
+    /// v6 -> v7: Skills update detection support (content_hash + updated_at)
     fn migrate_v6_to_v7(conn: &Connection) -> Result<(), AppError> {
         if Self::table_exists(conn, "skills")? {
             Self::add_column_if_missing(conn, "skills", "content_hash", "TEXT")?;
@@ -1259,9 +1282,9 @@ impl Database {
         Ok(())
     }
 
-    /// v7 -> v8: 会话日志使用追踪（无代理模式统计支持）
+    /// v7 -> v8: session log usage tracking (statistics support for the no-proxy mode)
     fn migrate_v7_to_v8(conn: &Connection) -> Result<(), AppError> {
-        // 1. 为 proxy_request_logs 添加 data_source 列，区分数据来源
+        // 1. Add the data_source column to proxy_request_logs to distinguish data sources
         if Self::table_exists(conn, "proxy_request_logs")? {
             Self::add_column_if_missing(
                 conn,
@@ -1272,7 +1295,7 @@ impl Database {
             Self::create_request_logs_usage_indexes_if_supported(conn)?;
         }
 
-        // 2. 创建会话日志同步状态表
+        // 2. Create the session log sync state table
         conn.execute(
             "CREATE TABLE IF NOT EXISTS session_log_sync (
                 file_path TEXT PRIMARY KEY,
@@ -1284,7 +1307,8 @@ impl Database {
         )
         .map_err(|e| AppError::Database(format!("创建 session_log_sync 表失败: {e}")))?;
 
-        // 3. 修正国产模型定价：之前误将 CNY 值存为 USD 字段，统一转换为 USD
+        // 3. Fix pricing for Chinese models: CNY values were previously stored in the USD fields
+        //    by mistake; convert them all to USD
         if Self::table_exists(conn, "model_pricing")? {
             let pricing_fixes: &[(&str, &str, &str, &str, &str)] = &[
                 ("deepseek-v3.2", "0.28", "0.42", "0.028", "0"),
@@ -1319,7 +1343,7 @@ impl Database {
         Ok(())
     }
 
-    /// v8 → v9: 全面补充模型定价（清空 + 重新 seed）
+    /// v8 → v9: complete the model pricing across the board (clear + re-seed)
     fn migrate_v8_to_v9(conn: &Connection) -> Result<(), AppError> {
         conn.execute(
             "CREATE TABLE IF NOT EXISTS model_pricing (
@@ -1338,7 +1362,7 @@ impl Database {
         Ok(())
     }
 
-    /// v9 -> v10 迁移：添加 Hermes Agent 支持
+    /// v9 -> v10 migration: add Hermes Agent support
     fn migrate_v9_to_v10(conn: &Connection) -> Result<(), AppError> {
         Self::add_column_if_missing(
             conn,
@@ -1361,15 +1385,19 @@ impl Database {
         Ok(())
     }
 
-    /// v10 -> v11：usage_daily_rollups 增加 request_model 维度（进入主键），
-    /// proxy_request_logs 增加 pricing_model 列（写入时的计价基准，回填依据）。
+    /// v10 -> v11: usage_daily_rollups gains the request_model dimension (part of the primary
+    /// key), and proxy_request_logs gains the pricing_model column (pricing basis at write time,
+    /// used by backfill).
     ///
-    /// 路由接管下 model（真实上游模型）≠ request_model（客户端别名），
-    /// 旧 rollup 只按 model 聚合，明细 prune 后映射关系永久丢失、计费不可审计。
-    /// SQLite 改主键必须重建表；历史行的 request_model 已不可知，填 ''。
+    /// Under routing takeover, model (the real upstream model) ≠ request_model (the client alias).
+    /// The old rollup aggregated only by model, so once the detail rows were pruned the mapping
+    /// was lost for good and billing could not be audited.
+    /// SQLite has to rebuild the table to change a primary key; the request_model of historical
+    /// rows can no longer be known, so fill in ''.
     fn migrate_v10_to_v11(conn: &Connection) -> Result<(), AppError> {
-        // proxy_request_logs.pricing_model：NULL = v11 前的历史行（回填走
-        // model → 占位符回退 request_model 的旧逻辑），'' = 未计价的错误行
+        // proxy_request_logs.pricing_model: NULL = historical row from before v11 (backfill uses
+        // the old logic of model → falling back to request_model for placeholders), '' = unpriced
+        // error row
         if Self::table_exists(conn, "proxy_request_logs")? {
             Self::add_column_if_missing(conn, "proxy_request_logs", "pricing_model", "TEXT")?;
         }
@@ -1418,8 +1446,9 @@ impl Database {
         Ok(())
     }
 
-    /// v11 -> v12 迁移：添加项目 Profiles 表
-    /// 与 create_tables_on_conn 中的建表语句保持一致（IF NOT EXISTS 保证幂等）
+    /// v11 -> v12 migration: add the project Profiles table
+    /// Kept consistent with the table creation statement in create_tables_on_conn (IF NOT EXISTS
+    /// guarantees idempotency)
     fn migrate_v11_to_v12(conn: &Connection) -> Result<(), AppError> {
         conn.execute(
             "CREATE TABLE IF NOT EXISTS profiles (
@@ -1436,10 +1465,10 @@ impl Database {
         Ok(())
     }
 
-    /// v12 -> v13：记录 input_tokens 是否包含缓存写入。
+    /// v12 -> v13: record whether input_tokens includes cache writes.
     ///
-    /// 默认 0 表示旧版/未知语义；旧 Codex 行只包含 cache read，不包含
-    /// cache creation。新代理行会显式写入 1(total-inclusive) 或 2(fresh)。
+    /// The default 0 means legacy/unknown semantics; old Codex rows include only cache read and no
+    /// cache creation. New proxy rows explicitly write 1 (total-inclusive) or 2 (fresh).
     fn migrate_v12_to_v13(conn: &Connection) -> Result<(), AppError> {
         if Self::table_exists(conn, "proxy_request_logs")? {
             Self::add_column_if_missing(
@@ -1605,16 +1634,19 @@ impl Database {
         .map_err(|error| AppError::Database(format!("创建会话用量去重账本失败: {error}")))
     }
 
-    /// v17 -> v18: Claude 会话日志的字节游标列与尾部指纹列。
+    /// v17 -> v18: byte cursor column and tail fingerprint column for Claude session logs.
     ///
-    /// 独立成版而非搭 v17 车：v17 已在开发库上执行过（迁移不会重跑，
-    /// `CREATE TABLE IF NOT EXISTS` 也不补列），追加进 v17 会让这些库
-    /// 永远缺列。存量行保持 NULL，首轮扫描按旧行号游标转换为字节位置
-    /// 后继续增量；之后写入字节偏移走 seek 增量，并记录游标边界前的
-    /// 尾部指纹用于识别外部重写（截断由 size 检测，同尺寸/更大的替换
-    /// 只有指纹能发现）。
+    /// This is a separate version instead of piggybacking on v17: v17 has already run on
+    /// development databases (a migration does not run again, and `CREATE TABLE IF NOT EXISTS`
+    /// does not add columns), so appending to v17 would leave those databases without the columns
+    /// forever. Existing rows stay NULL; the first scan converts the old line-number cursor to a
+    /// byte position and continues incrementally. After that the byte offset is written for
+    /// seek-based incremental reads, and the tail fingerprint before the cursor boundary is
+    /// recorded to detect external rewrites (truncation is detected by size; only the fingerprint
+    /// can find a replacement of the same or larger size).
     fn migrate_v17_to_v18(conn: &Connection) -> Result<(), AppError> {
-        // 缺表的库（异常/测试夹具）跳过：create_tables 会以含列的新 DDL 建表。
+        // Skip databases that lack the table (anomalies / test fixtures): create_tables will
+        // create it with the new DDL that includes the columns.
         if Self::table_exists(conn, "session_log_sync")? {
             Self::add_column_if_missing(conn, "session_log_sync", "last_byte_offset", "INTEGER")?;
             Self::add_column_if_missing(
@@ -1627,13 +1659,14 @@ impl Database {
         Ok(())
     }
 
-    /// 插入默认模型定价数据
-    /// 格式: (model_id, display_name, input, output, cache_read, cache_creation)
-    /// 注意: model_id 使用短横线格式（如 claude-haiku-4-5），与 API 返回的模型名称标准化后一致
+    /// Insert the default model pricing data
+    /// Format: (model_id, display_name, input, output, cache_read, cache_creation)
+    /// Note: model_id uses the hyphenated format (such as claude-haiku-4-5), matching the
+    /// normalized model names returned by the API
     fn seed_model_pricing(conn: &Connection) -> Result<(), AppError> {
         let pricing_data = [
-            // Claude Fable 5.1 / Mythos 5.1（2026-09-01 发布；同 Fable 5 价，
-            // 但缓存读为 0.025x = $0.25，非 Fable 5 的 $1）
+            // Claude Fable 5.1 / Mythos 5.1 (released 2026-09-01; same price as Fable 5, but
+            // cache read is 0.025x = $0.25, not Fable 5's $1)
             (
                 "claude-fable-5-1",
                 "Claude Fable 5.1",
@@ -1650,7 +1683,7 @@ impl Database {
                 "0.25",
                 "12.50",
             ),
-            // Claude Fable 5（Opus 之上的新档）
+            // Claude Fable 5 (the new tier above Opus)
             (
                 "claude-fable-5",
                 "Claude Fable 5",
@@ -1667,12 +1700,12 @@ impl Database {
                 "1.00",
                 "12.50",
             ),
-            // Claude Opus 5.5（2026-09-23 发布；缓存读为 0.05x = $0.20，非常规 0.1x 的
-            // $0.40，也非 Opus 5 的 $0.50；fast mode $8/$40 不入表）
+            // Claude Opus 5.5 (released 2026-09-23; cache read is 0.05x = $0.20, neither the
+            // usual 0.1x of $0.40 nor Opus 5's $0.50; fast mode $8/$40 is not in the table)
             ("claude-opus-5-5", "Claude Opus 5.5", "4", "20", "0.20", "5"),
-            // Claude Opus 5（与 Opus 4.8 同价位；fast mode $10/$50 不入表）
+            // Claude Opus 5 (same price level as Opus 4.8; fast mode $10/$50 is not in the table)
             ("claude-opus-5", "Claude Opus 5", "5", "25", "0.50", "6.25"),
-            // Claude 4.8 系列
+            // Claude 4.8 series
             (
                 "claude-opus-4-8",
                 "Claude Opus 4.8",
@@ -1681,8 +1714,8 @@ impl Database {
                 "0.50",
                 "6.25",
             ),
-            // Claude Sonnet 5.5（2026-09-28 发布；同 Sonnet 5 价，但缓存读为
-            // 0.05x = $0.10，非 Sonnet 5 的 $0.20）
+            // Claude Sonnet 5.5 (released 2026-09-28; same price as Sonnet 5, but cache read is
+            // 0.05x = $0.10, not Sonnet 5's $0.20)
             (
                 "claude-sonnet-5-5",
                 "Claude Sonnet 5.5",
@@ -1691,8 +1724,9 @@ impl Database {
                 "0.10",
                 "2.50",
             ),
-            // Claude Haiku 5.5（2026-10-07 发布；按提示词长度分档，表内只存
-            // 10 万 token 以内的标准档，超过时 $0.50/$2.50 的高档不入表）
+            // Claude Haiku 5.5 (released 2026-10-07; priced in tiers by prompt length. The table
+            // stores only the standard tier up to 100K tokens; the higher $0.50/$2.50 tier above
+            // that is not in the table)
             (
                 "claude-haiku-5-5",
                 "Claude Haiku 5.5",
@@ -1701,8 +1735,9 @@ impl Database {
                 "0.01",
                 "0.125",
             ),
-            // Claude Sonnet 5（官方定价页 2026-09 确认：$2/$10 介绍价转为正式价，
-            // 原定 09-01 涨至 $3/$15 取消）
+            // Claude Sonnet 5 (confirmed on the official pricing page in 2026-09: the $2/$10
+            // introductory price became the regular price, and the increase to $3/$15 planned for
+            // 09-01 was cancelled)
             (
                 "claude-sonnet-5",
                 "Claude Sonnet 5",
@@ -1711,7 +1746,7 @@ impl Database {
                 "0.20",
                 "2.50",
             ),
-            // Claude 4.7 系列
+            // Claude 4.7 series
             (
                 "claude-opus-4-7",
                 "Claude Opus 4.7",
@@ -1720,7 +1755,8 @@ impl Database {
                 "0.50",
                 "6.25",
             ),
-            // Claude 4.6 系列（裸 id 行覆盖无日期后缀的日志变体，与 dated 行同价）
+            // Claude 4.6 series (the bare-id rows cover log variants without a date suffix, at
+            // the same price as the dated rows)
             (
                 "claude-opus-4-6",
                 "Claude Opus 4.6",
@@ -1753,7 +1789,7 @@ impl Database {
                 "0.30",
                 "3.75",
             ),
-            // Claude 4.5 系列
+            // Claude 4.5 series
             (
                 "claude-opus-4-5-20251101",
                 "Claude Opus 4.5",
@@ -1778,7 +1814,7 @@ impl Database {
                 "0.10",
                 "1.25",
             ),
-            // Claude 4 系列 (Legacy Models)
+            // Claude 4 series (Legacy Models)
             (
                 "claude-opus-4-20250514",
                 "Claude Opus 4",
@@ -1803,7 +1839,7 @@ impl Database {
                 "0.30",
                 "3.75",
             ),
-            // Claude 3.5 系列
+            // Claude 3.5 series
             (
                 "claude-3-5-haiku-20241022",
                 "Claude 3.5 Haiku",
@@ -1820,24 +1856,33 @@ impl Database {
                 "0.30",
                 "3.75",
             ),
-            // GPT-6 系列（Astra 2026-09-04 发布，1.05M 窗口；Sol / Luna 2026-09-22 发布）
-            // 2026-09-23 核对官方价页 + 模型页 + models.dev：录入 Standard 短上下文价，
-            // cache read 0.1×、cache write 1.25× 输入价。>272K 长上下文档（输入与缓存 2×、输出 1.5×）、
-            // Batch/Flex、Fast mode、区域加价本表无法表达，与 gpt-5.5 同样忽略。
-            // effort 档 low/medium/high/xhigh 由查价剥后缀回落到本行；max 不在剥离列表
-            //（会与 *-max 真 id 撞名），不另加后缀行。
+            // GPT-6 series (Astra released 2026-09-04, 1.05M window; Sol / Luna released
+            // 2026-09-22)
+            // Checked against the official pricing page + model pages + models.dev on 2026-09-23:
+            // the Standard short-context price is entered, with cache read 0.1× and cache write
+            // 1.25× the input price. The >272K long-context tier (input and cache 2×, output
+            // 1.5×), Batch/Flex, Fast mode and regional surcharges cannot be expressed in this
+            // table and are ignored, as for gpt-5.5.
+            // The effort levels low/medium/high/xhigh fall back to this row because price lookup
+            // strips the suffix; max is not in the strip list (it would collide with real *-max
+            // ids), and no extra suffix row is added.
             ("gpt-6-astra", "GPT-6 Astra", "10", "50", "1", "12.5"),
             // GPT-6.1 Sol: Standard short-context pricing; cached input is 0.05× input.
             // https://developers.openai.com/api/docs/models/gpt-6.1-sol
             ("gpt-6.1-sol", "GPT-6.1 Sol", "2", "10", "0.10", "2.50"),
             ("gpt-6-sol", "GPT-6 Sol", "2", "10", "0.20", "2.50"),
             ("gpt-6-luna", "GPT-6 Luna", "0.10", "0.50", "0.01", "0.125"),
-            // GPT-5.6 系列（Sol / Terra / Luna，2026-06 发布）
-            // 5.6 家族起 cache write 收 1.25× 输入价（此前 GPT 模型写缓存免费，勿回填旧系列）
-            // 2026-09-06 审计：Sol 改促销价 4/20/0.40/5（OpenAI 价页原文"至少持续到 2026-11-21"），
-            // 挂牌价 5/30/0.50/6.25。录促销价、不进豁免表：促销结束 models.dev 更新后审计会自动报出。
+            // GPT-5.6 series (Sol / Terra / Luna, released 2026-06)
+            // From the 5.6 family on, cache write is charged at 1.25× the input price (earlier
+            // GPT models wrote the cache for free; do not backfill the old series)
+            // 2026-09-06 audit: Sol changed to the promotional price 4/20/0.40/5 (the OpenAI
+            // pricing page says "至少持续到 2026-11-21" (lasts at least until 2026-11-21)), list price
+            // 5/30/0.50/6.25. Enter the promotional price and keep it out of the exemption list:
+            // once the promotion ends and models.dev is updated, the audit reports it
+            // automatically.
             ("gpt-5.6-sol", "GPT-5.6 Sol", "4", "20", "0.40", "5"),
-            // 2026-07-30 OpenAI 降价：luna -80%、terra -20%，sol 不变（Fast mode 2× 价不入表）
+            // OpenAI price cut on 2026-07-30: luna -80%, terra -20%, sol unchanged (the Fast mode
+            // 2× price is not in the table)
             ("gpt-5.6-terra", "GPT-5.6 Terra", "2", "12", "0.20", "2.50"),
             (
                 "gpt-5.6-luna",
@@ -1847,9 +1892,11 @@ impl Database {
                 "0.02",
                 "0.25",
             ),
-            // GPT-5.6 Cyber（Daybreak 计划的网安模型，需 Trusted Access；2026-09-23 核对官方价页）。
-            // 别名 gpt-daybreak-red-latest / gpt-daybreak-blue-latest 当前分别指向 gpt-5.6-cyber /
-            // gpt-5.6-sol，官方明说别名改指向时价格随之改变，故别名不入表。
+            // GPT-5.6 Cyber (the cybersecurity model of the Daybreak program, requires Trusted
+            // Access; checked against the official pricing page on 2026-09-23).
+            // The aliases gpt-daybreak-red-latest / gpt-daybreak-blue-latest currently point to
+            // gpt-5.6-cyber / gpt-5.6-sol respectively. OpenAI states that the price changes when
+            // an alias is repointed, so the aliases are not in the table.
             (
                 "gpt-5.6-cyber",
                 "GPT-5.6 Cyber",
@@ -1858,26 +1905,29 @@ impl Database {
                 "1.25",
                 "15.625",
             ),
-            // 裸名 gpt-5.6 是 sol 的官方别名；effort 后缀对齐 gpt-5.5 系列的记账形态。
-            // 查价先精确匹配 id 再剥 effort 后缀，这些行必须与 sol 同步改价，否则旧价会压过基础行。
+            // The bare name gpt-5.6 is the official alias of sol; the effort suffixes follow the
+            // accounting shape of the gpt-5.5 series.
+            // Price lookup first matches the id exactly and only then strips the effort suffix,
+            // so these rows must be repriced together with sol, otherwise the old price overrides
+            // the base row.
             ("gpt-5.6", "GPT-5.6 Sol", "4", "20", "0.40", "5"),
             ("gpt-5.6-low", "GPT-5.6 Sol", "4", "20", "0.40", "5"),
             ("gpt-5.6-medium", "GPT-5.6 Sol", "4", "20", "0.40", "5"),
             ("gpt-5.6-high", "GPT-5.6 Sol", "4", "20", "0.40", "5"),
             ("gpt-5.6-xhigh", "GPT-5.6 Sol", "4", "20", "0.40", "5"),
             ("gpt-5.6-minimal", "GPT-5.6 Sol", "4", "20", "0.40", "5"),
-            // GPT-5.5 系列
+            // GPT-5.5 series
             ("gpt-5.5", "GPT-5.5", "5", "30", "0.50", "0"),
             ("gpt-5.5-low", "GPT-5.5", "5", "30", "0.50", "0"),
             ("gpt-5.5-medium", "GPT-5.5", "5", "30", "0.50", "0"),
             ("gpt-5.5-high", "GPT-5.5", "5", "30", "0.50", "0"),
             ("gpt-5.5-xhigh", "GPT-5.5", "5", "30", "0.50", "0"),
             ("gpt-5.5-minimal", "GPT-5.5", "5", "30", "0.50", "0"),
-            // GPT-5.4 系列
+            // GPT-5.4 series
             ("gpt-5.4", "GPT-5.4", "2.50", "15", "0.25", "0"),
             ("gpt-5.4-mini", "GPT-5.4 Mini", "0.75", "4.50", "0.075", "0"),
             ("gpt-5.4-nano", "GPT-5.4 Nano", "0.20", "1.25", "0.02", "0"),
-            // GPT-5.2 系列
+            // GPT-5.2 series
             ("gpt-5.2", "GPT-5.2", "1.75", "14", "0.175", "0"),
             ("gpt-5.2-low", "GPT-5.2", "1.75", "14", "0.175", "0"),
             ("gpt-5.2-medium", "GPT-5.2", "1.75", "14", "0.175", "0"),
@@ -1916,7 +1966,7 @@ impl Database {
                 "0.175",
                 "0",
             ),
-            // GPT-5.3 Codex 系列
+            // GPT-5.3 Codex series
             ("gpt-5.3-codex", "GPT-5.3 Codex", "1.75", "14", "0.175", "0"),
             (
                 "gpt-5.3-codex-spark",
@@ -1958,7 +2008,7 @@ impl Database {
                 "0.175",
                 "0",
             ),
-            // GPT-5.1 系列
+            // GPT-5.1 series
             ("gpt-5.1", "GPT-5.1", "1.25", "10", "0.125", "0"),
             ("gpt-5.1-low", "GPT-5.1", "1.25", "10", "0.125", "0"),
             ("gpt-5.1-medium", "GPT-5.1", "1.25", "10", "0.125", "0"),
@@ -1997,7 +2047,7 @@ impl Database {
                 "0.125",
                 "0",
             ),
-            // GPT-5 系列
+            // GPT-5 series
             ("gpt-5", "GPT-5", "1.25", "10", "0.125", "0"),
             ("gpt-5-low", "GPT-5", "1.25", "10", "0.125", "0"),
             ("gpt-5-medium", "GPT-5", "1.25", "10", "0.125", "0"),
@@ -2045,26 +2095,31 @@ impl Database {
                 "0.125",
                 "0",
             ),
-            // OpenAI Reasoning 系列
+            // OpenAI Reasoning series
             ("o3", "OpenAI o3", "2", "8", "0.50", "0"),
             ("o4-mini", "OpenAI o4-mini", "1.10", "4.40", "0.275", "0"),
-            // GPT-4.1 系列
+            // GPT-4.1 series
             ("gpt-4.1", "GPT-4.1", "2", "8", "0.50", "0"),
             ("gpt-4.1-mini", "GPT-4.1 Mini", "0.40", "1.60", "0.10", "0"),
             ("gpt-4.1-nano", "GPT-4.1 Nano", "0.10", "0.40", "0.025", "0"),
-            // OpenAI 文本模型补全（2026-09-23）：各模型页的标准 token 价。
-            // 来源：https://developers.openai.com/api/docs/models/<model_id>
-            // 已按 /api/docs/deprecations 排除弃用模型；不含工具调用费及多模态价格。
-            // Pro 系列未提供缓存折扣，与 o3-pro 一样将未支持的缓存价格记为 0。
-            // 有意不收：chat-latest 是滚动别名（改指向即改价）；gpt-rosalind-research 官方
-            // 2026-10-05 才开始计费且仅限 Trusted Access，提前入表会给免费期用量记账。
+            // Additions for OpenAI text models (2026-09-23): standard token prices from each
+            // model page.
+            // Source: https://developers.openai.com/api/docs/models/<model_id>
+            // Deprecated models are excluded according to /api/docs/deprecations; tool call fees
+            // and multimodal prices are not included.
+            // The Pro series offers no cache discount; as with o3-pro, the unsupported cache
+            // price is recorded as 0.
+            // Deliberately left out: chat-latest is a rolling alias (repointing it changes the
+            // price); gpt-rosalind-research only starts billing on 2026-10-05 and is limited to
+            // Trusted Access, so adding it early would charge for usage during the free period.
             ("gpt-5.5-pro", "GPT-5.5 Pro", "30", "180", "0", "0"),
             ("gpt-5.4-pro", "GPT-5.4 Pro", "30", "180", "0", "0"),
             ("gpt-5.2-pro", "GPT-5.2 Pro", "21", "168", "0", "0"),
             ("gpt-4o", "GPT-4o", "2.50", "10", "1.25", "0"),
             ("gpt-4o-mini", "GPT-4o Mini", "0.15", "0.60", "0.075", "0"),
-            // Gemini 3.8 系列（2026-09-02 发布，1M 窗口）
-            // 介绍价 0.75/3.75/0.075 至 2026-12-31，2027-01-01 起挂牌价 1.50/7.50/0.15；口径同 3.7 Flash，勿加豁免。
+            // Gemini 3.8 series (released 2026-09-02, 1M window)
+            // Introductory price 0.75/3.75/0.075 until 2026-12-31, list price 1.50/7.50/0.15 from
+            // 2027-01-01; same rule as 3.7 Flash, do not add an exemption.
             (
                 "gemini-3.8-flash",
                 "Gemini 3.8 Flash",
@@ -2073,12 +2128,16 @@ impl Database {
                 "0.075",
                 "0",
             ),
-            // Gemini 3.7 系列
-            // 录的是介绍价（官方公告 + ai.google.dev 价表 + models.dev 三源一致）。
-            // ⚠️ 介绍价 2026-12-31 到期，2027-01-01 起恢复挂牌价 1.50/7.50/0.15（3.6/3.8 Flash 同此规则）。
-            // 到期后需走 seed + repair 双写改回；届时 models.dev 会先更新，
-            // /jason-update-model 审计的 A 段会自动报出这一行作为提醒——
-            // 因此这一行刻意不进 audit-ignore.json，勿加豁免（会屏蔽掉该提醒）。
+            // Gemini 3.7 series
+            // The entered price is the introductory one (official announcement + ai.google.dev
+            // price list + models.dev, all three sources agree).
+            // ⚠️ The introductory price expires on 2026-12-31, and from 2027-01-01 the list price
+            // 1.50/7.50/0.15 applies again (same rule for 3.6/3.8 Flash).
+            // After expiry, change it back with the seed + repair double write; by then
+            // models.dev will have been updated first, and part A of the /jason-update-model
+            // audit will automatically report this row as a reminder -- so this row is
+            // deliberately not in audit-ignore.json. Do not add an exemption (it would suppress
+            // that reminder).
             (
                 "gemini-3.7-flash",
                 "Gemini 3.7 Flash",
@@ -2087,9 +2146,11 @@ impl Database {
                 "0.075",
                 "0",
             ),
-            // Gemini 3.6 系列
-            // 2026-09-06 审计：Google 价页已把 3.6 Flash 也改成介绍价 0.75/3.75/0.075（至 2026-12-31），
-            // 2027-01-01 起恢复挂牌价 1.50/7.50/0.15。与 3.7/3.8 Flash 同口径，刻意不进 audit-ignore.json。
+            // Gemini 3.6 series
+            // 2026-09-06 audit: Google's pricing page has also changed 3.6 Flash to the
+            // introductory price 0.75/3.75/0.075 (until 2026-12-31), with the list price
+            // 1.50/7.50/0.15 applying again from 2027-01-01. Same rule as 3.7/3.8 Flash,
+            // deliberately not in audit-ignore.json.
             (
                 "gemini-3.6-flash",
                 "Gemini 3.6 Flash",
@@ -2098,7 +2159,7 @@ impl Database {
                 "0.075",
                 "0",
             ),
-            // Gemini 3.5 系列
+            // Gemini 3.5 series
             (
                 "gemini-3.5-flash",
                 "Gemini 3.5 Flash",
@@ -2115,7 +2176,7 @@ impl Database {
                 "0.03",
                 "0",
             ),
-            // Gemini 3.1 系列
+            // Gemini 3.1 series
             (
                 "gemini-3.1-pro-preview",
                 "Gemini 3.1 Pro Preview",
@@ -2140,7 +2201,7 @@ impl Database {
                 "0.025",
                 "0",
             ),
-            // Gemini 3 系列
+            // Gemini 3 series
             (
                 "gemini-3-pro-preview",
                 "Gemini 3 Pro Preview",
@@ -2157,7 +2218,7 @@ impl Database {
                 "0.05",
                 "0",
             ),
-            // Gemini 2.5 系列
+            // Gemini 2.5 series
             (
                 "gemini-2.5-pro",
                 "Gemini 2.5 Pro",
@@ -2182,7 +2243,7 @@ impl Database {
                 "0.01",
                 "0",
             ),
-            // Gemini 2.0 系列
+            // Gemini 2.0 series
             (
                 "gemini-2.0-flash",
                 "Gemini 2.0 Flash",
@@ -2191,8 +2252,8 @@ impl Database {
                 "0.025",
                 "0",
             ),
-            // StepFun 系列：CNY 按 1 USD ≈ 7.14 CNY 折算，保留两位小数。
-            // Step 5 Preview 官方输入 / 输出 / 缓存读取：7 / 20 / 0.35 元。
+            // StepFun series: CNY converted at 1 USD ≈ 7.14 CNY, rounded to two decimals.
+            // Step 5 Preview official input / output / cache read: 7 / 20 / 0.35 CNY.
             (
                 "step-5-preview",
                 "Step 5 Preview",
@@ -2225,12 +2286,15 @@ impl Database {
                 "0.02",
                 "0",
             ),
-            // ====== 国产模型 (USD/1M tokens) ======
-            // Doubao (字节跳动)
-            // Seed 2.1 系列（2026-06 火山引擎官方 list 价，CNY 按 ~7.14 折算）：
-            //   pro   输入 6 元 / 输出 30 元 / 命中 1.2 元
-            //   turbo 输入 3 元 / 输出 15 元 / 命中 0.6 元
-            // 「缓存存储 0.017 元/M/小时」是按时长计费的存储费，与本表 cache_creation（按 token 写入价）口径不同，置 0。
+            // ====== Chinese models (USD/1M tokens) ======
+            // Doubao (ByteDance)
+            // Seed 2.1 series (official Volcano Engine list price as of 2026-06, CNY converted at
+            // ~7.14):
+            //   pro   input 6 CNY / output 30 CNY / cache hit 1.2 CNY
+            //   turbo input 3 CNY / output 15 CNY / cache hit 0.6 CNY
+            // "Cache storage 0.017 CNY/M/hour" is a storage fee billed by duration, which is
+            // defined differently from this table's cache_creation (a per-token write price), so
+            // it is set to 0.
             (
                 "doubao-seed-2-1-pro",
                 "Doubao Seed 2.1 Pro",
@@ -2295,7 +2359,7 @@ impl Database {
                 "0.0056",
                 "0",
             ),
-            // DeepSeek 系列
+            // DeepSeek series
             (
                 "deepseek-v3.2",
                 "DeepSeek V3.2",
@@ -2313,29 +2377,44 @@ impl Database {
                 "0",
             ),
             ("deepseek-v3", "DeepSeek V3", "0.28", "1.11", "0.028", "0"),
-            // ── DeepSeek V4 系列：2026-08-16 16:00 UTC 起改为峰谷双档计价 ──
-            // 官方价页（api-docs.deepseek.com/quick_start/pricing，中英一致）直接挂 USD，
-            // 不再需要 CNY 折算。高峰时段 = 北京时间 9:00-12:00 与 14:00-18:00
-            // （= UTC 01:00-04:00、06:00-10:00），共 7h/天；其余 17h 为空闲档。
+            // ── DeepSeek V4 series: peak/off-peak two-tier pricing from 2026-08-16 16:00 UTC ──
+            // The official pricing page (api-docs.deepseek.com/quick_start/pricing, Chinese and
+            // English agree) lists USD directly, so no CNY conversion is needed anymore. Peak
+            // hours = 9:00-12:00 and 14:00-18:00 Beijing time (= UTC 01:00-04:00, 06:00-10:00),
+            // 7h/day in total; the other 17h are the off-peak tier.
             //
-            // 🔴 本表每模型仅一行、无时段维度，**统一录高峰档**（Jason 2026-08-18 拍板）：
-            //   ① 官方措辞是「空闲价为高峰价的一半」，高峰档才是基准挂牌价；
-            //   ② 高峰时段正是中文用户的工作时间，是 AI 编程主力时段。
-            //   代价=夜间/凌晨用量高估一倍。勿按「阶梯取低档」惯例改成空闲档。
+            // 🔴 This table has only one row per model and no time-of-day dimension, so **the
+            // peak tier is entered throughout** (Jason's decision on 2026-08-18):
+            //   ① The official wording is "the off-peak price is half the peak price", so the
+            //   peak tier is the base list price;
+            //   ② Peak hours are exactly the working hours of Chinese users, the main period for
+            //   AI coding.
+            //   The cost: usage at night and in the early morning is overestimated by a factor of
+            //   two. Do not switch to the off-peak tier following the "take the lowest tier for
+            //   tiered pricing" convention.
             //
-            // input=缓存未命中价，cache_read=缓存命中价；DeepSeek 不单收 cache write → 0。
+            // input = cache miss price, cache_read = cache hit price; DeepSeek does not charge
+            // separately for cache write → 0.
             //
-            // ── 2026-09-11：V4 Flash 退役，三个 id 全部由 DeepSeek-V4.1-Flash 承接 ──
-            // 官方价页原文：legacy names `deepseek-v4-flash` / `deepseek-v4-flash-vision-exp`
-            // 仍被接受，但「the corresponding models have been retired」，请求由 V4.1-Flash 服务
-            // 并按 Flash 价计费 → 三者同价。V4.1 Flash 高峰档 0.3/1.2/0.006（空闲档 0.15/0.6/0.003
-            // 恰为一半；models.dev 录的正是空闲档，故审计 A 段会长期报这几行，属预期）。
-            // deepseek-flash 是官方当前唯一推荐名，必须单列：查价前缀兜底是 LIKE '{id}-%'，
-            // 只命中更长的行，短 id 匹配不到 deepseek-v4-flash，缺行即静默按 0 计费。
+            // ── 2026-09-11: V4 Flash retired, all three ids are served by DeepSeek-V4.1-Flash ──
+            // The official pricing page says: legacy names `deepseek-v4-flash` /
+            // `deepseek-v4-flash-vision-exp` are still accepted, but "the corresponding models
+            // have been retired"; requests are served by V4.1-Flash and billed at the Flash price
+            // → all three have the same price. V4.1 Flash peak tier 0.3/1.2/0.006 (the off-peak
+            // tier 0.15/0.6/0.003 is exactly half; models.dev records the off-peak tier, so part
+            // A of the audit will keep reporting these rows, which is expected).
+            // deepseek-flash is the only name the vendor currently recommends and must have its
+            // own row: the price lookup prefix fallback is LIKE '{id}-%', which only matches
+            // longer rows, so the short id cannot match deepseek-v4-flash, and a missing row
+            // means silent billing at 0.
             //
-            // 🔴 deepseek-chat / deepseek-reasoner 停在 V4 Flash 高峰档不动（2026-09-11 复核）：
-            // 官方文档站已全站搜不到这两个 id、models.dev 第一方条目也已删除 —— 无权威源可证
-            // 「跟随 V4.1 Flash 降价」或「已下线」任一方向，按无源不动原则保留旧值。
+            // 🔴 deepseek-chat / deepseek-reasoner stay at the V4 Flash peak tier (reviewed on
+            // 2026-09-11):
+            // these two ids can no longer be found anywhere on the official documentation site,
+            // and the first-party models.dev entries have been removed too -- no authoritative
+            // source proves either "they follow the V4.1 Flash price cut" or "they have been
+            // taken offline", so under the rule of not changing anything without a source, the
+            // old values are kept.
             (
                 "deepseek-chat",
                 "DeepSeek Chat",
@@ -2368,9 +2447,10 @@ impl Database {
                 "0.006",
                 "0",
             ),
-            // 部分上游（如阿里百炼）回传 4 位 MMDD 日期变体。查价的
-            // strip_model_date_suffix 只剥 ISO / 8 位 YYYYMMDD / 6 位 YYMMDD，
-            // 剥不到裸 id，前缀兜底也只匹配更长的行 —— 不补别名会静默按 0 计费
+            // Some upstreams (such as Alibaba Bailian) return 4-digit MMDD date variants. The
+            // price lookup's strip_model_date_suffix only strips ISO / 8-digit YYYYMMDD / 6-digit
+            // YYMMDD, so the bare id is not reached, and the prefix fallback only matches longer
+            // rows -- without an alias it is silently billed at 0
             (
                 "deepseek-v4-flash-0731",
                 "DeepSeek V4 Flash",
@@ -2379,9 +2459,11 @@ impl Database {
                 "0.006",
                 "0",
             ),
-            // 旧视觉实验名，官方定价页明示「仍被接受、由 V4.1-Flash 承接并按 Flash 价计费」。
-            // 官方安装脚本 ≤1.2.0 写过这个 id，存量供应商仍在用；前缀兜底匹配不到更短的
-            // deepseek-v4-flash，不单列会静默按 0 计费
+            // Old experimental vision name; the official pricing page states that it is "still
+            // accepted, served by V4.1-Flash and billed at the Flash price".
+            // The official install script ≤1.2.0 wrote this id, and existing providers still use
+            // it; the prefix fallback cannot match the shorter deepseek-v4-flash, so without its
+            // own row it is silently billed at 0
             (
                 "deepseek-v4-flash-vision-exp",
                 "DeepSeek V4 Flash Vision Exp",
@@ -2390,10 +2472,12 @@ impl Database {
                 "0.006",
                 "0",
             ),
-            // V4 Pro 高峰档 1.32/3.96/0.044（CNY 9/27/0.3）。官方 2026-09-12 撤回了「09-14 起
-            // 路由到 V4.1 Flash」的公告，定价页注(2)：9 月 14 日之后继续提供 V4 Pro API，
-            // 计费方式保持不变（2026-09-15 复核）。
-            // 🔴 勿按未生效的厂商公告提前改价：v3.20.3 曾因此发出 0.3/1.2/0.006 错价。
+            // V4 Pro peak tier 1.32/3.96/0.044 (CNY 9/27/0.3). On 2026-09-12 the vendor retracted
+            // the announcement "route to V4.1 Flash from 09-14", and note (2) on the pricing page
+            // says the V4 Pro API continues to be provided after September 14, with billing
+            // unchanged (reviewed on 2026-09-15).
+            // 🔴 Do not change prices early based on a vendor announcement that has not taken
+            // effect: v3.20.3 once shipped the wrong price 0.3/1.2/0.006 because of this.
             (
                 "deepseek-v4-pro",
                 "DeepSeek V4 Pro",
@@ -2402,7 +2486,7 @@ impl Database {
                 "0.044",
                 "0",
             ),
-            // Kimi (月之暗面)
+            // Kimi (Moonshot AI)
             (
                 "kimi-k2-thinking",
                 "Kimi K2 Thinking",
@@ -2430,7 +2514,8 @@ impl Database {
                 "0.19",
                 "0",
             ),
-            // HighSpeed 加速档=本体 2 倍价（Kimi 官方一贯模式，同 K2 Turbo）
+            // HighSpeed accelerated tier = 2x the base price (Kimi's consistent official pattern,
+            // same as K2 Turbo)
             (
                 "kimi-k2.7-code-highspeed",
                 "Kimi K2.7 Code HighSpeed",
@@ -2440,12 +2525,15 @@ impl Database {
                 "0",
             ),
             ("kimi-k3", "Kimi K3", "3.00", "15.00", "0.30", "0"),
-            // Kimi For Coding 套餐里 K3 的裸名（无 kimi- 前缀），同标准 list 价
+            // Bare name of K3 in the Kimi For Coding plan (no kimi- prefix), same standard list
+            // price
             ("k3", "Kimi K3", "3.00", "15.00", "0.30", "0"),
-            // 腾讯混元 (Tencent Hunyuan)（官方 CNY 1/4/0.25 按 1 USD ≈ 7.14 折算；Hy3 阶梯计价取最低档）
+            // Tencent Hunyuan (official CNY 1/4/0.25 converted at 1 USD ≈ 7.14; for Hy3 tiered
+            // pricing the lowest tier is taken)
             ("hunyuan-hy3", "Hunyuan Hy3", "0.14", "0.56", "0.035", "0"),
             ("hy3", "Hunyuan Hy3", "0.14", "0.56", "0.035", "0"),
-            // Hy4 preview：官方广州地域 CNY 6/18/0.3（1823/130055，2026-09-11 版）按 7.14 折算，无阶梯
+            // Hy4 preview: official Guangzhou region CNY 6/18/0.3 (1823/130055, version of
+            // 2026-09-11) converted at 7.14, no tiers
             (
                 "hy4-preview",
                 "Hunyuan Hy4 Preview",
@@ -2454,9 +2542,11 @@ impl Database {
                 "0.042",
                 "0",
             ),
-            // MiniMax 系列
-            // 2026-09-06 审计：官方按量价页（platform.minimax.io/docs/guides/pricing-paygo）
-            // M2 / M2.1 / M2.5 均为 0.3/1.2/0.03/0.375，models.dev 一致；旧值 0.27/0.95 与 0.15 为早期误录。
+            // MiniMax series
+            // 2026-09-06 audit: the official pay-as-you-go pricing page
+            // (platform.minimax.io/docs/guides/pricing-paygo) gives 0.3/1.2/0.03/0.375 for M2 /
+            // M2.1 / M2.5 alike, and models.dev agrees; the old values 0.27/0.95 and 0.15 were
+            // early entry mistakes.
             (
                 "minimax-m2.1",
                 "MiniMax M2.1",
@@ -2507,7 +2597,7 @@ impl Database {
                 "0.375",
             ),
             ("minimax-m3", "MiniMax M3", "0.30", "1.20", "0.06", "0"),
-            // GLM (智谱)
+            // GLM (Zhipu)
             ("glm-4.7", "GLM-4.7", "0.6", "2.2", "0.11", "0"),
             ("glm-4.6", "GLM-4.6", "0.6", "2.2", "0.11", "0"),
             ("glm-5", "GLM-5", "1", "3.2", "0.2", "0"),
@@ -2532,7 +2622,7 @@ impl Database {
             ),
             ("glm-5-turbo", "GLM-5-Turbo", "1.2", "4", "0.24", "0"),
             ("glm-5v-turbo", "GLM-5V-Turbo", "1.2", "4", "0.24", "0"),
-            // MiMo (小米)
+            // MiMo (Xiaomi)
             (
                 "mimo-v2-flash",
                 "MiMo V2 Flash",
@@ -2551,10 +2641,12 @@ impl Database {
                 "0.0036",
                 "0",
             ),
-            // Qwen 系列 (阿里巴巴)
+            // Qwen series (Alibaba)
             ("qwen3.8-max", "Qwen3.8 Max", "2", "6", "0.25", "2.50"),
-            // 2026-09-06：阿里国际站价页 0.15/0.47 全区间（0<Token≤1M）平价、无阶梯；
-            // 缓存两列官方只注明"非常规比例"未给数字，取 models.dev（与 qwen3.8-max 同口径）
+            // 2026-09-06: Alibaba's international site pricing page shows a flat 0.15/0.47 over
+            // the whole range (0<Token≤1M), no tiers; for the two cache columns the vendor only
+            // notes "非常规比例" (non-standard ratio) without giving numbers, so take models.dev (same
+            // rule as qwen3.8-max)
             (
                 "qwen3.8-flash",
                 "Qwen3.8 Flash",
@@ -2563,8 +2655,10 @@ impl Database {
                 "0.016",
                 "0.20",
             ),
-            // 2026-09-15：开放权重两款，取阿里国际站（新加坡）模型页单价，无阶梯；缓存两列为
-            // 隐式缓存命中价与显式缓存创建价，与 qwen3.8-max 同口径
+            // 2026-09-15: two open-weight models, using the unit prices on the model pages of
+            // Alibaba's international site (Singapore), no tiers; the two cache columns are the
+            // implicit cache hit price and the explicit cache creation price, same rule as
+            // qwen3.8-max
             (
                 "qwen3.8-2.4t-a95b",
                 "Qwen3.8 2.4T A95B",
@@ -2645,15 +2739,17 @@ impl Database {
             ("qwq-plus", "QwQ Plus", "0.80", "2.40", "0", "0"),
             ("qwq-32b", "QwQ 32B", "0.20", "0.60", "0", "0"),
             ("qwen3-32b", "Qwen3 32B", "0.16", "0.64", "0", "0"),
-            // Grok 系列 (xAI)
-            // 4.5/4.6/4.7 均为分档计价：prompt ≥200K 时单价翻倍（4/12，cached 亦翻倍）。
-            // 本表无档位列，统一取基础档（<200K），与其它分档厂商口径一致
+            // Grok series (xAI)
+            // 4.5/4.6/4.7 all use tiered pricing: unit prices double when the prompt is ≥200K
+            //   (4/12, cached doubles too).
+            // This table has no tier column, so the base tier (<200K) is used throughout,
+            // consistent with the rule for other vendors with tiered pricing
             ("grok-4.7", "Grok 4.7", "2", "6", "0.50", "0"),
             ("grok-4.6", "Grok 4.6", "2", "6", "0.50", "0"),
             ("grok-4.5", "Grok 4.5", "2", "6", "0.30", "0"),
-            // Grok CLI 官方 OAuth 态 modelUsage 上报的内部别名。定价由
-            // costUsdTicks（1 tick = 1e-10 USD）双轮实测反推：input/output 与
-            // grok-4.5 同为 2/6，cache read 同为 0.30
+            // Internal alias reported in modelUsage by the Grok CLI in official OAuth mode. The
+            // pricing was derived from two measured rounds of costUsdTicks (1 tick = 1e-10 USD):
+            // input/output are 2/6, the same as grok-4.5, and cache read is also 0.30
             ("grok-4.5-build", "Grok 4.5 Build", "2", "6", "0.30", "0"),
             ("grok-4.3", "Grok 4.3", "1.25", "2.50", "0.20", "0"),
             (
@@ -2700,7 +2796,7 @@ impl Database {
             ("grok-build-0.1", "Grok Build 0.1", "1", "2", "0.20", "0"),
             ("grok-3", "Grok 3", "3", "15", "0.75", "0"),
             ("grok-3-mini", "Grok 3 Mini", "0.25", "0.50", "0.075", "0"),
-            // Mistral 系列
+            // Mistral series
             (
                 "mistral-medium-3.5",
                 "Mistral Medium 3.5",
@@ -2776,7 +2872,7 @@ impl Database {
                 "0",
             ),
             ("magistral-medium", "Magistral Medium", "2", "5", "0", "0"),
-            // Cohere 系列
+            // Cohere series
             ("command-a", "Cohere Command A", "2.50", "10", "0", "0"),
             (
                 "command-r-plus",
@@ -2787,7 +2883,7 @@ impl Database {
                 "0",
             ),
             ("command-r", "Cohere Command R", "0.15", "0.60", "0", "0"),
-            // OpenAI 补充
+            // OpenAI additions
             ("o3-pro", "OpenAI o3-pro", "20", "80", "0", "0"),
             ("o3-mini", "OpenAI o3-mini", "1.10", "4.40", "0.55", "0"),
             ("o1", "OpenAI o1", "15", "60", "7.50", "0"),
@@ -2795,7 +2891,8 @@ impl Database {
             ("codex-mini", "Codex Mini", "0.75", "3", "0.025", "0"),
             ("gpt-5-mini", "GPT-5 Mini", "0.25", "2", "0.025", "0"),
             ("gpt-5-nano", "GPT-5 Nano", "0.05", "0.40", "0.005", "0"),
-            // MiMo 2.6：2026-09-23 核对官方标准价格，单位 USD / 百万 tokens。
+            // MiMo 2.6: official standard prices checked on 2026-09-23, in USD per million
+            // tokens.
             (
                 "mimo-v2.6-pro",
                 "MiMo V2.6 Pro",
@@ -2848,8 +2945,11 @@ impl Database {
 
     fn repair_current_model_pricing(conn: &Connection) -> Result<(), AppError> {
         let pricing_fixes = [
-            // 2026-09-02 官方定价页确认 Sonnet 5 $2/$10 介绍价转为正式价、原定 09-01 涨至
-            // $3/$15 取消：早先按 list 价 seed 的行改回正式价（用户手改过的行不匹配旧值，不动）
+            // The official pricing page confirmed on 2026-09-02 that the Sonnet 5 $2/$10
+            // introductory price became the regular price and the increase to $3/$15 planned for
+            // 09-01 was cancelled: rows previously seeded at the list price are changed back to
+            // the regular price (rows edited by the user do not match the old values and are left
+            // alone)
             (
                 "claude-sonnet-5",
                 "Claude Sonnet 5",
@@ -2862,15 +2962,17 @@ impl Database {
                 "0.30",
                 "3.75",
             ),
-            // 2026-08-13 models.dev 审计核价：grok-4.5 的 cached input 官方挂牌为 0.30
-            // （docs.x.ai 现行价表），与 grok-4.5-build 的实测计费一致；早先按 0.50
-            // 录入的行在此校正。注意 0.50 是 grok-4.6 的 cached 价，勿两者互串
+            // models.dev audit price check on 2026-08-13: the official list price of cached input
+            // for grok-4.5 is 0.30 (current price list on docs.x.ai), consistent with the
+            // measured billing of grok-4.5-build; rows previously entered at 0.50 are corrected
+            // here. Note that 0.50 is the cached price of grok-4.6; do not mix up the two
             (
                 "grok-4.5", "Grok 4.5", "2", "6", "0.30", "0", "2", "6", "0.50", "0",
             ),
-            // 2026-07-30 OpenAI GPT-5.6 降价：luna -80%、terra -20%（sol 不变）。
-            // 每档两条守卫：主守卫匹配 ≥v3.19（已跑过 07-12 cache_write 修正），
-            // 0 态守卫匹配 <v3.19 直升用户（cache_write 仍为旧 seed 的 0）
+            // OpenAI GPT-5.6 price cut on 2026-07-30: luna -80%, terra -20% (sol unchanged).
+            // Two guards per tier: the main guard matches ≥v3.19 (which has already run the 07-12
+            // cache_write fix), and the 0-state guard matches users upgrading directly from
+            // <v3.19 (cache_write is still the old seed's 0)
             (
                 "gpt-5.6-luna",
                 "GPT-5.6 Luna",
@@ -2919,8 +3021,9 @@ impl Database {
                 "0.25",
                 "0",
             ),
-            // 2026-07-31 models.dev 审计核价：DeepSeek V4 发布后 chat/reasoner 降为 V4 Flash
-            // 别名价；MiniMax M3 官方 standard 档 0.3/1.2（旧值疑似录了加速档）
+            // models.dev audit price check on 2026-07-31: after the DeepSeek V4 release,
+            // chat/reasoner dropped to the V4 Flash alias price; MiniMax M3 official standard
+            // tier is 0.3/1.2 (the old value was apparently the accelerated tier)
             (
                 "deepseek-chat",
                 "DeepSeek Chat",
@@ -2957,8 +3060,9 @@ impl Database {
                 "0.12",
                 "0",
             ),
-            // 2026-07-12 GPT-5.6 家族 cache write=1.25× 输入价（OpenAI 5.6 起的新规），
-            // 修正早期 seed 的 0 值；只匹配未被用户改过的行
+            // 2026-07-12 GPT-5.6 family cache write = 1.25× the input price (new rule from OpenAI
+            // 5.6 on), fixing the 0 values of the early seed; only rows not modified by the user
+            // are matched
             (
                 "gpt-5.6-sol",
                 "GPT-5.6 Sol",
@@ -2995,15 +3099,17 @@ impl Database {
                 "0.10",
                 "0",
             ),
-            // 2026-06-10 全量核价（厂商官方 list 价；CNY 按 ~7.14 折算）
-            // GLM 4.6/4.7：旧值是中转/OpenRouter 折扣价，统一到 Z.ai 官方（与 glm-5/5.1 一致）
+            // Full price check on 2026-06-10 (official vendor list prices; CNY converted at
+            // ~7.14)
+            // GLM 4.6/4.7: the old values were reseller/OpenRouter discount prices; unify on the
+            // official Z.ai prices (consistent with glm-5/5.1)
             (
                 "glm-4.7", "GLM-4.7", "0.6", "2.2", "0.11", "0", "0.39", "1.75", "0.04", "0",
             ),
             (
                 "glm-4.6", "GLM-4.6", "0.6", "2.2", "0.11", "0", "0.28", "1.11", "0.03", "0",
             ),
-            // Grok 4.20：xAI 已降价 2/6 → 1.25/2.50
+            // Grok 4.20: xAI has cut the price 2/6 → 1.25/2.50
             (
                 "grok-4.20-0309-reasoning",
                 "Grok 4.20 Reasoning",
@@ -3028,7 +3134,7 @@ impl Database {
                 "0.20",
                 "0",
             ),
-            // Kimi K2.5 官方 output 3.00
+            // Kimi K2.5 official output 3.00
             (
                 "kimi-k2.5",
                 "Kimi K2.5",
@@ -3054,7 +3160,8 @@ impl Database {
                 "0.03",
                 "0",
             ),
-            // Mistral Devstral 2 output 0.90 → 2（与同表 devstral-medium 一致）
+            // Mistral Devstral 2 output 0.90 → 2 (consistent with devstral-medium in the same
+            // table)
             (
                 "devstral-2-2512",
                 "Devstral 2",
@@ -3067,7 +3174,8 @@ impl Database {
                 "0.04",
                 "0",
             ),
-            // Doubao Seed 2.0：lite 旧价贵 3-4 倍 + 全系补 cache 命中价
+            // Doubao Seed 2.0: the old lite price was 3-4 times too high + add cache hit prices
+            // for the whole series
             (
                 "doubao-seed-2-0-lite",
                 "Doubao Seed 2.0 Lite",
@@ -3128,7 +3236,7 @@ impl Database {
                 "0",
                 "0",
             ),
-            // MiMo：5/27 永久降价，旧值是旧价
+            // MiMo: permanent price cut on 5/27, the old values are the old prices
             (
                 "mimo-v2-pro",
                 "MiMo V2 Pro",
@@ -3165,7 +3273,7 @@ impl Database {
                 "0",
                 "0",
             ),
-            // Qwen：官方"隐式缓存 = 输入 20%"补 cache 命中价
+            // Qwen: add the cache hit price using the vendor's "implicit cache = 20% of input"
             (
                 "qwen3.6-plus",
                 "Qwen3.6 Plus",
@@ -3256,14 +3364,19 @@ impl Database {
                 "0.02",
                 "0",
             ),
-            // 2026-08-16 16:00 UTC DeepSeek V4 全系改峰谷双档计价（本表统一录高峰档，
-            // 理由见 seed_model_pricing 里 DeepSeek V4 段的注释）。涨幅很大：
-            // flash 0.14/0.28/0.0028 → 0.44/1.32/0.014；pro 0.435/0.87/0.003625 → 1.32/3.96/0.044。
+            // From 2026-08-16 16:00 UTC the whole DeepSeek V4 series moved to peak/off-peak
+            // two-tier pricing (this table enters the peak tier throughout; for the reason see
+            // the comment in the DeepSeek V4 section of seed_model_pricing). The increase is
+            // large:
+            // flash 0.14/0.28/0.0028 → 0.44/1.32/0.014; pro 0.435/0.87/0.003625 →
+            // 1.32/3.96/0.044.
             //
-            // 🔴 这五条必须留在数组末尾：上面 2026-07-31 的 chat/reasoner 条目与
-            // 2026-07 的 v4-flash(cache_read 0.028→0.0028) / v4-pro(1.68/3.36→0.435/0.87)
-            // 条目会先把各种历史形态收敛到同一个旧值，这里才能单守卫命中。
-            // 若把本组挪到它们之前，老库会停在中间价位不再前进。
+            // 🔴 These five entries must stay at the end of the array: the 2026-07-31
+            // chat/reasoner entries above and the 2026-07 v4-flash (cache_read 0.028→0.0028) /
+            // v4-pro (1.68/3.36→0.435/0.87) entries first converge all the historical shapes to
+            // the same old value, and only then can a single guard match here.
+            // If this group were moved before them, old databases would stop at an intermediate
+            // price and never move on.
             (
                 "deepseek-chat",
                 "DeepSeek Chat",
@@ -3324,11 +3437,15 @@ impl Database {
                 "0.003625",
                 "0",
             ),
-            // 2026-09-06 审计。以下条目须排在上方所有旧条目之后（链式守卫，顺序由
-            // tests.rs::model_pricing_seed_repairs_known_outdated_builtin_prices 锁住）：
-            // - gpt-5.6-sol：<v3.19 老库先经 07-12 条目把 cache_write 0 补成 6.25，再由本条降到促销价
-            // - minimax-m2.5：先经 0.12→0.15 条目，再由本条到 0.30
-            // Google 3.6 Flash 改介绍价 0.75/3.75/0.075（至 2026-12-31，挂牌 1.50/7.50/0.15）
+            // 2026-09-06 audit. The entries below must come after all the older entries above
+            // (chained guards; the order is locked by
+            // tests.rs::model_pricing_seed_repairs_known_outdated_builtin_prices):
+            // - gpt-5.6-sol: a database older than v3.19 first has cache_write raised from 0 to
+            //   6.25 by the 07-12 entry, then this entry lowers it to the promotional price
+            // - minimax-m2.5: first goes through the 0.12→0.15 entry, then this entry takes it to
+            //   0.30
+            // Google 3.6 Flash changed to the introductory price 0.75/3.75/0.075 (until
+            // 2026-12-31, list 1.50/7.50/0.15)
             (
                 "gemini-3.6-flash",
                 "Gemini 3.6 Flash",
@@ -3341,7 +3458,8 @@ impl Database {
                 "0.15",
                 "0",
             ),
-            // OpenAI GPT-5.6 Sol 促销价 4/20/0.40/5（至少到 2026-11-21）；裸名与 effort 后缀行同步
+            // OpenAI GPT-5.6 Sol promotional price 4/20/0.40/5 (at least until 2026-11-21); the
+            // bare name and effort suffix rows are updated together
             (
                 "gpt-5.6-sol",
                 "GPT-5.6 Sol",
@@ -3426,7 +3544,7 @@ impl Database {
                 "0.50",
                 "6.25",
             ),
-            // MiniMax 官方按量价：M2 / M2.1 / M2.5 = 0.3/1.2/0.03/0.375
+            // MiniMax official pay-as-you-go price: M2 / M2.1 / M2.5 = 0.3/1.2/0.03/0.375
             (
                 "minimax-m2",
                 "MiniMax M2",
@@ -3463,14 +3581,17 @@ impl Database {
                 "0.03",
                 "0",
             ),
-            // 2026-09-11 审计：DeepSeek V4 Flash 退役，打到 deepseek-v4-flash / -0731 的
-            // 请求已由 V4.1-Flash 承接并按 Flash 价计费（官方定价页 quick_start/pricing），
-            // 高峰档 0.44/1.32/0.014 → 0.3/1.2/0.006。
+            // 2026-09-11 audit: DeepSeek V4 Flash is retired; requests to deepseek-v4-flash /
+            // -0731 are now served by V4.1-Flash and billed at the Flash price (official pricing
+            // page quick_start/pricing), peak tier 0.44/1.32/0.014 → 0.3/1.2/0.006.
             //
-            // 🔴 必须排在上方 2026-08-16 峰谷调价五条之后：老库要先被那一组推到
-            // 0.44/1.32/0.014，本组的守卫才能命中；挪到其前老库会停在 0.44 不再前进。
-            // deepseek-chat / deepseek-reasoner 刻意不在本组 —— 官方已全面下架、无权威源
-            // 可证其跟随降价，见 seed_model_pricing 的 DeepSeek V4 段注释。
+            // 🔴 Must come after the five 2026-08-16 peak/off-peak repricing entries above: old
+            // databases have to be pushed to 0.44/1.32/0.014 by that group first before the
+            // guards of this group can match; if moved before it, old databases would stop at
+            // 0.44 and never move on.
+            // deepseek-chat / deepseek-reasoner are deliberately not in this group -- the vendor
+            // has removed them completely and no authoritative source proves they follow the
+            // price cut; see the comment in the DeepSeek V4 section of seed_model_pricing.
             (
                 "deepseek-v4-flash",
                 "DeepSeek V4 Flash",
@@ -3495,9 +3616,12 @@ impl Database {
                 "0.014",
                 "0",
             ),
-            // 2026-09-15：撤销 09-11 提前执行的 V4 Pro → Flash 档回调（官方 09-12 撤回迁移公告，
-            // V4 Pro 继续按原价计费）。v3.20.3 已把老库推到 0.3/1.2/0.006，本条修回高峰档。
-            // 🔴 原 1.32→0.3 条目必须删除而非保留：两条并存会让每次启动都来回改写。
+            // 2026-09-15: undo the V4 Pro → Flash tier change that was applied early on 09-11
+            // (the vendor retracted the migration announcement on 09-12, and V4 Pro is still
+            // billed at the original price). v3.20.3 already pushed old databases to
+            // 0.3/1.2/0.006; this entry restores the peak tier.
+            // 🔴 The original 1.32→0.3 entry must be deleted, not kept: with both present, every
+            // startup would rewrite the values back and forth.
             (
                 "deepseek-v4-pro",
                 "DeepSeek V4 Pro",
@@ -3510,7 +3634,8 @@ impl Database {
                 "0.006",
                 "0",
             ),
-            // 2026-09-23 核对标准价格，仅修正仍匹配旧内置值的记录。
+            // Standard prices checked on 2026-09-23; only records that still match the old
+            // built-in values are corrected.
             (
                 "mimo-v2.5",
                 "MiMo V2.5",
@@ -3581,19 +3706,20 @@ impl Database {
         Ok(())
     }
 
-    /// 确保模型定价表具备默认数据
+    /// Make sure the model pricing table has the default data
     pub fn ensure_model_pricing_seeded(&self) -> Result<(), AppError> {
         let conn = lock_conn!(self.conn);
         Self::ensure_model_pricing_seeded_on_conn(&conn)
     }
 
     pub(crate) fn ensure_model_pricing_seeded_on_conn(conn: &Connection) -> Result<(), AppError> {
-        // 每次启动都执行 INSERT OR IGNORE，增量追加新模型；仅修复仍等于旧内置值的定价。
+        // INSERT OR IGNORE runs on every startup to append new models incrementally; only prices
+        // that still equal the old built-in values are repaired.
         Self::seed_model_pricing(conn)?;
         Self::repair_current_model_pricing(conn)
     }
 
-    // --- 辅助方法 ---
+    // --- Helper methods ---
 
     pub(crate) fn get_user_version(conn: &Connection) -> Result<i32, AppError> {
         conn.query_row("PRAGMA user_version;", [], |row| row.get(0))
@@ -3644,9 +3770,10 @@ impl Database {
         conn.execute("DROP INDEX IF EXISTS idx_request_logs_dedup_lookup", [])
             .map_err(|e| AppError::Database(format!("删除旧使用量去重索引失败: {e}")))?;
 
-        // 查询层为了兼容历史 NULL data_source 行，会使用
-        // COALESCE(data_source, 'proxy')。普通 data_source 索引无法匹配该表达式，
-        // 会让跨源去重子查询退化成大量扫描；表达式索引让 SQLite 能按同一表达式查找。
+        // For compatibility with historical rows where data_source is NULL, the query layer uses
+        // COALESCE(data_source, 'proxy'). A plain data_source index cannot match that expression,
+        // which degrades the cross-source deduplication subquery into heavy scanning; an
+        // expression index lets SQLite search by the same expression.
         conn.execute(
             "CREATE INDEX IF NOT EXISTS idx_request_logs_dedup_lookup_expr
              ON proxy_request_logs(app_type, COALESCE(data_source, 'proxy'), input_tokens,
@@ -3947,9 +4074,11 @@ mod tests {
 
     #[test]
     fn migrate_v17_to_v18_adds_byte_cursor_to_existing_sync_table() -> Result<(), AppError> {
-        // 真实升级路径：v17 库带旧 DDL 的 session_log_sync（无字节游标列，
-        // 字节游标曾短暂搭 v17 车、已执行过 v17 的开发库正是这个形状）
-        // 与存量游标行，迁移后列补上、存量行保持 NULL（首轮按行号转换）
+        // Real upgrade path: a v17 database whose session_log_sync has the old DDL (no byte
+        // cursor columns; the byte cursor briefly piggybacked on v17, and development databases
+        // that had already run v17 have exactly this shape) and existing cursor rows. After
+        // migration the columns are added and existing rows stay NULL (the first round converts
+        // by line number)
         let conn = Connection::open_in_memory()?;
         conn.execute_batch(
             "CREATE TABLE session_log_sync (

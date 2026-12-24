@@ -11,15 +11,17 @@ export interface SearchFieldProps
   > {
   value: string;
   onValueChange: (value: string) => void;
-  /** 清除按钮的名字（悬停提示 + aria-label） */
+  /** Name of the clear button (hover tip + aria-label) */
   clearLabel: string;
-  /** 外层容器（定宽、外边距）；输入框本身的样式跟 Input 走 */
+  /** Outer container (fixed width, margins); the input's own styles follow Input */
   containerClassName?: string;
 }
 
 /**
- * 搜索框（docs/design-system.html「输入」）：高 32、圆角 6、左侧 14px 放大镜，
- * 有字时右侧出现清除按钮；Esc 先清空，空了才交给外层（关抽屉 / 对话框）。
+ * Search box (docs/design-system.html 「输入」 (Inputs)): height 32, radius 6, a
+ * 14px magnifier on the left, and a clear button on the right when there is
+ * text; Esc clears first, and only when empty is it handed to the outer layer
+ * (close the drawer / dialog).
  */
 export const SearchField = React.forwardRef<HTMLInputElement, SearchFieldProps>(
   (

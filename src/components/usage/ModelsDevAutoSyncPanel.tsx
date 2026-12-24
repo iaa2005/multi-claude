@@ -441,8 +441,9 @@ function AutoSyncDialog({ state, onClose, onSaved }: AutoSyncDialogProps) {
 }
 
 /**
- * 定价页签第一行（v7 S6）：models.dev 同步状态 + 选择模型 + 立即同步；
- * 开关、本地定价文件（打开目录 / 重新加载）收进右侧和 ⋯ 菜单。
+ * First row of the pricing tab (v7 S6): models.dev sync status + choose models
+ * + sync now; the toggle and the local pricing file (open directory / reload)
+ * are tucked into the right side and the ⋯ menu.
  */
 export function ModelsDevAutoSyncPanel() {
   const { t, i18n } = useTranslation();

@@ -1,10 +1,10 @@
-//! Skills 数据访问对象
+//! Skills data access object
 //!
-//! 提供 Skills 和 Skill Repos 的 CRUD 操作。
+//! Provides CRUD operations for Skills and Skill Repos.
 //!
-//! v3.10.0+ 统一管理架构：
-//! - Skills 使用统一的 id 主键，支持四应用启用标志
-//! - 实际文件存储在 ~/.cc-switch/skills/，同步到各应用目录
+//! v3.10.0+ unified management architecture:
+//! - Skills use a unified id primary key and support enable flags for four apps
+//! - The actual files are stored in ~/.cc-switch/skills/ and synced to each app's directory
 
 use crate::app_config::{InstalledSkill, SkillApps};
 use crate::database::{lock_conn, Database};
@@ -16,7 +16,7 @@ use rusqlite::params;
 impl Database {
     // ========== InstalledSkill CRUD ==========
 
-    /// 获取所有已安装的 Skills
+    /// Get all installed Skills
     pub fn get_all_installed_skills(&self) -> Result<IndexMap<String, InstalledSkill>, AppError> {
         let conn = lock_conn!(self.conn);
         let mut stmt = conn
@@ -64,7 +64,7 @@ impl Database {
         Ok(skills)
     }
 
-    /// 获取单个已安装的 Skill
+    /// Get a single installed Skill
     pub fn get_installed_skill(&self, id: &str) -> Result<Option<InstalledSkill>, AppError> {
         let conn = lock_conn!(self.conn);
         let mut stmt = conn
@@ -109,7 +109,7 @@ impl Database {
         }
     }
 
-    /// 保存 Skill（添加或更新）
+    /// Save a Skill (add or update)
     pub fn save_skill(&self, skill: &InstalledSkill) -> Result<(), AppError> {
         let conn = lock_conn!(self.conn);
         conn.execute(
@@ -143,11 +143,13 @@ impl Database {
         Ok(())
     }
 
-    /// 仅更新已安装 Skill 的元数据，不修改各应用的启用状态。
+    /// Update only the metadata of an installed Skill, without changing the enabled state of any
+    /// app.
     ///
-    /// 与 [`Self::save_skill`] 不同，本方法不会插入缺失记录。更新操作可能在网络
-    /// 下载期间与启用状态切换或卸载并发发生，因此调用方必须保留数据库中的
-    /// `enabled_*` 字段，并在记录已被删除时停止后续处理。
+    /// Unlike [`Self::save_skill`], this method does not insert a missing record. The update may
+    /// happen concurrently with toggling the enabled state or uninstalling while a network
+    /// download is in progress, so the caller must preserve the `enabled_*` fields in the database
+    /// and stop further processing if the record has been deleted.
     pub fn update_skill_metadata(&self, skill: &InstalledSkill) -> Result<bool, AppError> {
         let conn = lock_conn!(self.conn);
         let affected = conn
@@ -183,7 +185,7 @@ impl Database {
         Ok(affected > 0)
     }
 
-    /// 删除 Skill
+    /// Delete a Skill
     pub fn delete_skill(&self, id: &str) -> Result<bool, AppError> {
         let conn = lock_conn!(self.conn);
         let affected = conn
@@ -192,7 +194,7 @@ impl Database {
         Ok(affected > 0)
     }
 
-    /// 清空所有 Skills（用于迁移）
+    /// Clear all Skills (used for migration)
     pub fn clear_skills(&self) -> Result<(), AppError> {
         let conn = lock_conn!(self.conn);
         conn.execute("DELETE FROM skills", [])
@@ -200,7 +202,7 @@ impl Database {
         Ok(())
     }
 
-    /// 更新 Skill 的应用启用状态
+    /// Update a Skill's app enabled state
     pub fn update_skill_apps(&self, id: &str, apps: &SkillApps) -> Result<bool, AppError> {
         let conn = lock_conn!(self.conn);
         let affected = conn
@@ -212,7 +214,7 @@ impl Database {
         Ok(affected > 0)
     }
 
-    /// 更新 Skill 的内容哈希和更新时间
+    /// Update a Skill's content hash and update time
     pub fn update_skill_hash(
         &self,
         id: &str,
@@ -229,9 +231,9 @@ impl Database {
         Ok(affected > 0)
     }
 
-    // ========== SkillRepo CRUD（保持原有） ==========
+    // ========== SkillRepo CRUD (unchanged from before) ==========
 
-    /// 获取所有 Skill 仓库
+    /// Get all Skill repositories
     pub fn get_skill_repos(&self) -> Result<Vec<SkillRepo>, AppError> {
         let conn = lock_conn!(self.conn);
         let mut stmt = conn
@@ -258,7 +260,7 @@ impl Database {
         Ok(repos)
     }
 
-    /// 保存 Skill 仓库
+    /// Save a Skill repository
     pub fn save_skill_repo(&self, repo: &SkillRepo) -> Result<(), AppError> {
         let conn = lock_conn!(self.conn);
         conn.execute(
@@ -269,7 +271,7 @@ impl Database {
         Ok(())
     }
 
-    /// 删除 Skill 仓库
+    /// Delete a Skill repository
     pub fn delete_skill_repo(&self, owner: &str, name: &str) -> Result<(), AppError> {
         let conn = lock_conn!(self.conn);
         conn.execute(
@@ -280,7 +282,7 @@ impl Database {
         Ok(())
     }
 
-    /// 初始化默认的 Skill 仓库（启动时调用，每个数据库仅执行一次）
+    /// Initialize the default Skill repositories (called at startup, run only once per database)
     pub fn init_default_skill_repos(&self) -> Result<usize, AppError> {
         const INITIALIZED_KEY: &str = "default_skill_repos_initialized";
 
@@ -288,7 +290,8 @@ impl Database {
             return Ok(0);
         }
 
-        // 兼容升级前已经存在的用户选择，并记录初始化状态，避免以后删空后恢复默认值。
+        // Respect choices users already had before upgrading, and record the initialization
+        // state, so that the defaults are not restored after the user later deletes them all.
         if !self.get_skill_repos()?.is_empty() {
             self.set_setting(INITIALIZED_KEY, "true")?;
             return Ok(0);

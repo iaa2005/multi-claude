@@ -27,7 +27,7 @@ where
 
 // ─── File import/export ──────────────────────────────────────
 
-/// 导出数据库为 SQL 备份
+/// Export the database as an SQL backup
 #[tauri::command]
 pub async fn export_config_to_file(
     #[allow(non_snake_case)] filePath: String,
@@ -48,7 +48,7 @@ pub async fn export_config_to_file(
     .map_err(|e: AppError| e.to_string())
 }
 
-/// 从 SQL 备份导入数据库
+/// Import the database from an SQL backup
 #[tauri::command]
 pub async fn import_config_from_file(
     #[allow(non_snake_case)] filePath: String,
@@ -96,7 +96,7 @@ pub async fn sync_current_providers_live(state: State<'_, AppState>) -> Result<V
 
 // ─── File dialogs ────────────────────────────────────────────
 
-/// 保存文件对话框
+/// Save-file dialog
 #[tauri::command]
 pub async fn save_file_dialog<R: tauri::Runtime>(
     app: tauri::AppHandle<R>,
@@ -112,7 +112,7 @@ pub async fn save_file_dialog<R: tauri::Runtime>(
     Ok(result.map(|p| p.to_string()))
 }
 
-/// 打开文件对话框
+/// Open-file dialog
 #[tauri::command]
 pub async fn open_file_dialog<R: tauri::Runtime>(
     app: tauri::AppHandle<R>,
@@ -126,7 +126,7 @@ pub async fn open_file_dialog<R: tauri::Runtime>(
     Ok(result.map(|p| p.to_string()))
 }
 
-/// 打开 ZIP 文件选择对话框
+/// Open the ZIP file selection dialog
 #[tauri::command]
 pub async fn open_zip_file_dialog<R: tauri::Runtime>(
     app: tauri::AppHandle<R>,
@@ -212,7 +212,7 @@ pub fn delete_db_backup(filename: String) -> Result<(), String> {
 
 // ─── Backup storage overview ─────────────────────────────────
 
-/// 列出本机各类备份的位置与大小
+/// Lists the location and size of each kind of backup on this machine
 #[tauri::command]
 pub async fn list_backup_locations(
 ) -> Result<Vec<crate::services::backup_storage::BackupLocation>, String> {
@@ -221,7 +221,7 @@ pub async fn list_backup_locations(
         .map_err(|e| e.to_string())
 }
 
-/// 删除一类备份（只认类别 id），返回释放的字节数
+/// Deletes one kind of backup (only accepts a category id), returning the number of bytes freed
 #[tauri::command]
 pub async fn delete_backup_location(id: String) -> Result<u64, String> {
     tauri::async_runtime::spawn_blocking(move || {
@@ -232,7 +232,7 @@ pub async fn delete_backup_location(id: String) -> Result<u64, String> {
     .map_err(|e| e.to_string())
 }
 
-/// 在文件管理器中显示一类备份所在的目录
+/// Shows the directory of one kind of backup in the file manager
 #[tauri::command]
 pub async fn reveal_backup_location(id: String) -> Result<bool, String> {
     let dir = crate::services::backup_storage::location_dir(&id).map_err(|e| e.to_string())?;

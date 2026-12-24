@@ -10,8 +10,9 @@ interface ProviderEmptyStateProps {
 }
 
 /**
- * 供应商页空状态（v7 PANELS_BRIEF 空状态规则）：列表区居中，标题 15/600 +
- * 一段 13px --text-2 + 按钮。页头已经有实心的「添加供应商」，这里一律描边。
+ * Provider page empty state (v7 PANELS_BRIEF empty state rule): centered in the
+ * list area, title 15/600 + a 13px --text-2 paragraph + buttons. The header
+ * already has a solid "添加供应商" (Add provider), so these are all outlined.
  */
 export function ProviderEmptyState({
   appId,
@@ -19,9 +20,10 @@ export function ProviderEmptyState({
   onImport,
 }: ProviderEmptyStateProps) {
   const { t } = useTranslation();
-  // Pi / MiniMax Code 的"当前供应商"可以是原生应用自管的内置账号（不在可管理的
-  // live 节点里），没有可导入的内容，列表也不提供导入按钮，因此不能沿用
-  // "请点击导入当前配置"的通用文案。
+  // The "current provider" of Pi / MiniMax Code may be a built-in account
+  // managed by the native app (not in the manageable live nodes), with nothing
+  // to import, and the list offers no import button either, so the generic
+  // "please click to import the current config" text cannot be reused.
   const emptyCopyNs = appId === "pi" || appId === "mcode" ? appId : null;
   const showKeyFieldsHint =
     appId === "claude" ||

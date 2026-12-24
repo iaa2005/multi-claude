@@ -31,47 +31,47 @@ import {
 
 interface CodexOAuthSectionProps {
   className?: string;
-  /** select 模式只展示账号选择和管理入口；manage 模式展示完整账号管理 */
+  /** select mode shows only account selection and the management entry; manage mode shows full account management */
   mode?: "manage" | "select";
-  /** 是否展示每个账号的订阅额度 */
+  /** Whether to show each account's subscription quota */
   showAccountQuota?: boolean;
-  /** 当前选中的 ChatGPT 账号 ID */
+  /** Currently selected ChatGPT account ID */
   selectedAccountId?: string | null;
-  /** 账号选择回调 */
+  /** Account selection callback */
   onAccountSelect?: (accountId: string | null) => void;
-  /** 用户主动选择了登录方式；自动失效清理不会触发 */
+  /** The user actively chose a login method; automatic invalidation cleanup does not trigger it */
   onSelectionConfirmed?: () => void;
-  /** 已选账号自动失效；由父级清除与该选择关联的确认状态 */
+  /** The selected account became invalid automatically; the parent clears the confirmation state associated with that selection */
   onSelectionInvalidated?: () => void;
-  /** 打开账号管理入口 */
+  /** Open the account management entry */
   onManageAccounts?: () => void;
-  /** 账号选择字段标题；官方供应商可使用“登录方式” */
+  /** Title of the account selection field; official providers can use "登录方式" (Login method) */
   selectionLabel?: string;
-  /** 空选择项文案；默认表示使用托管认证的默认账号 */
+  /** Text of the empty option; by default means using the default account of managed auth */
   noneOptionLabel?: string;
-  /** 空选择项的补充说明；仅由明确知道其含义的调用方提供 */
+  /** Additional note for the empty option; provided only by callers that clearly know its meaning */
   noneOptionDescription?: string;
-  /** 是否允许不绑定托管账号 */
+  /** Whether not binding a managed account is allowed */
   allowUnboundSelection?: boolean;
-  /** 不绑定选项不依赖托管账号状态，可在状态加载失败时继续选择 */
+  /** The not-bind option does not depend on managed account state and can still be chosen when state loading fails */
   allowUnboundSelectionWithoutStatus?: boolean;
-  /** 固定展示原生 Codex 当前登录，不允许改绑 */
+  /** Always show the native Codex current login; rebinding is not allowed */
   nativeLoginOnly?: boolean;
-  /** 新建官方卡时不预选登录方式，要求用户明确选择 */
+  /** Do not preselect a login method when creating an official card; require an explicit user choice */
   requireExplicitSelection?: boolean;
-  /** 是否开启 Codex FAST mode */
+  /** Whether Codex FAST mode is on */
   fastModeEnabled?: boolean;
-  /** FAST mode 切换回调 */
+  /** FAST mode toggle callback */
   onFastModeChange?: (enabled: boolean) => void;
-  /** 授权中心里最后一组的「?」向上弹 */
+  /** The "?" of the last group in the auth center pops upward */
   helpSide?: "top" | "bottom";
 }
 
 /**
- * Codex OAuth 认证区块
+ * Codex OAuth authentication section
  *
- * 通过 OpenAI Device Code 流程登录 ChatGPT Plus/Pro 账号，
- * 用于将 Claude Code 请求反代到 Codex 后端 API。
+ * Logs in to a ChatGPT Plus/Pro account via the OpenAI Device Code flow, used
+ * to reverse proxy Claude Code requests to the Codex backend API.
  */
 export const CodexOAuthSection: React.FC<CodexOAuthSectionProps> = ({
   className,
@@ -172,7 +172,8 @@ export const CodexOAuthSection: React.FC<CodexOAuthSectionProps> = ({
     }
   };
 
-  // 升级前登录的旧账号没有持久化 id_token，需重新登录补全
+  // Old accounts logged in before the upgrade did not persist id_token and need
+  // to log in again to complete it
   const selectedAccountNeedsReauth =
     !!selectedAccountId &&
     accounts.some(
@@ -360,10 +361,10 @@ export const CodexOAuthSection: React.FC<CodexOAuthSectionProps> = ({
           </div>
         )}
 
-        {/* 账号选择器 */}
+        {/* Account selector */}
         {accountSelect}
 
-        {/* 所选账号需重新登录的内联提示 */}
+        {/* Inline hint that the selected account needs to log in again */}
         {selectedAccountNeedsReauth && (
           <div className="flex items-start gap-2 rounded-md border border-transparent bg-warning-soft px-3 py-2 text-xs text-warning-text">
             <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-warning-text" />
@@ -409,7 +410,7 @@ export const CodexOAuthSection: React.FC<CodexOAuthSectionProps> = ({
     );
   }
 
-  // ── 授权中心（manage） ──
+  // ── Auth center (manage) ──
 
   const rows: GroupAccountRow[] = accounts.map((account) => {
     const date = signedInDate(account.authenticated_at, i18n.language);

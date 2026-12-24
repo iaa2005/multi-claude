@@ -20,7 +20,7 @@ interface ConfirmDialogProps {
   cancelText?: string;
   variant?: "destructive" | "info";
   zIndex?: "base" | "nested" | "alert" | "top";
-  /** 可选勾选项：提供 label 即显示，勾选状态经 onConfirm 参数回传 */
+  /** Optional checkbox: shown when label is provided; the checked state is passed back through the onConfirm argument */
   checkboxLabel?: string;
   checkboxDefaultChecked?: boolean;
   pending?: boolean;
@@ -95,7 +95,8 @@ export function ConfirmDialog({
             variant={variant === "info" ? "default" : "destructive"}
             disabled={pending}
             onClick={() =>
-              // 未渲染勾选框时不得回传 defaultChecked 残留值
+              // When the checkbox isn't rendered, the leftover defaultChecked
+              // value must not be passed back
               onConfirm(checkboxLabel ? checkboxChecked : false)
             }
           >

@@ -498,9 +498,10 @@ impl AnthropicToResponsesState {
         output.into_iter().map(|(_, item)| item).collect()
     }
 
-    /// Codex 远程压缩回合：在 completed 之前交回唯一一个 compaction 条目（见
-    /// `codex_compaction`）。截断、拒答等非正常结束或没有摘要正文时报可重试的错误，
-    /// 不能让 Codex 装上半截或空的摘要。
+    /// Codex remote compaction turn: hand back the single compaction item before completed (see
+    /// `codex_compaction`). On an abnormal end such as truncation or refusal, or when there is no
+    /// summary body, report a retryable error; Codex must not be allowed to install a partial or
+    /// empty summary.
     fn finish_compaction(&mut self, mut events: Vec<Bytes>) -> Vec<Bytes> {
         if let Some(reason) =
             codex_compaction::compaction_incomplete_reason(self.stop_reason.as_deref())
@@ -1291,7 +1292,8 @@ mod tests {
 
     #[tokio::test]
     async fn test_truncated_compaction_turn_reports_incomplete() {
-        // 截断、拒答、半路要调工具：都不是写完的摘要，不能交回压缩条目。
+        // Truncation, refusal, wanting to call a tool halfway: none of these is a finished
+        // summary, so no compaction item can be handed back.
         for (stop_reason, expected) in [
             ("max_tokens", "max_output_tokens"),
             ("refusal", "content_filter"),

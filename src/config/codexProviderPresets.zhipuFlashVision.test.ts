@@ -2,11 +2,13 @@ import { describe, expect, it } from "vitest";
 
 import { codexProviderPresets } from "./codexProviderPresets";
 
-// 回归（#7688）：智谱国内站/国际站 Codex 预设都要自带视觉模型 glm-5.3-flash 行，
-// 并显式声明 ["text", "image"]。官方 Codex models.json 尚未收录 flash，依据是
-// 两站模型页（原生多模态、1M 上下文、Coding Plan 全量开放）。缺这一行时，用户
-// 会把 glm-5.3 行改名成 flash，连带继承该行隐藏的 ["text"] 声明，Codex 端因此
-// 直接拦截图片输入。
+// Regression (#7688): the Codex presets of both the Zhipu China and
+// international sites must carry a glm-5.3-flash vision model row and
+// explicitly declare ["text", "image"]. The official Codex models.json does not
+// include flash yet; the basis is both sites' model pages (natively multimodal,
+// 1M context, fully open in Coding Plan). Without this row, users rename the
+// glm-5.3 row to flash and thereby inherit that row's hidden ["text"]
+// declaration, so Codex blocks image input outright.
 describe.each(["Zhipu GLM", "Zhipu GLM en"])(
   "%s preset carries the vision-capable glm-5.3-flash",
   (presetName) => {

@@ -66,7 +66,8 @@ struct ChatToResponsesState {
     latest_usage: Option<Value>,
     finish_reason: Option<String>,
     tool_context: CodexToolContext,
-    /// 本回合因缺少合法函数名而被丢弃的工具调用数（见 `finalize_tools`）。
+    /// Number of tool calls discarded in this turn for lacking a valid function name (see
+    /// `finalize_tools`).
     dropped_tool_calls: usize,
 }
 
@@ -171,8 +172,9 @@ impl ChatToResponsesState {
         self.emit_inline_think_parts(parts)
     }
 
-    /// 思考片段逐个追加到同一个 reasoning item；只有正文开始时才收尾，
-    /// 否则第二个片段到达时 item 已经 done。
+    /// Thinking fragments are appended one by one to the same reasoning item; it is only finalized
+    /// when the body text starts, otherwise the item would already be done when the second
+    /// fragment arrives.
     fn emit_inline_think_parts(
         &mut self,
         (thinking, text): (Option<String>, Option<String>),
@@ -256,13 +258,16 @@ impl ChatToResponsesState {
         (!self.reasoning.text.trim().is_empty()).then(|| self.reasoning.text.trim().to_string())
     }
 
-    /// 上游未下发 `index` 时的 key 解析。
+    /// Key resolution when the upstream sends no `index`.
     ///
-    /// `index` 在 OpenAI Chat Completions 协议里是必填字段，但部分第三方网关会省略。
-    /// 缺了它就无法从帧结构上区分「同一调用的 arguments 续帧」和「一个新调用」，
-    /// 所以这里只在**能确证是新调用**时才分配新 key：delta 带非空 `id`，且该 id 与
-    /// 所有已知调用都不同。其余情况一律归入最后一个已知 key（空 map 时为 0），保持
-    /// 既有行为——宁可两个并行调用坍缩成一个，也不能把一个调用的续帧炸成多个 item。
+    /// `index` is a required field in the OpenAI Chat Completions protocol, but some third-party
+    /// gateways omit it.
+    /// Without it, the frame structure cannot tell "an arguments continuation frame of the same
+    /// call" from "a new call", so a new key is allocated only when it **can be proven to be a new
+    /// call**: the delta carries a non-empty `id` that differs from all known calls. In all other
+    /// cases it goes under the last known key (0 when the map is empty), keeping the existing
+    /// behavior -- better for two parallel calls to collapse into one than for one call's
+    /// continuation frames to explode into several items.
     fn resolve_tool_key_without_index(&self, tool_call: &Value) -> usize {
         let last_key = self.tools.keys().next_back().copied();
 
@@ -278,10 +283,11 @@ impl ChatToResponsesState {
             return *key;
         }
 
-        // 上游可以先发一个显式 `index: usize::MAX` 再发无 index 的新 id。这段代码
-        // 存在的理由就是应付畸形上游，所以不能用裸 `+1`（debug 下 panic、release 下
-        // 回绕到 0 覆盖已有调用）。溢出时退回并入最后一个已知调用，与本函数
-        // "宁可坍缩也不炸开" 的取向一致。
+        // The upstream may first send an explicit `index: usize::MAX` and then a new id without
+        // index. This code exists to cope with malformed upstreams, so a bare `+1` cannot be used
+        // (it panics in debug, and in release wraps to 0 and overwrites an existing call). On
+        // overflow, fall back to merging into the last known call, consistent with this
+        // function's preference for "collapsing rather than exploding".
         match last_key {
             Some(key) => key.checked_add(1).unwrap_or(key),
             None => 0,
@@ -442,7 +448,8 @@ impl ChatToResponsesState {
             })
     }
 
-    /// 本回合最终产出里是否至少有一个可被 Codex 识别的工具调用 item。
+    /// Whether the final output of this turn contains at least one tool call item that Codex can
+    /// recognize.
     fn has_emitted_tool_call(&self) -> bool {
         self.output_items.iter().any(|(_, item)| {
             matches!(
@@ -469,16 +476,19 @@ impl ChatToResponsesState {
 
         let status = response_status_from_finish_reason(self.finish_reason.as_deref());
 
-        // 丢弃过工具调用、且最终一个工具调用都没剩下时，Codex 会收到一个
-        // "status=completed 但 output 里没有任何工具调用" 的回合，agent loop 必然
-        // 静默收尾——这正是 #4341「答一句就停、零报错」的形态。此时如实报错，
-        // 而不是谎报成功。只要还剩下任何一个合法工具调用，Codex 本来就会继续，
-        // 判据不成立，行为保持不变。
+        // When tool calls were discarded and not a single tool call is left in the end, Codex
+        // receives a turn with "status=completed but no tool call at all in output", and the
+        // agent loop inevitably winds down silently -- exactly the shape of #4341, "answers one
+        // sentence and stops, with no error". In that case report the error truthfully rather
+        // than falsely claiming success. As long as any one valid tool call remains, Codex would
+        // continue anyway, the criterion does not hold, and behavior is unchanged.
         //
-        // 🔴 只对本应 `completed` 的回合生效：`finish_reason=length`（含流提前断开后
-        // 合成的 length）有自己正当的终止解释，工具调用没拿到 name 是截断的后果而非
-        // 上游发了畸形数据——报成 tool_call_dropped 会给出错误的归因，而本修复的全部
-        // 意义就在于诊断信息的准确性。
+        // 🔴 Applies only to turns that would otherwise be `completed`: `finish_reason=length`
+        // (including the length synthesized after a stream disconnects early) has its own
+        // legitimate termination explanation, and a tool call not getting a name is a consequence
+        // of the truncation, not the upstream sending malformed data -- reporting it as
+        // tool_call_dropped would give a wrong attribution, and the whole point of this fix is
+        // the accuracy of the diagnostic information.
         if status == "completed" && self.dropped_tool_calls > 0 && !self.has_emitted_tool_call() {
             let dropped = self.dropped_tool_calls;
             let message = format!(
@@ -499,9 +509,10 @@ impl ChatToResponsesState {
         events
     }
 
-    /// Codex 远程压缩回合：在 completed 之前交回唯一一个 compaction 条目（见
-    /// `codex_compaction`）。截断、内容过滤等非正常结束或没有摘要正文时报可重试的错误，
-    /// 不能让 Codex 装上半截或空的摘要。
+    /// Codex remote compaction turn: hand back the single compaction item before completed (see
+    /// `codex_compaction`). On an abnormal end such as truncation or content filtering, or when
+    /// there is no summary body, report a retryable error; Codex must not be allowed to install a
+    /// partial or empty summary.
     fn finish_compaction(&mut self, mut events: Vec<Bytes>) -> Vec<Bytes> {
         if let Some(reason) =
             codex_compaction::compaction_incomplete_reason(self.finish_reason.as_deref())
@@ -568,10 +579,11 @@ impl ChatToResponsesState {
                 continue;
             }
 
-            // Skip tool calls with missing names (defensive: some models generate
-            // tool call deltas without providing a valid function name)
-            // 纯空白名同样对应不到任何已发布工具，必须与空名同等对待——否则它会
-            // 伪装成"本回合还有工具调用"，绕过下面 finalize 里的失败判据。
+            // Skip tool calls with missing names (defensive: some models generate tool call
+            // deltas without providing a valid function name)
+            // A whitespace-only name likewise matches no published tool and must be treated the
+            // same as an empty name -- otherwise it would masquerade as "this turn still has a
+            // tool call" and bypass the failure criterion in finalize below.
             let has_bad_name = self
                 .tools
                 .get(&key)
@@ -587,8 +599,9 @@ impl ChatToResponsesState {
                     state.done = true;
                 }
                 self.dropped_tool_calls += 1;
-                // 只记结构信息：arguments 内容可能包含用户代码，且前端日志出口是
-                // allowlist 脱敏，新字段不进白名单就不会被处理，因此只输出字节数。
+                // Record only structural information: the arguments content may contain user
+                // code, and the frontend log output is allowlist-redacted, so a new field not on
+                // the allowlist is not processed; therefore only the byte count is output.
                 log::warn!(
                     "[Codex] dropped streaming tool call: model={} chat_index={} \
                      call_id_empty={} args_bytes={} finish_reason={} tools_total={}",
@@ -982,8 +995,9 @@ mod tests {
 
     #[test]
     fn inline_think_reasoning_is_emitted_before_the_close_tag_arrives() {
-        // 外层的静默超时量的是转换后的流：思考期间每个上游增量都必须有输出，
-        // 整段缓冲到闭合标签才下发会让长思考被判成上游卡死。
+        // The outer silence timeout measures the converted stream: every upstream delta during
+        // thinking must produce output, and buffering in full until the closing tag before
+        // emitting would make long thinking be judged as a stalled upstream.
         let chunk = |content: &str| {
             json!({
                 "id": "chatcmpl_long_think",
@@ -1004,7 +1018,8 @@ mod tests {
             assert_eq!(delta["delta"], step);
         }
 
-        // 思考片段都落在同一个 reasoning item 里，正文开始时才收尾，且只收尾一次
+        // The thinking fragments all land in the same reasoning item, which is finalized only
+        // when the body starts, and only once
         let mut output = state.handle_chat_chunk(&chunk("</think>\n\npong"));
         output.extend(state.finalize());
         let output = String::from_utf8(output.concat()).unwrap();
@@ -1127,8 +1142,9 @@ mod tests {
         assert!(!output.contains("call_missing"));
     }
 
-    /// #4341：上游只给出畸形工具调用时，丢弃后本回合一个工具调用都不剩，
-    /// Codex 会把它当成正常完成而静默收尾。此时必须如实报错。
+    /// #4341: when the upstream gives only a malformed tool call, not one tool call is left in the
+    /// turn after discarding it, and Codex treats it as a normal completion and winds down
+    /// silently. In that case the error must be reported truthfully.
     #[tokio::test]
     async fn dropped_only_tool_call_emits_failed_without_completed() {
         let output = collect(vec![
@@ -1141,13 +1157,15 @@ mod tests {
         assert!(output.contains("event: response.failed"));
         assert!(output.contains("upstream_tool_call_dropped"));
         assert!(!output.contains("event: response.completed"));
-        // 已经推给客户端的文本增量不受影响，用户仍能看到模型说了什么。
+        // Text deltas already pushed to the client are not affected; the user can still see what
+        // the model said.
         assert!(output.contains("让我继续处理这个文件"));
     }
 
-    /// `finish_reason=length`（token 截断）时工具调用往往只到一半就没了 name。
-    /// 这不是"上游发了畸形数据"，而是截断——归因必须是 incomplete，不能报成
-    /// tool_call_dropped，否则诊断信息本身就是错的。
+    /// With `finish_reason=length` (token truncation), a tool call often gets only halfway and has
+    /// no name. This is not "the upstream sent malformed data" but truncation -- the attribution
+    /// must be incomplete and it must not be reported as tool_call_dropped, otherwise the
+    /// diagnostic information itself is wrong.
     #[tokio::test]
     async fn truncated_turn_stays_incomplete_instead_of_failed() {
         let output = collect(vec![
@@ -1162,8 +1180,9 @@ mod tests {
         assert!(!output.contains("event: response.failed"));
     }
 
-    /// 纯空白函数名对应不到任何已发布工具，必须与空名同等对待，
-    /// 否则它会伪装成"本回合还有工具调用"而绕过判据。
+    /// A whitespace-only function name matches no published tool and must be treated the same as
+    /// an empty name, otherwise it would masquerade as "this turn still has a tool call" and
+    /// bypass the criterion.
     #[tokio::test]
     async fn whitespace_only_tool_name_is_dropped() {
         let output = collect(vec![
@@ -1177,7 +1196,7 @@ mod tests {
         assert!(!output.contains("event: response.completed"));
     }
 
-    /// 纯文本回合（从未出现过工具调用增量）不受判据影响。
+    /// Pure text turns (where no tool call delta ever appeared) are not affected by the criterion.
     #[tokio::test]
     async fn text_only_turn_still_completes() {
         let output = collect(vec![
@@ -1201,7 +1220,7 @@ mod tests {
         }
     }
 
-    /// 上游省略 `index` 时，两个 id 不同的调用不得坍缩成一个。
+    /// When the upstream omits `index`, two calls with different ids must not collapse into one.
     #[tokio::test]
     async fn missing_index_with_distinct_ids_keeps_calls_separate() {
         let output = collect(vec![
@@ -1226,8 +1245,8 @@ mod tests {
         assert_eq!(items[1]["arguments"], r#"{"cmd":"ls"}"#);
     }
 
-    /// 上游省略 `index` 时，不带 id 的 arguments 续帧必须归入同一个调用，
-    /// 不能被当成新调用炸成多个 item。
+    /// When the upstream omits `index`, arguments continuation frames without an id must go into
+    /// the same call and must not be treated as new calls and explode into several items.
     #[tokio::test]
     async fn missing_index_argument_fragments_stay_in_one_call() {
         let output = collect(vec![
@@ -1248,8 +1267,8 @@ mod tests {
         assert_eq!(items[0]["arguments"], r#"{"path":"a.txt"}"#);
     }
 
-    /// 上游省略 `index` 且重复下发同一个 id（部分网关每帧重复整个头部）时，
-    /// 不得被判成新调用。
+    /// When the upstream omits `index` and repeats the same id (some gateways repeat the whole
+    /// header in every frame), it must not be judged a new call.
     #[tokio::test]
     async fn missing_index_repeated_same_id_stays_in_one_call() {
         let output = collect(vec![
@@ -1550,8 +1569,9 @@ mod tests {
         assert!(!truncated.contains("event: response.completed"));
         assert!(!truncated.contains("\"type\":\"compaction\""));
 
-        // 输出了半段摘要后被内容过滤截断：普通回合算完成，压缩回合必须报未完成，
-        // 否则 Codex 会拿半截摘要覆盖历史。
+        // Half a summary was output and then truncated by the content filter: an ordinary turn
+        // counts as completed, but a compaction turn must be reported as incomplete, otherwise
+        // Codex would overwrite the history with a partial summary.
         for reason in ["content_filter", "sensitive"] {
             let filtered = collect_with_context(
                 vec![

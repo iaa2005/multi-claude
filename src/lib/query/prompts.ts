@@ -2,8 +2,10 @@ import { useQuery } from "@tanstack/react-query";
 import { promptsApi, type AppId, type Prompt } from "@/lib/api";
 
 /**
- * 提示词页之外读提示词的地方（应用页页头的「提示词：X ›」、提示词页应用下拉里的条数）。
- * 提示词页自己的列表走 usePromptActions；写完后 invalidate `promptKeys.all`，这里跟着刷新。
+ * Places outside the prompt page that read prompts (the "提示词：X ›" (Prompt: X ›)
+ * in the app page header, and the counts in the app dropdown of the prompt
+ * page). The prompt page's own list uses usePromptActions; after writes,
+ * invalidate `promptKeys.all` and these refresh along with it.
  */
 export const promptKeys = {
   all: ["prompts"] as const,
@@ -11,7 +13,7 @@ export const promptKeys = {
   location: (app: AppId) => ["prompts", "location", app] as const,
 };
 
-/** 支持提示词的应用，按侧栏顺序。Claude Desktop 用 Claude Code 的；OpenClaw 在自己的「工作区」里管理。 */
+/** Apps supporting prompts, in sidebar order. Claude Desktop uses Claude Code's; OpenClaw manages them in its own "工作区" (workspace). */
 export const PROMPT_APP_IDS: AppId[] = [
   "claude",
   "codex",
@@ -23,7 +25,7 @@ export const PROMPT_APP_IDS: AppId[] = [
   "mcode",
 ];
 
-/** 应用页对应的提示词应用；不支持提示词的返回 null。 */
+/** The prompt app corresponding to an app page; returns null for those without prompt support. */
 export function promptAppOf(app: AppId): AppId | null {
   if (app === "claude-desktop") return "claude";
   return PROMPT_APP_IDS.includes(app) ? app : null;

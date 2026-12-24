@@ -17,11 +17,12 @@ use crate::mode::operation::{self, FileChange};
 use crate::mode::state::{self, PendingTarget};
 use crate::provider::{ClaudeDesktopMode, Provider};
 
-/// MultiClaude 在 Claude Desktop 的 `configLibrary` 里的 profile id。
+/// MultiClaude's profile id in Claude Desktop's `configLibrary`.
 ///
-/// 必须和官方 CC Switch 的（`…-000000157210`，末段是它的端口号）不同：两边都会写
-/// `configLibrary/_meta.json` 的 `appliedId`，同一个 id 就会互相覆盖对方选中的 profile。
-/// 这里末段照抄自己的默认端口 15723。
+/// It must differ from the one of the official CC Switch (`…-000000157210`, whose last segment is
+/// its port number): both write the `appliedId` of `configLibrary/_meta.json`, so with the same id
+/// each would overwrite the profile the other selected. The last segment here likewise copies our
+/// own default port 15723.
 pub const PROFILE_ID: &str = "00000000-0000-4000-8000-000000157230";
 pub const PROFILE_NAME: &str = "MultiClaude";
 
@@ -35,12 +36,13 @@ const DEFAULT_CREATED_AT: &str = "2024-01-01T00:00:00Z";
 const MIMO_REDACTED_THINKING_PLACEHOLDER: &str = "[redacted thinking]";
 const MIMO_TOOL_CALL_THINKING_PLACEHOLDER: &str = "tool call";
 
-/// Claude Desktop 模型菜单识别的 route ID 前缀。
+/// Route ID prefix recognized by the Claude Desktop model menu.
 pub const CLAUDE_ROUTE_PREFIX: &str = "claude-";
-/// 替代前缀（与前端 `ANTHROPIC_CLAUDE_ROUTE_PREFIX` 一致）。
+/// Alternative prefix (same as the frontend's `ANTHROPIC_CLAUDE_ROUTE_PREFIX`).
 pub const ANTHROPIC_CLAUDE_ROUTE_PREFIX: &str = "anthropic/claude-";
-/// Claude Code env 中通过 `[1M]` 后缀声明 1M 上下文能力（匹配用 `eq_ignore_ascii_case`）。
-/// Claude Desktop schema 不接受此后缀，import 边界翻译为 `supports1m` 字段。
+/// In the Claude Code env, a `[1M]` suffix declares 1M context capability (matched with
+/// `eq_ignore_ascii_case`). The Claude Desktop schema does not accept this suffix, so the import
+/// boundary translates it into the `supports1m` field.
 pub const ONE_M_CONTEXT_MARKER: &str = "[1m]";
 
 const CURRENT_OPUS_ROUTE_ID: &str = "claude-opus-5";
@@ -71,11 +73,12 @@ pub const DEFAULT_PROXY_ROUTES: &[ClaudeDesktopDefaultRoute] = &[
         env_key: "ANTHROPIC_DEFAULT_HAIKU_MODEL",
         supports_1m: true,
     },
-    // fable 置于末尾：next_catalog_safe_route_id 给非安全品牌 route 借用合法
-    // 角色名时仍按 sonnet→opus→haiku 顺序分配（向后兼容既有 catalog），不会把
-    // 无关品牌模型借用成 fable 顶配档名。UI 行序由前端 ROLE_ORDER 独立控制为
-    // Sonnet/Opus/Fable/Haiku（所有 proxy 路径都经 normalizeProxyRows 重排），
-    // 与此处物理顺序无关。
+    // fable goes last: when next_catalog_safe_route_id borrows a legitimate role name for a
+    // non-safe-brand route, it still assigns in sonnet→opus→haiku order (backward compatible with
+    // existing catalogs) and never borrows the top-tier fable name for an unrelated brand's
+    // model. The UI row order is controlled separately by the frontend's ROLE_ORDER as
+    // Sonnet/Opus/Fable/Haiku (all proxy paths are reordered by normalizeProxyRows) and is
+    // unrelated to the physical order here.
     ClaudeDesktopDefaultRoute {
         route_id: "claude-fable-5",
         env_key: "ANTHROPIC_DEFAULT_FABLE_MODEL",
@@ -90,7 +93,7 @@ struct ClaudeDesktopPaths {
     config_library_path: PathBuf,
     profile_path: PathBuf,
     meta_path: PathBuf,
-    /// 写前意图和首写备份所在的设备目录。
+    /// Device directory that holds the pre-write intent and the first-write backup.
     device: DeviceStore,
 }
 
@@ -123,7 +126,7 @@ pub struct ResolvedModelRoute {
     pub upstream_model: String,
     pub label_override: Option<String>,
     pub supports_1m: bool,
-    /// 用户填写的窗口（token 数）。
+    /// The window entered by the user (token count).
     pub context_window: Option<u64>,
 }
 
@@ -139,12 +142,14 @@ pub fn apply_provider(db: &Database, provider: &Provider) -> Result<(), AppError
     apply_provider_to_paths(db, provider, &paths)
 }
 
-/// 按当前模式重写 profile：聚合（Stack）模式下写不带 `inferenceModels` 的 gateway profile，
-/// 否则写 `provider` 那一家的。
+/// Rewrite the profile according to the current mode: in aggregation (Stack) mode write a gateway
+/// profile without `inferenceModels`, otherwise write the one for `provider`.
 ///
-/// 编辑供应商、代理换地址这类「顺手重写」必须走这里：直接调 [`apply_provider`] 会把某一家
-/// 的模型表写回 profile，Claude Desktop 看到显式清单就不再问 `/v1/models`，聚合里的其他
-/// 供应商从选择器里消失。模式切换本身由 mode controller 决定写哪种，不走这里。
+/// "Incidental rewrites" such as editing a provider or changing the proxy address must go through
+/// here: calling [`apply_provider`] directly writes one provider's model table back into the
+/// profile, and once Claude Desktop sees an explicit list it no longer asks `/v1/models`, so the
+/// other providers in the aggregation disappear from the picker. Mode switching itself lets the
+/// mode controller decide which kind to write and does not go through here.
 pub fn reapply_current(db: &Database, provider: &Provider) -> Result<(), AppError> {
     if crate::mode::stack::stack_mode_now(&crate::app_config::AppType::ClaudeDesktop) {
         apply_aggregated(db)
@@ -174,7 +179,8 @@ pub fn get_status(db: &Database, proxy_running: bool) -> Result<ClaudeDesktopSta
     let paths = current_platform_paths()?;
     let applied_id = read_applied_id(&paths.meta_path);
     let profile = read_json_or_empty(&paths.profile_path).unwrap_or_else(|_| json!({}));
-    // 切回官方后 profile 文件保留、只清关键字段，所以不能按文件在不在判断。
+    // After switching back to official, the profile file is kept and only the key fields are
+    // cleared, so this cannot be judged by whether the file exists.
     let configured =
         meta_has_profile_entry(&paths.meta_path) || profile.get("inferenceProvider").is_some();
     let actual_base_url = profile
@@ -247,7 +253,8 @@ pub fn is_official_provider(provider: &Provider) -> bool {
     provider.id == CLAUDE_DESKTOP_OFFICIAL_PROVIDER_ID
 }
 
-/// 当前供应商是不是模型映射卡：Claude Desktop 的请求要经本地路由服务转发，服务得一直在跑。
+/// Whether the current provider is a model-mapping card: Claude Desktop's requests must be
+/// forwarded through the local routing service, which has to keep running.
 pub fn current_provider_uses_proxy(db: &Database) -> bool {
     if current_platform_paths().is_err() {
         return false;
@@ -282,11 +289,13 @@ pub fn is_claude_safe_model_id(model: &str) -> bool {
         return false;
     };
 
-    // 角色前缀后必须还有实际模型标识，拒绝 claude-sonnet- 这类退化值
-    // （否则会写入 profile 并触发 Claude Desktop fail-all 拒收整组）。
-    // Claude Desktop 1.12603.1+ 的 fail-all validator 角色白名单已纳入 fable
-    // （app.asar 内 ["sonnet","opus","haiku","fable","mythos"]），故 claude-fable-*
-    // 可安全写入 profile。mythos 官方未公开发布，暂不暴露给用户。
+    // There must still be an actual model identifier after the role prefix; reject degenerate
+    // values such as claude-sonnet- (otherwise they get written to the profile and make Claude
+    // Desktop's fail-all reject the whole set).
+    // The role allowlist of the fail-all validator in Claude Desktop 1.12603.1+ already includes
+    // fable (["sonnet","opus","haiku","fable","mythos"] inside app.asar), so claude-fable-* can
+    // safely be written to the profile. mythos has not been publicly released by Anthropic, so it
+    // is not exposed to users yet.
     ["sonnet-", "opus-", "haiku-", "fable-"]
         .iter()
         .any(|prefix| {
@@ -730,9 +739,10 @@ pub fn model_list_response(provider: &Provider) -> Result<Value, AppError> {
     }))
 }
 
-/// Claude Science 路由模式的模型：路由表里每个上游模型只发布一次（第一个指向它的路由 id），
-/// 名字是模型自己的显示名，说明是供应商名——和聚合模式一个样子。Desktop 的档位概念在
-/// Science 的选择器里只会变成三条同名的「DeepSeek V4 Pro」。
+/// Models in Claude Science routing mode: each upstream model in the route table is published only
+/// once (under the first route id pointing at it), named with the model's own display name and
+/// described by the provider name, the same as in aggregation mode. Desktop's tier concept would
+/// only turn into three identically named "DeepSeek V4 Pro" entries in Science's picker.
 pub fn science_route_models(
     provider: &Provider,
 ) -> Result<Vec<crate::mode::stack::StackModel>, AppError> {
@@ -760,8 +770,9 @@ pub fn science_route_models(
         .collect())
 }
 
-/// 聚合（Stack）模式下 `/v1/models` 的响应：所有成员的模型一起发布，Claude Desktop 侧只看
-/// 到一个 provider。`display_name` 带着供应商名，选择器里才分得清是哪一家的。
+/// Response of `/v1/models` in aggregation (Stack) mode: the models of all members are published
+/// together, and Claude Desktop sees only one provider. `display_name` carries the provider name,
+/// so the picker can tell which provider each model belongs to.
 pub fn stack_model_list_response(models: &[crate::mode::stack::StackModel]) -> Value {
     let data: Vec<Value> = models
         .iter()
@@ -773,19 +784,22 @@ pub fn stack_model_list_response(models: &[crate::mode::stack::StackModel]) -> V
                 "description": model.description,
                 "created_at": DEFAULT_CREATED_AT,
             });
-            // Desktop 的模型发现只读 snake_case（`supports_1m`、`anthropic_family_tier`），
-            // camelCase 的同名字段会被静默忽略。1M 模型本来会拆成普通版和 1M 版两条，
-            // profile 里的 `modelPrefer1mContext` 让 Desktop 只留 1M 那条。
+            // Desktop's model discovery reads only snake_case (`supports_1m`,
+            // `anthropic_family_tier`); the camelCase fields of the same name are silently
+            // ignored. A 1M model would otherwise be split into a regular entry and a 1M entry;
+            // `modelPrefer1mContext` in the profile makes Desktop keep only the 1M one.
             if model.one_m {
                 item["supports_1m"] = json!(true);
             }
-            // 真实窗口，和 Anthropic 的 `/v1/models` 同名。Desktop 有 `supports_1m` 时只看它，
-            // 界面上最多按 1M 算；其他读这个接口的客户端能拿到准确的数。
+            // The real window, with the same name as in Anthropic's `/v1/models`. When
+            // `supports_1m` is present, Desktop looks only at that and the UI counts at most 1M;
+            // other clients that read this endpoint get the accurate number.
             if model.window > 0 {
                 item["max_input_tokens"] = json!(model.window);
             }
-            // 这个模型顶哪一档：id 里的角色段就是档位，显式声明一遍，Claude Desktop 才知道
-            // 光名字（`claude-sonnet-…`）猜不出来的别名该归哪一档。
+            // Which tier this model stands in for: the role segment of the id is the tier; it is
+            // declared explicitly so that Claude Desktop knows which tier an alias belongs to
+            // when the name alone (`claude-sonnet-…`) doesn't reveal it.
             item["anthropic_family_tier"] = json!(crate::mode::stack::desktop_role(&model.id));
             item
         })
@@ -837,12 +851,14 @@ pub fn map_proxy_request_model(mut body: Value, provider: &Provider) -> Result<V
         .map(|route| route.upstream_model.clone())
         .or_else(|| legacy_raw_route_upstream_model(provider, requested))
         .or_else(|| {
-            // 角色关键词回落:Claude Desktop 的部分调用(如子 agent)会请求带发布
-            // 日期后缀的完整官方名(claude-haiku-4-5-20251001),与 manifest 暴露的
-            // 简短 route_id(claude-haiku-4-5)不精确相等。按 opus/haiku/fable/sonnet
-            // 归类到同档已配置路由,对齐 Claude Code model_mapper 的宽松匹配。
-            // 匹配前已剥离本地 [1m] 标记；这里仍只对 Claude Desktop 认可的
-            // 安全模型名回落，避免非 Claude route 被误映射。
+            // Role keyword fallback: some Claude Desktop calls (such as subagents) request the
+            // full official name with a release date suffix (claude-haiku-4-5-20251001), which is
+            // not exactly equal to the short route_id (claude-haiku-4-5) exposed by the manifest.
+            // Classify by opus/haiku/fable/sonnet to a configured route of the same tier,
+            // matching the lenient matching of the Claude Code model_mapper.
+            // The local [1m] marker has already been stripped before matching; the fallback here
+            // still applies only to safe model names that Claude Desktop accepts, so that
+            // non-Claude routes are not mismapped.
             if !is_claude_safe_model_id(requested) {
                 return None;
             }
@@ -850,9 +866,11 @@ pub fn map_proxy_request_model(mut body: Value, provider: &Provider) -> Result<V
             routes
                 .iter()
                 .find(|route| claude_role_keyword(&route.route_id) == Some(role))
-                // 老用户只配了 Sonnet/Opus/Haiku 三档时，fable 请求降级到 opus 档，
-                // 与官方安全分类器的降级方向一致，避免 route_unknown 硬错误。
-                // 用户一旦显式配置 fable 档，上面的精确角色匹配会优先命中。
+                // When an existing user has configured only the Sonnet/Opus/Haiku tiers, a fable
+                // request is downgraded to the opus tier, in the same direction as the official
+                // safety classifier downgrades, avoiding a route_unknown hard error.
+                // Once the user configures the fable tier explicitly, the exact role match above
+                // takes priority.
                 .or_else(|| {
                     (role == "fable")
                         .then(|| {
@@ -879,9 +897,11 @@ pub fn map_proxy_request_model(mut body: Value, provider: &Provider) -> Result<V
     Ok(body)
 }
 
-/// 聚合（Stack）请求的请求体：`model` 已经由 `mode::stack::resolve` 换成这家的上游名，
-/// **不能**再按 Desktop 路由查——路由表的键是 `claude-*` 路由 id，拿上游名去查只会
-/// 「模型路由未配置」，聚合里每个模型的每次请求都会 400。路由之后的请求体修正照做。
+/// Request body of an aggregation (Stack) request: `mode::stack::resolve` has already replaced
+/// `model` with this provider's upstream name, so it **must not** be looked up as a Desktop route
+/// again. The keys of the route table are `claude-*` route ids, and looking up an upstream name
+/// would only yield "模型路由未配置" (model route not configured), making every request for every model
+/// in the aggregation fail with 400. The post-routing request body fixes are still applied.
 pub fn finish_stack_request_body(mut body: Value, provider: &Provider) -> Value {
     let upstream_model = body
         .get("model")
@@ -927,9 +947,10 @@ fn is_compatible_opus_route_alias(route_id: &str, requested: &str) -> bool {
     )
 }
 
-/// 按角色关键词(opus / haiku / fable / sonnet)归类一个 Claude 模型名/route_id。
-/// 仅在命中明确角色词时返回 Some,未知模型返回 None(不回落,保持精确报错语义)。
-/// 与前端 `routeRoleFromId` 同序(opus → haiku → fable → sonnet)。
+/// Classify a Claude model name / route_id by role keyword (opus / haiku / fable / sonnet).
+/// Returns Some only when a clear role word matches; unknown models return None (no fallback,
+/// keeping the precise error semantics).
+/// Same order as the frontend's `routeRoleFromId` (opus → haiku → fable → sonnet).
 fn claude_role_keyword(model: &str) -> Option<&'static str> {
     let normalized = model.to_ascii_lowercase();
     if normalized.contains("opus") {
@@ -1111,32 +1132,35 @@ fn apply_provider_to_paths(
     write_gateway_profile_at_paths(paths, profile)
 }
 
-/// 聚合（Stack）模式：写 gateway profile，但**不带** `inferenceModels`。
-/// Claude Desktop 在没有显式清单时会从 `GET /v1/models` 动态发现模型，于是增删 Stack
-/// 成员立即反映到模型选择器里，不用重启 Desktop，也不用改 profile。显式清单则会把列表
-/// 冻结在写 profile 的那一刻，并且要过 fail-all validator（见
-/// [`is_claude_safe_model_id`]）。
+/// Aggregation (Stack) mode: write a gateway profile but **without** `inferenceModels`. Without an
+/// explicit list, Claude Desktop discovers models dynamically from `GET /v1/models`, so adding or
+/// removing Stack members shows up in the model picker immediately, without restarting Desktop or
+/// changing the profile. An explicit list would freeze the list at the moment the profile is
+/// written, and would have to pass the fail-all validator (see [`is_claude_safe_model_id`]).
 pub fn apply_aggregated(db: &Database) -> Result<(), AppError> {
     let paths = current_platform_paths()?;
     let base_url = proxy_gateway_base_url_from_db(db)?;
     let api_key = get_or_create_gateway_token(db)?;
     let mut profile = build_gateway_profile(&base_url, &api_key, None);
-    // 支持 1M 的模型只显示 1M 那一条，不再「普通版 + 1M 版」各一条（Desktop 3P 配置键，
-    // 热生效）。切回单家时整个 profile 按 floor 清掉重写，这个键跟着消失。
+    // A model that supports 1M shows only the 1M entry, no longer one "regular + 1M" entry each
+    // (a Desktop 3P config key, applied live). Switching back to a single provider clears and
+    // rewrites the whole profile by floor, and this key disappears with it.
     profile["modelPrefer1mContext"] = json!(true);
-    // 显式打开模型发现。不写时 Desktop 只在「模型表为空」时才去问 `/v1/models`——用户在
-    // Desktop 里手加一条 Model list 就会悄悄关掉发现，聚合的其他模型全部消失。
+    // Turn on model discovery explicitly. If it isn't written, Desktop asks `/v1/models` only
+    // when the "model table is empty": if the user adds a single Model list entry by hand in
+    // Desktop, discovery is silently turned off and all the other aggregated models disappear.
     profile["modelDiscoveryEnabled"] = json!(true);
     write_gateway_profile_at_paths(&paths, profile)
 }
 
-/// 切回官方 1P（mode 系统的直连写入用；`is_official_provider` 走的也是同一条）。
+/// Switch back to official 1P (used by the mode system's direct-mode writes;
+/// `is_official_provider` takes the same path).
 pub fn restore_official() -> Result<(), AppError> {
     let paths = current_platform_paths()?;
     restore_official_at_paths(&paths)
 }
 
-/// 把 gateway profile 写进 Desktop 的文件组（3p 模式 + 我们的 profile + meta 条目）。
+/// Write the gateway profile into Desktop's file set (3p mode + our profile + the meta entry).
 fn write_gateway_profile_at_paths(
     paths: &ClaudeDesktopPaths,
     profile: Value,
@@ -1144,11 +1168,13 @@ fn write_gateway_profile_at_paths(
     let deployment = deployment_mode_patch("3p");
     let mut profile = gateway_profile_patch(profile);
     if !paths.profile_path.exists() {
-        // 第一次建 profile：把用户在原来那个 profile 里的设置带过来，不然 Allowed
-        // surfaces、默认 effort 这些全回到默认值，用户得在 Desktop 里重新点一遍。
-        // 以后的写入只换连接键，这些设置自然留着。
-        // 放在前面：seed 只在键缺失时写，先写的赢——用户收紧过的出站白名单不能被
-        // 我们的默认值 `["*"]` 盖掉。
+        // First time the profile is created: carry over the settings the user had in their
+        // previous profile, otherwise Allowed surfaces, default effort and the like all revert to
+        // defaults and the user has to click through them again in Desktop. Later writes only
+        // replace the connection keys, so these settings are naturally preserved.
+        // It goes first: seed only writes when a key is missing, and the first write wins, so an
+        // outbound allowlist the user has tightened must not be overwritten by our default
+        // `["*"]`.
         let mut seed = inherited_profile_settings(paths);
         seed.append(&mut profile.seed);
         profile.seed = seed;
@@ -1177,9 +1203,10 @@ fn write_gateway_profile_at_paths(
     )
 }
 
-/// 换到 MultiClaude 的 profile 之前 Desktop 正在用的那个 profile 里的用户设置（界面、
-/// 能力开关、默认 effort……）。连接相关的键不带：`inference*` 是那个 profile 自己的
-/// 网关和凭据，跟过来会把请求发错地方。只认 `configLibrary` 里的 profile 文件。
+/// The user settings (UI, capability switches, default effort, ...) in the profile Desktop was
+/// using before switching to MultiClaude's profile. Connection-related keys are not carried over:
+/// `inference*` are that profile's own gateway and credentials, and bringing them along would send
+/// requests to the wrong place. Only profile files in `configLibrary` are recognized.
 fn inherited_profile_settings(paths: &ClaudeDesktopPaths) -> Vec<(KeyPath, Value)> {
     const KEEP_INFERENCE_KEYS: &[&str] = &["inferenceModelPricingEnabled"];
     let applied = read_json_file::<Value>(&paths.meta_path)
@@ -1206,17 +1233,19 @@ fn inherited_profile_settings(paths: &ClaudeDesktopPaths) -> Vec<(KeyPath, Value
         .collect()
 }
 
-/// profile id 只能是文件名安全的字符，防止 `_meta.json` 里的值拼出别的路径。
+/// A profile id may only contain filename-safe characters, preventing a value in `_meta.json` from
+/// building some other path.
 fn is_safe_profile_id(id: &str) -> bool {
     !id.is_empty() && id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-')
 }
 
-/// 切回官方：两个配置文件改回 `1p`，清掉旧版写进 `enterpriseConfig` 的网关设置，
-/// 把 MultiClaude 的 profile 从 `_meta.json` 里摘掉。
+/// Switch back to official: set both config files back to `1p`, clear the gateway settings that
+/// old versions wrote into `enterpriseConfig`, and remove MultiClaude's profile from `_meta.json`.
 ///
-/// profile 文件本身保留、只清关键字段：用户在 Desktop 里对这个 profile 改的设置
-/// （#4774 的 auto 模式）下次切回第三方时还在，Key 也从磁盘上清掉了。Desktop 只按
-/// `_meta.json` 的条目读 profile，摘掉条目后这个文件不会被列出。
+/// The profile file itself is kept and only the key fields are cleared: settings the user changed
+/// for this profile in Desktop (the auto mode of #4774) are still there the next time they switch
+/// to a third party, and the key is removed from disk too. Desktop reads profiles only through the
+/// entries in `_meta.json`, so once the entry is removed the file is not listed.
 fn restore_official_at_paths(paths: &ClaudeDesktopPaths) -> Result<(), AppError> {
     let normal = deployment_mode_patch("1p");
     let mut threep = deployment_mode_patch("1p");
@@ -1257,8 +1286,9 @@ fn restore_official_at_paths(paths: &ClaudeDesktopPaths) -> Result<(), AppError>
     write_desktop_files(paths, &changes)
 }
 
-/// Desktop 的几个文件作为一次操作写入：任何一个解析失败都不写；写到一半失败或崩溃，
-/// 下次写入或启动时按写前意图补完。
+/// Desktop's several files are written as one operation: if any of them fails to parse, none is
+/// written; if the write fails halfway or crashes, it is completed from the pre-write intent on
+/// the next write or at startup.
 fn write_desktop_files(
     paths: &ClaudeDesktopPaths,
     changes: &[FileChange<'_>],
@@ -1282,7 +1312,8 @@ fn deployment_mode_patch(mode: &str) -> JsonPatch {
     }
 }
 
-/// 旧版写进 `claude_desktop_config.json` 的 `enterpriseConfig` 的网关设置。
+/// Gateway settings that old versions wrote into `enterpriseConfig` of
+/// `claude_desktop_config.json`.
 const LEGACY_ENTERPRISE_GATEWAY_KEYS: &[&str] = &[
     "disableDeploymentModeChooser",
     "inferenceGatewayApiKey",
@@ -1291,7 +1322,7 @@ const LEGACY_ENTERPRISE_GATEWAY_KEYS: &[&str] = &[
     "inferenceProvider",
 ];
 
-/// 清完旧网关设置后，`enterpriseConfig` 空了就整个删掉。
+/// If `enterpriseConfig` is empty after clearing the old gateway settings, delete it entirely.
 struct DropEmptyEnterpriseConfig(JsonPatch);
 
 impl LivePatch for DropEmptyEnterpriseConfig {
@@ -1311,7 +1342,8 @@ impl LivePatch for DropEmptyEnterpriseConfig {
     }
 }
 
-/// `build_gateway_profile` 的结果拆成补丁：关键字段替换，策略键缺失时才写。
+/// Split the result of `build_gateway_profile` into a patch: key fields are replaced, policy keys
+/// are written only when missing.
 fn gateway_profile_patch(profile: Value) -> JsonPatch {
     let mut patch = JsonPatch {
         clear: vec![ClearScope {
@@ -1333,8 +1365,8 @@ fn gateway_profile_patch(profile: Value) -> JsonPatch {
     patch
 }
 
-/// `configLibrary/_meta.json`：`entries` 里登记 MultiClaude 的 profile，`appliedId`
-/// 指向当前生效的那个。已有条目原位更新，不挪位置。
+/// `configLibrary/_meta.json`: `entries` registers MultiClaude's profile and `appliedId` points at
+/// the one currently in effect. An existing entry is updated in place without being moved.
 struct MetaPatch {
     applied: bool,
 }
@@ -1373,10 +1405,13 @@ impl LivePatch for MetaPatch {
                 let entries = entries.as_array_mut().ok_or_else(not_an_array)?;
                 entries.retain(|entry| !is_ours(entry));
             }
-            // 切回官方就是不要任何第三方 profile：`appliedId` 整个删掉。过去这里会把列表里
-            // 下一个 profile（比如官方 CC Switch 留下的）设成生效，Desktop 于是带着那个
-            // profile 的 gateway 又进了第三方模式——用户选了 Direct/官方却还是自定义网关。
-            // 别的 profile 的条目和文件都保留，用户在 Desktop 里还能自己选回去。
+            // Switching back to official means wanting no third-party profile at all: delete
+            // `appliedId` entirely. In the past this made the next profile in the list (for
+            // example one left by the official CC Switch) take effect, so Desktop entered
+            // third-party mode again with that profile's gateway: the user chose Direct/official
+            // but still got a custom gateway.
+            // The entries and files of other profiles are all kept, and the user can still select
+            // them again in Desktop.
             obj.shift_remove("appliedId");
         }
 
@@ -1605,7 +1640,8 @@ mod tests {
         paths
     }
 
-    /// 第一次建 MultiClaude 的 profile 时，用户在原来那个 profile 里的设置跟过来，连接键不跟。
+    /// When MultiClaude's profile is created for the first time, the user's settings in the
+    /// previous profile come along, but the connection keys don't.
     #[test]
     fn first_gateway_profile_inherits_the_previous_profiles_settings() {
         let home = TempDir::new().expect("tempdir");
@@ -1645,7 +1681,7 @@ mod tests {
         assert_eq!(written["chatTabEnabled"], json!(true));
         assert_eq!(written["defaultModelEffort"], json!("medium"));
         assert_eq!(written["inferenceModelPricingEnabled"], json!(false));
-        // 用户收紧过的出站白名单不被我们的默认值盖掉。
+        // An outbound allowlist the user has tightened is not overwritten by our default.
         assert_eq!(written["coworkEgressAllowedHosts"], json!(["example.com"]));
         assert_eq!(written["inferenceGatewayApiKey"], json!("new-key"));
         assert_eq!(
@@ -1998,9 +2034,10 @@ mod tests {
 
     #[test]
     fn claude_desktop_proxy_maps_dated_role_alias_via_keyword() {
-        // 复现反馈：Claude Desktop 子 agent 请求带发布日期后缀的完整官方名
-        // （claude-haiku-4-5-20251001），与 manifest 的简短 route_id（claude-haiku-4-5）
-        // 不精确相等，旧逻辑会报 route_unknown。角色关键词回落应将其映射到 Haiku 档。
+        // Reproduces user feedback: Claude Desktop subagent requests carry the full official name
+        // with a release date suffix (claude-haiku-4-5-20251001), which is not exactly equal to
+        // the manifest's short route_id (claude-haiku-4-5), so the old logic reported
+        // route_unknown. The role keyword fallback should map it to the Haiku tier.
         let mut provider = proxy_provider("proxy");
         provider
             .meta
@@ -2050,7 +2087,7 @@ mod tests {
         .expect("dated Sonnet alias should map via role keyword");
         assert_eq!(mapped_sonnet["model"], json!("deepseek-v4-pro"));
 
-        // 不含任何角色关键词的模型仍然报错，避免被误映射。
+        // A model containing no role keyword still errors, to avoid being mismapped.
         let err = map_proxy_request_model(json!({"model": "gpt-5"}), &provider)
             .expect_err("model without a role keyword should still fail");
         assert!(err.to_string().contains("gpt-5"));
@@ -2058,8 +2095,9 @@ mod tests {
 
     #[test]
     fn claude_desktop_proxy_maps_fable_to_opus_tier() {
-        // issue #4026/#4049：老用户只配 Sonnet/Opus/Haiku 三档、未显式配置
-        // fable 档时，fable 请求按官方分类器降级方向回落到 opus 档兜底。
+        // issue #4026/#4049: when an existing user has configured only the Sonnet/Opus/Haiku
+        // tiers and not the fable tier explicitly, fable requests fall back to the opus tier,
+        // following the downgrade direction of the official classifier.
         let mut provider = proxy_provider("proxy");
         provider
             .meta
@@ -2093,7 +2131,7 @@ mod tests {
         .expect("fable should fall back to the opus tier");
         assert_eq!(mapped["model"], json!("upstream-opus"));
 
-        // 带 [1m] 标记与日期后缀的形态也应命中同一回落。
+        // Forms with the [1m] marker and a date suffix should hit the same fallback too.
         let mapped_one_m = map_proxy_request_model(
             json!({"model": "claude-fable-5[1m]", "messages": []}),
             &provider,
@@ -2111,7 +2149,8 @@ mod tests {
 
     #[test]
     fn claude_desktop_proxy_fable_without_opus_route_still_errors() {
-        // 没有 opus 档可回落时保持精确报错语义，不静默落到其他档。
+        // When there is no opus tier to fall back to, keep the precise error semantics instead of
+        // silently landing on another tier.
         let mut provider = proxy_provider("proxy");
         provider
             .meta
@@ -2137,8 +2176,9 @@ mod tests {
 
     #[test]
     fn claude_desktop_proxy_maps_fable_to_dedicated_route() {
-        // Desktop 1.12603.1+ fail-all 校验已放行 claude-fable-5，用户可显式配置
-        // 独立 fable 档；此时 fable 请求精确命中 fable 档，不再降级到 opus。
+        // The fail-all validation of Desktop 1.12603.1+ already allows claude-fable-5, so the
+        // user can configure a separate fable tier explicitly; fable requests then hit the fable
+        // tier exactly and are no longer downgraded to opus.
         let mut provider = proxy_provider("proxy");
         provider
             .meta
@@ -2165,7 +2205,7 @@ mod tests {
             ),
         ]);
 
-        // 精确匹配优先命中 fable 档
+        // The exact match hits the fable tier first
         let mapped = map_proxy_request_model(
             json!({"model": "claude-fable-5", "messages": []}),
             &provider,
@@ -2173,7 +2213,8 @@ mod tests {
         .expect("explicit fable route should match");
         assert_eq!(mapped["model"], json!("upstream-fable"));
 
-        // 带日期后缀经角色关键词回落仍归 fable 档，而非降级 opus
+        // With a date suffix, the role keyword fallback still assigns it to the fable tier rather
+        // than downgrading to opus
         let mapped_dated = map_proxy_request_model(
             json!({"model": "claude-fable-5-20260609", "messages": []}),
             &provider,
@@ -2453,7 +2494,7 @@ mod tests {
         assert!(!is_claude_safe_model_id("anthropic/claude-"));
         assert!(!is_claude_safe_model_id("sonnet"));
         assert!(!is_claude_safe_model_id("sonnet-"));
-        // 角色前缀后无实际标识的退化值必须拒绝
+        // Degenerate values with no actual identifier after the role prefix must be rejected
         assert!(!is_claude_safe_model_id("claude-sonnet-"));
         assert!(!is_claude_safe_model_id("claude-opus-"));
         assert!(!is_claude_safe_model_id("anthropic/claude-haiku-"));
@@ -2536,8 +2577,9 @@ mod tests {
             .any(|entry| entry["id"] == json!(PROFILE_ID)));
     }
 
-    /// #4774：用户在 Desktop 里给 MultiClaude 的 profile 打开的设置，切换供应商、
-    /// 切回官方再切回来都不能丢；用户收紧过的出站白名单也不能被改回 `*`。
+    /// #4774: settings the user turned on in Desktop for MultiClaude's profile must not be lost
+    /// when switching providers, or switching back to official and then back again; an outbound
+    /// allowlist the user has tightened must not be reverted to `*` either.
     #[test]
     fn claude_desktop_switches_keep_the_users_own_profile_settings() {
         let temp = TempDir::new().expect("tempdir");
@@ -2605,8 +2647,10 @@ mod tests {
             meta["entries"],
             json!([{"id": "other-1", "name": "Mine"}, {"id": "other-2", "name": "Also mine"}])
         );
-        // 切回官方后不能让别的 profile 生效：Desktop 一看到 appliedId 就进第三方模式，
-        // 用户选了官方却被带到 other-1 的 gateway 上。条目留着，Desktop 里还能手动选。
+        // After switching back to official, no other profile may take effect: as soon as Desktop
+        // sees an appliedId it enters third-party mode, and the user who chose official would end
+        // up on the gateway of other-1. The entry stays, and can still be selected manually in
+        // Desktop.
         assert!(meta.get("appliedId").is_none());
     }
 

@@ -1,4 +1,5 @@
-// 轻量平台检测，避免在 SSR 或无 navigator 的环境报错
+// Lightweight platform detection, avoiding errors in SSR or environments
+// without navigator
 export const isMac = (): boolean => {
   try {
     const ua = navigator.userAgent || "";
@@ -21,7 +22,8 @@ export const isWindows = (): boolean => {
 export const isLinux = (): boolean => {
   try {
     const ua = navigator.userAgent || "";
-    // WebKitGTK/Chromium 在 Linux/Wayland/X11 下 UA 通常包含 Linux 或 X11
+    // On Linux/Wayland/X11 the UA of WebKitGTK/Chromium usually contains Linux
+    // or X11
     return (
       /linux|x11/i.test(ua) && !/android/i.test(ua) && !isMac() && !isWindows()
     );
@@ -30,13 +32,14 @@ export const isLinux = (): boolean => {
   }
 };
 
-// Linux 上禁用所有 drag region，规避 Wayland 下 gtk_window_begin_move_drag
-// 相关的窗口事件异常（Tauri #13440）。macOS 上保留原有拖动行为；Windows
-// 项目原本就不依赖这个。
+// Disable all drag regions on Linux to avoid window event anomalies related to
+// gtk_window_begin_move_drag under Wayland (Tauri #13440). Original drag
+// behavior is kept on macOS; the Windows project never relied on this.
 //
-// 这些常量设计为通过 JSX 属性 spread 消费（`{...DRAG_REGION_ATTR}`），
-// 因为 `data-tauri-drag-region` 是 wry 侧的 attribute 存在性检测，必须
-// 完全不渲染属性才算禁用；空字符串或 "false" 仍会触发。
+// These constants are designed to be consumed by JSX attribute spread
+// (`{...DRAG_REGION_ATTR}`), because `data-tauri-drag-region` is an attribute
+// presence check on the wry side and the attribute must not be rendered at all
+// to count as disabled; an empty string or "false" still triggers it.
 export const DRAG_REGION_ENABLED = !isLinux();
 
 export const DRAG_REGION_ATTR: Record<string, unknown> = DRAG_REGION_ENABLED

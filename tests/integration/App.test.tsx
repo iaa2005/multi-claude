@@ -97,7 +97,8 @@ vi.mock("@/components/providers/EditProviderDialog", async () => {
   const { useUnsavedChangesTracker } = await vi.importActual<
     typeof import("@/lib/unsavedChanges")
   >("@/lib/unsavedChanges");
-  // 和真的编辑页一样登记改动（真的由 FullScreenPanel 的 trackUnsavedChanges 负责）
+  // Register changes like the real editor page does (in the real one
+  // FullScreenPanel's trackUnsavedChanges is responsible)
   const Body = ({ provider, onSubmit, onOpenChange }: any) => (
     <div data-testid="edit-provider-dialog" {...useUnsavedChangesTracker()}>
       <input aria-label="edit-field" />
@@ -149,13 +150,15 @@ vi.mock("@/contexts/UpdateContext", () => ({
   useUpdate: () => ({ hasUpdate: false, updateInfo: null }),
 }));
 
-// 设置页要 ThemeProvider，这里只看导航进去时发生了什么
+// The settings page needs ThemeProvider; here we only look at what happens on
+// navigating into it
 vi.mock("@/components/settings/SettingsPage", () => ({
   SettingsPage: () => <div data-testid="settings-page" />,
 }));
 
 vi.mock("@/components/skills/UnifiedSkillsPanel", () => ({
-  // v7：Skills 的页头（添加 / 检查更新 / 存储与同步）在面板自己里面
+  // v7: the Skills header (add / check updates / storage and sync) is inside
+  // the panel itself
   default: ({ initialView }: { initialView?: string }) => {
     skillsPanelMocks.initialViews.push(initialView ?? "installed");
     return <div data-testid="unified-skills-panel">{initialView}</div>;
@@ -177,7 +180,8 @@ vi.mock("@/components/mcp/UnifiedMcpPanel", async () => {
   const { useUnsavedChangesTracker } = await vi.importActual<
     typeof import("@/lib/unsavedChanges")
   >("@/lib/unsavedChanges");
-  // 当作一直开着的 MCP 编辑页：输入即登记未保存的修改
+  // Acts as an always-open MCP editor page: typing immediately registers
+  // unsaved changes
   const Body = () => (
     <div data-testid="mcp-editor" {...useUnsavedChangesTracker()}>
       <input aria-label="mcp-field" />
@@ -186,9 +190,10 @@ vi.mock("@/components/mcp/UnifiedMcpPanel", async () => {
   return { default: Body };
 });
 
-/** 侧栏里的应用行（v7 侧栏取代了原来页头的应用切换器） */
+/** The app row in the sidebar (the v7 sidebar replaces the former app switcher in the header) */
 const sidebarApp = (name: string) =>
-  // 首次启动提示是模态对话框，会把侧栏标成 aria-hidden，所以带上 hidden
+  // The first-launch prompt is a modal dialog that marks the sidebar
+  // aria-hidden, so pass hidden
   within(document.querySelector("nav") as HTMLElement).getByRole("button", {
     name,
     hidden: true,
@@ -283,7 +288,8 @@ describe("App integration with MSW", () => {
     );
 
     const mainScrollContainer = container.querySelector("main") as HTMLElement;
-    // 列表的滚动区在模式行下面（切换式应用每个应用一份）
+    // The list's scroll area is below the mode row (one per app for switching
+    // apps)
     const providerScrollContainer = () =>
       container.querySelector<HTMLElement>("#main-content");
 
@@ -319,8 +325,9 @@ describe("App integration with MSW", () => {
       ),
     );
 
-    // 面板只盖住内容区，侧栏还能点：切应用时编辑面板必须关掉，否则 Claude 的
-    // 供应商会以 appId=codex 保存进 Codex
+    // The panel only covers the content area and the sidebar is still
+    // clickable: switching apps must close the editor panel, otherwise Claude's
+    // provider would be saved into Codex with appId=codex
     fireEvent.click(screen.getByText("edit"));
     expect(screen.getByTestId("edit-provider-dialog")).toBeInTheDocument();
     fireEvent.click(sidebarApp("Codex"));
@@ -362,7 +369,7 @@ describe("App integration with MSW", () => {
       ),
     );
 
-    // 没改过：照常离开，不问
+    // Unchanged: leave as usual without asking
     fireEvent.click(screen.getByText("edit"));
     fireEvent.click(sidebarApp("Codex"));
     await waitFor(() =>
@@ -372,8 +379,9 @@ describe("App integration with MSW", () => {
     );
     expect(screen.queryByTestId("confirm-dialog")).not.toBeInTheDocument();
 
-    // 改过：先问；继续编辑就留在原页
-    // （ConfirmDialog 在这个文件里是 mock：只渲染消息和 confirm-delete / cancel-delete）
+    // Changed: ask first; "keep editing" stays on the page (ConfirmDialog is
+    // mocked in this file: it only renders the message and confirm-delete /
+    // cancel-delete)
     fireEvent.click(screen.getByText("edit"));
     fireEvent.input(screen.getByLabelText("edit-field"), {
       target: { value: "draft" },
@@ -388,7 +396,7 @@ describe("App integration with MSW", () => {
       "codex-1",
     );
 
-    // ⌘, 也问；放弃后才离开
+    // ⌘, also asks; leave only after discarding
     fireEvent.keyDown(window, { key: ",", metaKey: true });
     expect(await screen.findByTestId("confirm-message")).toHaveTextContent(
       "common.unsavedLeaveMessage",
@@ -414,12 +422,13 @@ describe("App integration with MSW", () => {
       target: { value: "draft" },
     });
 
-    // 再点当前页：不离开，所以不问，也不能把未保存登记清掉
+    // Clicking the current page again: not leaving, so don't ask, and don't
+    // clear the unsaved registration either
     fireEvent.click(sidebarApp("MCP"));
     expect(screen.queryByTestId("confirm-dialog")).not.toBeInTheDocument();
     expect(screen.getByTestId("mcp-editor")).toBeInTheDocument();
 
-    // 之后真的离开时照样要问
+    // It must still ask when actually leaving later
     fireEvent.click(sidebarApp("nav.usage"));
     expect(await screen.findByTestId("confirm-message")).toHaveTextContent(
       "common.unsavedLeaveMessage",
@@ -865,7 +874,8 @@ describe("App integration with MSW", () => {
     renderApp(App);
 
     fireEvent.click(sidebarApp("OpenClaw"));
-    // 首次启动提示是模态对话框，页面其余部分是 aria-hidden，所以带上 hidden
+    // The first-launch prompt is a modal dialog and the rest of the page is
+    // aria-hidden, so pass hidden
     const openclawTabs = await screen.findByRole("tablist", {
       name: "OpenClaw",
       hidden: true,
@@ -907,7 +917,8 @@ describe("App integration with MSW", () => {
       "appPage.memory",
     ]);
 
-    // 记忆页：页头的 solid 主操作换成「保存」，两份记忆用二级页签
+    // Memory page: the header's solid primary action becomes "保存" (Save), and
+    // the two memories use second-level tabs
     fireEvent.click(hermesPageTabs[1]);
     const header = document.querySelector("header") as HTMLElement;
     const save = await within(header).findByRole("button", {

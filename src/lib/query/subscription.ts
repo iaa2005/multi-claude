@@ -17,9 +17,11 @@ export const subscriptionKeys = {
 };
 
 /**
- * reject 且无可展示值时的失败占位：首次查询就失败（data 为 undefined），或
- * react-query 保留的旧成功已超出 keep-last-good 窗口——合成一个失败结果，让
- * 订阅视图仍渲染「查询失败」+ 刷新按钮，而不是 footer 整体消失、无从手动重查。
+ * Failure placeholder when rejected with nothing to show: the first query
+ * failed (data is undefined), or the old success retained by react-query is
+ * beyond the keep-last-good window: synthesize a failure result so the
+ * subscription view still renders "查询失败" (Query failed) + a refresh button,
+ * instead of the whole footer disappearing with no way to requery manually.
  */
 const QUERY_REJECTED_PLACEHOLDER: SubscriptionQuota = {
   tool: "",
@@ -33,16 +35,19 @@ const QUERY_REJECTED_PLACEHOLDER: SubscriptionQuota = {
 };
 
 /**
- * Keep-last-good：与 useUsageQuery 同一策略（resolveDisplayUsage）。
+ * Keep-last-good: same policy as useUsageQuery (resolveDisplayUsage).
  *
- * 后端对纯传输失败（网络/超时/读体中断）已 reject——react-query 保留上次 data
- * 并触发 retry，但那份 data 是陈旧的：以 `rejected` 标志交给 resolveDisplayUsage
- * 按同一窗口处理（窗口内继续展示，超窗透出失败），与仍以 `Ok(success:false)`
- * 返回的瞬时失败（HTTP 5xx/429）行为一致。确定性失败（过期/鉴权/解析）不掩盖，
- * 立即透出。
+ * The backend already rejects pure transport failures
+ * (network/timeout/interrupted body read): react-query keeps the last data and
+ * triggers retry, but that data is stale: pass it to resolveDisplayUsage with
+ * the `rejected` flag to be handled with the same window (keep showing within
+ * it, surface the failure beyond), consistent with transient failures (HTTP
+ * 5xx/429) still returned as `Ok(success:false)`. Deterministic failures
+ * (expired/auth/parse) are not masked and surface immediately.
  *
- * `scopeKey` 标识查询身份（appId / 绑定的账号 id）：身份变化时丢弃旧快照，
- * 避免用上一个账号的额度掩盖新账号的瞬时失败。
+ * `scopeKey` identifies the query identity (appId / bound account id): when the
+ * identity changes, discard the old snapshot, to avoid masking a new account's
+ * transient failure with the previous account's quota.
  */
 function useQuotaKeepLastGood(
   query: UseQueryResult<SubscriptionQuota>,
@@ -107,18 +112,20 @@ export function useSubscriptionQuota(
 
 export interface UseCodexOauthQuotaOptions {
   enabled?: boolean;
-  /** 是否启用自动轮询与窗口 focus 重取 */
+  /** Whether to enable auto polling and refetch on window focus */
   autoQuery?: boolean;
   autoQueryIntervalMinutes?: number;
 }
 
 /**
- * Codex OAuth 订阅额度查询 hook（按账号 ID）
+ * Codex OAuth subscription quota query hook (by account ID)
  *
- * 直接以 cc-switch 自管的 ChatGPT 账号 ID 查询额度，供认证中心里逐个账号
- * 展示用量时复用。Query key 与 `useCodexOauthQuota` 一致，绑定到同一账号的
- * 供应商卡片与账号列表会自动去重共享同一份请求缓存。
- * accountId 为 null 时使用 "default" 占位，让后端 fallback 到默认账号。
+ * Queries quota directly with the ChatGPT account ID managed by cc-switch,
+ * reused when showing usage account by account in the auth center. The query
+ * key is the same as `useCodexOauthQuota`, so provider cards and the account
+ * list bound to the same account automatically deduplicate and share one
+ * request cache. When accountId is null use "default" as a placeholder, letting
+ * the backend fall back to the default account.
  */
 export function useCodexOauthQuotaByAccountId(
   accountId: string | null,
@@ -151,11 +158,12 @@ export function useCodexOauthQuotaByAccountId(
 }
 
 /**
- * Codex OAuth (ChatGPT Plus/Pro 反代) 订阅额度查询 hook
+ * Codex OAuth (ChatGPT Plus/Pro reverse proxy) subscription quota query hook
  *
- * 与 `useSubscriptionQuota` 平行：数据走 cc-switch 自管的 OAuth token，
- * 而不是 Codex CLI 的 ~/.codex/auth.json。账号 ID 从供应商 meta 的
- * authBinding 中解析，再委托给 `useCodexOauthQuotaByAccountId`。
+ * Parallel to `useSubscriptionQuota`: data goes through the OAuth token managed
+ * by cc-switch rather than the Codex CLI's ~/.codex/auth.json. The account ID
+ * is parsed from the authBinding in the provider meta, then delegated to
+ * `useCodexOauthQuotaByAccountId`.
  */
 export function useCodexOauthQuota(
   meta: ProviderMeta | undefined,
@@ -166,11 +174,12 @@ export function useCodexOauthQuota(
 }
 
 /**
- * xAI OAuth (SuperGrok 反代) 订阅额度查询 hook
+ * xAI OAuth (SuperGrok reverse proxy) subscription quota query hook
  *
- * 与 `useCodexOauthQuota` 平行：数据走 cc-switch 自管的 xAI OAuth token，
- * 而不是 Grok CLI 的 ~/.grok/auth.json；后端复用同一个 grok.com 账单端点，
- * 因此与 Grok Build 分区的官方订阅显示同一份额度。
+ * Parallel to `useCodexOauthQuota`: data goes through the xAI OAuth token
+ * managed by cc-switch rather than the Grok CLI's ~/.grok/auth.json; the
+ * backend reuses the same grok.com billing endpoint, so it shows the same quota
+ * as the official subscription of the Grok Build section.
  */
 export function useXaiOauthQuota(
   meta: ProviderMeta | undefined,
@@ -181,8 +190,9 @@ export function useXaiOauthQuota(
 }
 
 /**
- * xAI OAuth 订阅额度（按账号 ID）：授权中心逐个账号显示额度时用。
- * Query key 与 `useXaiOauthQuota` 一致，绑定同一账号的供应商卡片共用缓存。
+ * xAI OAuth subscription quota (by account ID): used when the auth center shows
+ * quota account by account. The query key is the same as `useXaiOauthQuota`, so
+ * provider cards bound to the same account share the cache.
  */
 export function useXaiOauthQuotaByAccountId(
   accountId: string | null,

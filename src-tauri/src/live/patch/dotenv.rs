@@ -1,5 +1,5 @@
-//! `.env` 补丁器（Gemini CLI 的 `~/.gemini/.env`）：按行处理，注释、空行、
-//! 认不出的行和其他变量的顺序都原样保留。
+//! `.env` patcher (Gemini CLI's `~/.gemini/.env`): processes line by line; comments, blank lines,
+//! unrecognized lines and the order of other variables are all kept as is.
 
 use std::collections::HashSet;
 use std::path::Path;
@@ -8,14 +8,17 @@ use super::{decode_utf8, LivePatch, LiveWriteError};
 
 #[derive(Clone, Default)]
 pub struct DotenvPatch {
-    /// 命中谓词的变量先全部删掉（关键字段）；`set` 里有的留给它原位改值。
+    /// First delete all variables matching the predicate (key fields); those present in `set` are
+    /// left for it to change in place.
     pub clear: Option<fn(&str) -> bool>,
-    /// 目标值：第一处原位改写（保留 `export ` 前缀），重复的其余行删掉；没有就追加。
-    /// 值按原样写成 `KEY=value`，和 MultiClaude 现有的写法一致。
+    /// Target value: rewrite the first occurrence in place (keeping the `export ` prefix) and
+    /// delete the other duplicate lines; append if absent. The value is written as is as
+    /// `KEY=value`, consistent with MultiClaude's existing format.
     pub set: Vec<(String, String)>,
-    /// 当前值（去掉引号后）等于其中之一才删除。`set` 里有同名变量时跳过。
+    /// Delete only when the current value (after removing quotes) equals one of these. Skipped
+    /// when `set` has a variable of the same name.
     pub remove_if: Vec<(String, Vec<String>)>,
-    /// 按名删掉（所有重复的行）。`set` 里有同名变量时跳过。
+    /// Delete by name (all duplicate lines). Skipped when `set` has a variable of the same name.
     pub remove: Vec<String>,
 }
 
@@ -114,8 +117,9 @@ impl LivePatch for DotenvPatch {
     }
 }
 
-/// 文件里的变量和值（值原样，不去引号），按第一次出现的位置排；重复定义时取最后一个
-/// 值（和 dotenv 解析的结果一致）。
+/// Variables and values in the file (values as is, quotes not removed), ordered by first
+/// appearance; for duplicate definitions the last value is taken (consistent with how dotenv
+/// parses).
 pub fn entries(text: &str) -> Vec<(String, String)> {
     let mut entries: Vec<(String, String)> = Vec::new();
     for raw in text.split('\n') {
@@ -132,7 +136,8 @@ pub fn entries(text: &str) -> Vec<(String, String)> {
     entries
 }
 
-/// `KEY=...` 或 `export KEY=...` 里的变量名；认不出的行返回 `None`，原样保留。
+/// The variable name in `KEY=...` or `export KEY=...`; returns `None` for unrecognized lines,
+/// which are kept as is.
 fn parse_key(raw: &str) -> Option<&str> {
     let line = raw.trim_start();
     if line.starts_with('#') {

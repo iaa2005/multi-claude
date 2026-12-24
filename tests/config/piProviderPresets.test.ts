@@ -100,7 +100,7 @@ describe("Pi provider presets", () => {
     expect(models.every((model) => model.contextWindow === 272_000)).toBe(true);
   });
 
-  // #7859: 官方 V4.1 Flash 识图，V4 Pro 仍是纯文本
+  // #7859: the official V4.1 Flash reads images, V4 Pro is still text-only
   it("declares image input for official DeepSeek V4.1 Flash only", () => {
     const models =
       piProviderPresets.find((preset) => preset.name === "DeepSeek")
@@ -112,7 +112,8 @@ describe("Pi provider presets", () => {
     expect(input("deepseek-v4-pro")).toEqual(["text"]);
   });
 
-  // #7956: 火山各套餐端点不同，Agent Plan 曾误用 Coding Plan 的端点
+  // #7956: the Volcengine plans have different endpoints, and Agent Plan once
+  // wrongly used the Coding Plan endpoint
   it("points each Volcengine plan at its own Ark endpoint", () => {
     const endpoints = Object.fromEntries(
       piProviderPresets

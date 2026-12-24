@@ -1,6 +1,6 @@
-//! 请求转发器
+//! Request forwarder
 //!
-//! 负责将请求转发到上游Provider，支持故障转移
+//! Responsible for forwarding requests to upstream providers, with failover support
 
 use super::hyper_client::{ProxyResponse, MAX_RESPONSE_BODY_BYTES};
 use super::{
@@ -181,8 +181,10 @@ fn validate_codex_official_authorization(
         None | Some("") => Err(ProxyError::AuthError(
             "Codex 官方登录不可用，请先在 Codex 中完成 ChatGPT 登录".to_string(),
         )),
-        // 带占位 Key 的请求有两种来源：没重载配置的 Codex 进程；或切换前用第三方供应商建的
-        // 旧会话（Codex 按会话记下的 provider 走休眠的 custom 表，重启也还是它）。
+        // Requests carrying the placeholder key have two sources: a Codex process that hasn't
+        // reloaded its config; or an old session created with a third-party provider before the
+        // switch (Codex records the provider per session and goes to the dormant custom table,
+        // even after a restart).
         Some(value) if value.contains(PROXY_AUTH_PLACEHOLDER) => Err(ProxyError::AuthError(
             "已切换到 OpenAI 官方供应商，但这个请求仍按第三方供应商的配置发出。如果这是切换前用第三方供应商创建的旧会话，它会一直沿用原供应商，重启也无效，请新建会话继续；否则请重启 Codex 以加载官方登录配置".to_string(),
         )),
@@ -286,13 +288,15 @@ pub struct ForwardResult {
     /// Copilot chooses this per model, so response handlers must consume this
     /// value rather than re-deriving the format from static provider metadata.
     pub codex_upstream_format: Option<CodexUpstreamFormat>,
-    /// 实际发往上游的模型名（路由接管/模型映射后的真值）。
+    /// Model name actually sent upstream (the true value after routing takeover / model mapping).
     ///
-    /// usage 归因不能依赖 ctx.request_model（映射前的客户端别名）：上游响应
-    /// 缺失 model 或回显别名时，接管流量会被记成 claude-* 并按其定价计费。
+    /// usage attribution must not rely on ctx.request_model (the client alias before mapping):
+    /// when the upstream response lacks model or echoes the alias, takeover traffic would be
+    /// recorded as claude-* and billed at its pricing.
     pub outbound_model: Option<String>,
-    /// 活跃连接 RAII guard：随响应一起流转到 response_processor / handle_claude_transform，
-    /// 最终被 move 进流式 body future（或非流式响应作用域），覆盖整个响应生命周期。
+    /// Active connection RAII guard: travels with the response to response_processor /
+    /// handle_claude_transform and is finally moved into the streaming body future (or the
+    /// non-streaming response scope), covering the whole response lifecycle.
     pub(crate) connection_guard: Option<ActiveConnectionGuard>,
 }
 
@@ -301,16 +305,17 @@ pub struct ForwardError {
     pub provider: Option<Provider>,
 }
 
-/// 活跃连接 RAII guard
+/// Active connection RAII guard
 ///
-/// 构造时把 `ProxyStatus.active_connections` +1；Drop 时在 tokio runtime 上调度
-/// 一个异步任务执行 -1，从而支持把 guard move 进流式 body future（stream 自然结束
-/// 时 guard 与 future 一起 drop）。
+/// On construction it does `ProxyStatus.active_connections` +1; on Drop it schedules an async task
+/// on the tokio runtime to do -1, which makes it possible to move the guard into the streaming
+/// body future (the guard is dropped with the future when the stream ends naturally).
 ///
-/// 设计动机：之前在 `forward_with_retry` 出口处同步 -1，但流式响应的 body 实际
-/// 在 `create_logged_passthrough_stream` 内还会继续 yield 字节流，导致 UI 的
-/// `active_connections` 计数过早归零。RAII guard 让"减量"由 Rust 类型系统驱动，
-/// 不需要每条出口路径都手动调用。
+/// Design motivation: the -1 used to happen synchronously at the exit of `forward_with_retry`, but
+/// the body of a streaming response actually keeps yielding bytes inside
+/// `create_logged_passthrough_stream`, so the UI's `active_connections` count went to zero too
+/// early. The RAII guard lets the Rust type system drive the "decrement", with no manual call
+/// needed on every exit path.
 pub(crate) struct ActiveConnectionGuard {
     status: Arc<RwLock<ProxyStatus>>,
 }
@@ -327,7 +332,7 @@ impl ActiveConnectionGuard {
 
 impl Drop for ActiveConnectionGuard {
     fn drop(&mut self) {
-        // Drop 不能 await：把减量操作调度到 tokio runtime
+        // Drop can't await: schedule the decrement on the tokio runtime
         let status = self.status.clone();
         if let Ok(handle) = tokio::runtime::Handle::try_current() {
             handle.spawn(async move {
@@ -335,54 +340,60 @@ impl Drop for ActiveConnectionGuard {
                 s.active_connections = s.active_connections.saturating_sub(1);
             });
         }
-        // 没有 runtime 时静默丢失计数（仅 UI 展示用，可接受最终一致性）
+        // Silently lose the count when there is no runtime (only used for UI display, eventual
+        // consistency is acceptable)
     }
 }
 
 pub struct RequestForwarder {
-    /// 共享的 ProviderRouter（持有熔断器状态）
+    /// Shared ProviderRouter (holds circuit breaker state)
     router: Arc<ProviderRouter>,
     status: Arc<RwLock<ProxyStatus>>,
     current_providers: Arc<RwLock<std::collections::HashMap<String, (String, String)>>>,
     gemini_shadow: Arc<GeminiShadowStore>,
     codex_chat_history: Arc<CodexChatHistoryStore>,
-    /// 故障转移切换管理器
+    /// Failover switch manager
     failover_manager: Arc<FailoverSwitchManager>,
-    /// AppHandle，用于发射事件和更新托盘
+    /// AppHandle, used to emit events and update the tray
     app_handle: Option<tauri::AppHandle>,
-    /// 请求开始时的"当前供应商 ID"（用于判断是否需要同步 UI/托盘）
+    /// "Current provider ID" at the start of the request (used to decide whether the UI/tray needs
+    /// syncing)
     current_provider_id_at_start: String,
-    /// 代理会话 ID（用于 Gemini Native shadow replay）
+    /// Proxy session ID (used for Gemini Native shadow replay)
     session_id: String,
-    /// Session ID 是否由客户端提供；生成值不能作为上游缓存身份。
+    /// Whether the session ID was provided by the client; a generated value must not serve as the
+    /// upstream cache identity.
     session_client_provided: bool,
-    /// 整流器配置
+    /// Rectifier config
     rectifier_config: RectifierConfig,
-    /// 优化器配置
+    /// Optimizer config
     optimizer_config: OptimizerConfig,
-    /// Copilot 优化器配置
+    /// Copilot optimizer config
     copilot_optimizer_config: CopilotOptimizerConfig,
-    /// 非流式请求超时（秒）
+    /// Non-streaming request timeout (seconds)
     non_streaming_timeout: std::time::Duration,
-    /// 流式请求响应头等待超时（秒）
+    /// Timeout waiting for streaming response headers (seconds)
     streaming_first_byte_timeout: std::time::Duration,
-    /// 单个客户端请求最多尝试的 provider 数。
+    /// Maximum number of providers a single client request tries.
     ///
-    /// 由 `AppProxyConfig.max_retries` (UI: "请求失败时的重试次数, 0-10") 派生：
-    /// `max_attempts = max_retries + 1`，所以 max_retries=0 表示仅尝试一家、
-    /// max_retries=3（默认）表示最多 4 家。loop 同时受 providers.len() 自然限制。
+    /// Derived from `AppProxyConfig.max_retries` (UI: "Retry count on request failure, 0-10"):
+    /// `max_attempts = max_retries + 1`, so max_retries=0 means only one provider is tried and
+    /// max_retries=3 (default) means at most 4. The loop is also naturally bounded by
+    /// providers.len().
     max_attempts: usize,
-    /// Stack 模型的请求（`mode::stack`）：挂在结构体上，整流器重试再次调用 `forward()` 时照样
-    /// 生效。见 [`Self::routing_state_enabled`]。
+    /// Request for a Stack model (`mode::stack`): kept on the struct so it still applies when the
+    /// rectifier retry calls `forward()` again. See [`Self::routing_state_enabled`].
     stack_request: bool,
 }
 
 impl RequestForwarder {
-    /// 预防式 media 降级：发送前对 text-only 模型把图片块替换为标记。
+    /// Preventive media degradation: replace image blocks with a marker for text-only models
+    /// before sending.
     ///
-    /// 受 `enabled && request_media_fallback` 管辖；其中"启发式模型名单预测"
-    /// 再受 `request_media_heuristic` 单独管辖（显式声明 text-only 始终生效）。
-    /// 返回被替换的图片块数量（0 = 未触发或开关关闭）。
+    /// Governed by `enabled && request_media_fallback`; within that, the "heuristic model list
+    /// prediction" is additionally governed by `request_media_heuristic` on its own (an explicit
+    /// text-only declaration always applies).
+    /// Returns the number of image blocks replaced (0 = not triggered or switch off).
     fn apply_media_prevention(&self, body: &mut Value, provider: &Provider) -> usize {
         if !(self.rectifier_config.enabled && self.rectifier_config.request_media_fallback) {
             return 0;
@@ -404,10 +415,12 @@ impl RequestForwarder {
         replaced_images
     }
 
-    /// 反应式 media 重试判定：上游因图片输入报错后，是否应替换图片块并对同一供应商重试一次。
+    /// Reactive media retry decision: after the upstream errors because of image input, whether to
+    /// replace the image blocks and retry once against the same provider.
     ///
-    /// 受 `enabled && request_media_fallback` 管辖；不涉及 `request_media_heuristic`——
-    /// 这里是上游"实测"错误后的纯恢复，不是预测，故启发式开关与它无关。
+    /// Governed by `enabled && request_media_fallback`; `request_media_heuristic` is not involved:
+    /// this is pure recovery after an "observed" upstream error, not a prediction, so the
+    /// heuristic switch is irrelevant.
     fn media_retry_should_trigger(
         &self,
         adapter_name: &str,
@@ -423,10 +436,12 @@ impl RequestForwarder {
             && super::media_sanitizer::is_unsupported_image_error(error)
     }
 
-    /// 反应式密文重试判定：原样转发的 Responses 上游拒绝了请求里别家签发的密文时，
-    /// 返回要去掉哪些状态，对同一供应商重试一次。
+    /// Reactive ciphertext retry decision: when a passed-through Responses upstream rejects
+    /// ciphertext in the request that was issued by someone else, return which state to remove and
+    /// retry once against the same provider.
     ///
-    /// 转成 Chat / Anthropic 的上游收不到这些密文，不参与。受整流器总开关管辖。
+    /// Upstreams converted to Chat / Anthropic never receive this ciphertext and don't take part.
+    /// Governed by the rectifier master switch.
     fn opaque_state_retry_rejection(
         &self,
         app_type: &AppType,
@@ -467,8 +482,8 @@ impl RequestForwarder {
         copilot_optimizer_config: CopilotOptimizerConfig,
         max_retries: u32,
     ) -> Self {
-        // max_retries 是「失败后重试次数」语义，attempt 上限 = retries + 1。
-        // saturating_add 防止 u32::MAX + 1 溢出。
+        // max_retries means "retries after failure", so the attempt limit = retries + 1.
+        // saturating_add prevents u32::MAX + 1 from overflowing.
         let max_attempts = (max_retries as usize).saturating_add(1);
         Self {
             router,
@@ -493,21 +508,24 @@ impl RequestForwarder {
         }
     }
 
-    /// 标记为 Stack 模型的请求。
+    /// Mark as a Stack model request.
     pub fn stack_request(mut self, stack_request: bool) -> Self {
         self.stack_request = stack_request;
         self
     }
 
-    /// 这个请求读写路由状态吗：熔断器（许可、结果、健康度）、「正在使用」、代理统计
-    /// （总数、成功率、故障转移次数、最近错误、活跃连接）、故障转移切换。Stack 模型的请求
-    /// 和普通路由完全分开，一律不碰；只有用量日志照常按供应商记。以后新增路由状态也先问它。
+    /// Does this request read and write routing state: circuit breaker (permits, results, health),
+    /// "in use", proxy statistics (total, success rate, failover count, last error, active
+    /// connections), failover switching. Stack model requests are completely separate from normal
+    /// routing and touch none of it; only the usage log is still recorded per provider as usual.
+    /// Ask this first too for any routing state added in the future.
     fn routing_state_enabled(&self) -> bool {
         !self.stack_request
     }
 
-    /// 请求体里的模型名已经是这家的上游名（Stack 模型的请求）：不按角色映射、不换成行里配置
-    /// 的模型。以后新增模型改写也先问它。
+    /// The model name in the request body is already this provider's upstream name (Stack model
+    /// request): no role-based mapping and no replacement with the model configured in the row.
+    /// Ask this first too for any model rewrite added in the future.
     fn keeps_resolved_model(&self) -> bool {
         self.stack_request
     }
@@ -546,12 +564,13 @@ impl RequestForwarder {
         });
     }
 
-    /// 整流（thinking signature 或 budget）重试失败后的统一收尾。
+    /// Common wrap-up after a failed rectification retry (thinking signature or budget).
     ///
-    /// `None` 表示已记录熔断器、累积 `last_error`/`last_provider`，
-    /// 调用方应 `continue` 让下一家 provider 继续故障转移；
-    /// `Some(ForwardError)` 表示是客户端错误，没有 provider 能修复，
-    /// 调用方应直接 `return` 把错误返回给客户端。
+    /// `None` means the circuit breaker has been recorded and `last_error`/`last_provider`
+    /// accumulated, and the caller should `continue` so the next provider carries on with
+    /// failover;
+    /// `Some(ForwardError)` means it is a client error that no provider can fix, and the caller
+    /// should `return` it directly to the client.
     #[allow(clippy::too_many_arguments)]
     async fn handle_rectifier_retry_failure(
         &self,
@@ -563,8 +582,10 @@ impl RequestForwarder {
         last_error: &mut Option<ProxyError>,
         last_provider: &mut Option<Provider>,
     ) -> Option<ForwardError> {
-        // Provider 错误：本家上游/网络确实出问题，下一家 provider 可能可用 → 继续故障转移。
-        // 客户端错误：整流后请求仍违法，下一家也修不好 → 直接返回。
+        // Provider error: this provider's upstream/network really has a problem and the next
+        // provider may work → continue failover.
+        // Client error: the request is still invalid after rectification and the next provider
+        // can't fix it either → return directly.
         let is_provider_error = match &retry_err {
             ProxyError::Timeout(_) | ProxyError::ForwardFailed(_) => true,
             ProxyError::UpstreamError { status, .. } => *status >= 500,
@@ -594,10 +615,11 @@ impl RequestForwarder {
         )
     }
 
-    // 一次尝试和一个客户端请求的收尾记账（熔断器、「正在使用」、代理统计、故障转移切换）
-    // 都经下面这几个方法，不在重试循环里直接写。
+    // The bookkeeping that wraps up one attempt and one client request (circuit breaker, "in
+    // use", proxy statistics, failover switching) all goes through the methods below, not written
+    // directly in the retry loop.
 
-    /// 开始尝试一家：界面上显示正在尝试哪家。
+    /// Start trying a provider: show in the UI which one is being tried.
     async fn note_attempt(&self, provider: &Provider) {
         if !self.routing_state_enabled() {
             return;
@@ -607,8 +629,9 @@ impl RequestForwarder {
         status.current_provider_id = Some(provider.id.clone());
     }
 
-    /// 请求成功：记熔断器成功，更新「正在使用」和成功统计。实际用的不是请求开始时那家，
-    /// 就计一次故障转移，并异步把当前供应商切过去（同步 UI/托盘）。
+    /// Request succeeded: record a circuit breaker success, update "in use" and success
+    /// statistics. If the provider actually used isn't the one from the start of the request,
+    /// count one failover and asynchronously switch the current provider over (syncing UI/tray).
     async fn finish_success(
         &self,
         provider: &Provider,
@@ -633,8 +656,9 @@ impl RequestForwarder {
             return result;
         }
 
-        // 普通闭合熔断状态异步记录，避免阻塞流式首包返回；
-        // HalfOpen 探测仍同步等待，保证 permit 与熔断状态及时释放。
+        // The normal closed circuit breaker state is recorded asynchronously so it doesn't block
+        // the first packet of the streaming return; a HalfOpen probe is still awaited
+        // synchronously so the permit and breaker state are released promptly.
         self.record_success_result(&provider.id, app_type_str, used_half_open_permit)
             .await;
 
@@ -668,7 +692,8 @@ impl RequestForwarder {
         result
     }
 
-    /// 这家本身出了问题（下一家可能可用）：记熔断器失败，更新最近错误。调用方接着试下一家。
+    /// This provider itself has a problem (the next one may work): record a circuit breaker
+    /// failure and update the last error. The caller then tries the next one.
     async fn record_provider_failure(
         &self,
         provider: &Provider,
@@ -693,7 +718,8 @@ impl RequestForwarder {
         self.status.write().await.last_error = Some(last_error);
     }
 
-    /// 不计入熔断的失败（客户端错误、整流后仍被拒）：只释放 HalfOpen 名额，这个请求记为失败。
+    /// Failure not counted by the circuit breaker (client error, still rejected after
+    /// rectification): only release the HalfOpen slot, and record this request as failed.
     async fn finish_neutral_failure(
         &self,
         error: ProxyError,
@@ -713,7 +739,8 @@ impl RequestForwarder {
         }
     }
 
-    /// 这个客户端请求最终失败：失败数加一，记下错误，重算成功率。
+    /// This client request ultimately failed: increment the failure count, record the error,
+    /// recompute the success rate.
     async fn record_failed_request(&self, last_error: String) {
         if !self.routing_state_enabled() {
             return;
@@ -724,12 +751,13 @@ impl RequestForwarder {
         refresh_success_rate(&mut status);
     }
 
-    /// 转发请求（带故障转移）
+    /// Forward the request (with failover)
     ///
-    /// 这是 thin wrapper：在客户端请求维度记一次 `total_requests` / 调整
-    /// `active_connections` / 刷新 `last_request_at`，无论 inner 走哪条出口路径，
-    /// 出口处都会把 `active_connections` 回收。Per-attempt 维度（成功/失败/熔断
-    /// 等）仍由 inner 内自行更新 `success_requests` / `failed_requests`。
+    /// This is a thin wrapper: it records `total_requests` once per client request / adjusts
+    /// `active_connections` / refreshes `last_request_at`, and no matter which exit path inner
+    /// takes, `active_connections` is reclaimed on the way out. Per-attempt concerns
+    /// (success/failure/circuit breaking etc.) are still updated by inner itself in
+    /// `success_requests` / `failed_requests`.
     #[allow(clippy::too_many_arguments)]
     pub async fn forward_with_retry(
         &self,
@@ -759,24 +787,27 @@ impl RequestForwarder {
                 app_type, method, endpoint, body, headers, extensions, providers,
             )
             .await;
-        // 把 guard 注入到 Ok 结果，让它随响应一起流转到 response_processor，
-        // 在流式 body 的 future 内才真正 drop。
-        // Err 路径：guard 在函数 scope 内随返回值落地时自动 drop。
+        // Inject the guard into the Ok result so it travels with the response to
+        // response_processor and is only really dropped inside the streaming body future.
+        // Err path: the guard is dropped automatically in the function scope when the return
+        // value lands.
         result.map(|mut fr| {
             fr.connection_guard = Some(guard);
             fr
         })
     }
 
-    /// 实际转发逻辑（不包含客户端维度的入口/出口计数）
+    /// The actual forwarding logic (without the client-level entry/exit counting)
     ///
     /// # Arguments
-    /// * `app_type` - 应用类型
-    /// * `method` - 客户端请求的 HTTP 方法（透传给上游，支持 GET/POST 等）
-    /// * `endpoint` - API 端点
-    /// * `body` - 请求体
-    /// * `headers` - 请求头
-    /// * `providers` - 已选择的 Provider 列表（由 RequestContext 提供，避免重复调用 select_providers）
+    /// * `app_type` - app type
+    /// * `method` - HTTP method of the client request (passed through to the upstream, supports
+    ///   GET/POST etc.)
+    /// * `endpoint` - API endpoint
+    /// * `body` - request body
+    /// * `headers` - request headers
+    /// * `providers` - list of already selected providers (supplied by RequestContext to avoid
+    ///   calling select_providers again)
     #[allow(clippy::too_many_arguments)]
     async fn forward_with_retry_inner(
         &self,
@@ -788,7 +819,7 @@ impl RequestForwarder {
         extensions: Extensions,
         providers: Vec<Provider>,
     ) -> Result<ForwardResult, ForwardError> {
-        // 获取适配器
+        // Get the adapter
         let adapter = get_adapter(app_type).ok_or_else(|| ForwardError {
             error: ProxyError::ConfigError(format!(
                 "{} does not support proxy routing",
@@ -809,20 +840,25 @@ impl RequestForwarder {
         let mut last_provider = None;
         let mut attempted_providers = 0usize;
 
-        // 单 Provider 场景下跳过熔断器检查（故障转移关闭时）；Stack 模型的请求不碰熔断器。
+        // Skip the circuit breaker check in the single provider scenario (when failover is off);
+        // Stack model requests don't touch the circuit breaker.
         let bypass_circuit_breaker = providers.len() == 1 || !self.routing_state_enabled();
 
-        // 依次尝试每个供应商
+        // Try each provider in turn
         for provider in providers.iter() {
-            // 整流器重试标记：每个 provider 独立持有，避免标记跨 provider 短路故障转移
-            // —— 首家 provider 整流后被 5xx/timeout 击落时，下家仍能用整流后的请求体走整流流程
+            // Rectifier retry flags: held separately per provider, so a flag can't short-circuit
+            // failover across providers. When the first provider is knocked out by a 5xx/timeout
+            // after rectification, the next one can still go through the rectification flow with
+            // the rectified request body
             let mut rectifier_retried = false;
             let mut budget_rectifier_retried = false;
             let mut media_rectifier_retried = false;
             let mut opaque_rectifier_retried = false;
 
-            // 上限检查：尊重用户在 AppProxyConfig.max_retries 上配置的「重试次数」。
-            // 放在熔断器 allow 检查之前，避免在已经超限时还占用 HalfOpen 探测名额。
+            // Limit check: respect the "retry count" the user configured in
+            // AppProxyConfig.max_retries.
+            // Placed before the circuit breaker allow check, to avoid taking a HalfOpen probe
+            // slot when already over the limit.
             if attempted_providers >= self.max_attempts {
                 log::warn!(
                     "[{app_type_str}] 已达最大尝试次数上限 ({}/{}), 停止故障转移",
@@ -832,8 +868,10 @@ impl RequestForwarder {
                 break;
             }
 
-            // 发起请求前先获取熔断器放行许可（HalfOpen 会占用探测名额）
-            // 单 Provider 场景下跳过此检查，避免熔断器阻塞所有请求
+            // Acquire a circuit breaker permit before sending the request (HalfOpen takes a probe
+            // slot).
+            // Skip this check in the single provider scenario, to avoid the circuit breaker
+            // blocking all requests
             let (allowed, used_half_open_permit) = if bypass_circuit_breaker {
                 (true, false)
             } else {
@@ -848,8 +886,9 @@ impl RequestForwarder {
                 continue;
             }
 
-            // PRE-SEND 优化器：每个 provider 独立决定是否优化
-            // clone body 以避免 Bedrock 优化字段泄漏到非 Bedrock provider（failover 场景）
+            // PRE-SEND optimizer: each provider decides independently whether to optimize.
+            // Clone body so that Bedrock optimization fields don't leak to non-Bedrock providers
+            // (failover scenario)
             let mut provider_body =
                 if self.optimizer_config.enabled && is_bedrock_provider(provider) {
                     let mut b = body.clone();
@@ -866,14 +905,15 @@ impl RequestForwarder {
 
             attempted_providers += 1;
 
-            // 更新状态中的当前 Provider 信息（per-attempt 维度的标识）
+            // Update the current provider info in the status (a per-attempt identifier)
             //
-            // total_requests / last_request_at / active_connections 已由
-            // forward_with_retry wrapper 在客户端请求维度统一处理，这里只刷
-            // 新「正在尝试哪个 provider」的展示字段。
+            // total_requests / last_request_at / active_connections are already handled centrally
+            // at the client request level by the forward_with_retry wrapper; here we only refresh
+            // the "which provider is being tried" display field.
             self.note_attempt(provider).await;
 
-            // 转发请求（每个 Provider 只尝试一次，重试由客户端控制）
+            // Forward the request (each provider is tried only once, retries are controlled by
+            // the client)
             let mut attempted_codex_upstream_format = None;
             match self
                 .forward(
@@ -901,7 +941,8 @@ impl RequestForwarder {
                         .await);
                 }
                 Err(mut e) => {
-                    // 检测是否需要触发整流器（仅 Claude/ClaudeAuth 供应商）
+                    // Detect whether the rectifier needs to be triggered (Claude/ClaudeAuth
+                    // providers only)
                     let provider_type = ProviderType::from_app_type_and_config(app_type, provider);
                     let is_anthropic_provider = matches!(
                         provider_type,
@@ -995,8 +1036,10 @@ impl RequestForwarder {
                         &provider_body,
                         &e,
                     ) {
-                        // 这一轮是派给子 agent 的加密任务：整流不动它（见
-                        // `opaque_state_rectifier`），去掉别家的状态后仍被拒，就是任务本身解不开。
+                        // This round is an encrypted task dispatched to a subagent: the rectifier
+                        // leaves it alone (see `opaque_state_rectifier`); if it is still rejected
+                        // after removing other providers' state, then the task itself can't be
+                        // decrypted.
                         let agent_task = carries_encrypted_agent_task(&provider_body);
                         let mut opaque_body = provider_body.clone();
                         let rectified = rectify_opaque_state(&mut opaque_body, rejection);
@@ -1052,8 +1095,10 @@ impl RequestForwarder {
                                         )
                                         .await);
                                 }
-                                // 重试仍失败：按这次的错误走常规分类，和没整流过一样
-                                // 决定是否计入熔断、是否换下一家。
+                                // The retry still failed: classify this error the usual way, the
+                                // same as if there had been no rectification, to decide whether
+                                // it counts for the circuit breaker and whether to move to the
+                                // next provider.
                                 Err(retry_err) => {
                                     log::warn!(
                                         "[{app_type_str}] [RECT-022] 密文整流重试仍失败: {retry_err}"
@@ -1095,10 +1140,12 @@ impl RequestForwarder {
                             error_message.as_deref(),
                             &self.rectifier_config,
                         ) {
-                            // 已经重试过：直接返回错误（不可重试客户端错误）
+                            // Already retried: return the error directly (non-retryable client
+                            // error)
                             if rectifier_retried {
                                 log::warn!("[{app_type_str}] [RECT-005] 整流器已触发过，不再重试");
-                                // 不记录熔断器，这是客户端兼容性问题
+                                // Don't record it in the circuit breaker, this is a client
+                                // compatibility problem
                                 return Err(self
                                     .finish_neutral_failure(
                                         e,
@@ -1109,10 +1156,11 @@ impl RequestForwarder {
                                     .await);
                             }
 
-                            // 首次触发：整流请求体
+                            // First trigger: rectify the request body
                             let rectified = rectify_anthropic_request(&mut provider_body);
 
-                            // 整流未生效：继续尝试 budget 整流路径，避免误判后短路
+                            // Rectification had no effect: go on to try the budget rectification
+                            // path, so a misjudgment doesn't short-circuit
                             if !rectified.applied {
                                 log::warn!(
                                     "[{app_type_str}] [RECT-006] thinking 签名整流器触发但无可整流内容，继续检查 budget；若 budget 也未命中则按客户端错误返回"
@@ -1127,10 +1175,12 @@ impl RequestForwarder {
                                     rectified.removed_signature_fields
                                 );
 
-                                // 标记已重试（当前逻辑下重试后必定 return，保留标记以备将来扩展）
+                                // Mark as retried (with the current logic it always returns after
+                                // the retry; the flag is kept for future extension)
                                 let _ = std::mem::replace(&mut rectifier_retried, true);
 
-                                // 使用同一供应商重试（不计入熔断器）
+                                // Retry with the same provider (not counted by the circuit
+                                // breaker)
                                 let mut signature_retry_codex_upstream_format = None;
                                 match self
                                     .forward(
@@ -1183,14 +1233,16 @@ impl RequestForwarder {
                         }
                     }
 
-                    // 检测是否需要触发 budget 整流器（仅 Claude/ClaudeAuth 供应商）
+                    // Detect whether the budget rectifier needs to be triggered
+                    // (Claude/ClaudeAuth providers only)
                     if is_anthropic_provider {
                         let error_message = extract_error_message(&e);
                         if should_rectify_thinking_budget(
                             error_message.as_deref(),
                             &self.rectifier_config,
                         ) {
-                            // 已经重试过：直接返回错误（不可重试客户端错误）
+                            // Already retried: return the error directly (non-retryable client
+                            // error)
                             if budget_rectifier_retried {
                                 log::warn!(
                                     "[{app_type_str}] [RECT-013] budget 整流器已触发过，不再重试"
@@ -1229,7 +1281,7 @@ impl RequestForwarder {
 
                             let _ = std::mem::replace(&mut budget_rectifier_retried, true);
 
-                            // 使用同一供应商重试（不计入熔断器）
+                            // Retry with the same provider (not counted by the circuit breaker)
                             let mut budget_retry_codex_upstream_format = None;
                             match self
                                 .forward(
@@ -1292,14 +1344,17 @@ impl RequestForwarder {
                             .await);
                     }
 
-                    // 先分类错误，决定是否计入 provider 健康度
-                    // —— NonRetryable / ClientAbort 是客户端层错误，无论换哪家 provider 都会被拒绝，
-                    //    不应污染熔断器和数据库健康度（与 release_permit_neutral 同语义）。
+                    // Classify the error first to decide whether it counts toward provider
+                    // health.
+                    // NonRetryable / ClientAbort are client-level errors that any provider would
+                    // reject, and must not pollute the circuit breaker or the database health
+                    // (same semantics as release_permit_neutral).
                     let category = self.categorize_proxy_error(&e, provider);
 
                     match category {
                         ErrorCategory::Retryable => {
-                            // 可重试：真正的 provider 故障 → 记录失败并更新熔断器/DB 健康度
+                            // Retryable: a real provider fault → record the failure and update
+                            // circuit breaker/DB health
                             self.record_provider_failure(
                                 provider,
                                 app_type_str,
@@ -1319,11 +1374,12 @@ impl RequestForwarder {
 
                             last_error = Some(e);
                             last_provider = Some(provider.clone());
-                            // 继续尝试下一个供应商
+                            // Go on to try the next provider
                             continue;
                         }
                         ErrorCategory::NonRetryable | ErrorCategory::ClientAbort => {
-                            // 不可重试：客户端层错误或客户端断连 → 不污染健康度，仅释放 HalfOpen permit
+                            // Non-retryable: client-level error or client disconnect → don't
+                            // pollute health, only release the HalfOpen permit
                             return Err(self
                                 .finish_neutral_failure(
                                     e,
@@ -1339,7 +1395,8 @@ impl RequestForwarder {
         }
 
         if attempted_providers == 0 {
-            // providers 列表非空，但全部被熔断器拒绝（典型：HalfOpen 探测名额被占用）
+            // The providers list is not empty but the circuit breaker rejected all of them
+            // (typically: the HalfOpen probe slot is taken)
             self.record_failed_request("所有供应商暂时不可用（熔断器限制）".to_string())
                 .await;
             return Err(ForwardError {
@@ -1348,7 +1405,7 @@ impl RequestForwarder {
             });
         }
 
-        // 所有供应商都失败了
+        // All providers failed
         self.record_failed_request("所有供应商都失败".to_string())
             .await;
 
@@ -1364,12 +1421,14 @@ impl RequestForwarder {
         })
     }
 
-    /// 转发单个请求（使用适配器）
+    /// Forward a single request (using the adapter)
     ///
-    /// 成功时返回 `(response, claude_api_format, outbound_model)`，其中
-    /// `outbound_model` 是最终发往上游的模型名（所有映射/改写之后）。
-    /// `codex_upstream_format_out` 记下这次实际选中的 Codex 上游格式：成功时交给
-    /// `finish_success`，失败时给整流判断用（Copilot 按模型逐次选协议，不能从静态配置推）。
+    /// On success returns `(response, claude_api_format, outbound_model)`, where `outbound_model`
+    /// is the model name finally sent upstream (after all mapping/rewriting).
+    /// `codex_upstream_format_out` records the Codex upstream format actually chosen this time: on
+    /// success it is handed to `finish_success`, on failure it is used for the rectification
+    /// decision (Copilot picks the protocol per model each time, so it can't be inferred from
+    /// static config).
     #[allow(clippy::too_many_arguments)]
     async fn forward(
         &self,
@@ -1384,7 +1443,7 @@ impl RequestForwarder {
         codex_upstream_format_out: &mut Option<CodexUpstreamFormat>,
     ) -> Result<(ProxyResponse, Option<String>, Option<String>), ProxyError> {
         *codex_upstream_format_out = None;
-        // 使用适配器提取 base_url
+        // Extract base_url using the adapter
         let mut base_url = adapter.extract_base_url(provider)?;
 
         let is_full_url = provider
@@ -1396,7 +1455,7 @@ impl RequestForwarder {
             && !provider.is_xai_oauth()
             && !provider.is_github_copilot();
 
-        // GitHub Copilot API 使用 /chat/completions（无 /v1 前缀）
+        // The GitHub Copilot API uses /chat/completions (without the /v1 prefix)
         let is_copilot = is_managed_copilot_request(app_type, provider, &base_url);
 
         // Codex upstream conversion mode — computed early because the [1m]-suffix strip
@@ -1456,12 +1515,14 @@ impl RequestForwarder {
             )?;
         }
 
-        // 应用模型映射（独立于格式转换）
-        // Claude Desktop proxy 模式必须先把 Desktop 可见的 claude-* route
-        // 映射成真实上游模型名，并且未知 route 要直接报错，不能使用默认模型兜底。
+        // Apply model mapping (independent of format conversion).
+        // Claude Desktop proxy mode must first map the Desktop-visible claude-* route to the real
+        // upstream model name, and an unknown route must error directly instead of falling back
+        // to a default model.
         let mapped_body = if crate::mode::stack::uses_desktop_ids(app_type) {
             if self.keeps_resolved_model() {
-                // 聚合请求：模型名已是上游名，路由表里查不到它。
+                // Aggregation request: the model name is already the upstream name and can't be
+                // found in the route table.
                 crate::claude_desktop_config::finish_stack_request_body(body.clone(), provider)
             } else {
                 crate::claude_desktop_config::map_proxy_request_model(body.clone(), provider)
@@ -1475,7 +1536,8 @@ impl RequestForwarder {
             mapped_body
         };
 
-        // 与 CCH 对齐：请求前不做 thinking 主动改写（仅保留兼容入口）
+        // Match CCH: no proactive thinking rewrite before the request (only the compatibility
+        // entry point is kept)
         let mut mapped_body = normalize_thinking_type(mapped_body);
         let is_copilot_codex_responses = matches!(app_type, AppType::Codex)
             && is_copilot
@@ -1549,17 +1611,21 @@ impl RequestForwarder {
                 super::model_mapper::strip_one_m_suffix_for_upstream_from_body(mapped_body);
         }
 
-        // --- Copilot 优化器：分类 + 请求体优化（在格式转换之前执行） ---
-        // 注意：确定性 ID 也在此处计算，因为 mapped_body 在格式转换时会被 move
+        // --- Copilot optimizer: classification + request body optimization (runs before format
+        //  conversion) ---
+        // Note: the deterministic ID is computed here too, because mapped_body is moved during
+        // format conversion
         //
-        // 执行顺序（与 copilot-api 对齐）：
-        //   1. 先在原始 body 上分类（保留 tool_result 语义，避免误判为 user）
-        //   2. 再清洗孤立 tool_result（防止上游 API 报错）
-        //   3. 再合并 tool_result + text（减少 premium 计费）
+        // Execution order (matching copilot-api):
+        //   1. First classify on the original body (keeps tool_result semantics, so it isn't
+        //      misjudged as user)
+        //   2. Then clean up orphaned tool_result (prevents upstream API errors)
+        //   3. Then merge tool_result + text (reduces premium billing)
         let run_copilot_optimizer = is_copilot_claude_body && self.copilot_optimizer_config.enabled;
         let copilot_request_context = if run_copilot_optimizer {
-            // 1. 在原始 body 上分类 — 必须在清洗/合并之前执行
-            //    孤立 tool_result 仍保持 tool_result 类型，分类能正确识别为 agent
+            // 1. Classify on the original body: must run before cleanup/merging.
+            //    An orphaned tool_result still keeps the tool_result type, so classification
+            //    correctly identifies it as agent
             let has_anthropic_beta = headers.contains_key("anthropic-beta");
             let classification = super::copilot_optimizer::classify_request(
                 &mapped_body,
@@ -1576,22 +1642,26 @@ impl RequestForwarder {
                 classification.is_subagent
             );
 
-            // 2. 孤立 tool_result 清理 — 分类完成后再清洗
-            //    防止上游 API 因不匹配的 tool_result 报错导致重试/重复计费
+            // 2. Orphaned tool_result cleanup: clean only after classification is done.
+            //    Prevents the upstream API from erroring on a mismatched tool_result and causing
+            //    retries/duplicate billing
             mapped_body = super::copilot_optimizer::sanitize_orphan_tool_results(mapped_body);
 
-            // 3. Tool result 合并 — 将 [tool_result, text] 变为 [tool_result(含text)]
+            // 3. Tool result merging: turn [tool_result, text] into [tool_result(containing
+            //    text)]
             if self.copilot_optimizer_config.tool_result_merging {
                 mapped_body = super::copilot_optimizer::merge_tool_results(mapped_body);
             }
 
-            // 3.5. 主动剥离 thinking block — Copilot 走 OpenAI 兼容端点不识别该块
-            //      避免上游拒绝后由 rectifier 反应式重试（首次请求已消耗 quota）
+            // 3.5. Proactively strip thinking blocks: Copilot goes through an OpenAI-compatible
+            //   endpoint that doesn't recognize them.
+            //      Avoids the rectifier retrying reactively after the upstream rejects them (the
+            //      first request has already consumed quota)
             if self.copilot_optimizer_config.strip_thinking {
                 mapped_body = super::copilot_optimizer::strip_thinking_blocks(mapped_body);
             }
 
-            // 4. Warmup 小模型降级
+            // 4. Warmup downgrade to a small model
             if self.copilot_optimizer_config.warmup_downgrade && classification.is_warmup {
                 log::info!(
                     "[Copilot] Warmup 请求降级到模型: {}",
@@ -1601,11 +1671,11 @@ impl RequestForwarder {
                     serde_json::json!(&self.copilot_optimizer_config.warmup_model);
             }
 
-            // 预计算确定性 Request ID（在 body 被 move 之前）
-            // Session 提取优先级（与 session.rs extract_from_metadata 对齐）：
-            //   1. metadata.user_id 中的 _session_ 后缀
-            //   2. metadata.session_id（直接字段）
-            //   3. raw metadata.user_id（整串 fallback）
+            // Precompute the deterministic Request ID (before body is moved).
+            // Session extraction priority (matching session.rs extract_from_metadata):
+            //   1. the _session_ suffix in metadata.user_id
+            //   2. metadata.session_id (direct field)
+            //   3. raw metadata.user_id (whole string fallback)
             //   4. x-session-id header
             let metadata = body.get("metadata");
             let session_id = metadata
@@ -1643,7 +1713,8 @@ impl RequestForwarder {
                 None
             };
 
-            // 从 session ID 派生稳定的 interaction ID（同一主对话共享）
+            // Derive a stable interaction ID from the session ID (shared by the same main
+            // conversation)
             let interaction_id =
                 super::copilot_optimizer::deterministic_interaction_id(&session_id);
 
@@ -1686,14 +1757,15 @@ impl RequestForwarder {
         };
         *codex_upstream_format_out = codex_upstream_format;
 
-        // GitHub Copilot 动态 endpoint 路由
-        // 从 CopilotAuthManager 获取缓存的 API endpoint（支持企业版等非默认 endpoint）
+        // GitHub Copilot dynamic endpoint routing.
+        // Get the cached API endpoint from CopilotAuthManager (supports non-default endpoints
+        // such as enterprise editions)
         if is_copilot && !is_full_url {
             if let Some(app_handle) = &self.app_handle {
                 let copilot_state = app_handle.state::<CopilotAuthState>();
                 let copilot_auth = copilot_state.0.read().await;
 
-                // 从 provider.meta 获取关联的 GitHub 账号 ID
+                // Get the associated GitHub account ID from provider.meta
                 let account_id = provider
                     .meta
                     .as_ref()
@@ -1704,7 +1776,7 @@ impl RequestForwarder {
                     None => copilot_auth.get_default_api_endpoint().await,
                 };
 
-                // 只在动态 endpoint 与当前 base_url 不同时替换
+                // Only replace when the dynamic endpoint differs from the current base_url
                 if dynamic_endpoint != base_url {
                     log::debug!(
                         "[Copilot] 使用动态 API endpoint: {} (原: {})",
@@ -1821,9 +1893,11 @@ impl RequestForwarder {
             adapter.build_url(&base_url, &effective_endpoint)
         };
 
-        // 记录映射后的出站模型名（此时 mapped_body 已完成接管映射 / [1m] 剥离 /
-        // Copilot 归一化）。格式转换后若 body 仍带 model 字段会在下方刷新覆盖；
-        // gemini_native 等模型在 URL 中的格式则保留此处的转换前真值。
+        // Record the mapped outbound model name (at this point mapped_body has completed takeover
+        // mapping / [1m] stripping / Copilot normalization). If the body still has a model field
+        // after format conversion it is refreshed and overwritten below; for formats like
+        // gemini_native where the model is in the URL, the pre-conversion true value here is
+        // kept.
         let mut outbound_model = mapped_body
             .get("model")
             .and_then(|m| m.as_str())
@@ -1834,7 +1908,7 @@ impl RequestForwarder {
         // suffix and add the context-1m beta header.
         let mut codex_anthropic_one_m = false;
 
-        // 转换请求体（如果需要）
+        // Convert the request body (if needed)
         let mut request_body = if codex_responses_to_chat {
             let mut mapped_body = mapped_body;
             let explicit_prompt_cache_key = mapped_body
@@ -1931,9 +2005,10 @@ impl RequestForwarder {
                     .as_deref()
                     .unwrap_or_else(|| super::providers::get_claude_api_format(provider));
                 let mut mapped_body = mapped_body;
-                // 映射后的模型名不再带「省略 thinking 仍默认开思考」的语义（5.x 的
-                // Fable / Mythos / Opus / Sonnet），按客户端原模型补成显式 adaptive，
-                // effort 换算才不会当成关闭。
+                // The mapped model name no longer carries the "thinking still on by default when
+                // thinking is omitted" semantics (5.x Fable / Mythos / Opus / Sonnet), so fill in
+                // an explicit adaptive based on the client's original model, so that the effort
+                // conversion doesn't treat it as off.
                 if matches!(api_format, "openai_chat" | "openai_responses") {
                     super::providers::transform::make_default_adaptive_thinking_explicit(
                         &mut mapped_body,
@@ -1955,11 +2030,15 @@ impl RequestForwarder {
             mapped_body
         };
 
-        // Codex 远程压缩，以及同一线程里别家回合留下的状态（见 `codex_compaction`）。
-        // Chat / Anthropic 转换在转换器里处理；这里管原样转发的两种上游：官方清掉
-        // MultiClaude 产出、官方一定会拒的条目，原生 Responses 第三方把压缩触发和
-        // MultiClaude 包装的压缩摘要改成普通消息。看不出来源的密文原样发出，被拒后由
-        // `opaque_state_rectifier` 处理。请求里没有这些条目时逐字节不变。
+        // Codex remote compaction, and state left in the same thread by other providers' turns
+        // (see `codex_compaction`).
+        // Chat / Anthropic conversion handles it in the converter; this covers the two
+        // pass-through upstreams: for the official one, remove entries produced by MultiClaude
+        // that the official side is certain to reject; for native Responses third parties, turn
+        // the compaction trigger and the MultiClaude-wrapped compaction summary into ordinary
+        // messages. Ciphertext of unidentifiable origin is sent as is, and if rejected it is
+        // handled by `opaque_state_rectifier`. When the request has none of these entries it is
+        // unchanged byte for byte.
         if matches!(app_type, AppType::Codex)
             && !codex_responses_to_chat
             && !codex_responses_to_anthropic
@@ -2000,7 +2079,7 @@ impl RequestForwarder {
                     provider.id
                 );
             }
-            // Stack 请求只做字段兼容。
+            // Stack requests only get field compatibility.
             let upstream_model = if self.keeps_resolved_model() {
                 None
             } else {
@@ -2014,9 +2093,10 @@ impl RequestForwarder {
             );
         }
 
-        // Stack 请求发往拒收托管 `web_search` 的原生 Responses 上游：去掉这个工具，和 Chat、
-        // Anthropic 转换丢掉托管工具是同一件事。只对 Stack 请求、只对名单上的上游生效；
-        // 路由请求和其他 Stack 请求逐字节不变。
+        // Stack request sent to a native Responses upstream that rejects hosted `web_search`:
+        // remove that tool, the same thing as Chat and Anthropic conversion dropping hosted
+        // tools. Applies only to Stack requests and only to upstreams on the list; routing
+        // requests and other Stack requests are unchanged byte for byte.
         if codex_stack_request && !codex_responses_to_chat && !codex_responses_to_anthropic {
             let request_model = request_body
                 .get("model")
@@ -2059,8 +2139,9 @@ impl RequestForwarder {
             self.apply_media_prevention(&mut request_body, provider);
         }
 
-        // 过滤私有参数（以 `_` 开头的字段），防止内部信息泄露到上游
-        // 默认使用空白名单，过滤所有 _ 前缀字段
+        // Filter private parameters (fields starting with `_`) to prevent internal information
+        // leaking upstream.
+        // By default use an empty allowlist and filter all fields with the _ prefix
         let mut filtered_body = prepare_upstream_request_body(request_body);
         if !is_copilot {
             if let Some(overrides) = provider
@@ -2073,7 +2154,8 @@ impl RequestForwarder {
                 }
             }
         }
-        // 出站 body 定稿后刷新真值（覆盖 Codex chat 上游模型覆写、转换层模型改写）
+        // Refresh the true value after the outbound body is finalized (covers the Codex chat
+        // upstream model override and model rewrites in the conversion layer)
         if let Some(m) = filtered_body
             .get("model")
             .and_then(|m| m.as_str())
@@ -2096,28 +2178,32 @@ impl RequestForwarder {
             || codex_responses_to_anthropic
             || request_is_streaming;
 
-        // Codex OAuth 需要注入的 ChatGPT-Account-Id（在动态 token 获取期间填充）
+        // ChatGPT-Account-Id that Codex OAuth needs to inject (filled in while fetching the
+        // dynamic token)
         let mut codex_oauth_account_id: Option<String> = None;
         let mut should_send_codex_oauth_session_headers = false;
 
-        // 获取认证头（提前准备，用于内联替换），同时保留仅用于日志脱敏的
-        // 精确认证材料。实际日志永远不输出这些值。
+        // Get the auth headers (prepared in advance for inline replacement), while keeping the
+        // exact auth material used only for log redaction. The actual logs never output these
+        // values.
         let mut log_secrets: Vec<String> = Vec::new();
         let mut auth_headers = if let Some(mut auth) = adapter.extract_auth(provider) {
-            // GitHub Copilot 特殊处理：从 CopilotAuthManager 获取真实 token
+            // GitHub Copilot special handling: get the real token from CopilotAuthManager
             if auth.strategy == AuthStrategy::GitHubCopilot {
                 if let Some(app_handle) = &self.app_handle {
                     let copilot_state = app_handle.state::<CopilotAuthState>();
                     let copilot_auth: tokio::sync::RwLockReadGuard<'_, CopilotAuthManager> =
                         copilot_state.0.read().await;
 
-                    // 从 provider.meta 获取关联的 GitHub 账号 ID（多账号支持）
+                    // Get the associated GitHub account ID from provider.meta (multi-account
+                    // support)
                     let account_id = provider
                         .meta
                         .as_ref()
                         .and_then(|m| m.managed_account_id_for("github_copilot"));
 
-                    // 根据账号 ID 获取对应 token（向后兼容：无账号 ID 时使用第一个账号）
+                    // Get the token for that account ID (backward compatible: use the first
+                    // account when there is no account ID)
                     let token_result = match &account_id {
                         Some(id) => {
                             log::debug!("[Copilot] 使用指定账号 {id} 获取 token");
@@ -2155,13 +2241,13 @@ impl RequestForwarder {
                 }
             }
 
-            // Codex OAuth 特殊处理：从 CodexOAuthManager 获取真实 access_token
+            // Codex OAuth special handling: get the real access_token from CodexOAuthManager
             if auth.strategy == AuthStrategy::CodexOAuth {
                 if let Some(app_handle) = &self.app_handle {
                     let codex_state = app_handle.state::<CodexOAuthState>();
                     let codex_auth = &codex_state.0;
 
-                    // 从 provider.meta 获取关联的 ChatGPT 账号 ID
+                    // Get the associated ChatGPT account ID from provider.meta
                     let account_id = provider
                         .meta
                         .as_ref()
@@ -2188,7 +2274,8 @@ impl RequestForwarder {
                         Ok(token) => {
                             auth = AuthInfo::new(token, AuthStrategy::CodexOAuth);
                             should_send_codex_oauth_session_headers = true;
-                            // 本地账号 ID 只用于绑定；请求头必须使用上游 workspace ID。
+                            // The local account ID is only for binding; the request header must
+                            // use the upstream workspace ID.
                             codex_oauth_account_id = match resolved_account_id.as_deref() {
                                 Some(id) => Some(
                                     codex_auth
@@ -2260,8 +2347,9 @@ impl RequestForwarder {
                 }
             }
 
-            // Anthropic OAuth（claude.ai 账号的 1P 连接）：读 `~/.claude/.credentials.json`
-            // 拿 access token，过期时用 refresh_token 刷新。不需要 API key。
+            // Anthropic OAuth (1P connection of a claude.ai account): read
+            // `~/.claude/.credentials.json` to get the access token, refreshing with
+            // refresh_token when expired. No API key needed.
             if auth.strategy == AuthStrategy::AnthropicOAuth {
                 match crate::proxy::providers::anthropic_oauth::access_token().await {
                     Ok(token) => {
@@ -2293,9 +2381,10 @@ impl RequestForwarder {
                 Vec::new()
             };
 
-        // 自定义 User-Agent：与 stream_check / model_fetch 共用 parse_custom_user_agent，
-        // 运行时静默忽略非法值（前端在输入处给非阻断提示，不在保存时阻断）。
-        // Copilot 指纹 UA 不可覆盖。
+        // Custom User-Agent: shares parse_custom_user_agent with stream_check / model_fetch,
+        // silently ignoring invalid values at runtime (the frontend gives a non-blocking hint at
+        // the input and doesn't block saving).
+        // The Copilot fingerprint UA cannot be overridden.
         let custom_user_agent = if is_copilot {
             None
         } else {
@@ -2312,7 +2401,7 @@ impl RequestForwarder {
             custom_user_agent
         };
 
-        // --- Copilot 优化器：动态 header 注入 ---
+        // --- Copilot optimizer: dynamic header injection ---
         if let Some(context) = copilot_request_context {
             context.apply_headers(
                 &mut auth_headers,
@@ -2320,7 +2409,8 @@ impl RequestForwarder {
             )?;
         }
 
-        // Copilot 指纹头名（由 get_auth_headers 注入，需在原始头中去重）
+        // Copilot fingerprint header names (injected by get_auth_headers, must be deduplicated
+        // against the original headers)
         let copilot_fingerprint_headers: &[&str] = if is_copilot {
             &[
                 "user-agent",
@@ -2329,7 +2419,7 @@ impl RequestForwarder {
                 "copilot-integration-id",
                 "x-github-api-version",
                 "openai-intent",
-                // 新增 headers
+                // New headers
                 "x-initiator",
                 "x-interaction-type",
                 "x-interaction-id",
@@ -2341,7 +2431,7 @@ impl RequestForwarder {
             &[]
         };
 
-        // 预计算上游 host 值（用于在原位替换 host header）
+        // Precompute the upstream host value (used to replace the host header in place)
         let upstream_host = url
             .parse::<http::Uri>()
             .ok()
@@ -2392,7 +2482,7 @@ impl RequestForwarder {
         let should_send_anthropic_headers = adapter.name() == "Claude"
             && matches!(resolved_claude_api_format.as_deref(), Some("anthropic"));
 
-        // 预计算 anthropic-beta 值（仅 Claude）
+        // Precompute the anthropic-beta value (Claude only)
         let anthropic_beta_value = if should_send_anthropic_headers {
             const CLAUDE_CODE_BETA: &str = "claude-code-20250219";
             Some(if let Some(beta) = headers.get("anthropic-beta") {
@@ -2424,7 +2514,7 @@ impl RequestForwarder {
         };
 
         // ============================================================
-        // 构建有序 HeaderMap — 内联替换，保持客户端原始顺序
+        // Build the ordered HeaderMap: inline replacement, keeping the client's original order
         // ============================================================
         let mut ordered_headers = http::HeaderMap::new();
         let mut saw_auth = false;
@@ -2437,7 +2527,8 @@ impl RequestForwarder {
         for (key, value) in headers {
             let key_str = key.as_str();
 
-            // --- host — 原位替换为上游 host（保持客户端原始位置） ---
+            // --- host: replaced in place with the upstream host (keeping the client's original
+            //  position) ---
             if key_str.eq_ignore_ascii_case("host") {
                 if let Some(ref host_val) = upstream_host {
                     if let Ok(hv) = http::HeaderValue::from_str(host_val) {
@@ -2447,7 +2538,7 @@ impl RequestForwarder {
                 continue;
             }
 
-            // --- 连接 / 追踪 / CDN 类 — 无条件跳过 ---
+            // --- connection / tracing / CDN headers: skipped unconditionally ---
             if matches!(
                 key_str,
                 "content-length"
@@ -2481,7 +2572,8 @@ impl RequestForwarder {
                 continue;
             }
 
-            // --- 认证类 — 用 adapter 提供的认证头替换（在原始位置） ---
+            // --- auth headers: replaced with the auth headers from the adapter (at the original
+            //  position) ---
             if key_str.eq_ignore_ascii_case("authorization")
                 || key_str.eq_ignore_ascii_case("x-api-key")
                 || key_str.eq_ignore_ascii_case("x-goog-api-key")
@@ -2512,15 +2604,17 @@ impl RequestForwarder {
             }
 
             // --- Codex/OpenAI fingerprint headers — never leak to an Anthropic upstream ---
-            // These are client/session identifiers from the incoming Codex request,
-            // not Anthropic protocol headers. Forwarding them both leaks identity and
-            // can defeat strict gateway fingerprint checks.
+            // These are client/session identifiers from the incoming Codex request, not Anthropic
+            // protocol headers. Forwarding them both leaks identity and can defeat strict gateway
+            // fingerprint checks.
             // The full set lives in `is_codex_client_fingerprint_header` so it stays in one
             // place. (HeaderName is lowercased by the http crate, so a direct match is safe.)
-            // Codex Stack 请求发往第三方时同样剥掉：官方做路由时 Codex 每个请求都带着 ChatGPT
-            // 身份（`chatgpt-account-id` 等），它们只能发往官方上游。Stack 目标不会是官方账号，
-            // 这里仍按上游判断，防止以后放宽。只限 Codex：Claude Code 自己的 `x-stainless-*`
-            // 是 Anthropic SDK 的正常请求头，Stack 请求照常转发。
+            // They are stripped too when a Codex Stack request is sent to a third party: when the
+            // official side is routed, every Codex request carries the ChatGPT identity
+            // (`chatgpt-account-id` etc.), which may only be sent to the official upstream. A
+            // Stack target is never an official account, but we still judge by upstream here, in
+            // case that is relaxed later. Codex only: Claude Code's own `x-stainless-*` are
+            // normal Anthropic SDK request headers and Stack requests forward them as usual.
             if (codex_responses_to_anthropic
                 || (codex_stack_request && !codex_official_auth_passthrough))
                 && is_codex_client_fingerprint_header(key_str)
@@ -2544,7 +2638,8 @@ impl RequestForwarder {
                 continue;
             }
 
-            // --- accept-encoding — transform / SSE 路径强制 identity，其余保留原值 ---
+            // --- accept-encoding: force identity on transform / SSE paths, otherwise keep the
+            //  original value ---
             if key_str.eq_ignore_ascii_case("accept-encoding") {
                 if !saw_accept_encoding {
                     saw_accept_encoding = true;
@@ -2573,7 +2668,8 @@ impl RequestForwarder {
                 continue;
             }
 
-            // --- anthropic-beta — 用重建值替换（确保含 claude-code 标记） ---
+            // --- anthropic-beta: replaced with the rebuilt value (ensures it contains the
+            //  claude-code marker) ---
             if key_str.eq_ignore_ascii_case("anthropic-beta") {
                 if !saw_anthropic_beta {
                     saw_anthropic_beta = true;
@@ -2586,7 +2682,7 @@ impl RequestForwarder {
                 continue;
             }
 
-            // --- anthropic-version — 透传客户端值 ---
+            // --- anthropic-version: pass through the client's value ---
             if key_str.eq_ignore_ascii_case("anthropic-version") {
                 if should_send_anthropic_headers {
                     saw_anthropic_version = true;
@@ -2595,7 +2691,7 @@ impl RequestForwarder {
                 continue;
             }
 
-            // --- Copilot 指纹头 — 跳过（由 auth_headers 提供） ---
+            // --- Copilot fingerprint headers: skipped (provided by auth_headers) ---
             if copilot_fingerprint_headers
                 .iter()
                 .any(|h| key_str.eq_ignore_ascii_case(h))
@@ -2603,18 +2699,19 @@ impl RequestForwarder {
                 continue;
             }
 
-            // --- 默认：透传 ---
+            // --- default: pass through ---
             ordered_headers.append(key.clone(), value.clone());
         }
 
-        // 如果原始请求中没有认证头，在末尾追加
+        // If the original request had no auth header, append it at the end
         if !saw_auth && !auth_headers.is_empty() {
             for (ah_name, ah_value) in &auth_headers {
                 ordered_headers.append(ah_name.clone(), ah_value.clone());
             }
         }
 
-        // transform / SSE 路径在缺失时补 identity；普通透传不主动补 accept-encoding
+        // Transform / SSE paths add identity when missing; plain pass-through doesn't add
+        // accept-encoding on its own
         if !saw_accept_encoding && force_identity_encoding {
             ordered_headers.append(
                 http::header::ACCEPT_ENCODING,
@@ -2644,7 +2741,7 @@ impl RequestForwarder {
             }
         }
 
-        // 如果原始请求中没有 anthropic-beta 且有值需要添加，追加
+        // If the original request had no anthropic-beta and there is a value to add, append it
         if !saw_anthropic_beta {
             if let Some(ref beta_val) = anthropic_beta_value {
                 if let Ok(hv) = http::HeaderValue::from_str(beta_val) {
@@ -2666,14 +2763,17 @@ impl RequestForwarder {
             );
         }
 
-        // Codex OAuth 反代尽量对齐官方 Codex CLI 的会话路由信号。
-        // 只发送客户端提供的 session_id；生成的 UUID 每次不同，反而会破坏前缀缓存。
+        // The Codex OAuth reverse proxy matches the official Codex CLI's session routing signals
+        // as far as possible.
+        // Only send the client-provided session_id; a generated UUID differs every time and would
+        // actually break prefix caching.
         for (name, value) in codex_oauth_session_headers {
             ordered_headers.insert(name, value);
         }
 
-        // 序列化请求体。GET/HEAD 是 idempotent/safe 方法，按 HTTP 语义不应携带 body；
-        // 强行附带 JSON body 会让某些上游（如 Google Gemini 的 models.list）拒绝请求。
+        // Serialize the request body. GET/HEAD are idempotent/safe methods and by HTTP semantics
+        // shouldn't carry a body; forcing a JSON body onto them makes some upstreams (such as
+        // Google Gemini's models.list) reject the request.
         let body_bytes = if matches!(method, &http::Method::GET | &http::Method::HEAD) {
             Vec::new()
         } else {
@@ -2682,7 +2782,7 @@ impl RequestForwarder {
             })?
         };
 
-        // 确保 content-type 存在
+        // Ensure content-type exists
         if !ordered_headers.contains_key(http::header::CONTENT_TYPE) {
             ordered_headers.insert(
                 http::header::CONTENT_TYPE,
@@ -2699,7 +2799,8 @@ impl RequestForwarder {
             is_copilot,
         );
 
-        // 托管 OAuth 的 workspace 由账号绑定决定，覆盖客户端或本地代理配置的旧值。
+        // The workspace of managed OAuth is determined by the account binding and overrides old
+        // values configured by the client or local proxy.
         if let Some(ref account_id) = codex_oauth_account_id {
             if let Ok(value) = http::HeaderValue::from_str(account_id) {
                 ordered_headers.insert("chatgpt-account-id", value);
@@ -2708,18 +2809,20 @@ impl RequestForwarder {
 
         reject_proxy_placeholder_for_managed_account_upstream(&url, &ordered_headers)?;
 
-        // 日志目标 URL 的脱敏分两种情形：
-        // - 有已知密钥(log_secrets 非空)：记录脱敏后的完整 URL，剥 userinfo/query
-        //   并抹掉已知密钥值，保留 host+path 便于诊断 base_url 配错路径导致的 404。
-        // - 无已知密钥：凭据可能整个内嵌在 path 里且无从脱敏，只记 origin，
-        //   避免默认 Info 级把形如 https://gw/<KEY>/v1 的 path 完整落盘。
+        // Redaction of the target URL in logs covers two cases:
+        // - With known secrets (log_secrets non-empty): log the redacted full URL, stripping
+        //   userinfo/query and erasing known secret values, keeping host+path to help diagnose
+        //   404s caused by a misconfigured base_url path.
+        // - Without known secrets: the credential may be entirely embedded in the path with no
+        //   way to redact it, so only the origin is logged, to keep the default Info level from
+        //   writing a path like https://gw/<KEY>/v1 to disk in full.
         let target_for_log = if log_secrets.is_empty() {
             crate::redact_url_origin_for_log(&url)
         } else {
             crate::redact_url_for_log_with_secrets(&url, &log_secrets)
         };
 
-        // 输出请求信息日志
+        // Output the request info log
         let tag = adapter.name();
         let request_model = filtered_body
             .get("model")
@@ -2732,17 +2835,17 @@ impl RequestForwarder {
             short_value_hash(Some(&filtered_body))
         );
 
-        // 确定超时
+        // Determine the timeout
         let timeout = if self.non_streaming_timeout.is_zero() {
-            std::time::Duration::from_secs(600) // 默认 600 秒
+            std::time::Duration::from_secs(600) // Default 600 seconds
         } else {
             self.non_streaming_timeout
         };
 
-        // 获取全局代理 URL
+        // Get the global proxy URL
         let upstream_proxy_url: Option<String> = super::http_client::get_current_proxy_url();
 
-        // SOCKS5 代理不支持 CONNECT 隧道，需要用 reqwest
+        // SOCKS5 proxies don't support CONNECT tunnels, so reqwest is needed
         let is_socks_proxy = upstream_proxy_url
             .as_deref()
             .map(|u| u.starts_with("socks5"))
@@ -2755,18 +2858,20 @@ impl RequestForwarder {
             is_copilot,
         );
 
-        // 发送请求
+        // Send the request
         let response = if is_socks_proxy || !preserve_exact_header_case {
-            // OpenAI / Copilot / Codex 类后端不依赖原始 header 大小写；走 reqwest
-            // 连接池，避免 raw TCP/TLS path 每次请求都重新握手。SOCKS5 也只能走 reqwest。
+            // OpenAI / Copilot / Codex style backends don't depend on the original header case;
+            // use the reqwest connection pool to avoid a new handshake on every request with the
+            // raw TCP/TLS path. SOCKS5 can also only go through reqwest.
             log::debug!(
                 "[Forwarder] Using pooled reqwest client (preserve_exact_header_case={preserve_exact_header_case}, socks_proxy={is_socks_proxy})"
             );
             let client = super::http_client::get();
             let mut request = client.request(method.clone(), &url);
             if request_is_streaming {
-                // reqwest 的 timeout 是整请求超时；流式请求交给 response_processor
-                // 的首包/静默期超时控制，避免长流被总时长误杀。
+                // reqwest's timeout is a whole-request timeout; streaming requests are handed to
+                // response_processor for first-packet / idle-period timeout control, so long
+                // streams aren't wrongly killed by total duration.
                 request = request.timeout(std::time::Duration::from_secs(24 * 60 * 60));
             } else if !self.non_streaming_timeout.is_zero() {
                 request = request.timeout(self.non_streaming_timeout);
@@ -2795,8 +2900,8 @@ impl RequestForwarder {
             let reqwest_resp = send_result.map_err(map_reqwest_send_error)?;
             ProxyResponse::Reqwest(reqwest_resp)
         } else {
-            // HTTP 代理或直连：走 hyper raw write（保持 header 大小写）
-            // 如果有 HTTP 代理，hyper_client 会用 CONNECT 隧道穿过代理
+            // HTTP proxy or direct connection: use hyper raw write (preserves header case).
+            // If there is an HTTP proxy, hyper_client tunnels through it with CONNECT
             let uri: http::Uri = url.parse().map_err(|e| {
                 ProxyError::ForwardFailed(format!("Invalid upstream URL ({target_for_log}): {e}"))
             })?;
@@ -2813,7 +2918,7 @@ impl RequestForwarder {
             .await?
         };
 
-        // 检查响应状态
+        // Check the response status
         let status = response.status();
 
         if status.is_success() {
@@ -2858,17 +2963,19 @@ impl RequestForwarder {
             Ok((response, resolved_claude_api_format, outbound_model))
         } else {
             let status_code = status.as_u16();
-            // 错误响应同样可能被上游压缩（content-encoding）。reqwest 未启用任何
-            // 自动解压 feature，这里拿到的是原始字节；不解压的话，压缩过的错误体会
-            // 在 from_utf8 处变成非 UTF-8 而被丢弃，隐藏掉上游的限流/鉴权等详情。
+            // Error responses may also be compressed by the upstream (content-encoding). reqwest
+            // has no automatic decompression feature enabled, so what we get here is raw bytes;
+            // without decompressing, a compressed error body would become non-UTF-8 at from_utf8
+            // and be discarded, hiding details such as upstream rate limiting/auth.
             let encoding = get_content_encoding(response.headers());
             let raw = response.bytes_with_limit(MAX_RESPONSE_BODY_BYTES).await?;
             let decoded = match encoding {
                 Some(encoding) => {
                     match decompress_body_with_limit(&encoding, &raw, MAX_RESPONSE_BODY_BYTES) {
                         Ok(Some(decompressed)) => decompressed,
-                        // 不支持的编码 / 解压失败 / 解压后超限：退回（已有上限的）
-                        // 原始字节，尽量保留可读信息
+                        // Unsupported encoding / decompression failure / over the limit after
+                        // decompression: fall back to the (already size-limited) raw bytes,
+                        // keeping as much readable information as possible
                         _ => raw.to_vec(),
                     }
                 }
@@ -2883,10 +2990,12 @@ impl RequestForwarder {
         }
     }
 
-    /// 故障转移开启时，成功不能只看上游响应头。
+    /// When failover is on, success can't be judged from the upstream response headers alone.
     ///
-    /// - 非流式：先把完整 body 读到内存，读超时/连接中断会回到 retry loop 尝试下一家。
-    /// - 流式：至少等首个 chunk 到达，避免上游返回 200 后一直不吐 SSE 时被误记成功。
+    /// - Non-streaming: first read the full body into memory; a read timeout/dropped connection
+    ///   returns to the retry loop to try the next provider.
+    /// - Streaming: wait at least for the first chunk, so an upstream that returns 200 and then
+    ///   never emits SSE isn't wrongly recorded as success.
     async fn prepare_success_response_for_failover(
         &self,
         response: ProxyResponse,
@@ -3057,15 +3166,20 @@ impl RequestForwarder {
         }
     }
 
-    /// 原样转发的 Responses 请求末尾是一条带密文的子 agent 任务时（见
-    /// `opaque_state_rectifier::carries_encrypted_agent_task`），先看到第一个不是生命周期的事件
-    /// 再交出流：上游解不开密文时会在流里、输出之前回 `response.failed`，这时改成上游错误，
-    /// 回到重试循环里和 HTTP 报错一样整流或说明原因。其余情况（有输出、别的失败、到了截止
-    /// 时间、缓冲太多）把读过的字节原样接回去，客户端看到的流和没经过这里一样。
+    /// When the last item of a pass-through Responses request is a subagent task with ciphertext
+    /// (see `opaque_state_rectifier::carries_encrypted_agent_task`), see the first non-lifecycle
+    /// event before handing over the stream: an upstream that can't decrypt the ciphertext replies
+    /// `response.failed` in the stream, before any output; in that case it is turned into an
+    /// upstream error, returning to the retry loop to be rectified or explained just like an HTTP
+    /// error. In all other cases (there is output, another failure, deadline reached, too much
+    /// buffered) the bytes already read are reattached as is, and the stream the client sees is
+    /// the same as if it had not passed through here.
     ///
-    /// 整个缓冲阶段只有一个截止时间（不是每读一块重新计时）：上游在输出前一直发心跳时，流
-    /// 也得按时交出去。解不开密文是上游一收到请求就报的错，不用等到生成，所以最多压
-    /// [`MAX_HOLD`]，首包超时更短时按首包超时。
+    /// The whole buffering stage has a single deadline (not restarted for each chunk read): even
+    /// when the upstream keeps sending heartbeats before output, the stream must still be handed
+    /// over on time. Failing to decrypt ciphertext is an error the upstream reports as soon as it
+    /// receives the request, without waiting for generation, so hold it at most [`MAX_HOLD`], or
+    /// the first-packet timeout when that is shorter.
     async fn hold_encrypted_agent_task_stream(
         &self,
         response: ProxyResponse,
@@ -3094,7 +3208,8 @@ impl RequestForwarder {
             let Some(chunk) = next else {
                 break 'hold;
             };
-            // 还没有交出流，读出错和首包前出错一样回到重试循环。
+            // The stream hasn't been handed over yet, so a read error returns to the retry loop
+            // just like an error before the first packet.
             let chunk = chunk
                 .map_err(|error| ProxyError::ForwardFailed(format!("读取流式响应失败: {error}")))?;
             crate::proxy::sse::append_utf8_safe(&mut parse_buffer, &mut utf8_remainder, &chunk);
@@ -3195,8 +3310,10 @@ impl RequestForwarder {
         copilot_api_format_for_vendor(vendor.as_deref())
     }
 
-    /// 用 Copilot live `/models` 列表确认 model ID 真实可用，找不到时按 family 降级。
-    /// 命中缓存后是同步的；首次请求或 5 min 缓存过期后会触发一次 HTTP。
+    /// Use the Copilot live `/models` list to confirm the model ID is really available, degrading
+    /// by family when not found.
+    /// Synchronous on a cache hit; the first request, or after the 5 min cache expires, triggers
+    /// one HTTP call.
     async fn apply_copilot_live_model_resolution(
         &self,
         provider: &Provider,
@@ -3334,40 +3451,45 @@ impl RequestForwarder {
         }
 
         match error {
-            // 网络和上游错误：都应该尝试下一个供应商
+            // Network and upstream errors: both should try the next provider
             ProxyError::Timeout(_) => ErrorCategory::Retryable,
             ProxyError::ForwardFailed(_) => ErrorCategory::Retryable,
             ProxyError::ProviderUnhealthy(_) => ErrorCategory::Retryable,
-            // 上游 HTTP 错误：按状态码分桶。
+            // Upstream HTTP errors: bucketed by status code.
             //
-            // 客户端请求自身有问题的状态码无论换哪个 provider 都会被拒绝，
-            // 继续轮询只会放大错误率、污染熔断器健康度、浪费配额：
-            //   400 Bad Request / 422 Unprocessable Entity   ← 请求体格式或语义错误
-            //   405 Method Not Allowed / 406 Not Acceptable  ← 方法或 Accept 错误
-            //   413 Payload Too Large / 414 URI Too Long     ← 客户端构造超限
-            //   415 Unsupported Media Type                    ← Content-Type 错误
-            //   501 Not Implemented                           ← 上游协议确实不支持
+            // Status codes where the client request itself is at fault would be rejected by any
+            // provider, and continuing to poll only amplifies the error rate, pollutes circuit
+            // breaker health and wastes quota:
+            //   400 Bad Request / 422 Unprocessable Entity   ← request body format or semantic
+            //   error
+            //   405 Method Not Allowed / 406 Not Acceptable  ← method or Accept error
+            //   413 Payload Too Large / 414 URI Too Long     ← client built something over the
+            //   limit
+            //   415 Unsupported Media Type                    ← Content-Type error
+            //   501 Not Implemented                           ← upstream protocol really doesn't
+            //   support it
             //
-            // 其他 4xx（401/403/404/408/409/429/451 等）和全部 5xx 都保留
-            // Retryable —— 换一家 provider 可能持有不同的 key、配额、地域或模型映射。
+            // Other 4xx (401/403/404/408/409/429/451 etc.) and all 5xx stay Retryable: another
+            // provider may hold a different key, quota, region or model mapping.
             ProxyError::UpstreamError { status, .. } => match *status {
                 400 | 405 | 406 | 413 | 414 | 415 | 422 | 501 => ErrorCategory::NonRetryable,
                 _ => ErrorCategory::Retryable,
             },
-            // Provider 级配置/转换问题：换一个 Provider 可能就能成功
+            // Provider-level config/conversion problem: switching to another provider may succeed
             ProxyError::ConfigError(_) => ErrorCategory::Retryable,
             ProxyError::TransformError(_) => ErrorCategory::Retryable,
             ProxyError::AuthError(_) => ErrorCategory::Retryable,
             ProxyError::StreamIdleTimeout(_) => ErrorCategory::Retryable,
-            // 无可用供应商：所有供应商都试过了，无法重试
+            // No available provider: all providers have been tried, can't retry
             ProxyError::NoAvailableProvider => ErrorCategory::NonRetryable,
-            // 其他错误（数据库/内部错误等）：不是换供应商能解决的问题
+            // Other errors (database/internal errors etc.): not a problem that switching
+            // providers can solve
             _ => ErrorCategory::NonRetryable,
         }
     }
 }
 
-/// 从 ProxyError 中提取错误消息
+/// Extract the error message from ProxyError
 fn extract_error_message(error: &ProxyError) -> Option<String> {
     match error {
         ProxyError::UpstreamError { body, .. } => body.clone(),
@@ -3375,7 +3497,8 @@ fn extract_error_message(error: &ProxyError) -> Option<String> {
     }
 }
 
-/// 检测 Provider 是否为 Bedrock（通过 CLAUDE_CODE_USE_BEDROCK 环境变量判断）
+/// Detect whether the provider is Bedrock (judged by the CLAUDE_CODE_USE_BEDROCK environment
+/// variable)
 fn is_bedrock_provider(provider: &Provider) -> bool {
     provider
         .settings_config
@@ -3605,13 +3728,15 @@ fn is_codex_client_fingerprint_header(key_str: &str) -> bool {
             | "openai-beta"
             | "openai-organization"
             | "openai-project"
-            // Codex 内置 openai 的固定请求头（值是 Codex 版本号）。
+            // Codex's fixed request headers for the built-in openai (the value is the Codex
+            // version number).
             | "version"
     ) || key_str.starts_with("x-stainless-")
         || key_str.starts_with("x-codex-")
-        // ChatGPT 登录态下 Codex 每个请求都带：`x-oai-attestation`（设备证明）、
-        // `x-openai-fedramp`、`x-openai-account-routing-override`、`x-openai-memgen-request`、
-        // `x-openai-internal-codex-responses-lite`、`x-responsesapi-include-timing-metrics`。
+        // In the ChatGPT logged-in state Codex sends these on every request: `x-oai-attestation`
+        // (device attestation), `x-openai-fedramp`, `x-openai-account-routing-override`,
+        // `x-openai-memgen-request`, `x-openai-internal-codex-responses-lite`,
+        // `x-responsesapi-include-timing-metrics`.
         || key_str.starts_with("x-oai-")
         || key_str.starts_with("x-openai-")
         || key_str.starts_with("x-responsesapi-")
@@ -3672,13 +3797,14 @@ fn codex_anthropic_cache_config(config: &OptimizerConfig) -> OptimizerConfig {
     }
 }
 
-/// [`Forwarder::hold_encrypted_agent_task_stream`] 看到一个完整 SSE 块之后怎么做。
+/// What to do after [`Forwarder::hold_encrypted_agent_task_stream`] sees a complete SSE block.
 enum StreamStart {
-    /// 生命周期事件（或不是 JSON），接着读。
+    /// Lifecycle event (or not JSON), keep reading.
     Pending,
-    /// 有输出或别的结局：交出流。
+    /// There is output or a different outcome: hand over the stream.
     Commit,
-    /// 输出之前上游就自证验不了请求里的密文。
+    /// Before any output, the upstream states itself that it can't verify the ciphertext in the
+    /// request.
     Rejected(ProxyError),
 }
 
@@ -4465,7 +4591,8 @@ fn log_prompt_cache_trace(
         "[CacheTrace] app={}, provider={}, endpoint={}, api_format={}, session_client_provided={}, prompt_cache_key={}, store={}, stream={}, instructions_hash={}, system_hash={}, tools_hash={}, input_hash={}, messages_hash={}, include_hash={}, cache_controls={}, body_hash={}",
         app_type.as_str(),
         provider.id,
-        // Gemini 的 endpoint 带 ?key=<API_KEY>；脱敏剥掉 query 再落盘。
+        // The Gemini endpoint carries ?key=<API_KEY>; redaction strips the query before writing
+        // to disk.
         crate::redact_url_for_log(endpoint),
         api_format.unwrap_or("native"),
         session_client_provided,
@@ -4795,7 +4922,7 @@ mod tests {
         assert_eq!(code, log_fwd::SINGLE_PROVIDER_FAILED);
         assert!(message.contains("Provider PackyCode-response 请求失败"));
         assert!(message.contains("上游 HTTP 429"));
-        // 上游错误消息保留(截断)，用于诊断失败原因。
+        // The upstream error message is kept (truncated) for diagnosing the failure cause.
         assert!(message.contains("rate limit exceeded"));
         assert!(!message.contains("切换下一个"));
     }
@@ -5402,7 +5529,8 @@ mod tests {
             "x-stainless-lang",
             "x-stainless-runtime",
             "x-codex-turn-id",
-            // ChatGPT 登录态下的身份头，Stack 请求发往第三方时同样不能带出去。
+            // Identity headers from the ChatGPT logged-in state must likewise not be carried out
+            // when a Stack request is sent to a third party.
             "x-oai-attestation",
             "x-openai-fedramp",
             "x-openai-account-routing-override",
@@ -5576,7 +5704,8 @@ mod tests {
         let forwarder = test_forwarder(Duration::ZERO, Duration::ZERO);
         let provider = test_provider_with_type(Some("xai_oauth"));
 
-        // 本地取 token 失败 = 账号级问题（需重新登录），failover 无济于事
+        // Failing to get the token locally = account-level problem (needs logging in again),
+        // failover doesn't help
         assert_eq!(
             forwarder.categorize_proxy_error(
                 &ProxyError::AuthError("xAI OAuth 认证失败".to_string()),
@@ -5584,7 +5713,7 @@ mod tests {
             ),
             ErrorCategory::NonRetryable
         );
-        // 上游 401/403 保持 Retryable：换 provider 可能持有可用的 key
+        // Upstream 401/403 stay Retryable: another provider may hold a usable key
         assert_eq!(
             forwarder.categorize_proxy_error(
                 &ProxyError::UpstreamError {
@@ -6040,7 +6169,7 @@ mod tests {
         ));
     }
 
-    // ==================== Copilot 动态 endpoint 路由相关测试 ====================
+    // ==================== Tests related to Copilot dynamic endpoint routing ====================
 
     fn codex_copilot_headers(forwarder: &RequestForwarder, body: &Value) -> HeaderMap {
         let mut headers =
@@ -6583,7 +6712,7 @@ mod tests {
         );
     }
 
-    /// 验证 is_copilot 检测逻辑：通过 provider_type 判断
+    /// Verify the is_copilot detection logic: judged by provider_type
     #[test]
     fn copilot_detection_via_provider_type() {
         let provider = test_provider_with_type(Some("github_copilot"));
@@ -6594,7 +6723,8 @@ mod tests {
         ));
     }
 
-    /// Claude 保留旧 URL 识别；Codex 必须有显式托管身份，避免接管自建中转。
+    /// Claude keeps the old URL recognition; Codex must have an explicit managed identity, to
+    /// avoid taking over self-hosted relays.
     #[test]
     fn copilot_detection_via_base_url() {
         let ordinary = test_provider_with_type(None);
@@ -6620,10 +6750,10 @@ mod tests {
         ));
     }
 
-    /// 验证动态 endpoint 替换条件
+    /// Verify the dynamic endpoint replacement condition
     #[test]
     fn dynamic_endpoint_replacement_conditions() {
-        // 条件：is_copilot && !is_full_url
+        // Condition: is_copilot && !is_full_url
         let test_cases = [
             (true, false, true, "Copilot + 非 full_url 应该替换"),
             (true, true, false, "Copilot + full_url 不应替换"),
@@ -6637,8 +6767,9 @@ mod tests {
         }
     }
 
-    // ===== P3: forwarder 层 media 开关回归测试 =====
-    // 验证 gate 在 forwarder 这一层的"接线"，而非 media_sanitizer 纯函数本身。
+    // ===== P3: regression tests for the media switches at the forwarder layer =====
+    // Verify the gate's "wiring" at the forwarder layer, not the media_sanitizer pure functions
+    // themselves.
 
     fn forwarder_with_rectifier(config: RectifierConfig) -> RequestForwarder {
         let mut fwd = test_forwarder(Duration::from_secs(1), Duration::from_secs(1));
@@ -6752,7 +6883,7 @@ mod tests {
 
     #[test]
     fn prevention_skipped_when_media_fallback_off() {
-        // 关闭 request_media_fallback：即使名单命中也不预替换。
+        // request_media_fallback off: no pre-replacement even if the list matches.
         let fwd = forwarder_with_rectifier(RectifierConfig {
             request_media_fallback: false,
             ..RectifierConfig::default()
@@ -6781,13 +6912,14 @@ mod tests {
 
     #[test]
     fn prevention_heuristic_off_skips_list_but_keeps_explicit_text_only() {
-        // 关闭 request_media_heuristic：名单预测失效，但显式声明 text-only 仍预替换。
+        // request_media_heuristic off: the list prediction is disabled, but an explicit text-only
+        // declaration still pre-replaces.
         let fwd = forwarder_with_rectifier(RectifierConfig {
             request_media_heuristic: false,
             ..RectifierConfig::default()
         });
 
-        // (a) 名单内模型、无显式声明 → 不再预替换
+        // (a) Model on the list, no explicit declaration → no longer pre-replaced
         let bare_provider = provider_with_settings(json!({}));
         let mut list_body = body_with_image("qwen3-coder-plus");
         assert_eq!(
@@ -6797,7 +6929,8 @@ mod tests {
         );
         assert_eq!(list_body["messages"][0]["content"][0]["type"], "image");
 
-        // (b) 显式声明 text-only → 仍预替换（声明驱动，不受 heuristic 开关影响）
+        // (b) Explicitly declared text-only → still pre-replaced (declaration-driven, unaffected
+        // by the heuristic switch)
         let declared_provider = provider_with_settings(json!({
             "models": [ { "id": "some-text-model", "input": ["text"] } ]
         }));
@@ -6877,7 +7010,8 @@ mod tests {
 
     #[test]
     fn reactive_skipped_when_media_fallback_off() {
-        // 关闭 request_media_fallback：上游报图片错误也不触发兜底重试。
+        // request_media_fallback off: an upstream image error doesn't trigger the fallback retry
+        // either.
         let fwd = forwarder_with_rectifier(RectifierConfig {
             request_media_fallback: false,
             ..RectifierConfig::default()
@@ -6908,7 +7042,8 @@ mod tests {
 
     #[test]
     fn reactive_unaffected_by_heuristic_switch() {
-        // 关闭 request_media_heuristic 不影响反应式兜底——它是上游实测错误后的恢复，不是预测。
+        // Turning off request_media_heuristic doesn't affect the reactive fallback: it is
+        // recovery after an observed upstream error, not a prediction.
         let fwd = forwarder_with_rectifier(RectifierConfig {
             request_media_heuristic: false,
             ..RectifierConfig::default()
@@ -6917,8 +7052,9 @@ mod tests {
         assert!(fwd.media_retry_should_trigger("Claude", false, &body, &image_unsupported_error()));
     }
 
-    /// Codex Stack 请求的转发改写：身份头、模型名、托管 web_search。
-    /// 在本机一个空闲端口上起假上游 `app`，返回它的地址。
+    /// Forwarding rewrites for Codex Stack requests: identity headers, model name, hosted
+    /// web_search.
+    /// Start the fake upstream `app` on a free local port and return its address.
     async fn serve_upstream(app: axum::Router) -> String {
         let listener = tokio::net::TcpListener::bind(("127.0.0.1", 0))
             .await
@@ -6944,7 +7080,8 @@ mod tests {
             seen: Arc<Mutex<Vec<Seen>>>,
         }
 
-        /// 什么都回 200 的假上游，记下请求头和请求体。
+        /// A fake upstream that answers 200 to everything and records the request headers and
+        /// body.
         async fn upstream() -> Upstream {
             let seen = Arc::new(Mutex::new(Vec::new()));
             let app = {
@@ -6970,7 +7107,8 @@ mod tests {
             }
         }
 
-        /// 一家 Codex 第三方供应商：行里的模型是 `row-model`，目录里只有 `listed`。
+        /// A Codex third-party provider: the model in the row is `row-model`, and the catalog only
+        /// has `listed`.
         fn provider(upstream: &Upstream, api_format: &str) -> Provider {
             let mut provider = test_provider_with_type(None);
             provider.id = format!("p-{api_format}");
@@ -6994,7 +7132,7 @@ mod tests {
             test_forwarder(Duration::from_secs(5), Duration::from_secs(5)).stack_request(stack)
         }
 
-        /// 官方做路由时 Codex 每个请求都带的 ChatGPT 身份。
+        /// The ChatGPT identity Codex carries on every request when the official side is routed.
         fn chatgpt_headers() -> HeaderMap {
             let mut headers = HeaderMap::new();
             for (name, value) in [
@@ -7077,7 +7215,8 @@ mod tests {
                 assert!(!auth.contains("chatgpt"), "{api_format}: {auth}");
             }
 
-            // 对照：路由请求发往原生 Responses 时照旧转发这些头。
+            // Control: these headers are still forwarded when a routing request goes to native
+            // Responses.
             let seen = send(
                 &forwarder(false),
                 &upstream,
@@ -7089,9 +7228,11 @@ mod tests {
             assert!(seen.headers.contains_key("session_id"));
         }
 
-        /// 原生 Responses 第三方收不了 Codex 私有的压缩触发：改成禁止新工具调用的摘要回合
-        /// （工具定义保留，历史里的调用条目还引用着它们），MultiClaude 包装的压缩摘要改成
-        /// 普通消息；看不出来源的压缩密文原样发出。
+        /// A native Responses third party can't accept Codex's private compaction trigger: turn it
+        /// into a summary turn that forbids new tool calls (the tool definitions stay, since call
+        /// entries in the history still reference them), and turn the MultiClaude-wrapped
+        /// compaction summary into an ordinary message; compaction ciphertext of unidentifiable
+        /// origin is sent as is.
         #[tokio::test]
         async fn native_third_party_compaction_becomes_summary_turn() {
             use crate::proxy::providers::codex_compaction::{
@@ -7135,7 +7276,9 @@ mod tests {
                 .all(|item| item["type"] != "compaction_trigger"));
             assert_eq!(input.last().unwrap()["content"][0]["text"], COMPACT_PROMPT);
 
-            // 同一家上游自己签发的压缩密文：请求逐字节不改，不能把已压缩的历史换成占位文字。
+            // Compaction ciphertext issued by the same upstream itself: the request is unchanged
+            // byte for byte; already compacted history must not be replaced with placeholder
+            // text.
             let mut own_history = body("listed", json!([]));
             own_history["input"] = json!([
                 { "type": "compaction", "id": "cmp_1", "encrypted_content": "gAAAA-issued-here" },
@@ -7151,7 +7294,7 @@ mod tests {
             .await;
             assert_eq!(seen.body["input"], own_history["input"]);
 
-            // 对照：普通请求逐字节不改。
+            // Control: ordinary requests are unchanged byte for byte.
             let plain = body(
                 "listed",
                 json!([{ "type": "function", "name": "shell", "parameters": { "type": "object" } }]),
@@ -7168,7 +7311,8 @@ mod tests {
             assert_eq!(seen.body["input"], plain["input"]);
         }
 
-        /// 剥身份头只针对 Codex：Claude Code 的 Stack 请求照常带着 Anthropic SDK 的请求头。
+        /// Stripping identity headers is only for Codex: Claude Code's Stack requests still carry
+        /// the Anthropic SDK request headers as usual.
         #[tokio::test]
         async fn claude_stacked_requests_keep_sdk_headers() {
             let upstream = upstream().await;
@@ -7228,7 +7372,8 @@ mod tests {
                 assert_eq!(seen.body["model"], "not-listed", "{api_format}");
             }
 
-            // 对照：路由请求发往 Chat 转换时，目录外的模型换成行里的模型。
+            // Control: when a routing request goes through Chat conversion, a model outside the
+            // catalog is replaced with the model in the row.
             let seen = send(
                 &forwarder(false),
                 &upstream,
@@ -7251,7 +7396,8 @@ mod tests {
                 body
             };
 
-            // GLM 的原生 Responses 网关不认托管 web_search：去掉工具和指向它的 tool_choice。
+            // GLM's native Responses gateway doesn't accept hosted web_search: remove the tool
+            // and the tool_choice pointing at it.
             for endpoint in ["/responses", "/responses/compact"] {
                 let seen = send(
                     &forwarder(true),
@@ -7265,7 +7411,7 @@ mod tests {
                 assert!(seen.body.get("tool_choice").is_none(), "{endpoint}");
             }
 
-            // 只剩它一个工具时整个 `tools` 删掉。
+            // When it is the only tool left, delete the whole `tools`.
             let seen = send(
                 &forwarder(true),
                 &upstream,
@@ -7276,7 +7422,7 @@ mod tests {
             .await;
             assert!(seen.body.get("tools").is_none(), "{}", seen.body);
 
-            // 对照：支持的上游、路由请求都原样转发。
+            // Control: supported upstreams and routing requests are forwarded as is.
             for (stack, model) in [(true, "deepseek-v4-pro"), (false, "glm-5.2")] {
                 let seen = send(
                     &forwarder(stack),
@@ -7291,7 +7437,8 @@ mod tests {
             }
         }
 
-        /// 按脚本依次回应的假上游，记下请求头和请求体。
+        /// A fake upstream that responds in turn according to a script and records the request
+        /// headers and body.
         async fn scripted_upstream(script: Vec<(u16, Value)>) -> Upstream {
             let script = Arc::new(Mutex::new(std::collections::VecDeque::from(script)));
             let seen = Arc::new(Mutex::new(Vec::new()));
@@ -7342,7 +7489,8 @@ mod tests {
             )
         }
 
-        /// 上一轮是别家原生 Responses 上游，历史里留着它签发的推理密文。
+        /// The previous turn was with another native Responses upstream, and the history keeps the
+        /// reasoning ciphertext it issued.
         fn history_with_foreign_reasoning() -> Value {
             let mut request = body("listed", json!([]));
             request["input"] = json!([
@@ -7378,7 +7526,8 @@ mod tests {
                 .is_some_and(|input| input.iter().any(|item| item["type"] == "reasoning"))
         }
 
-        /// 上游明确说验不了别家签发的密文：去掉推理条目，对同一家只重试一次。
+        /// The upstream states explicitly that it can't verify ciphertext issued by someone else:
+        /// remove the reasoning entries and retry the same provider only once.
         #[tokio::test]
         async fn foreign_blob_rejection_is_retried_once_without_reasoning() {
             for stack in [true, false] {
@@ -7393,7 +7542,8 @@ mod tests {
                 assert_eq!(seen[1].body["input"].as_array().unwrap().len(), 3);
             }
 
-            // 重试仍被拒：不再重试，把第二次的错误交回客户端。
+            // The retry is still rejected: don't retry again, hand the second error back to the
+            // client.
             let upstream = scripted_upstream(vec![blob_rejection(), blob_rejection()]).await;
             let error = forward_codex(&forwarder(true), provider(&upstream, "openai_responses"))
                 .await
@@ -7406,9 +7556,11 @@ mod tests {
             assert_eq!(upstream.seen.lock().await.len(), 2);
         }
 
-        /// Stack 模式下官方压缩过、再切到别家原生 Responses 模型：官方的压缩密文原样发出，
-        /// 那家网关不认识、报错措辞又不在清单里时，只换掉压缩条目对同一家重试一次，
-        /// 这家自己的推理条目照旧发。
+        /// Officially compacted in Stack mode, then switched to another native Responses model:
+        /// the official compaction ciphertext is sent as is, and when that gateway doesn't
+        /// recognize it and its error wording isn't on the list, only the compaction entry is
+        /// replaced and the same provider retried once, while this provider's own reasoning
+        /// entries are sent as before.
         #[tokio::test]
         async fn unrecognized_compaction_is_replaced_after_a_native_third_party_rejects_it() {
             use crate::proxy::providers::codex_compaction::OPAQUE_COMPACTION_NOTE;
@@ -7445,8 +7597,9 @@ mod tests {
             assert!(carries_reasoning(&seen[1]));
         }
 
-        /// 措辞不在清单里的兜底只给 Codex 的原生 Responses 第三方：官方的压缩密文只在错误
-        /// 点名时才换，Grok Build 的压缩密文是 xAI 自己的。
+        /// The fallback for wording not on the list is only for Codex's native Responses third
+        /// parties: the official compaction ciphertext is only replaced when the error names it,
+        /// and Grok Build's compaction ciphertext is xAI's own.
         #[tokio::test]
         async fn generic_compaction_retry_is_limited_to_codex_third_parties() {
             let upstream = upstream().await;
@@ -7534,7 +7687,7 @@ mod tests {
             );
         }
 
-        /// 其他 400、转换成 Chat 的上游都不触发。
+        /// Other 400s and upstreams converted to Chat don't trigger it.
         #[tokio::test]
         async fn blob_retry_only_follows_self_identified_rejections_on_native_upstreams() {
             let unrelated = (
@@ -7558,7 +7711,8 @@ mod tests {
             assert_eq!(upstream.seen.lock().await.len(), 1);
         }
 
-        /// 按脚本依次回应的假上游，每一步自己定 content-type 和原始响应体（流式用）。
+        /// A fake upstream that responds in turn according to a script, each step setting its own
+        /// content-type and raw response body (used for streaming).
         async fn raw_upstream(script: Vec<(u16, &'static str, String)>) -> Upstream {
             let script = Arc::new(Mutex::new(std::collections::VecDeque::from(script)));
             let seen = Arc::new(Mutex::new(Vec::new()));
@@ -7624,7 +7778,8 @@ mod tests {
             ])
         }
 
-        /// 子 agent 的第一个请求：末尾是主 agent 那家签发的任务密文。`history` 放在它前面。
+        /// The subagent's first request: it ends with the task ciphertext issued by the main
+        /// agent's provider. `history` goes before it.
         fn sub_agent_request(history: Vec<Value>) -> Value {
             let mut input = history;
             input.push(json!({
@@ -7682,8 +7837,9 @@ mod tests {
                 ["encrypted_content"]
         }
 
-        /// 子 agent 换了一家：上游在流里、输出之前说解不开。不把空任务交给子 agent，也不让
-        /// Codex 对着同一个错重试，直接说明原因。
+        /// The subagent switched providers: the upstream says in the stream, before output, that
+        /// it can't decrypt. Don't hand an empty task to the subagent and don't let Codex retry
+        /// against the same error; explain the reason directly.
         #[tokio::test]
         async fn sub_agent_task_rejected_in_stream_returns_an_explanation() {
             let upstream = raw_upstream(vec![failed_stream(ENCRYPTED_TASK_REJECTION)]).await;
@@ -7692,11 +7848,13 @@ mod tests {
                 .err()
                 .expect("rejected");
             assert!(is_unreadable_task_error(&error.error), "{:?}", error.error);
-            // 请求里没有别家的历史状态可去：只发一次。
+            // There is no historical state from other providers in the request to remove: send
+            // only once.
             assert_eq!(upstream.seen.lock().await.len(), 1);
         }
 
-        /// 历史里也有别家的状态时，先去掉历史里的、任务原样保留重试一次；还被拒才说明原因。
+        /// When the history also has other providers' state, first remove that from the history
+        /// and retry once with the task kept as is; explain the reason only if still rejected.
         #[tokio::test]
         async fn sub_agent_retry_strips_history_but_keeps_the_task() {
             let history = vec![
@@ -7722,7 +7880,8 @@ mod tests {
             assert_eq!(task_ciphertext(&seen[1]), "gAAAAB-task-from-main");
             drop(seen);
 
-            // 历史里的状态才是问题：重试成功，任务照样原样到达上游。
+            // The state in the history is the real problem: the retry succeeds and the task still
+            // reaches the upstream as is.
             let upstream = raw_upstream(vec![
                 failed_stream(ENCRYPTED_TASK_REJECTION),
                 completed_stream(),
@@ -7736,7 +7895,7 @@ mod tests {
             assert_eq!(task_ciphertext(&seen[1]), "gAAAAB-task-from-main");
         }
 
-        /// HTTP 报错同样处理。
+        /// HTTP errors are handled the same way.
         #[tokio::test]
         async fn sub_agent_task_rejected_over_http_returns_an_explanation() {
             let rejection = json!({ "error": { "message": ENCRYPTED_TASK_REJECTION } }).to_string();
@@ -7749,7 +7908,8 @@ mod tests {
             assert_eq!(upstream.seen.lock().await.len(), 1);
         }
 
-        /// 缓冲阶段只有一个截止时间：上游在输出前一直发心跳，也不能无限期压着流不交给客户端。
+        /// The buffering stage has a single deadline: even if the upstream keeps sending
+        /// heartbeats before output, the stream can't be held back from the client indefinitely.
         #[tokio::test]
         async fn sub_agent_hold_has_one_deadline_despite_heartbeats() {
             const HEARTBEATS: u32 = 40;
@@ -7801,7 +7961,8 @@ mod tests {
                 .map_err(|error| error.error)
                 .expect("committed");
             let handed_over = started.elapsed();
-            // 心跳要发 800ms；截止时间 100ms，交出流不该等到心跳发完。
+            // Heartbeats run for 800ms; the deadline is 100ms, so handing over the stream
+            // shouldn't wait for the heartbeats to finish.
             assert!(
                 handed_over < Duration::from_millis(500),
                 "held for {handed_over:?}"
@@ -7815,7 +7976,8 @@ mod tests {
             );
         }
 
-        /// 上游解得开（同一家）或者是别的失败：客户端收到的流和上游发的逐字节一样。
+        /// The upstream can decrypt (same provider) or it is a different failure: the stream the
+        /// client receives is byte-for-byte what the upstream sent.
         #[tokio::test]
         async fn sub_agent_streams_pass_through_unchanged_otherwise() {
             for step in [completed_stream(), failed_stream("backend exploded")] {
@@ -7831,8 +7993,9 @@ mod tests {
         }
     }
 
-    /// 一次请求结束后留下的记账：代理统计、「正在使用」、熔断器。每条出口路径各断言一次，
-    /// 锁住成功、失败、不计入熔断三种收尾对路由状态的影响。
+    /// The bookkeeping left after a request ends: proxy statistics, "in use", circuit breaker.
+    /// Each exit path is asserted once, locking down the effect of the three wrap-ups (success,
+    /// failure, not counted by the breaker) on routing state.
     mod bookkeeping {
         use super::*;
         use std::collections::VecDeque;
@@ -7843,7 +8006,8 @@ mod tests {
             requests: Arc<Mutex<Vec<Value>>>,
         }
 
-        /// 按脚本依次返回响应的假上游，记下收到的请求体。
+        /// A fake upstream that returns responses in turn according to a script and records the
+        /// request bodies received.
         async fn upstream(script: Vec<(u16, Value)>) -> Upstream {
             let script = Arc::new(Mutex::new(VecDeque::from(script)));
             let requests = Arc::new(Mutex::new(Vec::new()));
@@ -7890,7 +8054,8 @@ mod tests {
         }
 
         fn forwarder(max_attempts: usize, provider_at_start: &str) -> RequestForwarder {
-            // 真正发请求要用 HTTP 客户端；应用启动时装的 rustls 后端测试里没有（同 lib.rs）。
+            // Really sending requests requires an HTTP client; the rustls backend installed at
+            // app startup is not there in tests (same as lib.rs).
             let _ = rustls::crypto::ring::default_provider().install_default();
             let mut forwarder = test_forwarder(Duration::from_secs(5), Duration::from_secs(5));
             forwarder.max_attempts = max_attempts;
@@ -7988,9 +8153,9 @@ mod tests {
             success_rate: f32,
             failover_count: u64,
             last_error: Option<String>,
-            /// 最后一次尝试的是哪家（`ProxyStatus.current_provider_id`）。
+            /// Which provider was tried last (`ProxyStatus.current_provider_id`).
             attempting: Option<String>,
-            /// 「正在使用」（`current_providers`），只在成功时写。
+            /// "In use" (`current_providers`), written only on success.
             in_use: Option<String>,
         }
 
@@ -8013,7 +8178,8 @@ mod tests {
             }
         }
 
-        /// 熔断器记下的 (总数, 失败数)；从没建过熔断器时为 `None`。成功是异步记的，等它落下。
+        /// (total, failures) recorded by the circuit breaker; `None` when no breaker was ever
+        /// created. Success is recorded asynchronously, so wait for it to land.
         async fn breaker(forwarder: &RequestForwarder, provider_id: &str) -> Option<(u32, u32)> {
             for _ in 0..200 {
                 if let Some(stats) = forwarder
@@ -8412,7 +8578,7 @@ mod tests {
                 .contains(crate::proxy::media_sanitizer::UNSUPPORTED_IMAGE_MARKER));
         }
 
-        // ---- Stack 模型：不读也不写任何路由状态 ----
+        // ---- Stack models: neither read nor write any routing state ----
 
         fn untouched() -> Books {
             Books {
@@ -8427,7 +8593,8 @@ mod tests {
             }
         }
 
-        /// 熔断器从没为这家建过记录（成功是异步记的，给它时间落下）。
+        /// The circuit breaker never created a record for this provider (success is recorded
+        /// asynchronously, give it time to land).
         async fn breaker_untouched(forwarder: &RequestForwarder, provider_id: &str) -> bool {
             tokio::time::sleep(Duration::from_millis(50)).await;
             forwarder
@@ -8438,7 +8605,8 @@ mod tests {
         }
 
         fn stack_forwarder() -> RequestForwarder {
-            // 请求开始时的「当前供应商」是别家：普通请求成功后会记一次故障转移并切路由。
+            // The "current provider" at the start of the request is another one: a normal request
+            // would count one failover and switch the route after success.
             forwarder(4, "route").stack_request(true)
         }
 
@@ -8474,7 +8642,7 @@ mod tests {
             let mut body = plain_body();
             body["model"] = json!("kimi-k3");
 
-            // 对照：普通请求按角色映射成行里配置的模型。
+            // Control: a normal request is mapped by role to the model configured in the row.
             send(&forwarder(1, "kimi"), vec![kimi.clone()], body.clone())
                 .await
                 .map_err(|e| e.error)

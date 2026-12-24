@@ -16,10 +16,16 @@ interface CodexStaleClientsNoticeProps {
 }
 
 /**
- * Codex 客户端可能缓存着旧账号或模型列表（模型目录只在启动时读，切换账号或直连、路由、聚合
- * 模式后都会变）。命令行连的守护进程确认后一键重启；桌面版、编辑器插件只提示用户彻底退出再
- * 开。重启会中断守护进程里正在运行的任务，执行期间确认框保持打开。看不到桌面版、编辑器插件
- * 进程时（Windows），只能说「可能」，关掉提示时让后端记下现在这份，同一份不再提示。
+ * Codex clients may cache an old account or model list (the model catalog is
+ * read only at startup, and it changes after switching account or between
+ * direct, routing and aggregation modes). The daemon connected by the command
+ * line can be restarted with one click after confirmation; the desktop app and
+ * editor extensions only ask the user to quit completely and reopen. The
+ * restart interrupts tasks running in the daemon, and the confirmation dialog
+ * stays open during execution. When desktop app and editor extension processes
+ * cannot be seen (Windows), we can only say "may", and when the notice is
+ * closed the backend records the current state, not warning again for the same
+ * one.
  */
 export function CodexStaleClientsNotice({
   staleClients,

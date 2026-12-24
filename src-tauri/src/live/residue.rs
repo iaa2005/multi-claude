@@ -1,19 +1,27 @@
-//! 兼容期残留清理：旧版整份写入时留在 live 里、而且留下来有害的窗口值。
+//! Compatibility-period leftover cleanup: window values that older versions' whole-file writes
+//! left in live, and that are harmful if they remain.
 //!
-//! 窗口类的键是供应商独有字段，正常情况下切走时按「值相同才删」清掉。有两类残留证明
-//! 不了是上一家带进来的，那条规则删不掉：
-//! - 旧版在写入时注入的默认值（早期的 Kimi、Codex OAuth 行里没有这些键）；
-//! - 兼容期内旧 CLI、Lite、旧 GUI 整份写入的值，新版记录的上一家未必是它们切到的那家。
+//! Window keys are provider-exclusive fields and are normally cleared on switching away by "remove
+//! only if the value is the same". Two kinds of leftovers cannot be proven to have been brought in
+//! by the previous provider, so that rule cannot remove them:
+//! - Default values older versions injected at write time (early Kimi and Codex OAuth rows do not
+//!   have these keys);
+//! - Values written as whole files by the old CLI, Lite or old GUI during the compatibility
+//!   period, where the previous provider recorded by the new version is not necessarily the one
+//!   they switched to.
 //!
-//! 这些值比下一家的真实窗口大，留着就会超窗。这里冻结的是 MultiClaude 自己下发过的
-//! （键，值）对：重构时刻的预设值和注入常量。每次直连投影时删掉 live 里精确命中的项，
-//! 目标供应商自己要写的键除外（由目标值原位覆盖）。
+//! These values are larger than the next provider's real window, and keeping them would overflow
+//! the window. What is frozen here are the (key, value) pairs MultiClaude itself has issued:
+//! preset values and injected constants at the time of the refactor. Each direct-mode projection
+//! removes exact matches from live, except keys the target provider writes itself (overwritten in
+//! place by the target values).
 //!
-//! 超时、遥测开关不收：残留下来无害，而且用户很可能照厂商文档把它们设成全局。
+//! Timeouts and telemetry switches are not included: leftovers are harmless, and users quite
+//! likely set them globally following vendor docs.
 
 use serde_json::Value;
 
-/// Claude Code `env` 里的残留（键，MultiClaude 下发过的值）。
+/// Leftovers in Claude Code's `env` (key, value MultiClaude has issued).
 pub const CLAUDE_RESIDUE_ENV: &[(&str, &[&str])] = &[
     (
         "CLAUDE_CODE_MAX_CONTEXT_TOKENS",
@@ -26,7 +34,8 @@ pub const CLAUDE_RESIDUE_ENV: &[(&str, &[&str])] = &[
     ("CLAUDE_CODE_MAX_OUTPUT_TOKENS", &["131072"]),
 ];
 
-/// 一个残留值在 JSON 里可能的写法：预设写字符串，个别旧行写成数字。
+/// The possible forms of a leftover value in JSON: presets write strings, a few old rows wrote
+/// numbers.
 pub fn residue_values(values: &[&str]) -> Vec<Value> {
     values
         .iter()

@@ -81,7 +81,7 @@ describe("HermesMemoryPanel", () => {
     ).not.toBeInTheDocument();
 
     fireEvent.change(editors()[0], { target: { value: "draft" } });
-    // 有未保存修改的那份页签上出现小圆点
+    // A small dot appears on the tab with unsaved changes
     expect(tabs[0]).toContainElement(
       screen.getByRole("img", { name: "hermes.memory.unsaved" }),
     );
@@ -117,7 +117,8 @@ describe("HermesMemoryPanel", () => {
         content: "new profile",
       }),
     );
-    // 「下次启动或新建会话时生效」是后果，写在保存成功的 toast 里
+    // "Takes effect on next start or new session" is a consequence, written in
+    // the save success toast
     await waitFor(() =>
       expect(mocks.toastSuccess).toHaveBeenCalledWith(
         "hermes.memory.saveSuccess",

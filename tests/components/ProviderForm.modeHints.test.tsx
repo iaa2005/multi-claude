@@ -6,7 +6,9 @@ import type { ProviderMeta } from "@/types";
 import type { AppMode } from "@/types/proxy";
 import { createTestQueryClient } from "../utils/testQueryClient";
 
-// 完整表单按应用实际模式提示后果：直连时非原生格式发不出请求、兜底模型就是主模型。
+// The full form shows consequences by the app's actual mode: when direct,
+// non-native formats can't send requests, and the fallback model is the main
+// model.
 const modeState = vi.hoisted(() => ({
   mode: "direct" as AppMode,
   directProviderId: null as string | null,
@@ -88,7 +90,7 @@ function renderClaude(
   );
 }
 
-/** 有已配置的高级值时高级区会自动展开，只在折叠时点开，免得点一下反而收起。 */
+/** The advanced section expands automatically when there are configured advanced values; only click to open when collapsed, so a click doesn't collapse it instead. */
 function expandClaudeAdvanced() {
   const toggle = screen.getByRole("button", {
     name: "providerForm.advancedOptionsToggle",
@@ -156,7 +158,8 @@ describe("完整表单按实际模式提示（Claude Code）", () => {
   });
 
   it("直连下第三方端点清空 Haiku 档：提示后台任务会用原始模型名", () => {
-    // Haiku 档缺省时表单从 ANTHROPIC_MODEL 回填，只有显式清空才会空着。
+    // When the Haiku tier is omitted the form backfills from ANTHROPIC_MODEL;
+    // it stays empty only if explicitly cleared.
     renderClaude(undefined, "https://relay.example", {
       ANTHROPIC_DEFAULT_HAIKU_MODEL: "",
     });
@@ -196,7 +199,8 @@ describe("完整表单按实际模式提示（Claude Code）", () => {
     renderClaude();
     expandClaudeAdvanced();
 
-    // HelpTip 给屏幕阅读器常驻一份 sr-only 副本，只看页面上露出来的。
+    // HelpTip keeps a permanent sr-only copy for screen readers; only look at
+    // what is visible on the page.
     const shownOnPage = (text: string | RegExp) =>
       screen.queryAllByText(text).filter((el) => !el.closest(".sr-only"));
 

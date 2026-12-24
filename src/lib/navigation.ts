@@ -1,11 +1,15 @@
 import type { AppId } from "@/lib/api";
 
 /**
- * 主窗口的导航模型（v7）：侧栏选一个应用或一个全局页；设置单独占一屏。
+ * Navigation model of the main window (v7): the sidebar selects an app or a
+ * global page; settings take a separate screen.
  *
- * - 应用页：点侧栏应用行进入供应商页；OpenClaw、Hermes 在页头下用分段控件切到自己的专属页。
- * - 全局页：用量统计、授权中心、MCP、Skills、提示词、会话、应用（安装与显示），每样只出现一次。
- * - 设置：侧栏换成设置目录，6 个分组。
+ * - App page: clicking an app row in the sidebar enters the provider page;
+ *   OpenClaw and Hermes switch to their dedicated pages with a segmented
+ *   control under the header.
+ * - Global pages: usage, auth center, MCP, Skills, prompts, sessions, apps
+ *   (install and display), each appearing only once.
+ * - Settings: the sidebar turns into the settings directory, 6 groups.
  */
 
 export type AppPage =
@@ -64,7 +68,7 @@ const GLOBAL_PAGES: GlobalPage[] = [
 export const VIEW_STORAGE_KEY = "cc-switch-last-view";
 export const APP_STORAGE_KEY = "cc-switch-last-app";
 
-/** 旧版视图名 → 新视图（OpenClaw 的三个配置页合成了一个）。 */
+/** Old view name → new view (OpenClaw's three config pages merged into one). */
 const LEGACY_VIEWS: Record<string, View> = {
   openclawEnv: "openclawConfig",
   openclawTools: "openclawConfig",
@@ -88,7 +92,7 @@ export function parseView(value: string | null | undefined): View | null {
   return null;
 }
 
-/** 应用专属页只对它所属的应用成立；换了应用就回到供应商页。 */
+/** App-specific pages only hold for the app they belong to; switching apps returns to the provider page. */
 export function appPageBelongsTo(page: AppPage, app: AppId): boolean {
   switch (page) {
     case "providers":
@@ -113,12 +117,14 @@ export function storeView(view: View) {
   try {
     localStorage.setItem(VIEW_STORAGE_KEY, view);
   } catch {
-    // 存不了就算了：下次启动回到供应商页
+    // If it cannot be saved, so be it: the next startup returns to the provider
+    // page
   }
 }
 
 /**
- * 旧的设置页签名 → 新的设置分组。用量统计、认证已经搬成全局页，由调用方改走全局页。
+ * Old settings tab name → new settings group. Usage and auth have moved to
+ * global pages, and the caller goes to the global page instead.
  */
 export function normalizeSettingsSection(
   tab: string | null | undefined,
@@ -140,7 +146,7 @@ export function normalizeSettingsSection(
   }
 }
 
-/** 提示词、会话页在 Claude Desktop 上看的是 Claude Code 的内容（两者共用）。 */
+/** The prompt and session pages show Claude Code content on Claude Desktop (the two share it). */
 export function sharedFeatureAppOf(app: AppId): AppId {
   return app === "claude-desktop" ? "claude" : app;
 }

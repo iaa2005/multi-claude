@@ -1,18 +1,19 @@
-//! OpenCode 会话日志使用追踪
+//! OpenCode session log usage tracking
 //!
-//! 从 ~/.local/share/opencode/opencode.db (SQLite) 中提取精确 token 使用数据。
+//! Extracts precise token usage data from ~/.local/share/opencode/opencode.db (SQLite).
 //!
-//! ## 数据流
+//! ## Data flow
 //! ```text
 //! ~/.local/share/opencode/opencode.db
-//!   → session / session_v2 表获取所有会话（按存储布局选择）
-//!   → message / session_message 表获取 assistant 消息
-//!   → 解析 data JSON 提取 tokens/cost/model
-//!   → proxy_request_logs 表
+//!   → session / session_v2 table to get all sessions (chosen by storage layout)
+//!   → message / session_message table to get assistant messages
+//!   → parse the data JSON to extract tokens/cost/model
+//!   → proxy_request_logs table
 //! ```
 //!
-//! OpenCode V2 把会话数据迁移到 `session_v2` / `session_message` 并冻结 V1
-//! 表，因此检测到 V2 表时优先读取 V2；未迁移的库继续走 V1 布局。
+//! OpenCode V2 migrates session data to `session_v2` / `session_message` and freezes the V1
+//! tables, so when the V2 tables are detected V2 is read first; databases that have not been
+//! migrated keep using the V1 layout.
 
 use crate::database::{lock_conn, Database};
 use crate::error::AppError;
@@ -27,7 +28,7 @@ use rust_decimal::Decimal;
 use std::fs;
 use std::time::SystemTime;
 
-/// 从 opencode message.data JSON 中提取的 token 和费用数据
+/// Token and cost data extracted from the opencode message.data JSON
 struct OpenCodeMessageData {
     input_tokens: u32,
     output_tokens: u32,
@@ -44,19 +45,20 @@ struct OpenCodeMessageQueryResult {
     has_incomplete_usage: bool,
 }
 
-/// OpenCode 数据库的存储布局。
+/// Storage layout of the OpenCode database.
 ///
-/// V1 使用 `session` / `message` 表；V2（OpenCode 2.x）把会话数据迁移到
-/// `session_v2` / `session_message` 并停止写入 V1 表。迁移后 V1 表仍然存在
-/// 但内容冻结，因此检测到 V2 表时必须优先读取 V2。
+/// V1 uses the `session` / `message` tables; V2 (OpenCode 2.x) migrates session data to
+/// `session_v2` / `session_message` and stops writing the V1 tables. After the migration the V1
+/// tables still exist but their content is frozen, so when the V2 tables are detected V2 must be
+/// read first.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum OpenCodeSchema {
     V1,
     V2,
 }
 
-/// 探测数据库使用的存储布局：`session_v2` 与 `session_message` 同时存在
-/// 视为 V2，否则回退 V1。
+/// Probe the storage layout used by the database: if both `session_v2` and `session_message` exist
+/// it is treated as V2, otherwise fall back to V1.
 fn detect_schema(conn: &rusqlite::Connection) -> Result<OpenCodeSchema, AppError> {
     if sqlite_table_exists(conn, "session_v2")? && sqlite_table_exists(conn, "session_message")? {
         Ok(OpenCodeSchema::V2)
@@ -74,7 +76,7 @@ fn sqlite_table_exists(conn: &rusqlite::Connection, table: &str) -> Result<bool,
     .map_err(|error| AppError::Database(format!("查询表 {table} 失败: {error}")))
 }
 
-/// 同步 OpenCode 使用数据
+/// Sync OpenCode usage data
 pub fn sync_opencode_usage(db: &Database) -> Result<SessionSyncResult, AppError> {
     let db_path = get_opencode_db_path();
 
@@ -91,10 +93,10 @@ pub fn sync_opencode_usage(db: &Database) -> Result<SessionSyncResult, AppError>
 
     let db_path_str = db_path.to_string_lossy().to_string();
 
-    // 检查文件修改时间。
-    // opencode 的数据库运行在 WAL 模式：新提交先落在 -wal 文件里，
-    // 主库文件只有在 checkpoint 时才更新。因此必须同时考虑 -wal 的
-    // mtime，否则会在 checkpoint 之前漏掉刚写入的会话。
+    // Check the file modification time. The opencode database runs in WAL mode: new commits land
+    // in the -wal file first, and the main database file is updated only at checkpoint. So the
+    // mtime of -wal must be considered too, otherwise sessions just written would be missed
+    // before the checkpoint.
     let metadata = fs::metadata(&db_path)
         .map_err(|e| AppError::Config(format!("无法读取 opencode.db 元数据: {e}")))?;
     let mut file_modified = metadata_modified_nanos(&metadata);
@@ -107,7 +109,7 @@ pub fn sync_opencode_usage(db: &Database) -> Result<SessionSyncResult, AppError>
     let cursors = crate::services::session_usage::load_sync_cursors(db)?;
     let last_modified = cursors.get(&db_path_str).map_or(0, |c| c.last_modified);
 
-    // 文件未变化则跳过
+    // Skip if the file has not changed
     if file_modified <= last_modified {
         return Ok(SessionSyncResult {
             imported: 0,
@@ -119,7 +121,7 @@ pub fn sync_opencode_usage(db: &Database) -> Result<SessionSyncResult, AppError>
         });
     }
 
-    // 打开 opencode 的 SQLite 数据库（只读）
+    // Open the opencode SQLite database (read-only)
     let opencode_conn =
         rusqlite::Connection::open_with_flags(&db_path, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)
             .map_err(|e| AppError::Database(format!("无法打开 opencode.db: {e}")))?;
@@ -136,20 +138,20 @@ pub fn sync_opencode_usage(db: &Database) -> Result<SessionSyncResult, AppError>
 
     let schema = detect_schema(&opencode_conn)?;
 
-    // 查询所有会话
+    // Query all sessions
     let sessions = query_sessions(&opencode_conn, schema)?;
 
     for (session_id, time_updated) in &sessions {
-        // 检查会话是否需要重新同步
+        // Check whether the session needs to be synced again
         let sync_key = format!("{db_path_str}:{session_id}");
         let sess_last_modified = cursors.get(&sync_key).map_or(0, |c| c.last_modified);
         if *time_updated <= sess_last_modified {
-            continue; // 会话未更新，跳过
+            continue; // The session has not been updated, skip
         }
 
         let mut session_had_error = false;
 
-        // 查询该会话的所有 assistant 消息
+        // Query all assistant messages of this session
         let mut session_has_incomplete_usage = false;
         match query_assistant_messages(&opencode_conn, schema, session_id) {
             Ok(query_result) => {
@@ -187,7 +189,8 @@ pub fn sync_opencode_usage(db: &Database) -> Result<SessionSyncResult, AppError>
             continue;
         }
 
-        // 更新会话级同步状态。失败时不要推进文件级状态，确保下次可重试。
+        // Update the session-level sync state. On failure do not advance the file-level state, so
+        // that the next run can retry.
         if let Err(e) = update_sync_state(db, &sync_key, *time_updated, 0) {
             let msg = format!("OpenCode 会话同步状态更新失败 {session_id}: {e}");
             log::warn!("[OPENCODE-SYNC] {msg}");
@@ -196,7 +199,8 @@ pub fn sync_opencode_usage(db: &Database) -> Result<SessionSyncResult, AppError>
         }
     }
 
-    // 仅在本轮完全成功时推进文件级状态；否则保留下次重试入口。
+    // Advance the file-level state only when this round fully succeeded; otherwise keep the entry
+    // point for the next retry.
     if !has_sync_errors {
         update_sync_state(db, &db_path_str, file_modified, 0)?;
     }
@@ -213,7 +217,7 @@ pub fn sync_opencode_usage(db: &Database) -> Result<SessionSyncResult, AppError>
     Ok(result)
 }
 
-/// 查询所有会话的 (id, sync_watermark)
+/// Query (id, sync_watermark) of all sessions
 fn query_sessions(
     conn: &rusqlite::Connection,
     schema: OpenCodeSchema,
@@ -252,16 +256,16 @@ fn query_sessions(
     Ok(sessions)
 }
 
-/// 查询某会话的已完成计费消息（V1: assistant，V2: assistant + compaction），
-/// 并标记是否还有未完成 usage 消息。
+/// Query the completed billed messages of a session (V1: assistant, V2: assistant + compaction),
+/// and flag whether there are still unfinished usage messages.
 fn query_assistant_messages(
     conn: &rusqlite::Connection,
     schema: OpenCodeSchema,
     session_id: &str,
 ) -> Result<OpenCodeMessageQueryResult, AppError> {
-    // V2 的消息类型记录在 `type` 列上，上下文压缩请求的用量写在
-    // type='compaction' 行（V1 中压缩摘要是 assistant 消息，无需特判）；
-    // V1 需要按 data.role 过滤。
+    // V2 records the message type in the `type` column, and the usage of context compaction
+    // requests is written in rows with type='compaction' (in V1 the compaction summary is an
+    // assistant message and needs no special case); V1 needs filtering by data.role.
     let sql = match schema {
         OpenCodeSchema::V1 => {
             "SELECT id, data, NULL FROM message WHERE session_id = ?1 ORDER BY time_created"
@@ -292,8 +296,8 @@ fn query_assistant_messages(
         let (message_id, data_json, message_type) =
             row.map_err(|e| AppError::Database(format!("读取消息行失败: {e}")))?;
 
-        // V2 的 assistant 消息没有 role 字段（由 `type` 列标识），
-        // V1 消息仍按 data.role 过滤。
+        // V2 assistant messages have no role field (they are identified by the `type` column),
+        // while V1 messages are still filtered by data.role.
         let value: serde_json::Value = match serde_json::from_str(&data_json) {
             Ok(v) => v,
             Err(_) => continue,
@@ -305,14 +309,15 @@ fn query_assistant_messages(
             continue;
         }
 
-        // 必须有 tokens 字段
+        // The tokens field is required
         if value.get("tokens").is_none() {
             continue;
         }
 
-        // 跳过未完成的消息：进行中只有半截 token，且因 INSERT OR IGNORE 无法回填。
-        // assistant 用 time.completed 判终态；V2 compaction 用 status 终态
-        // （completed/failed），没有 time.completed 字段。
+        // Skip unfinished messages: ones in progress have only partial tokens, and because of
+        // INSERT OR IGNORE they cannot be backfilled. For assistant, time.completed marks the
+        // final state; V2 compaction uses the status final states (completed/failed) and has no
+        // time.completed field.
         let is_completed = if message_type.as_deref() == Some("compaction") {
             matches!(
                 value.get("status").and_then(|s| s.as_str()),
@@ -337,7 +342,7 @@ fn query_assistant_messages(
     })
 }
 
-/// 解析 opencode message.data JSON 为结构化数据
+/// Parse the opencode message.data JSON into structured data
 fn parse_message_data(value: &serde_json::Value) -> Option<OpenCodeMessageData> {
     let tokens = value.get("tokens")?;
 
@@ -358,7 +363,7 @@ fn parse_message_data(value: &serde_json::Value) -> Option<OpenCodeMessageData> 
         .and_then(|v| v.as_u64())
         .unwrap_or(0) as u32;
 
-    // 跳过全零 token 的消息
+    // Skip messages whose tokens are all zero
     if input_tokens == 0
         && output_tokens == 0
         && reasoning_tokens == 0
@@ -370,8 +375,8 @@ fn parse_message_data(value: &serde_json::Value) -> Option<OpenCodeMessageData> 
 
     let cost = value.get("cost").and_then(|v| v.as_f64()).unwrap_or(0.0);
 
-    // V1 把模型 ID 放在 `modelID` 字符串里；V2 的 `model` 是
-    // `{ id, providerID, variant }` 对象（也兼容纯字符串形态）。
+    // V1 puts the model ID in the `modelID` string; the `model` of V2 is a `{ id, providerID,
+    // variant }` object (the plain string form is also accepted).
     let model_id = value
         .get("modelID")
         .and_then(|v| v.as_str())
@@ -401,7 +406,7 @@ fn parse_message_data(value: &serde_json::Value) -> Option<OpenCodeMessageData> 
     })
 }
 
-/// 插入单条 OpenCode 消息记录到 proxy_request_logs
+/// Insert a single OpenCode message record into proxy_request_logs
 fn insert_opencode_message(
     db: &Database,
     request_id: &str,
@@ -419,8 +424,8 @@ fn insert_opencode_message(
             .unwrap_or(0)
     };
 
-    // OpenCode 使用 Anthropic 风格：input 是新鲜输入，cache 单独计
-    // output 包含 reasoning tokens（按输出计费）
+    // OpenCode uses the Anthropic style: input is fresh input, and cache is counted separately
+    // output includes reasoning tokens (billed as output)
     let output_with_reasoning = msg.output_tokens + msg.reasoning_tokens;
 
     let dedup_key = DedupKey {
@@ -436,11 +441,13 @@ fn insert_opencode_message(
         return Ok(false);
     }
 
-    // 如果 opencode 已经提供了费用，直接使用；否则从模型定价计算
+    // If opencode already provides the cost, use it directly; otherwise compute it from the model
+    // pricing
     let (input_cost, output_cost, cache_read_cost, cache_creation_cost, total_cost) =
         if msg.cost > 0.0 {
-            // opencode 已计算费用，直接使用
-            // 简化处理：全部放入 total_cost（opencode 的 cost 是聚合值，无法精确拆分）
+            // opencode has already computed the cost, use it directly
+            // Simplification: put it all into total_cost (the opencode cost is an aggregate value
+            // and cannot be split precisely)
             (
                 "0".to_string(),
                 "0".to_string(),
@@ -449,7 +456,8 @@ fn insert_opencode_message(
                 msg.cost.to_string(),
             )
         } else {
-            // opencode 费用为 0（如免费模型），尝试用 cc-switch 自带的模型定价计算
+            // The opencode cost is 0 (e.g. a free model), try computing it with the model pricing
+            // bundled with cc-switch
             let usage = TokenUsage {
                 input_tokens: msg.input_tokens,
                 output_tokens: output_with_reasoning,
@@ -639,7 +647,7 @@ mod tests {
         .unwrap();
 
         let result = query_assistant_messages(&conn, OpenCodeSchema::V1, "s1").unwrap();
-        // 只返回已完成（带 time.completed）的消息，半截的被跳过
+        // Only completed messages (with time.completed) are returned, partial ones are skipped
         assert_eq!(result.messages.len(), 1);
         assert_eq!(result.messages[0].0, "done");
         assert!(result.has_incomplete_usage);
@@ -682,7 +690,7 @@ mod tests {
 
     #[test]
     fn test_parse_message_data_v2_model_object() {
-        // V2 的 assistant 消息没有 role 字段，model 是对象
+        // V2 assistant messages have no role field, and model is an object
         let json: serde_json::Value = serde_json::json!({
             "agent": "build",
             "cost": 0.00143667,
@@ -708,7 +716,7 @@ mod tests {
 
     #[test]
     fn test_parse_message_data_v2_model_string() {
-        // 兼容 model 为纯字符串的形态
+        // Accept the form where model is a plain string
         let json: serde_json::Value = serde_json::json!({
             "tokens": { "input": 10, "output": 1 },
             "model": "some-model"
@@ -779,7 +787,8 @@ mod tests {
         .unwrap();
 
         let result = query_assistant_messages(&conn, OpenCodeSchema::V2, "s1").unwrap();
-        // 只返回已完成（带 time.completed）的 assistant 消息；user 行被 type 过滤
+        // Only completed assistant messages (with time.completed) are returned; user rows are
+        // filtered out by type
         assert_eq!(result.messages.len(), 1);
         assert_eq!(result.messages[0].0, "done");
         assert!(result.has_incomplete_usage);
@@ -799,7 +808,7 @@ mod tests {
         )
         .unwrap();
 
-        // V2 compaction：终态由 status 表示，没有 time.completed
+        // V2 compaction: the final state is expressed by status, there is no time.completed
         let compaction_done = serde_json::json!({
             "status": "completed",
             "tokens": { "input": 741, "output": 2604 },
@@ -815,7 +824,7 @@ mod tests {
             "time": { "created": 11 }
         })
         .to_string();
-        // 失败的压缩请求同样产生了计费用量，也要导入
+        // Failed compaction requests also produced billed usage and must be imported too
         let compaction_failed = serde_json::json!({
             "status": "failed",
             "tokens": { "input": 300, "output": 0 },
@@ -846,7 +855,8 @@ mod tests {
         .unwrap();
 
         let result = query_assistant_messages(&conn, OpenCodeSchema::V2, "s1").unwrap();
-        // compaction(completed/failed) 与 assistant 都要采到；pending 的压缩被跳过
+        // Both compaction (completed/failed) and assistant must be collected; pending compactions
+        // are skipped
         let ids: Vec<&str> = result.messages.iter().map(|(id, _)| id.as_str()).collect();
         assert_eq!(ids, vec!["c1", "c3", "a1"]);
         assert_eq!(result.messages[0].1.input_tokens, 741);

@@ -18,14 +18,14 @@ export interface DeleteSessionResult extends DeleteSessionOptions {
   error?: string;
 }
 
-/** get_session_block_content 的返回：按字符分页取工具输出 / 参数 / 思考 / diff 全文 */
+/** Return of get_session_block_content: fetch the full text of tool output / arguments / thinking / diff, paginated by characters */
 export interface BlockContent {
   text: string;
-  /** 全文字符数 */
+  /** Total character count */
   totalLen: number;
-  /** 本页之后还有内容 */
+  /** There is more content after this page */
   truncated: boolean;
-  /** 下一页的起始字符偏移 */
+  /** Starting character offset of the next page */
   nextOffset?: number;
 }
 
@@ -47,8 +47,9 @@ export const sessionsApi = {
   },
 
   /**
-   * 分块读取会话（stream_session_messages）：后端先推 Header，再按批推 Messages，
-   * 最后 Done；失败时先推 Error 再以同一文案 reject。
+   * Read a session in chunks (stream_session_messages): the backend pushes
+   * Header first, then Messages in batches and finally Done; on failure it
+   * pushes Error first and then rejects with the same message.
    */
   async streamMessages(
     providerId: string,
@@ -64,7 +65,7 @@ export const sessionsApi = {
     });
   },
 
-  /** 按 ContentRef 取全文（引用原样回传，前端不解析）；按字符分页，每页最多 512K 字符 */
+  /** Fetch the full text by ContentRef (the reference is passed back as is and not parsed by the frontend); paginated by characters, at most 512K characters per page */
   async getBlockContent(
     providerId: string,
     sourcePath: string,
@@ -80,7 +81,7 @@ export const sessionsApi = {
     });
   },
 
-  /** 取图片原始字节（后端返回 tauri::ipc::Response），调用方按 mediaType 转 Blob；SVG 会被后端拒绝 */
+  /** Get the raw bytes of an image (the backend returns tauri::ipc::Response); the caller converts them into a Blob by mediaType; SVG is rejected by the backend */
   async getImage(
     providerId: string,
     sourcePath: string,
@@ -93,12 +94,12 @@ export const sessionsApi = {
     });
   },
 
-  /** 在 Finder / 文件管理器中显示本地路径（绝对路径或 file://，决策 D3） */
+  /** Show a local path (absolute path or file://, decision D3) in Finder / the file manager */
   async revealPath(path: string): Promise<boolean> {
     return await invoke("reveal_session_path", { path });
   },
 
-  /** 弹出保存对话框把会话存成 Markdown 文件；取消时返回 null，成功返回保存路径 */
+  /** Open a save dialog to save the session as a Markdown file; returns null on cancel and the saved path on success */
   async exportMarkdown(
     defaultName: string,
     content: string,

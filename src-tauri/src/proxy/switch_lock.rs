@@ -1,15 +1,16 @@
 //! Per-app switch lock
 //!
-//! 确保同一应用同时只有一个切换、进入 / 退出代理的操作在执行，防止并发操作导致
-//! 指针、代理路由和客户端文件不一致。
+//! Ensures that only one switch or enter/exit-proxy operation runs at a time for the same app,
+//! preventing concurrent operations from leaving the pointer, proxy route and client files
+//! inconsistent.
 
 use std::collections::HashMap;
 use std::sync::Arc;
 use tokio::sync::{Mutex, OwnedMutexGuard, RwLock};
 
-/// 每个应用类型一把互斥锁，保证同一应用的切换操作串行执行。
+/// One mutex per app type, guaranteeing that switch operations of the same app run serially.
 ///
-/// 不同应用之间（如 Claude 和 Codex）可以并行切换。
+/// Different apps (such as Claude and Codex) can switch in parallel.
 #[derive(Clone, Default)]
 pub struct SwitchLockManager {
     locks: Arc<RwLock<HashMap<String, Arc<Mutex<()>>>>>,
@@ -20,9 +21,10 @@ impl SwitchLockManager {
         Self::default()
     }
 
-    /// 获取指定应用的切换锁。
+    /// Acquire the switch lock of the given app.
     ///
-    /// 返回 `OwnedMutexGuard`，持有期间同一 `app_type` 的其他切换会排队等待。
+    /// Returns an `OwnedMutexGuard`; while it is held, other switches of the same `app_type` queue
+    /// and wait.
     pub async fn lock_for_app(&self, app_type: &str) -> OwnedMutexGuard<()> {
         let lock = {
             let locks = self.locks.read().await;

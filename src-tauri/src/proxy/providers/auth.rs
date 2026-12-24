@@ -1,22 +1,23 @@
 //! Authentication Types
 //!
-//! 定义认证信息和认证策略，支持多种上游供应商的认证方式。
+//! Defines auth info and auth strategies, supporting the authentication methods of various
+//! upstream providers.
 
-/// 认证信息
+/// Auth info
 ///
-/// 包含 API Key 和对应的认证策略
+/// Contains the API Key and the corresponding auth strategy
 #[derive(Debug, Clone)]
 pub struct AuthInfo {
     /// API Key
     pub api_key: String,
-    /// 认证策略
+    /// Auth strategy
     pub strategy: AuthStrategy,
-    /// OAuth access_token（用于 GoogleOAuth 策略）
+    /// OAuth access_token (for the GoogleOAuth strategy)
     pub access_token: Option<String>,
 }
 
 impl AuthInfo {
-    /// 创建新的认证信息
+    /// Create new auth info
     pub fn new(api_key: String, strategy: AuthStrategy) -> Self {
         Self {
             api_key,
@@ -25,7 +26,7 @@ impl AuthInfo {
         }
     }
 
-    /// 创建带有 access_token 的认证信息（用于 OAuth）
+    /// Create auth info with an access_token (for OAuth)
     pub fn with_access_token(api_key: String, access_token: String) -> Self {
         Self {
             api_key,
@@ -34,10 +35,10 @@ impl AuthInfo {
         }
     }
 
-    /// 返回遮蔽后的 API Key（用于日志输出）
+    /// Return the masked API Key (for log output)
     ///
-    /// 显示前4位和后4位，中间用 `...` 代替
-    /// 如果 key 长度不足8位，则返回 `***`
+    /// Shows the first 4 and last 4 characters, with `...` in between; if the key is shorter than
+    /// 8 characters, returns `***`
     #[allow(dead_code)]
     pub fn masked_key(&self) -> String {
         if self.api_key.chars().count() > 8 {
@@ -57,7 +58,7 @@ impl AuthInfo {
         }
     }
 
-    /// 返回遮蔽后的 access_token（用于日志输出）
+    /// Return the masked access_token (for log output)
     #[allow(dead_code)]
     pub fn masked_access_token(&self) -> Option<String> {
         self.access_token.as_ref().map(|token| {
@@ -79,71 +80,76 @@ impl AuthInfo {
     }
 }
 
-/// 认证策略
+/// Auth strategy
 ///
-/// 不同供应商使用不同的认证方式
+/// Different providers use different authentication methods
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum AuthStrategy {
-    /// Anthropic 认证方式
+    /// Anthropic authentication
     /// - Header: `x-api-key: <api_key>`
     /// - Header: `anthropic-version: 2023-06-01`
     Anthropic,
 
-    /// Claude 中转服务认证方式（仅 Bearer，无 x-api-key）
+    /// Claude relay service authentication (Bearer only, no x-api-key)
     ///
     /// - Header: `Authorization: Bearer <api_key>`
     ///
-    /// 用于不支持 x-api-key 的中转服务
+    /// For relay services that don't support x-api-key
     ClaudeAuth,
 
-    /// Bearer Token 认证方式（OpenAI 等）
+    /// Bearer Token authentication (OpenAI etc.)
     ///
     /// - Header: `Authorization: Bearer <api_key>`
     Bearer,
 
-    /// Google API Key 认证方式
+    /// Google API Key authentication
     ///
     /// - Header: `x-goog-api-key: <api_key>`
     Google,
 
-    /// Google OAuth 认证方式
+    /// Google OAuth authentication
     ///
     /// - Header: `Authorization: Bearer <access_token>`
     ///
-    /// 用于 Gemini CLI 等需要 OAuth 的场景
+    /// For scenarios that need OAuth, such as Gemini CLI
     GoogleOAuth,
 
-    /// GitHub Copilot 认证方式
+    /// GitHub Copilot authentication
     ///
     /// - Header: `Authorization: Bearer <copilot_token>`
     ///
-    /// 使用动态获取的 Copilot Token（通过 GitHub OAuth 设备码流程获取）
+    /// Uses a dynamically obtained Copilot Token (obtained through the GitHub OAuth device code
+    /// flow)
     GitHubCopilot,
 
-    /// Codex OAuth 认证方式（ChatGPT Plus/Pro）
+    /// Codex OAuth authentication (ChatGPT Plus/Pro)
     ///
     /// - Header: `Authorization: Bearer <access_token>`
-    /// - Header: `ChatGPT-Account-Id: <account_id>` (来自 forwarder 注入)
-    /// - Header: `originator: codex_cli_rs` + `version: <codex 版本>`（成对，后端按此做模型 cohort 路由）
+    /// - Header: `ChatGPT-Account-Id: <account_id>` (injected by the forwarder)
+    /// - Header: `originator: codex_cli_rs` + `version: <codex version>` (sent as a pair, the
+    ///   backend routes model cohorts by them)
     ///
-    /// 使用动态获取的 OpenAI access_token（通过 Device Code 流程获取）
+    /// Uses a dynamically obtained OpenAI access_token (obtained through the Device Code flow)
     CodexOAuth,
 
-    /// xAI OAuth（Grok API）
+    /// xAI OAuth (Grok API)
     ///
     /// - Header: `Authorization: Bearer <access_token>`
     ///
-    /// access token 由 xAI Device Code 流程获取并由 forwarder 动态注入。
+    /// The access token is obtained through the xAI Device Code flow and injected dynamically by
+    /// the forwarder.
     XaiOAuth,
 
-    /// Anthropic OAuth（claude.ai 账号登录，即 Claude Code / Claude Desktop 的「1P 连接」）
+    /// Anthropic OAuth (claude.ai account login, i.e. the "1P 连接" (1P connection) of Claude Code /
+    /// Claude Desktop)
     ///
     /// - Header: `Authorization: Bearer <access_token>`
     /// - Header: `anthropic-beta: oauth-2025-04-20`
     ///
-    /// OAuth token 走 `Authorization: Bearer`，不是 `x-api-key`。token 来自
-    /// `~/.claude/.credentials.json`（Claude Code 登录时写入，scope 含 `user:inference`），
-    /// 由 forwarder 动态读取并在过期时用 refresh_token 刷新。不需要 API key。
+    /// The OAuth token goes through `Authorization: Bearer`, not `x-api-key`. The token comes from
+    /// `~/.claude/.credentials.json` (written when Claude Code logs in, with a scope containing
+    /// `user:inference`), read dynamically by the forwarder and refreshed with the refresh_token
+    /// when expired. No API key needed.
     AnthropicOAuth,
 }
 

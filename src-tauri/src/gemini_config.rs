@@ -5,7 +5,7 @@ use std::collections::HashMap;
 use std::fs;
 use std::path::PathBuf;
 
-/// 获取 Gemini 配置目录路径（支持设置覆盖）
+/// Get the Gemini config directory path (supports the settings override)
 pub fn get_gemini_dir() -> PathBuf {
     if let Some(custom) = crate::settings::get_gemini_override_dir() {
         return custom;
@@ -14,32 +14,32 @@ pub fn get_gemini_dir() -> PathBuf {
     get_home_dir().join(".gemini")
 }
 
-/// 获取 Gemini .env 文件路径
+/// Get the Gemini .env file path
 pub fn get_gemini_env_path() -> PathBuf {
     get_gemini_dir().join(".env")
 }
 
-/// 解析 .env 文件内容为键值对
+/// Parse .env file content into key-value pairs
 ///
-/// 此函数宽松地解析 .env 文件，跳过无效行。
-/// 对于需要严格验证的场景，请使用 `parse_env_file_strict`。
+/// This function parses .env files leniently and skips invalid lines. For scenarios that need
+/// strict validation, use `parse_env_file_strict`.
 pub fn parse_env_file(content: &str) -> HashMap<String, String> {
     let mut map = HashMap::new();
 
     for line in content.lines() {
         let line = line.trim();
 
-        // 跳过空行和注释
+        // Skip blank lines and comments
         if line.is_empty() || line.starts_with('#') {
             continue;
         }
 
-        // 解析 KEY=VALUE
+        // Parse KEY=VALUE
         if let Some((key, value)) = line.split_once('=') {
             let key = key.trim().to_string();
             let value = value.trim().to_string();
 
-            // 验证 key 是否有效（不为空，只包含字母、数字和下划线）
+            // Check that the key is valid (not empty, only letters, digits and underscores)
             if !key.is_empty() && key.chars().all(|c| c.is_alphanumeric() || c == '_') {
                 map.insert(key, value);
             }
@@ -49,41 +49,41 @@ pub fn parse_env_file(content: &str) -> HashMap<String, String> {
     map
 }
 
-/// 严格解析 .env 文件内容，返回详细的错误信息
+/// Strictly parse .env file content, returning detailed error information
 ///
-/// 与 `parse_env_file` 不同，此函数在遇到无效行时会返回错误，
-/// 包含行号和详细的错误信息。
+/// Unlike `parse_env_file`, this function returns an error on an invalid line, including the line
+/// number and a detailed message.
 ///
-/// # 错误
+/// # Errors
 ///
-/// 返回 `AppError` 如果遇到以下情况：
-/// - 行不包含 `=` 分隔符
-/// - Key 为空或包含无效字符
-/// - Key 不符合环境变量命名规范
+/// Returns `AppError` in the following cases:
+/// - A line has no `=` separator
+/// - The key is empty or contains invalid characters
+/// - The key does not follow environment variable naming rules
 ///
-/// # 使用场景
+/// # Use cases
 ///
-/// 此函数为未来的严格验证场景预留，当前运行时使用宽松的 `parse_env_file`。
-/// 可用于：
-/// - 配置导入验证
-/// - CLI 工具的严格模式
-/// - 配置文件错误诊断
+/// This function is reserved for future strict validation scenarios; the current runtime uses the
+/// lenient `parse_env_file`. It can be used for:
+/// - Validating config imports
+/// - Strict mode in CLI tools
+/// - Diagnosing config file errors
 ///
-/// 已有完整的测试覆盖，可直接使用。
+/// It already has full test coverage and can be used directly.
 #[allow(dead_code)]
 pub fn parse_env_file_strict(content: &str) -> Result<HashMap<String, String>, AppError> {
     let mut map = HashMap::new();
 
     for (line_num, line) in content.lines().enumerate() {
         let line = line.trim();
-        let line_number = line_num + 1; // 行号从 1 开始
+        let line_number = line_num + 1; // Line numbers start at 1
 
-        // 跳过空行和注释
+        // Skip blank lines and comments
         if line.is_empty() || line.starts_with('#') {
             continue;
         }
 
-        // 检查是否包含 =
+        // Check whether it contains =
         if !line.contains('=') {
             return Err(AppError::localized(
                 "gemini.env.parse_error.no_equals",
@@ -92,12 +92,12 @@ pub fn parse_env_file_strict(content: &str) -> Result<HashMap<String, String>, A
             ));
         }
 
-        // 解析 KEY=VALUE
+        // Parse KEY=VALUE
         if let Some((key, value)) = line.split_once('=') {
             let key = key.trim();
             let value = value.trim();
 
-            // 验证 key 不为空
+            // Check that the key is not empty
             if key.is_empty() {
                 return Err(AppError::localized(
                     "gemini.env.parse_error.empty_key",
@@ -106,7 +106,7 @@ pub fn parse_env_file_strict(content: &str) -> Result<HashMap<String, String>, A
                 ));
             }
 
-            // 验证 key 只包含字母、数字和下划线
+            // Check that the key contains only letters, digits and underscores
             if !key.chars().all(|c| c.is_alphanumeric() || c == '_') {
                 return Err(AppError::localized(
                     "gemini.env.parse_error.invalid_key",
@@ -122,7 +122,7 @@ pub fn parse_env_file_strict(content: &str) -> Result<HashMap<String, String>, A
     Ok(map)
 }
 
-/// 读取 Gemini .env 文件
+/// Read the Gemini .env file
 pub fn read_gemini_env() -> Result<HashMap<String, String>, AppError> {
     let path = get_gemini_env_path();
 
@@ -135,17 +135,20 @@ pub fn read_gemini_env() -> Result<HashMap<String, String>, AppError> {
     Ok(parse_env_file(&content))
 }
 
-/// 从 .env 原文中按「键名 + 值」双匹配删除若干行，其余内容逐字保留
+/// Remove lines from the raw .env text that match both "key name + value"; everything else is kept
+/// verbatim
 ///
-/// 不走 `parse_env_file` → `serialize_env_file` 的往返：那对函数会丢掉注释、空行、
-/// 无法识别的行和重复定义，并按键名重排整个文件。全量投影时这无所谓（本来就要重写
-/// 整份），但用来做**定向**清理就等于顺手把用户手写的东西一起删了。
+/// It does not round-trip through `parse_env_file` → `serialize_env_file`: that pair drops
+/// comments, blank lines, unrecognized lines and duplicate definitions, and reorders the whole
+/// file by key name. For a full projection this does not matter (the whole file is rewritten
+/// anyway), but using it for **targeted** cleanup would also delete what the user wrote by hand.
 ///
-/// 按值匹配而非按键名：只清掉扩散出去的那一份，用户自己写的同名不同值的行保留。
-/// 同一个键有重复定义时也只删命中的那条，被它遮住的上一条会重新生效——这正是想要的
-/// 结果，因为遮住它的恰恰是泄漏值。
+/// Match by value rather than by key name: only the leaked copy is removed, and lines the user
+/// wrote with the same name but a different value are kept. When a key is defined more than once,
+/// only the matching one is deleted, and the earlier one it shadowed takes effect again. That is
+/// exactly the wanted result, because what shadowed it was the leaked value.
 ///
-/// 返回 `None` 表示没有任何一行命中，调用方据此跳过写盘。
+/// Returns `None` if no line matched, so the caller can skip writing to disk.
 pub fn remove_env_entries_preserving_layout(
     content: &str,
     doomed: &HashMap<String, String>,
@@ -173,7 +176,8 @@ pub fn remove_env_entries_preserving_layout(
     removed.then(|| kept.join("\n"))
 }
 
-/// 从 `~/.gemini/.env` 中定向删除「键=值」完全匹配的行，返回是否真的改了文件
+/// Remove lines that exactly match "key=value" from `~/.gemini/.env`, returning whether the file
+/// was actually changed
 pub fn remove_gemini_env_entries(doomed: &HashMap<String, String>) -> Result<bool, AppError> {
     let path = get_gemini_env_path();
     if !path.exists() {
@@ -190,18 +194,19 @@ pub fn remove_gemini_env_entries(doomed: &HashMap<String, String>) -> Result<boo
     }
 }
 
-/// 写入 Gemini .env 文件（原子操作，内容逐字落盘）
+/// Write the Gemini .env file (atomic, content written to disk verbatim)
 ///
-/// 与 `write_gemini_env_atomic` 共用目录/文件权限处理，区别只在于内容不经
-/// `serialize_env_file` 归一化——供保序的定向删除使用。
+/// Shares directory/file permission handling with `write_gemini_env_atomic`; the only difference
+/// is that the content is not normalized by `serialize_env_file`. Used by the order-preserving
+/// targeted removal.
 pub fn write_gemini_env_text_atomic(content: &str) -> Result<(), AppError> {
     let path = get_gemini_env_path();
 
-    // 确保目录存在
+    // Make sure the directory exists
     if let Some(parent) = path.parent() {
         fs::create_dir_all(parent).map_err(|e| AppError::io(parent, e))?;
 
-        // 设置目录权限为 700（仅所有者可读写执行）
+        // Set directory permissions to 700 (owner read, write and execute only)
         #[cfg(unix)]
         {
             use std::os::unix::fs::PermissionsExt;
@@ -215,7 +220,7 @@ pub fn write_gemini_env_text_atomic(content: &str) -> Result<(), AppError> {
 
     write_text_file(&path, content)?;
 
-    // 设置文件权限为 600（仅所有者可读写）
+    // Set file permissions to 600 (owner read and write only)
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
@@ -229,7 +234,7 @@ pub fn write_gemini_env_text_atomic(content: &str) -> Result<(), AppError> {
     Ok(())
 }
 
-/// 从 .env 格式转换为 Provider.settings_config (JSON Value)
+/// Convert from .env format to Provider.settings_config (JSON Value)
 pub fn env_to_json(env_map: &HashMap<String, String>) -> Value {
     let mut json_map = serde_json::Map::new();
 
@@ -240,7 +245,7 @@ pub fn env_to_json(env_map: &HashMap<String, String>) -> Value {
     serde_json::json!({ "env": json_map })
 }
 
-/// 从 Provider.settings_config (JSON Value) 提取 .env 格式
+/// Extract the .env format from Provider.settings_config (JSON Value)
 pub fn json_to_env(settings: &Value) -> Result<HashMap<String, String>, AppError> {
     let mut env_map = HashMap::new();
 
@@ -255,15 +260,15 @@ pub fn json_to_env(settings: &Value) -> Result<HashMap<String, String>, AppError
     Ok(env_map)
 }
 
-/// 验证 Gemini 配置的基本结构
+/// Validate the basic structure of a Gemini config
 ///
-/// 此函数只验证配置的基本格式，不强制要求 GEMINI_API_KEY。
-/// 这允许用户先创建供应商配置，稍后再填写 API Key。
+/// This function only validates the basic format and does not require GEMINI_API_KEY. This lets
+/// users create the provider config first and fill in the API Key later.
 ///
-/// API Key 的验证会在切换供应商时进行（通过 `validate_gemini_settings_strict`）。
+/// The API Key is validated when switching providers (via `validate_gemini_settings_strict`).
 pub fn validate_gemini_settings(settings: &Value) -> Result<(), AppError> {
-    // 只验证基本结构，不强制要求 GEMINI_API_KEY
-    // 如果有 env 字段，验证它是一个对象
+    // Only validate the basic structure, GEMINI_API_KEY is not required. If there is an env
+    // field, check that it is an object
     if let Some(env) = settings.get("env") {
         if !env.is_object() {
             return Err(AppError::localized(
@@ -274,7 +279,7 @@ pub fn validate_gemini_settings(settings: &Value) -> Result<(), AppError> {
         }
     }
 
-    // 如果有 config 字段，验证它是对象或 null
+    // If there is a config field, check that it is an object or null
     if let Some(config) = settings.get("config") {
         if !(config.is_object() || config.is_null()) {
             return Err(AppError::localized(
@@ -288,23 +293,24 @@ pub fn validate_gemini_settings(settings: &Value) -> Result<(), AppError> {
     Ok(())
 }
 
-/// 严格验证 Gemini 配置（要求必需字段）
+/// Strictly validate a Gemini config (requires the mandatory fields)
 ///
-/// 此函数在切换供应商时使用，确保配置包含所有必需的字段。
-/// 对于需要 API Key 的供应商（如 PackyCode），会验证 GEMINI_API_KEY 字段。
+/// Used when switching providers, to make sure the config contains all required fields. For
+/// providers that need an API Key (such as PackyCode), the GEMINI_API_KEY field is validated.
 pub fn validate_gemini_settings_strict(settings: &Value) -> Result<(), AppError> {
-    // 先做基础格式验证（包含 env/config 类型）
+    // Run the basic format validation first (including env/config types)
     validate_gemini_settings(settings)?;
 
     let env_map = json_to_env(settings)?;
 
-    // 如果 env 为空，表示使用 OAuth（如 Google 官方），跳过验证
+    // An empty env means OAuth is used (such as Google official), so skip validation
     if env_map.is_empty() {
         return Ok(());
     }
 
-    // 如果 env 不为空，要有凭据：GEMINI_API_KEY，或者 Vertex 的 GOOGLE_API_KEY /
-    // GOOGLE_GENAI_USE_VERTEXAI（服务账号凭据走 GOOGLE_APPLICATION_CREDENTIALS 或 ADC）。
+    // A non-empty env must have credentials: GEMINI_API_KEY, or Vertex's GOOGLE_API_KEY /
+    // GOOGLE_GENAI_USE_VERTEXAI (service account credentials go through
+    // GOOGLE_APPLICATION_CREDENTIALS or ADC).
     if ![
         "GEMINI_API_KEY",
         "GOOGLE_API_KEY",
@@ -323,9 +329,9 @@ pub fn validate_gemini_settings_strict(settings: &Value) -> Result<(), AppError>
     Ok(())
 }
 
-/// 获取 Gemini settings.json 文件路径
+/// Get the Gemini settings.json file path
 ///
-/// 返回路径：`~/.gemini/settings.json`（与 `.env` 文件同级）
+/// Returns the path `~/.gemini/settings.json` (next to the `.env` file)
 pub fn get_gemini_settings_path() -> PathBuf {
     get_gemini_dir().join("settings.json")
 }
@@ -375,7 +381,7 @@ GEMINI_MODEL=gemini-3.5-flash
 
     #[test]
     fn test_parse_env_file_strict_success() {
-        // 测试严格模式下正常解析
+        // Test normal parsing in strict mode
         let content = r#"
 # Comment line
 GOOGLE_GEMINI_BASE_URL=https://example.com
@@ -403,7 +409,7 @@ GEMINI_MODEL=gemini-3.5-flash
 
     #[test]
     fn test_parse_env_file_strict_missing_equals() {
-        // 测试严格模式下检测缺少 = 的行
+        // Test that strict mode detects a line missing =
         let content = "GOOGLE_GEMINI_BASE_URL=https://example.com
 INVALID_LINE_WITHOUT_EQUALS
 GEMINI_API_KEY=sk-test123";
@@ -419,7 +425,7 @@ GEMINI_API_KEY=sk-test123";
 
     #[test]
     fn test_parse_env_file_strict_empty_key() {
-        // 测试严格模式下检测空 key
+        // Test that strict mode detects an empty key
         let content = "GOOGLE_GEMINI_BASE_URL=https://example.com
 =value_without_key
 GEMINI_API_KEY=sk-test123";
@@ -435,7 +441,7 @@ GEMINI_API_KEY=sk-test123";
 
     #[test]
     fn test_parse_env_file_strict_invalid_key_characters() {
-        // 测试严格模式下检测无效字符（如空格、特殊符号）
+        // Test that strict mode detects invalid characters (such as spaces and special symbols)
         let content = "GOOGLE_GEMINI_BASE_URL=https://example.com
 INVALID KEY WITH SPACES=value
 GEMINI_API_KEY=sk-test123";
@@ -451,24 +457,24 @@ GEMINI_API_KEY=sk-test123";
 
     #[test]
     fn test_parse_env_file_lax_vs_strict() {
-        // 测试宽松模式和严格模式的差异
+        // Test the difference between lenient and strict mode
         let content = "VALID_KEY=value
 INVALID LINE
 KEY_WITH-DASH=value";
 
-        // 宽松模式：跳过无效行，继续解析
+        // Lenient mode: skip invalid lines and keep parsing
         let lax_result = parse_env_file(content);
-        assert_eq!(lax_result.len(), 1); // 只有 VALID_KEY
+        assert_eq!(lax_result.len(), 1); // Only VALID_KEY
         assert_eq!(lax_result.get("VALID_KEY"), Some(&"value".to_string()));
 
-        // 严格模式：遇到无效行立即返回错误
+        // Strict mode: return an error immediately on an invalid line
         let strict_result = parse_env_file_strict(content);
         assert!(strict_result.is_err());
     }
 
     #[test]
     fn test_packycode_settings_structure() {
-        // 验证 Packycode settings.json 的结构正确
+        // Verify that the structure of the Packycode settings.json is correct
         let settings_content = serde_json::json!({
             "security": {
                 "auth": {
@@ -485,7 +491,7 @@ KEY_WITH-DASH=value";
 
     #[test]
     fn test_packycode_settings_merge() {
-        // 测试合并逻辑：应该保留其他字段
+        // Test the merge logic: other fields should be kept
         let mut existing_settings = serde_json::json!({
             "otherField": "should-be-kept",
             "security": {
@@ -496,7 +502,7 @@ KEY_WITH-DASH=value";
             }
         });
 
-        // 模拟更新 selectedType
+        // Simulate updating selectedType
         if let Some(obj) = existing_settings.as_object_mut() {
             let security = obj
                 .entry("security")
@@ -516,7 +522,7 @@ KEY_WITH-DASH=value";
             }
         }
 
-        // 验证所有字段都被保留
+        // Verify that all fields are kept
         assert_eq!(existing_settings["otherField"], "should-be-kept");
         assert_eq!(existing_settings["security"]["otherSetting"], "also-kept");
         assert_eq!(
@@ -531,7 +537,7 @@ KEY_WITH-DASH=value";
 
     #[test]
     fn test_google_oauth_settings_structure() {
-        // 验证 Google OAuth settings.json 的结构正确
+        // Verify that the structure of the Google OAuth settings.json is correct
         let settings_content = serde_json::json!({
             "security": {
                 "auth": {
@@ -548,19 +554,19 @@ KEY_WITH-DASH=value";
 
     #[test]
     fn test_validate_empty_env_for_oauth() {
-        // 测试空 env（Google 官方 OAuth）可以通过基本验证
+        // Test that an empty env (Google official OAuth) passes basic validation
         let settings = serde_json::json!({
             "env": {}
         });
 
         assert!(validate_gemini_settings(&settings).is_ok());
-        // 严格验证也应该通过（空 env 表示 OAuth）
+        // Strict validation should pass too (an empty env means OAuth)
         assert!(validate_gemini_settings_strict(&settings).is_ok());
     }
 
     #[test]
     fn test_validate_env_with_api_key() {
-        // 测试有 API Key 的配置可以通过验证
+        // Test that a config with an API Key passes validation
         let settings = serde_json::json!({
             "env": {
                 "GEMINI_API_KEY": "sk-test123",
@@ -574,22 +580,23 @@ KEY_WITH-DASH=value";
 
     #[test]
     fn test_validate_env_without_api_key_relaxed() {
-        // 测试缺少 API Key 的非空配置在基本验证中可以通过（用户稍后填写）
+        // Test that a non-empty config missing the API Key can pass basic validation (the user
+        // fills it in later)
         let settings = serde_json::json!({
             "env": {
                 "GEMINI_MODEL": "gemini-3.5-flash"
             }
         });
 
-        // 基本验证应该通过（允许稍后填写 API Key）
+        // Basic validation should pass (filling in the API Key later is allowed)
         assert!(validate_gemini_settings(&settings).is_ok());
-        // 严格验证应该失败（切换时要求完整配置）
+        // Strict validation should fail (switching requires a complete config)
         assert!(validate_gemini_settings_strict(&settings).is_err());
     }
 
     #[test]
     fn test_validate_invalid_env_type() {
-        // 测试 env 不是对象时会失败
+        // Test that validation fails when env is not an object
         let settings = serde_json::json!({
             "env": "invalid_string"
         });

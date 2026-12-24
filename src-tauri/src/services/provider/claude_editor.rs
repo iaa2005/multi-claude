@@ -1,12 +1,19 @@
-//! Claude Code 供应商编辑器：底部 JSON 就是「切到这个供应商之后 settings.json 的样子」。
+//! Claude Code provider editor: the JSON at the bottom is "what settings.json looks like after
+//! switching to this provider".
 //!
-//! - 显示：在内存里对当前 live 做一次切换投影，和切换用同一个补丁：关键字段、独有字段
-//!   换成这个供应商的，其余部分是 live 原样。编辑当前的、非当前的、新增的供应商都一样。
-//! - 保存：关键字段、独有字段写回这个供应商的行（行里其余内容原样保留）；其余部分的改动
-//!   是 Claude Code 的全局设置，经引擎写进 live，只改用户动过的键。编辑的是直连模式下的
-//!   当前供应商时，关键字段和独有字段在同一次写入里也换进 live。
-//! - 三方比较：每个改动都带着打开编辑器时的原值。live 里这个键已经被别的程序改成了第三个
-//!   值，就算冲突，由用户选保留哪一边；没改过的键不提交，也就不会覆盖别人的改动。
+//! - Display: do a switch projection on the current live in memory, with the same patch as
+//!   switching: key fields and exclusive fields are replaced with this provider's, and the rest is
+//!   live as is. The same applies whether editing the current provider, a non-current one or
+//!   adding a new one.
+//! - Save: key fields and exclusive fields are written back into this provider's row (the rest of
+//!   the row is kept as is); changes to the remaining part are Claude Code's global settings and
+//!   are written into live through the engine, changing only the keys the user touched. When
+//!   editing the current provider in direct mode, key fields and exclusive fields are also put
+//!   into live in the same write.
+//! - Three-way comparison: every change carries the original value from when the editor was
+//!   opened. If another program has since changed this key in live to a third value, that is a
+//!   conflict and the user chooses which side to keep; unchanged keys are not submitted, so nobody
+//!   else's changes get overwritten.
 
 use std::path::Path;
 
@@ -28,7 +35,8 @@ use crate::store::AppState;
 
 use super::claude_direct;
 
-/// 旧版存在 settings 里的内部字段：从不写进 live，也不算「不随切换生效的字段」。
+/// Internal fields old versions kept in settings: never written into live, and not counted as
+/// "fields that don't take effect on switching" either.
 const INTERNAL_TOP: &[&str] = &[
     "api_format",
     "apiFormat",
@@ -39,35 +47,38 @@ const INTERNAL_TOP: &[&str] = &[
 #[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct EditorView {
-    /// 编辑器里显示的完整配置。
+    /// The full config shown in the editor.
     pub settings: Value,
-    /// 行里保存着、但不随切换生效的字段（值和显示的不同才列出）。
+    /// Fields saved in the row but not taking effect on switching (listed only when the value
+    /// differs from the one shown).
     pub inactive: Vec<InactiveField>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct InactiveField {
-    /// 键路径，比如 `["env", "API_TIMEOUT_MS"]`、`["hooks"]`。
+    /// Key path, such as `["env", "API_TIMEOUT_MS"]` or `["hooks"]`.
     pub path: Vec<String>,
     pub value: Value,
 }
 
-/// live 里的键在编辑期间被别的程序改过时怎么办。
+/// What to do when a key in live was changed by another program during editing.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum ConflictPolicy {
-    /// 报冲突，什么都不写。
+    /// Report a conflict and write nothing.
     #[default]
     Refuse,
-    /// 用编辑器里的值覆盖。
+    /// Overwrite with the value from the editor.
     KeepMine,
-    /// 冲突的键保留外部的值，其余改动照常写。
+    /// Conflicting keys keep the external value; the other changes are written as usual.
     KeepTheirs,
 }
 
 impl ConflictPolicy {
-    /// 三方比较：`conflict` 给出冲突改动的显示名（live 里现在的值既不是打开编辑器时的，
-    /// 也不是要写的）。有冲突时按策略整体拒绝、跳过冲突的改动或照写；返回要写的改动。
+    /// Three-way comparison: `conflict` gives the display name of a conflicting change (the
+    /// current value in live is neither the one from when the editor was opened nor the one to be
+    /// written). On conflict, according to the policy, reject as a whole, skip the conflicting
+    /// changes or write anyway; returns the changes to write.
     pub(crate) fn resolve<'c, C>(
         self,
         path: &Path,
@@ -95,21 +106,25 @@ impl ConflictPolicy {
     }
 }
 
-/// 编辑器保存时随供应商一起提交的上下文。
+/// Context submitted along with the provider when the editor saves.
 #[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct EditorSave {
-    /// 打开编辑器时显示的完整配置（新增对话框里是还没套预设的 live）。
+    /// The full config shown when the editor was opened (in the add dialog, live without the
+    /// preset applied yet).
     pub base: Value,
-    /// 新增对话框（Codex、Gemini CLI、Grok Build）：投影成 `base` 的那份草稿（预设或模板）。
-    /// 显示里有、草稿里没有的独有字段是从 live 带进来的，不归新供应商。
+    /// Add dialog (Codex, Gemini CLI, Grok Build): the draft (preset or template) projected into
+    /// `base`.
+    /// Exclusive fields present in the display but not in the draft were brought in from live and
+    /// don't belong to the new provider.
     #[serde(default)]
     pub draft: Option<Value>,
     #[serde(default)]
     pub on_conflict: ConflictPolicy,
 }
 
-/// 编辑器显示的内容。`settings_config` 是这个供应商的行（新增时是空对象）。
+/// Content shown by the editor. `settings_config` is this provider's row (an empty object when
+/// adding).
 pub fn view(state: &AppState, settings_config: &Value) -> Result<EditorView, AppError> {
     let file = claude_direct::settings_file();
     let pre = read_current(&file.path)?;
@@ -127,7 +142,8 @@ pub fn view(state: &AppState, settings_config: &Value) -> Result<EditorView, App
     })
 }
 
-/// live 里的独有字段是谁带进来的：接上代理时是代理契约，否则是直连指针指向的供应商。
+/// Who brought in the exclusive fields in live: the proxy contract when attached to the proxy,
+/// otherwise the provider the direct pointer points to.
 fn live_exclusive_owner(state: &AppState) -> Result<Option<ClaudeProjection>, AppError> {
     let mode = crate::mode::current::mode_state(&AppType::Claude);
     if mode.attached {
@@ -176,23 +192,24 @@ fn inactive_fields(row: &Value, display: &Value) -> Vec<InactiveField> {
     fields
 }
 
-/// 编辑器里对 JSON 全局设置的一处改动。
+/// One change to the JSON global settings in the editor.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct JsonChange {
     pub path: KeyPath,
-    /// 打开编辑器时的值；`None` 表示当时没有这个键。
+    /// Value when the editor was opened; `None` means the key didn't exist then.
     pub before: Option<Value>,
-    /// 保存的值；`None` 表示删掉。
+    /// Value saved; `None` means delete.
     pub after: Option<Value>,
 }
 
 impl JsonChange {
-    /// live 里这个位置现在是 `now`：既不是打开编辑器时的值，也不是要写的值。
+    /// This position in live is now `now`: neither the value from when the editor was opened nor
+    /// the value to be written.
     pub(crate) fn conflicts_with(&self, now: Option<&Value>) -> Option<String> {
         (now != self.before.as_ref() && now != self.after.as_ref()).then(|| self.path.to_string())
     }
 
-    /// 把要写的改动收成一个补丁。
+    /// Gather the changes to write into one patch.
     pub(crate) fn patch(changes: &[&Self]) -> JsonPatch {
         let mut patch = JsonPatch::default();
         for change in changes {
@@ -205,19 +222,23 @@ impl JsonChange {
     }
 }
 
-/// 一次编辑器保存：存进行的内容，和要写进 live 的全局改动。
+/// One editor save: the content to store in the row, and the global changes to write into live.
 #[derive(Debug, Clone)]
 pub(crate) struct EditorPlan {
     pub row_settings: Value,
     changes: Vec<JsonChange>,
 }
 
-/// 把编辑器里的完整配置拆开：关键字段、独有字段换进 `stored_row`（新增时为 `None`），
-/// 其余部分和 `base` 比，得出用户改过的全局设置。
+/// Split the full config in the editor: key fields and exclusive fields go into `stored_row`
+/// (`None` when adding), and the rest is compared with `base` to get the global settings the user
+/// changed.
 ///
-/// 显示里有、行里没有的独有字段是从 live 带进来的（用户自己写的，或者上一家留下、值被
-/// 改过的），不归这个供应商：用户没动就不收进行，否则切走时会把用户自己的设置删掉；用户
-/// 删了就从 live 删。新增对话框的 `base` 是还没套预设的 live，预设带的独有字段不在里面。
+/// Exclusive fields present in the display but not in the row were brought in from live (written
+/// by the user themselves, or left by the previous provider with the value since changed) and
+/// don't belong to this provider: if the user didn't touch them they aren't collected into the
+/// row, otherwise switching away would delete the user's own settings; if the user deleted them
+/// they are deleted from live. The add dialog's `base` is live without the preset applied, so
+/// exclusive fields that come with the preset are not in it.
 pub(crate) fn plan_save(
     stored_row: Option<&Value>,
     edited: &Value,
@@ -262,8 +283,9 @@ pub(crate) fn plan_save(
     })
 }
 
-/// `removed_from_live`：用户删掉的、从 live 带进来的独有字段，从 live 删。其余独有字段
-/// 归供应商行，不算全局改动。
+/// `removed_from_live`: exclusive fields brought in from live that the user deleted, to be deleted
+/// from live. The other exclusive fields belong to the provider row and don't count as global
+/// changes.
 fn global_changes(base: &Value, edited: &Value, removed_from_live: &[String]) -> Vec<JsonChange> {
     let top = |doc: &Value| doc.as_object().cloned().unwrap_or_default();
     let env = |doc: &Value| {
@@ -295,7 +317,8 @@ fn global_changes(base: &Value, edited: &Value, removed_from_live: &[String]) ->
     changes
 }
 
-/// 同一层里改过的键：先按原有顺序，新加的键按编辑器里的顺序排在后面。
+/// Keys changed at the same level: first in their original order, with newly added keys following
+/// in the order they appear in the editor.
 fn diff_level(
     parent: &KeyPath,
     before: &Map<String, Value>,
@@ -338,16 +361,17 @@ impl LivePatch for EditorPatch<'_> {
     }
 }
 
-/// 要不要在同一次写入里把关键字段也换进 live。
+/// Whether to also put the key fields into live in the same write.
 pub(crate) struct KeyFieldWrite<'a> {
-    /// live 现在对应的那一版行（编辑前的行；新增第一个供应商时为 `None`）。
+    /// The version of the row live currently corresponds to (the row before editing; `None` when
+    /// adding the first provider).
     pub prev: Option<&'a Provider>,
     pub target: &'a Provider,
-    /// 同时把当前供应商改成 `target`（新增第一个供应商）。
+    /// Also change the current provider to `target` (adding the first provider).
     pub set_pointer: bool,
 }
 
-/// 把编辑器保存的改动写进 live。没有要写的就什么都不做。
+/// Write the changes saved by the editor into live. Do nothing when there is nothing to write.
 pub(crate) fn write_live(
     db: &Database,
     plan: &EditorPlan,
@@ -376,7 +400,8 @@ pub(crate) fn write_live(
         key_fields: key_patch,
     };
 
-    // 关键字段的补丁是按调用方读到的行算的：先补完上一次的操作。
+    // The key field patch is computed from the row the caller read: complete the previous
+    // operation first.
     AppWrite::begin(db, AppType::Claude.as_str())?.run(
         if pointer.is_some() {
             op::SWITCH
@@ -491,7 +516,8 @@ mod tests {
                 after: Some(json!("mine")),
             },
         ];
-        // 窗口打开时 x=1，Claude Code 随后改成了 3；用户在旧窗口里改成 2。
+        // x=1 when the window was opened, Claude Code then changed it to 3; the user changed it
+        // to 2 in the old window.
         let live = json!({ "x": 3, "z": true });
         match apply(&changes, ConflictPolicy::Refuse, &live) {
             Err(LiveWriteError::EditConflict { keys, .. }) => assert_eq!(keys, vec!["x"]),
@@ -505,7 +531,7 @@ mod tests {
             apply(&changes, ConflictPolicy::KeepTheirs, &live).unwrap(),
             json!({ "x": 3, "z": true, "y": "mine" })
         );
-        // 外部已经改成了同样的值：不算冲突。
+        // The external side has already changed it to the same value: not a conflict.
         assert_eq!(
             apply(&changes, ConflictPolicy::Refuse, &json!({ "x": 2 })).unwrap(),
             json!({ "x": 2, "y": "mine" })

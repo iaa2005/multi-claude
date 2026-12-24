@@ -7,7 +7,7 @@ import { GlyphCell } from "./rowStyles";
 import { SessionMarkdown } from "./SessionMarkdown";
 import type { NoteStep } from "./turns";
 
-/** 超过 3 行或 240 字才折叠（规则 10） */
+/** Collapse only beyond 3 lines or 240 characters (rule 10) */
 const isLongNote = (text: string) =>
   text.length > 240 || text.split("\n").length > 3;
 
@@ -17,7 +17,7 @@ export interface SessionNoteRowProps {
   onToggle: (id: string, expanded: boolean) => void;
 }
 
-/** 过程中的助手说明：小字次级色 Markdown，默认前 3 行，点开全文 */
+/** In-process assistant explanation: small secondary-color Markdown, first 3 lines by default, click for the full text */
 export const SessionNoteRow = memo(function SessionNoteRow({
   step,
   expanded,

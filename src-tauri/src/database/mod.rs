@@ -1,21 +1,21 @@
-//! 数据库模块 - SQLite 数据持久化
+//! Database module - SQLite data persistence
 //!
-//! 此模块提供应用的核心数据存储功能，包括：
-//! - 供应商配置管理
-//! - MCP 服务器配置
-//! - 提示词管理
-//! - Skills 管理
-//! - 通用设置存储
+//! This module provides the app's core data storage features, including:
+//! - Provider configuration management
+//! - MCP server configuration
+//! - Prompt management
+//! - Skills management
+//! - General settings storage
 //!
-//! ## 架构设计
+//! ## Architecture
 //!
 //! ```text
 //! database/
-//! ├── mod.rs        - Database 结构体 + 初始化
-//! ├── schema.rs     - 表结构定义 + Schema 迁移
-//! ├── backup.rs     - SQL 导入导出 + 快照备份
-//! ├── migration.rs  - JSON → SQLite 数据迁移
-//! └── dao/          - 数据访问对象
+//! ├── mod.rs        - Database struct + initialization
+//! ├── schema.rs     - table definitions + schema migrations
+//! ├── backup.rs     - SQL import/export + snapshot backups
+//! ├── migration.rs  - JSON → SQLite data migration
+//! └── dao/          - data access objects
 //!     ├── providers.rs
 //!     ├── mcp.rs
 //!     ├── prompts.rs
@@ -32,12 +32,13 @@ mod schema;
 #[cfg(test)]
 mod tests;
 
-// DAO 类型导出供外部使用
+// Export DAO types for external use
 pub use dao::custom_icons::{CustomIconEntry, CUSTOM_ICONS_KEY};
-/// 本地代理的默认端口。
+/// Default port of the local proxy.
 ///
-/// 不用上游的 15721：那是官方 CC Switch 的默认值，两个应用同时跑会抢同一个端口。schema.rs
-/// 里的 `DEFAULT` 字面量必须跟这里一致（那里写的是 SQL 文本，取不到这个常量）。
+/// Not upstream's 15721: that is the default of the official CC Switch, and running both apps at
+/// once would make them fight over the same port. The `DEFAULT` literals in schema.rs must match
+/// this (what is written there is SQL text, which cannot reference this constant).
 pub const DEFAULT_PROXY_PORT: u16 = 15723;
 pub(crate) use dao::providers_seed::{
     is_official_seed_id, CLAUDE_DESKTOP_OFFICIAL_PROVIDER_ID, CLAUDE_SCIENCE_OFFICIAL_PROVIDER_ID,
@@ -53,19 +54,20 @@ use rusqlite::{hooks::Action, Connection};
 use serde::Serialize;
 use std::sync::Mutex;
 
-// DAO 方法通过 impl Database 提供，无需额外导出
+// DAO methods are provided through impl Database, so no extra export is needed
 
-/// 当前 Schema 版本号
-/// 每次修改表结构时递增，并在 schema.rs 中添加相应的迁移逻辑
+/// Current schema version number
+/// Increment it every time the table structure changes, and add the corresponding migration logic
+/// in schema.rs
 pub(crate) const SCHEMA_VERSION: i32 = 20;
 
-/// 安全地序列化 JSON，避免 unwrap panic
+/// Serialize JSON safely, avoiding an unwrap panic
 pub(crate) fn to_json_string<T: Serialize>(value: &T) -> Result<String, AppError> {
     serde_json::to_string(value)
         .map_err(|e| AppError::Config(format!("JSON serialization failed: {e}")))
 }
 
-/// 安全地获取 Mutex 锁，避免 unwrap panic
+/// Acquire the Mutex lock safely, avoiding an unwrap panic
 macro_rules! lock_conn {
     ($mutex:expr) => {
         $mutex
@@ -74,16 +76,16 @@ macro_rules! lock_conn {
     };
 }
 
-// 导出宏供子模块使用
+// Export the macro for use by submodules
 pub(crate) use lock_conn;
 
-/// 数据库连接封装
+/// Database connection wrapper
 ///
-/// 使用 Mutex 包装 Connection 以支持在多线程环境（如 Tauri State）中共享。
-/// rusqlite::Connection 本身不是 Sync 的，因此需要这层包装。
+/// The Connection is wrapped in a Mutex so that it can be shared in multithreaded environments
+/// (such as Tauri State). rusqlite::Connection itself is not Sync, hence this layer of wrapping.
 pub struct Database {
     pub(crate) conn: Mutex<Connection>,
-    /// 请求日志总数缓存，见 `services::usage_stats::LogCountCache`
+    /// Cache of the total request log count, see `services::usage_stats::LogCountCache`
     pub(crate) log_count_cache: Mutex<Option<crate::services::usage_stats::LogCountCache>>,
 }
 
@@ -100,21 +102,21 @@ fn register_db_change_hook(conn: &Connection) {
 }
 
 impl Database {
-    /// 初始化数据库连接并创建表
+    /// Initialize the database connection and create the tables
     ///
-    /// 数据库文件位于 `~/.cc-switch/cc-switch.db`
+    /// The database file is located at `~/.cc-switch/cc-switch.db`
     pub fn init() -> Result<Self, AppError> {
         let db_path = get_app_config_dir().join("cc-switch.db");
         let db_exists = db_path.exists();
 
-        // 确保父目录存在
+        // Make sure the parent directory exists
         if let Some(parent) = db_path.parent() {
             std::fs::create_dir_all(parent).map_err(|e| AppError::io(parent, e))?;
         }
 
         let conn = Connection::open(&db_path).map_err(|e| AppError::Database(e.to_string()))?;
 
-        // 启用外键约束
+        // Enable foreign key constraints
         conn.execute("PRAGMA foreign_keys = ON;", [])
             .map_err(|e| AppError::Database(e.to_string()))?;
         if !db_exists {
@@ -173,11 +175,13 @@ impl Database {
         Ok(db)
     }
 
-    /// 读取磁盘上数据库的 `user_version`；仅当它比应用支持的 [`SCHEMA_VERSION`]
-    /// 更新时返回 `Some(version)`。
+    /// Read the `user_version` of the database on disk; returns `Some(version)` only when it is
+    /// newer than the [`SCHEMA_VERSION`] the app supports.
     ///
-    /// 用于初始化失败后判断是否为「数据库版本过新（应用过旧，需升级应用）」的可恢复
-    /// 场景——此时不应反复弹出无效的重试对话框，而应引导用户在应用内升级。
+    /// Used after an initialization failure to determine whether this is the recoverable case of
+    /// "database version too new (the app is too old and needs upgrading)": in that case a useless
+    /// retry dialog should not keep popping up; instead the user should be guided to upgrade
+    /// within the app.
     pub fn stored_user_version_exceeds_supported(
         db_path: &std::path::Path,
     ) -> Result<Option<i32>, AppError> {
@@ -189,11 +193,11 @@ impl Database {
         Ok((version > SCHEMA_VERSION).then_some(version))
     }
 
-    /// 创建内存数据库（用于测试）
+    /// Create an in-memory database (for tests)
     pub fn memory() -> Result<Self, AppError> {
         let conn = Connection::open_in_memory().map_err(|e| AppError::Database(e.to_string()))?;
 
-        // 启用外键约束
+        // Enable foreign key constraints
         conn.execute("PRAGMA foreign_keys = ON;", [])
             .map_err(|e| AppError::Database(e.to_string()))?;
         conn.execute("PRAGMA auto_vacuum = INCREMENTAL;", [])
@@ -215,8 +219,9 @@ impl Database {
             .map_err(|e| AppError::Database(format!("读取 auto_vacuum 失败: {e}")))
     }
 
-    /// 回收全部空闲页。`PRAGMA incremental_vacuum` 每释放一页产出一行结果，
-    /// 必须把结果读完才会回收完；`execute_batch` 只 step 一次，只能回收 1 页。
+    /// Reclaim all free pages. `PRAGMA incremental_vacuum` produces one result row for each page
+    /// it frees, and the results must be read to the end for reclamation to complete;
+    /// `execute_batch` steps only once and can reclaim only 1 page.
     pub(crate) fn incremental_vacuum_on_conn(conn: &Connection) -> Result<(), AppError> {
         let mut stmt = conn
             .prepare("PRAGMA incremental_vacuum;")
@@ -300,7 +305,7 @@ impl Database {
         Ok(rebuilt)
     }
 
-    /// 检查 MCP 服务器表是否为空
+    /// Check whether the MCP server table is empty
     pub fn is_mcp_table_empty(&self) -> Result<bool, AppError> {
         let conn = lock_conn!(self.conn);
         let count: i64 = conn
@@ -309,7 +314,7 @@ impl Database {
         Ok(count == 0)
     }
 
-    /// 检查提示词表是否为空
+    /// Check whether the prompt table is empty
     pub fn is_prompts_table_empty(&self) -> Result<bool, AppError> {
         let conn = lock_conn!(self.conn);
         let count: i64 = conn

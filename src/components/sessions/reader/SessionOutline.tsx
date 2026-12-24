@@ -8,16 +8,17 @@ import { SessionAgentAvatar } from "./SessionAgentAvatar";
 import { isFailureStep } from "./toolSummary";
 import type { SessionTurn } from "./turns";
 
-/** 目录里每条最多显示的字数：再多也只是两行截断，没必要整段传给 DOM */
+/** Maximum characters shown per outline entry: more is only truncated to two lines anyway, so there is no need to pass the whole segment to the DOM */
 const SNIPPET_CHARS = 160;
 
-/** 去掉 Markdown 记号，只留可读文字作目录摘要 */
+/** Strip Markdown markers, keeping only readable text as the outline summary */
 const toSnippet = (text: string) =>
   text
     .replace(/```[\s\S]*?```/g, " ")
     .replace(/!\[[^\]]*\]\([^)]*\)/g, " ")
     .replace(/\[([^\]]*)\]\([^)]*\)/g, "$1")
-    // 只去掉 Markdown 记号；_ 和 - 常在标识符里（tokio_util、foo-bar），保留
+    // Only strip Markdown markers; _ and - often appear in identifiers
+    // (tokio_util, foo-bar), so keep them
     .replace(/[#>*`~|]+/g, " ")
     .replace(/\s+/g, " ")
     .trim()
@@ -33,15 +34,18 @@ interface OutlineEntry {
 
 export interface SessionOutlineProps {
   turns: SessionTurn[];
-  /** 正文当前停在哪一轮（turns 下标），高亮并滚到可见 */
+  /** The turn the body is currently on (index into turns), highlighted and scrolled into view */
   activeTurn: number;
   onJumpQuestion: (turn: SessionTurn) => void;
   onJumpReply: (turn: SessionTurn) => void;
 }
 
 /**
- * 右侧对话目录：每轮拆成「你」和 Agent 两条，和正文一样人靠右、Agent 靠左，
- * 一眼分清谁说了什么；点哪条跳到正文对应位置，滚动正文时跟着高亮当前轮。
+ * Conversation outline on the right: each turn is split into two entries, "你"
+ * (You) and the Agent, with people on the right and the Agent on the left as in
+ * the body, so who said what is clear at a glance; clicking one jumps to the
+ * matching place in the body, and scrolling the body highlights the current
+ * turn along the way.
  */
 export const SessionOutline = memo(function SessionOutline({
   turns,
@@ -56,7 +60,8 @@ export const SessionOutline = memo(function SessionOutline({
   const entries = useMemo<OutlineEntry[]>(
     () =>
       turns
-        // 只有事件（模型切换、压缩等）、没有提问也没有 Agent 输出的轮不进目录
+        // Turns with only events (model switch, compaction, etc.), with no
+        // question and no Agent output, don't enter the outline
         .filter(
           (turn) =>
             turn.question ||
@@ -74,7 +79,8 @@ export const SessionOutline = memo(function SessionOutline({
     [turns],
   );
 
-  // 正文滚到别的轮时，把目录里对应的条目滚进视野；只滚目录自己，不带动外层容器
+  // When the body scrolls to another turn, scroll the matching outline entry
+  // into view; only scroll the outline itself, without moving outer containers
   useEffect(() => {
     const list = listRef.current;
     const item = list?.querySelector<HTMLElement>(
@@ -136,7 +142,7 @@ export const SessionOutline = memo(function SessionOutline({
                       ? ` · ${formatMessageTime(entry.turn.question.ts)}`
                       : ""}
                   </span>
-                  {/* 人的输入：靠右的小气泡，和正文提问同色 */}
+                  {/* Human input: a small bubble on the right, same color as the questions in the body */}
                   <span
                     className="line-clamp-2 max-w-[200px] break-words rounded-[10px] rounded-se-[3px] px-2 py-1 text-start text-caption text-fg-1 transition-[filter] group-hover/outline:brightness-110"
                     style={{
@@ -154,7 +160,7 @@ export const SessionOutline = memo(function SessionOutline({
                 onClick={() => onJumpReply(entry.turn)}
                 className="group/outline flex min-w-0 items-start gap-1.5 rounded-control text-start focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
               >
-                {/* AI 的输出：靠左，带 Agent 头像，正文不加底色 */}
+                {/* AI output: on the left, with the Agent avatar, no background on the body */}
                 <span className="mt-0.5 origin-top-left scale-[0.72]">
                   <SessionAgentAvatar />
                 </span>

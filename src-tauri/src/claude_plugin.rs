@@ -7,7 +7,7 @@ const CLAUDE_DIR: &str = ".claude";
 const CLAUDE_CONFIG_FILE: &str = "config.json";
 
 fn claude_dir() -> Result<PathBuf, AppError> {
-    // 优先使用设置中的覆盖目录
+    // Prefer the override directory from the settings
     if let Some(dir) = crate::settings::get_claude_override_dir() {
         return Ok(dir);
     }
@@ -49,11 +49,11 @@ fn is_managed_config(content: &str) -> bool {
 }
 
 pub fn write_claude_config() -> Result<bool, AppError> {
-    // 增量写入：仅设置 primaryApiKey = "any"，保留其它字段
+    // Incremental write: only set primaryApiKey = "any", keeping other fields
     let path = claude_config_path()?;
     ensure_claude_dir_exists()?;
 
-    // 尝试读取并解析为对象
+    // Try to read and parse as an object
     let mut obj = match read_claude_config()? {
         Some(existing) => match serde_json::from_str::<serde_json::Value>(&existing) {
             Ok(serde_json::Value::Object(map)) => serde_json::Value::Object(map),

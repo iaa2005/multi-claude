@@ -19,15 +19,17 @@ import {
 } from "./toolSummary";
 
 /**
- * 会话阅读页的 turn 结构与虚拟列表行模型。
+ * Turn structure of the session reader page and the virtual list row model.
  *
- * 纯函数：SessionMessage[] → SessionTurn[]（提问 → 执行过程步骤 → 最终回复）
- * → ReaderRow[]（交给 useVirtualizer）。折叠规则全部在这里表达，组件只按行渲染。
+ * Pure functions: SessionMessage[] → SessionTurn[] (question → execution
+ * process steps → final reply) → ReaderRow[] (handed to useVirtualizer). All
+ * collapse rules are expressed here; the components only render by rows.
  */
 
-// ─── turn 结构 ────────────────────────────────────────────────────────────
+// ─── turn structure
+// ────────────────────────────────────────────────────────────
 
-/** OpenCode step-finish 的 tokens / 费用，并入该段最后一步（或最终回复）的元信息 */
+/** tokens / cost of OpenCode step-finish, merged into the meta of the last step of that segment (or the final reply) */
 export interface StepCost {
   tokens?: number;
   costUsd?: number;
@@ -35,20 +37,20 @@ export interface StepCost {
 }
 
 interface StepBase {
-  /** 稳定 key：展开状态、搜索命中、虚拟列表行 key 都用它 */
+  /** Stable key: used for expansion state, search hits and virtual list row keys */
   id: string;
   cost?: StepCost;
 }
 
 export interface ToolStep extends StepBase {
   kind: "tool";
-  /** 调用所在消息；孤儿结果为结果所在消息 */
+  /** The message containing the call; for orphan results, the message containing the result */
   messageIndex: number;
-  /** 缺省表示无配对的结果（Grok Build 之类），显示为通用「工具输出」 */
+  /** Absent means an unpaired result (Grok Build and the like), shown as a generic "工具输出" (Tool output) */
   call?: ToolCallBlock;
   result?: ToolResultBlock;
   resultMessageIndex?: number;
-  /** 有结果取结果状态；无结果为 pending（旧 content 兜底出来的调用为 unknown） */
+  /** Take the result status when there is a result; pending without one (calls recovered from legacy content are unknown) */
   status: ToolStatus;
 }
 
@@ -58,30 +60,30 @@ export interface ThinkingStep extends StepBase {
   block: ThinkingBlock;
 }
 
-/** 过程中的助手说明（最终回复之前的 Text） */
+/** In-process assistant explanation (Text before the final reply) */
 export interface NoteStep extends StepBase {
   kind: "note";
   messageIndex: number;
   text: string;
 }
 
-/** 过程中的图片（Codex ImageView 等） */
+/** In-process images (Codex ImageView, etc.) */
 export interface ImageStep extends StepBase {
   kind: "image";
   messageIndex: number;
   image: ImageRef;
 }
 
-/** 夹在执行过程中间的事件（子代理消息、Gemini info…） */
+/** Events sandwiched in the middle of the execution process (subagent messages, Gemini info…) */
 export interface EventStep extends StepBase {
   kind: "event";
   messageIndex: number;
   block: EventBlock;
-  /** 同一条 system 消息里跟在事件后的正文（Codex agent_message） */
+  /** Body text following an event in the same system message (Codex agent_message) */
   body?: string;
 }
 
-/** 按风格配置合并的步骤：Codex Explored、Claude「Called X N times」 */
+/** Steps merged by the style config: Codex Explored, Claude "Called X N times" */
 export interface MergedStep extends StepBase {
   kind: "merged";
   mergeKind: "explored" | "mcp";
@@ -122,23 +124,23 @@ export interface TurnFinal {
 }
 
 export interface SessionTurn {
-  /** turnId（同一 turnId 再次出现时加 `#n` 后缀保证唯一） */
+  /** turnId (when the same turnId appears again, add a `#n` suffix to keep it unique) */
   key: string;
-  /** 在 turns 数组里的下标 */
+  /** Index in the turns array */
   index: number;
   firstMessageIndex: number;
   lastMessageIndex: number;
   question?: TurnQuestion;
-  /** 提问之前的事件（模型切换、压缩、斜杠命令…） */
+  /** Events before the question (model switch, compaction, slash command…) */
   leadingEvents: TurnEvent[];
-  /** 执行过程（已按风格合并） */
+  /** Execution process (already merged by style) */
   steps: TimelineStep[];
   final?: TurnFinal;
-  /** 最终回复之后的事件（中断、Hook 错误、PR 链接…） */
+  /** Events after the final reply (interruption, Hook error, PR link…) */
   trailingEvents: TurnEvent[];
-  /** 注入型消息的下标（默认隐藏，决策 D10） */
+  /** Indices of injected messages (hidden by default, decision D10) */
   injected: number[];
-  /** 本轮所有 step-finish 的费用（含没有落到任何步骤上的段） */
+  /** Cost of all step-finish entries of the turn (including segments that didn't land on any step) */
   stepCosts: StepCost[];
   aborted: boolean;
   ts?: number;
@@ -146,11 +148,11 @@ export interface SessionTurn {
 }
 
 export interface BuildTurnsOptions {
-  /** 决定合并规则；缺省用 generic（不合并） */
+  /** Determines the merge rules; defaults to generic (no merging) */
   style?: AgentReaderStyle;
 }
 
-/** 旧后端从 content 兜底出来的调用 id 前缀：这类调用没有结果配对，状态记为 unknown */
+/** Prefix of call ids recovered from content by the old backend: such calls have no result pairing, and their status is recorded as unknown */
 export const LEGACY_CALL_PREFIX = "legacy:";
 
 const LEGACY_TOOL_LINE = /^\[Tool(?::\s*([^\]]+))?\](?:\s+(.*))?$/;
@@ -159,8 +161,10 @@ const hasText = (block: SessionBlock) =>
   block.type === "text" && block.text.trim().length > 0;
 
 /**
- * 消息的有效块：有 blocks 用 blocks；旧后端（blocks 缺失）按 content 兜底——
- * tool 角色整段当无配对输出，assistant 的 `[Tool: X] title` 行当调用。
+ * Effective blocks of a message: use blocks when present; for the old backend
+ * (blocks missing) recover from content: the whole tool role is treated as
+ * unpaired output, and `[Tool: X] title` lines of the assistant are treated as
+ * calls.
  */
 export const effectiveBlocks = (
   message: SessionMessage,
@@ -214,8 +218,10 @@ export const effectiveBlocks = (
 };
 
 /**
- * 消息的纯文本：有 blocks 时拼接 Text 块（后端不再下发 content 投影），
- * 旧后端没有 blocks 时用 content。带 full 的 Text 只含预览，全文按需取。
+ * Plain text of a message: concatenate Text blocks when there are blocks (the
+ * backend no longer sends a content projection), and use content for the old
+ * backend without blocks. A Text with full holds only the preview; the full
+ * text is fetched on demand.
  */
 export const messageText = (message: SessionMessage): string =>
   message.blocks && message.blocks.length > 0
@@ -224,7 +230,7 @@ export const messageText = (message: SessionMessage): string =>
         .join("\n\n")
     : (message.content ?? "");
 
-/** 真人提问：非注入的 user 消息，含非空文本或图片 */
+/** Real user question: a non-injected user message with non-empty text or images */
 const isQuestionMessage = (message: SessionMessage, index: number) =>
   message.role === "user" &&
   !message.injected &&
@@ -232,7 +238,7 @@ const isQuestionMessage = (message: SessionMessage, index: number) =>
     (block) => hasText(block) || block.type === "image",
   );
 
-/** 按 turnId 把连续消息分组；旧数据没有 turnId 时按提问递增 */
+/** Group consecutive messages by turnId; for old data without turnId, increment by question */
 const groupMessages = (messages: SessionMessage[]) => {
   const groups: { key: string; start: number; end: number }[] = [];
   const seen = new Map<string, number>();
@@ -268,9 +274,10 @@ const joinTexts = (blocks: SessionBlock[]) =>
     .join("\n\n");
 
 /**
- * 最终回复：turn 内最后一条含非空 Text 的 assistant 消息里、位于本轮最后一个 tool_call
- * 之后的 Text 块。最后一个 tool_call 在这些 Text 之后 → 本轮没有最终回复。
- * 返回 [消息下标, 起始块下标]。
+ * Final reply: the Text blocks after the last tool_call of the turn, in the
+ * last assistant message of the turn that contains non-empty Text. If the last
+ * tool_call comes after those Texts → the turn has no final reply. Returns
+ * [message index, start block index].
  */
 const locateFinal = (
   messages: SessionMessage[],
@@ -336,8 +343,10 @@ const buildTurn = (
 
   const steps: TimelineStep[] = [];
   const callSteps = new Map<string, ToolStep>();
-  // 本轮所有调用 id：Claude Code 偶尔先写结果、后写调用记录（异步子代理启动时），
-  // 这种「早到」的结果先挂起，等调用出现再配上，而不是当成孤儿输出
+  // All call ids of the turn: Claude Code occasionally writes the result first
+  // and the call record afterwards (when async subagents start); such "early"
+  // results are held until the call appears and then paired, rather than
+  // treated as orphan output
   const laterCalls = new Set<string>();
   for (let i = start; i <= end; i += 1) {
     if (messages[i].injected) continue;
@@ -376,7 +385,8 @@ const buildTurn = (
             return;
           }
           if (i === questionIndex || !block.text.trim()) return;
-          // system 消息里跟在事件后的正文并入该事件
+          // Body text following an event in a system message is merged into
+          // that event
           if (message.role === "system" && lastEventInMessage) {
             lastEventInMessage.body = block.text;
             return;
@@ -489,7 +499,8 @@ const buildTurn = (
     });
   }
 
-  // 事件之后再没有别的步骤 → 不算过程中的事件，移到最终回复之后
+  // No other steps after the event → it doesn't count as an in-process event;
+  // move it after the final reply
   let lastWorkStep = -1;
   steps.forEach((step, index) => {
     if (step.kind !== "event") lastWorkStep = index;
@@ -530,9 +541,11 @@ const buildTurn = (
 };
 
 /**
- * SessionMessage[] → SessionTurn[]。
- * 分组按 turnId（后端：Codex 原生 turn_id，其余按真人提问递增 `t{n}`）；旧数据缺 turnId 时按提问自行递增。
- * 配对在 turn 内按 callId 做：无结果 → pending；无调用的结果 → 通用「工具输出」步骤。
+ * SessionMessage[] → SessionTurn[]. Grouped by turnId (backend: Codex native
+ * turn_id, otherwise `t{n}` incremented by real user questions); for old data
+ * without turnId, increment by question itself. Pairing is done by callId
+ * within the turn: no result → pending; a result with no call → a generic
+ * "工具输出" (Tool output) step.
  */
 export const buildTurns = (
   messages: SessionMessage[],
@@ -556,8 +569,9 @@ const previewText = (text: string) => {
 };
 
 /**
- * 前端自算的轮次索引（旧后端 / 一次性 get_session_messages 没有 Header 时用）。
- * 与后端一致：只收有真人提问或斜杠命令的轮，排除纯注入轮。
+ * Turn index computed on the frontend (used when the old backend / one-off
+ * get_session_messages has no Header). Same as the backend: only includes turns
+ * with a real user question or slash command, excluding pure injection turns.
  */
 export const buildTurnIndex = (turns: SessionTurn[]): TurnIndex[] =>
   turns.flatMap((turn) => {
@@ -583,13 +597,13 @@ export const buildTurnIndex = (turns: SessionTurn[]): TurnIndex[] =>
     ];
   });
 
-// ─── 搜索 ─────────────────────────────────────────────────────────────────
+// ─── Search ─────────────────────────────────────────────────────────────────
 
 export interface SearchMatch {
-  /** turns 下标 */
+  /** Index in turns */
   turn: number;
   target: "question" | "step" | "final" | "event";
-  /** target = step 时为命中的（子）步骤 id；event 为事件 id */
+  /** When target = step it is the id of the hit (sub)step; for event it is the event id */
   targetId?: string;
   count: number;
 }
@@ -597,18 +611,18 @@ export interface SearchMatch {
 export interface SearchHits {
   query: string;
   total: number;
-  /** 文档顺序 */
+  /** Document order */
   matches: SearchMatch[];
-  /** 命中在执行过程里、需要展开时间线的轮 */
+  /** Turns whose hit is in the execution process and need the timeline expanded */
   turnKeys: Set<string>;
-  /** 需要展开的步骤（含合并步骤本身与命中的子步骤） */
+  /** Steps that need expanding (including the merged step itself and the hit sub-steps) */
   stepIds: Set<string>;
-  /** 命中在提问 / 最终回复里的轮（长内容折叠时要自动展开，规则 11） */
+  /** Turns whose hit is in the question / final reply (long content must auto-expand when collapsed, rule 11) */
   questionKeys: Set<string>;
   finalKeys: Set<string>;
 }
 
-/** 步骤可被查找的文本：标题、detail、参数预览、输出预览、思考、说明、事件 */
+/** The searchable text of a step: title, detail, argument preview, output preview, thinking, explanation, event */
 export const stepSearchText = (step: TimelineStep): string => {
   switch (step.kind) {
     case "tool":
@@ -631,7 +645,7 @@ export const stepSearchText = (step: TimelineStep): string => {
   }
 };
 
-/** 在 turn 结构上查找；空查询返回 null。注入内容不参与（默认不可见） */
+/** Search on the turn structure; an empty query returns null. Injected content doesn't take part (invisible by default) */
 export const findSearchHits = (
   turns: SessionTurn[],
   query: string,
@@ -693,13 +707,13 @@ export const findSearchHits = (
   return hits;
 };
 
-// ─── 行模型 ───────────────────────────────────────────────────────────────
+// ─── Row model ───────────────────────────────────────────────────────────────
 
-/** 失败步骤在折叠态下最多常显几条（规则 2） */
+/** Maximum number of failed steps always shown in the collapsed state (rule 2) */
 export const MAX_PINNED_FAILURES = 5;
-/** 失败步骤自动展开时的输出预览行数（规则 2） */
+/** Output preview line count when a failed step is auto-expanded (rule 2) */
 export const FAILURE_PREVIEW_LINES = 6;
-/** 步骤展开时的输出预览行数（规则 6） */
+/** Output preview line count when a step is expanded (rule 6) */
 export const STEP_PREVIEW_LINES = 12;
 
 export type ReaderFilter = "all" | "conversation" | "changes";
@@ -710,7 +724,7 @@ export type ReaderRow =
       key: string;
       turn: number;
       messageIndex: number;
-      /** 查找命中：长提问自动展开 */
+      /** Find hit: long questions expand automatically */
       forceExpanded: boolean;
     }
   | {
@@ -719,7 +733,7 @@ export type ReaderRow =
       turn: number;
       summary: TurnSummary;
       expanded: boolean;
-      /** 折叠态下超过 MAX_PINNED_FAILURES 没列出的失败步骤数 */
+      /** Number of failed steps not listed in the collapsed state beyond MAX_PINNED_FAILURES */
       hiddenFailures: number;
     }
   | {
@@ -727,13 +741,13 @@ export type ReaderRow =
       key: string;
       turn: number;
       step: TimelineStep;
-      /** 0 = 顶层；1 = 合并步骤的子步骤 */
+      /** 0 = top level; 1 = sub-step of a merged step */
       depth: 0 | 1;
-      /** 详情是否展开 */
+      /** Whether the details are expanded */
       expanded: boolean;
-      /** 输出预览行数（失败自动展开 6，其余 12） */
+      /** Number of output preview lines (6 when auto-expanded on failure, otherwise 12) */
       previewLines: number;
-      /** 折叠态下因失败常显 */
+      /** Always shown in the collapsed state because it failed */
       pinned: boolean;
     }
   | {
@@ -747,7 +761,7 @@ export type ReaderRow =
       kind: "event";
       key: string;
       turn: number;
-      /** TurnEvent.id，查找命中定位用 */
+      /** TurnEvent.id, used to locate find hits */
       eventId: string;
       messageIndex: number;
       block: EventBlock;
@@ -757,20 +771,20 @@ export type ReaderRow =
   | { kind: "turn_divider"; key: string; turn: number };
 
 export interface FlattenOptions {
-  /** 「只看对话」「只看改动」 */
+  /** "只看对话" (Conversation only) "只看改动" (Changes only) */
   filter?: ReaderFilter;
-  /** 「展开全部过程」（UI 偏好 sessionReader.expandTimelines） */
+  /** "展开全部过程" (Expand all processes) (UI preference sessionReader.expandTimelines) */
   expandAll?: boolean;
-  /** 用户手动切换过的轮：true 展开 / false 收起，优先于自动规则 */
+  /** Turns the user manually toggled: true expanded / false collapsed, overriding the automatic rules */
   turnOverrides?: ReadonlyMap<string, boolean>;
-  /** 用户手动切换过的步骤（含合并步骤） */
+  /** Steps the user manually toggled (including merged steps) */
   stepOverrides?: ReadonlyMap<string, boolean>;
   search?: SearchHits | null;
-  /** 「显示注入的上下文」（决策 D10 默认关） */
+  /** "显示注入的上下文" (Show injected context) (decision D10, off by default) */
   showInjected?: boolean;
 }
 
-/** 改动类步骤：edit / write 或带 diff 的调用 */
+/** Change-type steps: edit / write or calls with a diff */
 export const isChangeStep = (step: TimelineStep): step is ToolStep =>
   step.kind === "tool" &&
   (step.call?.kind === "edit" ||
@@ -778,8 +792,10 @@ export const isChangeStep = (step: TimelineStep): step is ToolStep =>
     Boolean(step.call?.diff));
 
 /**
- * 轮的执行过程是否展开（规则 3、4）：手动切换优先；否则「展开全部」、中断、
- * 无最终回复、查找命中在步骤内时自动展开；最后一轮不特殊处理（决策 D5）。
+ * Whether a turn's execution process is expanded (rules 3, 4): manual toggling
+ * takes precedence; otherwise it auto-expands on "展开全部" (Expand all),
+ * interruption, no final reply, or a find hit inside a step; the last turn gets
+ * no special treatment (decision D5).
  */
 export const isTimelineExpanded = (
   turn: SessionTurn,
@@ -814,7 +830,9 @@ const stepRows = (
       step,
       depth,
       expanded,
-      // 查找命中在默认可见行之外（如失败步骤只露 6 行）：整段预览都展开，否则命中看不见
+      // Find hits beyond the default visible lines (such as failed steps
+      // showing only 6 lines): expand the whole preview, otherwise the hit
+      // can't be seen
       previewLines:
         searchHit &&
         options.search &&
@@ -832,7 +850,7 @@ const stepRows = (
   return rows;
 };
 
-/** 工具输出预览在前 `visible` 行之后还有没有命中（大小写不敏感，和查找一致） */
+/** Whether there is a hit after the first `visible` lines of the tool output preview (case-insensitive, same as find) */
 const previewTailHasQuery = (
   step: TimelineStep,
   visible: number,
@@ -887,7 +905,7 @@ const timelineRows = (
 ): ReaderRow[] => {
   const { steps } = turn;
   if (steps.length === 0) return [];
-  // 规则 5：只有 1 步且没失败，不要摘要行
+  // Rule 5: with only 1 step and no failure, no summary row
   if (steps.length === 1 && !isFailureStep(steps[0])) {
     return stepRows(turn, steps[0], options, 0, false);
   }
@@ -946,7 +964,7 @@ const turnRows = (turn: SessionTurn, options: FlattenOptions): ReaderRow[] => {
   return rows;
 };
 
-/** turn → 虚拟列表行；空轮不出行，相邻两轮之间插分轮线 */
+/** turn → virtual list rows; empty turns produce no rows, and a turn separator line is inserted between two adjacent turns */
 export const flattenRows = (
   turns: SessionTurn[],
   options: FlattenOptions = {},
@@ -967,7 +985,7 @@ export const flattenRows = (
   return rows;
 };
 
-/** 跳到某一轮（TOC / j k）：返回该轮第一行（不含分轮线）的下标，没有则 -1 */
+/** Jump to a turn (TOC / j k): returns the index of the first row of that turn (excluding the separator), or -1 if none */
 export const findTurnRowIndex = (
   rows: ReaderRow[],
   turns: SessionTurn[],
@@ -980,7 +998,7 @@ export const findTurnRowIndex = (
   );
 };
 
-/** 查找命中 → 行下标；目标行被过滤掉时退回该轮第一行，整轮都不在时 -1 */
+/** Find hit → row index; when the target row is filtered out, fall back to the first row of that turn, and -1 when the whole turn is absent */
 export const findMatchRowIndex = (
   rows: ReaderRow[],
   match: SearchMatch,
@@ -1007,7 +1025,7 @@ export const findMatchRowIndex = (
   );
 };
 
-/** 行高估算（§6.2），配合 useVirtualizer 的动态测量 */
+/** Row height estimate (§6.2), used with the dynamic measurement of useVirtualizer */
 export const ROW_HEIGHT_ESTIMATE: Record<ReaderRow["kind"], number> = {
   question: 96,
   timeline: 36,

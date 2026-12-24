@@ -68,7 +68,7 @@ describe("quota lines", () => {
         "高级请求",
       ),
     ).toMatchObject({ text: "高级请求已用完", tone: "danger" });
-    // 档名以字母结尾时隔一个空格
+    // Separate with a space when the tier name ends in a letter
     expect(
       tierLine(
         t,
@@ -94,7 +94,7 @@ describe("quota lines", () => {
       left: 69,
       tone: "normal",
     });
-    // 颜色仍按剩余：已用 94% = 剩余 6%
+    // Color still goes by remaining: 94% used = 6% left
     expect(used("seven_day", 94)).toMatchObject({
       text: "每周已用 94%",
       tone: "warning",
@@ -103,9 +103,9 @@ describe("quota lines", () => {
       text: "每周已用完",
       tone: "danger",
     });
-    // 超额也只写到已用完，不写已用 120%
+    // Over the quota also only writes used up, not 120% used
     expect(used("seven_day", 120).text).toBe("每周已用完");
-    // 挑卡片上留哪几档也照旧按剩余
+    // Picking which tiers stay on the card still goes by remaining as before
     expect(
       pickLines([used("a", 10), used("b", 95), used("c", 60)], 2).map(
         (line) => line.key,
@@ -119,7 +119,8 @@ describe("quota lines", () => {
     expect(barPercent(tierLine(t, tier, "5 小时", { display: "used" }))).toBe(
       30,
     );
-    // 余额不跟着翻：按剩余画，没有总额时画满
+    // Balance doesn't flip along: drawn by remaining, full when there is no
+    // total
     expect(barPercent(balanceLine(t, { remaining: 5, total: 100 }))).toBe(5);
     expect(barPercent(balanceLine(t, { remaining: 5 }))).toBe(100);
   });
@@ -129,7 +130,8 @@ describe("quota lines", () => {
       text: "余额 82.10 ¥",
       tone: "normal",
     });
-    // 不到总额 10% 也不加深，条长照旧按总额算
+    // No emphasis under 10% of the total, and bar length is still computed from
+    // the total
     expect(balanceLine(t, { remaining: 5, total: 100 })).toMatchObject({
       tone: "normal",
       left: 5,
@@ -163,11 +165,12 @@ describe("quota lines", () => {
     const keys = (rows: ReturnType<typeof cardRows>) =>
       rows.map((row) => row.map((line) => line.key));
 
-    // 两档以内一档一行
+    // Up to two tiers: one tier per line
     expect(
       keys(cardRows([tier("seven_day", 20), tier("five_hour", 10)])),
     ).toEqual([["seven_day"], ["five_hour"]]);
-    // 三档：最短的窗口在第一行，其余按原顺序并成一行
+    // Three tiers: the shortest window on the first line, the rest merged into
+    // one line in the original order
     expect(
       keys(
         cardRows([
@@ -177,7 +180,8 @@ describe("quota lines", () => {
         ]),
       ),
     ).toEqual([["five_hour"], ["seven_day", "seven_day_fable"]]);
-    // 合并行最多两段，多了留剩余最少的
+    // The merged line has at most two segments; with more, keep those with the
+    // least remaining
     expect(
       keys(
         cardRows([
@@ -188,7 +192,8 @@ describe("quota lines", () => {
         ]),
       ),
     ).toEqual([["five_hour"], ["seven_day", "seven_day_fable"]]);
-    // 没有短写法的行（余额等）照旧留剩余最少的
+    // Lines without a short form (balance etc.) still keep those with the least
+    // remaining
     const plain = [
       tierLine(t, { name: "a", utilization: 10, resetsAt: null }, "A"),
       tierLine(t, { name: "b", utilization: 95, resetsAt: null }, "B"),
@@ -208,7 +213,7 @@ describe("saved limit resets", () => {
     expect(
       resetCreditsLine(t, { expiresAt: [] }, { now, locale: "en" }),
     ).toBeNull();
-    // 查询之后才过期的也不算
+    // Ones that expired after the query don't count either
     expect(
       resetCreditsLine(
         t,
@@ -238,7 +243,7 @@ describe("saved limit resets", () => {
   });
 
   it("lists every expiry once there is more than one, same day grouped", () => {
-    // 只有一次：行里写全了，不给明细
+    // Only once: the line says everything, no details
     expect(
       resetCreditsLine(
         t,
@@ -298,7 +303,7 @@ describe("saved limit resets", () => {
       ["five_hour"],
       ["seven_day", "reset_credits"],
     ]);
-    // 只有一档时各占一行，写全称
+    // With only one tier each takes its own line, writing the full name
     expect(cardRows([weekly, resets]).map((row) => row[0].text)).toEqual([
       "每周剩余 64%",
       "重置剩余 1 次",
@@ -330,7 +335,7 @@ describe("reset time in hints", () => {
     expect(lineHint(t, { ...fiveHour, detail: "Pro" }, now)).toBe(
       "Pro · 5 小时 · 2h30m后重置",
     );
-    // 重置时间已过：只剩这行本身
+    // The reset time has passed: only the line itself remains
     expect(lineHint(t, fiveHour, Date.parse("2026-10-05T00:00:00Z"))).toBe(
       "5 小时剩余 69%",
     );

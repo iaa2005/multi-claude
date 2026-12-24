@@ -5,19 +5,22 @@ import {
 } from "./modelsDev";
 
 /**
- * 一个模型的已知参数，供表单在用户从拉取列表里选中模型时补全空着的字段。
- * 各应用把它换成自己的字段格式（Codex `contextWindow`、Hermes `context_length`、
- * OpenCode `limit.context`……）。
+ * Known parameters of a model, for the form to complete empty fields when the
+ * user picks a model from the fetched list. Each app converts it to its own
+ * field format (Codex `contextWindow`, Hermes `context_length`, OpenCode
+ * `limit.context`…).
  */
 export interface KnownModelMetadata {
   contextWindow?: number;
   maxOutputTokens?: number;
   reasoning?: boolean;
-  /** 模型接受的思考档位（models.dev `reasoning_options` 里 effort 类的取值）。 */
+  /** Reasoning tiers accepted by the model (effort-type values of `reasoning_options` in models.dev). */
   reasoningEfforts?: string[];
   /**
-   * 同地址 Pi 预设里人工核对过的思考档位映射。映射只在预设的协议和 compat 下
-   * 成立（例如 Moonshot 要靠 compat 打开 `reasoning_effort`），三者一起带出。
+   * Reasoning tier mapping manually verified in the Pi preset of the same
+   * address. The mapping only holds under the preset's protocol and compat
+   * (e.g. Moonshot needs compat to turn on `reasoning_effort`), so the three
+   * are carried out together.
    */
   piThinking?: {
     thinkingLevelMap: Readonly<Record<string, string | null>>;
@@ -27,7 +30,7 @@ export interface KnownModelMetadata {
   };
   inputModalities?: string[];
   outputModalities?: string[];
-  /** 美元 / 百万 token。只取自同一家供应商，原厂兜底不带价格。 */
+  /** USD / million tokens. Taken only from the same provider; the original vendor fallback carries no price. */
   cost?: {
     input: number;
     output: number;
@@ -36,15 +39,15 @@ export interface KnownModelMetadata {
   };
 }
 
-/** 参数来自哪里：同地址预设，还是 models.dev。补全提示里告诉用户。 */
+/** Where the parameters come from: a preset of the same address, or models.dev. Told to the user in the completion hint. */
 export type ModelMetadataSource = "preset" | "models-dev";
 
 export interface ResolvedModelMetadata extends KnownModelMetadata {
-  /** 实际贡献了字段的来源，按优先级排序。 */
+  /** The sources that actually contributed fields, ordered by priority. */
   sources: ModelMetadataSource[];
 }
 
-/** 一个预设的地址和它手工核实过的模型参数。 */
+/** A preset's address and its manually verified model parameters. */
 export interface PresetModelSource {
   baseUrl: string;
   models: ReadonlyMap<string, KnownModelMetadata>;
@@ -54,11 +57,14 @@ const VERSION_SEGMENT = /^v\d+(?:(?:alpha|beta)\d*)?$/;
 const REQUEST_SEGMENTS = new Set(["responses", "messages"]);
 
 /**
- * 把地址归一成「域名 + 路径」，去掉末尾的版本号（`v1`、`v4`、`v1beta`）和请求
- * 路径（`chat/completions`、`responses`、`messages`）：这些写不写都是同一个接口。
- * 其余路径必须完全一致才算同一个接口——`opencode.ai/zen/v1` 和 `/zen/go/v1`、
- * `api.z.ai/api/paas/v4` 和 `/api/coding/paas/v4` 都是同域名下的不同套餐，
- * 窗口和价格不同，不能因为一方是另一方的上级路径就混用。
+ * Normalizes the address to "domain + path", removing a trailing version number
+ * (`v1`, `v4`, `v1beta`) and request path (`chat/completions`, `responses`,
+ * `messages`): with or without these it is the same endpoint. The rest of the
+ * path must be exactly the same to count as the same endpoint:
+ * `opencode.ai/zen/v1` and `/zen/go/v1`, `api.z.ai/api/paas/v4` and
+ * `/api/coding/paas/v4` are different plans under the same domain with
+ * different windows and prices, and must not be mixed just because one is a
+ * parent path of the other.
  */
 function endpointKey(url: string): string | null {
   const trimmed = url.trim();
@@ -88,7 +94,7 @@ function endpointKey(url: string): string | null {
   return [parsed.hostname.toLowerCase(), ...segments].join("/");
 }
 
-/** 挑出与地址是同一个接口的候选，保持原有顺序。 */
+/** Picks candidates that are the same endpoint as the address, keeping the original order. */
 function matchEndpoint<T>(
   baseUrl: string,
   candidates: readonly T[],
@@ -128,9 +134,9 @@ interface IndexedProvider {
 interface ModelsDevIndex {
   providers: IndexedProvider[];
   byId: Map<string, IndexedProvider>;
-  /** 规范化 ID → 各家同名条目，给原厂兜底用。 */
+  /** Normalized ID → same-named entries of each vendor, used by the original vendor fallback. */
   byNormalizedId: Map<string, { providerId: string; model: ModelsDevModel }[]>;
-  /** 被 `canonical_model_id` 指向过的供应商，即原厂。 */
+  /** Providers pointed to by `canonical_model_id`, i.e. original vendors. */
   vendors: Set<string>;
 }
 
@@ -179,7 +185,7 @@ function indexModelsDev(data: ModelsDevResponse): ModelsDevIndex {
   return index;
 }
 
-/** 正整数（接受数字字符串，表单里的窗口常存成字符串）；其余返回 undefined。 */
+/** Positive integer (accepts numeric strings; windows in forms are often stored as strings); otherwise returns undefined. */
 export function positiveInteger(value: unknown): number | undefined {
   const parsed =
     typeof value === "string" && value.trim() ? Number(value) : value;
@@ -188,7 +194,7 @@ export function positiveInteger(value: unknown): number | undefined {
     : undefined;
 }
 
-/** 去空、小写、去重后的字符串列表；空列表返回 undefined。 */
+/** String list with empties removed, lowercased and deduplicated; returns undefined for an empty list. */
 export function stringList(value: unknown): string[] | undefined {
   if (!Array.isArray(value)) return undefined;
   const list = value
@@ -235,7 +241,7 @@ function metadataFromModelsDev(
   };
 }
 
-/** 按地址认出 models.dev 里的那家供应商，再查它名下的这个模型。 */
+/** Recognizes the provider in models.dev by address, then looks up this model under it. */
 function findByProvider(
   index: ModelsDevIndex,
   baseUrl: string,
@@ -253,11 +259,15 @@ function findByProvider(
 }
 
 /**
- * 原厂兜底：同名条目指向的原厂条目；没有条目指向时，才用原厂自己名下的同名
- * 条目。指向不止一家原厂时说不清是哪个模型，放弃。
+ * Original vendor fallback: the original vendor entry pointed to by same-named
+ * entries; only when no entry points anywhere, use the same-named entry under
+ * the vendor's own name. When pointing to more than one original vendor it is
+ * unclear which model it is, so give up.
  *
- * 「原厂名下」只是退路：原厂也会托管别家的模型（NVIDIA 名下有
- * `minimaxai/minimax-m2.7`），和指向结果并列就会被当成第二家原厂。
+ * "Under the original vendor's name" is only a fallback: original vendors also
+ * host others' models (NVIDIA has `minimaxai/minimax-m2.7` under its name), and
+ * counting it alongside the pointed results would treat it as a second original
+ * vendor.
  */
 function findByVendor(
   index: ModelsDevIndex,
@@ -308,14 +318,17 @@ function fieldCount(metadata: KnownModelMetadata): number {
 }
 
 /**
- * 查一个模型的已知参数。逐字段按优先级取值：
- * 1. 同地址预设里手工核实过的那一行（同一个模型各家部署的窗口差很多，
- *    比如 glm-5.2 从 200K 到 1M 都有，预设写的就是这一家的真实值）；
- * 2. models.dev 里按地址认出的同一家供应商；
- * 3. models.dev 里的原厂条目（不带价格：转售价不等于原厂价；思考档位照用，
- *    中转站绝大多数与原厂一致），
- *    认出了供应商也照样用它补供应商条目里没写的字段。
- * 都查不到返回 null。
+ * Looks up the known parameters of a model. Values are taken field by field by
+ * priority:
+ * 1. The manually verified row in the preset of the same address (windows of
+ *    the same model differ a lot between deployments, e.g. glm-5.2 ranges from
+ *    200K to 1M, and the preset states this provider's real value);
+ * 2. The same provider recognized by address in models.dev;
+ * 3. The original vendor entry in models.dev (without price: the resale price
+ *    differs from the original price; reasoning tiers are used, since the vast
+ *    majority of relays match the original vendor), also used to fill fields
+ *    the provider entry lacks even when the provider is recognized.
+ * Returns null if nothing is found.
  */
 export function resolveModelMetadata(
   modelId: string,

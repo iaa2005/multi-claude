@@ -138,7 +138,8 @@ interface CodexFormFieldsProps {
   isCopilotAuthenticated?: boolean;
   selectedGitHubAccountId?: string | null;
   onGitHubAccountSelect?: (accountId: string | null) => void;
-  // xAI OAuth 托管预设（Grok 订阅）：隐藏 API Key / 端点输入，挂账号选择区块
+  // xAI OAuth managed preset (Grok subscription): hide the API Key / endpoint
+  // inputs and attach the account selection section
   isXaiOauthPreset?: boolean;
   isXaiOauthAuthenticated?: boolean;
   selectedXaiAccountId?: string | null;
@@ -224,11 +225,12 @@ interface CodexFormFieldsProps {
   onLocalProxyBodyOverrideChange: (value: string) => void;
 
   /**
-   * 布局：`classic` 是直连 / 路由用的完整表单；`stack` 是 Stack 模式的简化面板（连接 +
-   * 模型列表 + 高级），没有默认模型字段，列表第一行就是默认模型。
+   * Layout: `classic` is the full form used by direct / routing; `stack` is the
+   * simplified Stack mode panel (connection + model list + advanced), with no
+   * default model field; the first row of the list is the default model.
    */
   variant?: "classic" | "stack";
-  /** 应用实际在直连时传：选了要靠路由转换的格式就在格式下面提示后果。 */
+  /** Passed when the app is actually in direct mode: hint the consequence below the format when a format needing routing conversion is selected. */
   directModeFormatNotice?: DirectModeFormatNotice;
 }
 
@@ -258,8 +260,9 @@ function createCatalogRow(seed?: Partial<CodexCatalogModel>): CodexCatalogRow {
   };
 }
 
-// 有模型列表时第一行就是默认模型（`model`）。旧数据里默认模型可以是列表的任意一行，
-// 这样的行挪到最前面显示；不在列表里时不动。
+// With a model list the first row is the default model (`model`). In old data
+// the default model can be any row of the list; such a row is moved to the
+// front for display; if not in the list nothing moves.
 function withDefaultModelFirst<T extends CodexCatalogModel>(
   models: T[],
   defaultModel: string,
@@ -419,7 +422,8 @@ function ReasoningLevelsEditor({
             type="button"
             role="combobox"
             aria-expanded={open}
-            // 和同一行的 Input、Select 同一套外观，行高才对得齐。
+            // Same look as the Input and Select in the same row, so row heights
+            // align.
             className={cn(
               fieldClass,
               "flex h-8 items-center justify-between gap-1 whitespace-nowrap text-start data-[state=open]:border-ring data-[state=open]:ring-[3px] data-[state=open]:ring-ring/20",
@@ -596,9 +600,12 @@ export function CodexFormFields({
 
   const [fetchedModels, setFetchedModels] = useState<FetchedModel[]>([]);
   const [isFetchingModels, setIsFetchingModels] = useState(false);
-  // 拉取请求序号：请求身份（Base URL / 完整地址开关 / API Key / 自定义 UA /
-  // Header 覆盖）一变即自增，清空旧列表并作废在途响应——/models 结果可能按
-  // Key 的模型授权或请求头身份返回，换号/换 Header 后残留旧列表会误导选择
+  // Fetch request sequence number: increments as soon as the request identity
+  // (Base URL / full address switch / API Key / custom UA / Header overrides)
+  // changes, clearing the old list and voiding in-flight responses: /models
+  // results may be returned according to the Key's model grants or header
+  // identity, and a leftover old list after changing account/headers would
+  // mislead the choice
   const fetchModelsSeqRef = useRef(0);
 
   useEffect(() => {
@@ -618,8 +625,10 @@ export function CodexFormFields({
     isXaiOauthAuthenticated,
     selectedXaiAccountId,
   ]);
-  // 思考能力随 Chat 格式显示（仅 Chat Completions 转换路径用得上）；模型映射常驻
-  //（填了才生成 catalog）。两者都已与「路由接管」概念解耦。
+  // Reasoning capability is shown with the Chat format (only the Chat
+  // Completions conversion path uses it); model mapping is always present
+  // (catalog generated only when filled). Both are now decoupled from the
+  // "routing takeover" concept.
   const effectiveApiFormat = isCopilotPreset
     ? copilotApiFormat === "auto"
       ? "openai_chat"
@@ -627,13 +636,16 @@ export function CodexFormFields({
     : apiFormat;
   const isChatFormat = effectiveApiFormat === "openai_chat";
   const isAnthropicFormat = effectiveApiFormat === "anthropic";
-  // Grok Build 复用本表单，但语义与 Codex 有差异（无模型映射、协议由 TOML 的
-  // api_backend 声明、请求体也不是 Codex 发出的）——提示文案按 appId 分流，
-  // 对应词条在 grokBuild.* 下。
+  // Grok Build reuses this form, but its semantics differ from Codex (no model
+  // mapping, protocol declared by api_backend in TOML, and the request body is
+  // not sent by Codex): the hint text is split by appId, with the corresponding
+  // entries under grokBuild.*.
   const isGrokBuild = appId === "grokbuild";
   const canEditCatalog = Boolean(onCatalogModelsChange);
-  // 有模型列表的卡（两种布局）：列表第一行就是默认模型，没有单独的默认模型框；列表为空时
-  // 直连布局才显示默认模型框。Grok Build 没有列表，官方卡不显示列表。
+  // Cards with a model list (both layouts): the first row of the list is the
+  // default model, with no separate default model box; the direct layout shows
+  // the default model box only when the list is empty. Grok Build has no list,
+  // and official cards do not show one.
   const firstRowIsDefault = canEditCatalog && category !== "official";
   const canEditReasoning = Boolean(onCodexChatReasoningChange);
   const supportsThinking =
@@ -641,8 +653,10 @@ export function CodexFormFields({
     codexChatReasoning.supportsEffort === true;
   const supportsEffort = codexChatReasoning.supportsEffort === true;
 
-  // 高级区在有任何可见配置时自动展开（仅折叠→展开，不会自动折叠）：自定义 UA /
-  // 请求覆盖 / 非默认的上游格式 / 已配置思考能力。模型列表在高级区外面，不算。
+  // The advanced section expands automatically when there is any visible config
+  // (only collapsed → expanded, never auto collapses): custom UA / request
+  // overrides / non-default upstream format / configured reasoning capability.
+  // The model list is outside the advanced section and does not count.
   const hasRequestOverrides = Boolean(
     localProxyHeadersOverride.trim() || localProxyBodyOverride.trim(),
   );
@@ -660,8 +674,9 @@ export function CodexFormFields({
     isXaiOauthPreset ? false : hasAnyAdvancedValue,
   );
 
-  // 预设/编辑加载填充高级值后自动展开（仅从折叠→展开，不会自动折叠）；
-  // xAI OAuth 托管预设的高级值都是预设自带的，无需展示，保持折叠
+  // Auto expand after preset/edit loading fills advanced values (only collapsed
+  // → expanded, never auto collapses); the advanced values of xAI OAuth managed
+  // presets all come with the preset and need not be shown, so stay collapsed
   useEffect(() => {
     if (isXaiOauthPreset) {
       return;
@@ -671,13 +686,15 @@ export function CodexFormFields({
     }
   }, [hasAnyAdvancedValue, isXaiOauthPreset]);
 
-  // Stack 布局的高级区（思考能力、Anthropic 专有项、User-Agent、请求覆盖）：填了 UA 或请求
-  // 覆盖才展开，其余多是预设自带的。
+  // Advanced section of the Stack layout (reasoning capability,
+  // Anthropic-specific items, User-Agent, request overrides): expands only if
+  // UA or request overrides are filled; the rest mostly come with the preset.
   const [stackAdvancedExpanded, setStackAdvancedExpanded] = useState(
     isFullUrl || !!customUserAgent || hasRequestOverrides,
   );
 
-  // 显示用的顺序。挪动默认那一行不算修改：没动过列表时保存仍是原来的顺序。
+  // Display order. Moving the default row does not count as a change: saving
+  // without touching the list keeps the original order.
   const orderCatalogModels = (models: CodexCatalogModel[]) =>
     firstRowIsDefault ? withDefaultModelFirst(models, codexModel) : models;
 
@@ -685,40 +702,48 @@ export function CodexFormFields({
     orderCatalogModels(catalogModels).map((m) => createCatalogRow(m)),
   );
 
-  // 记录上次发送给父组件的数据，避免重复触发
+  // Record the data last sent to the parent component, to avoid repeated
+  // triggers
   const lastSentModelsRef = useRef<CodexCatalogModel[]>(
     orderCatalogModels(catalogModels),
   );
 
-  // 父 → 子：仅当 prop 数据真的变化（预设切换 / 编辑加载）时才重建 rowId；
-  // 同 shape 时保留现有 rowId，避免编辑过程中焦点丢失。
+  // Parent → child: rebuild rowIds only when the prop data really changes
+  // (preset switch / edit load); with the same shape keep the existing rowIds,
+  // to avoid losing focus during editing.
   useEffect(() => {
     const models = orderCatalogModels(catalogModels);
     setCatalogRows((current) => {
       if (catalogRowsMatchModels(current, models)) return current;
       return models.map((m) => createCatalogRow(m));
     });
-    // 同步更新 ref，避免父组件传入新数据时子→父 effect 误判为本地修改
+    // Update the ref synchronously, so that when the parent passes new data the
+    // child→parent effect does not misjudge it as a local edit
     lastSentModelsRef.current = models;
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [catalogModels]);
 
-  // 子 → 父：rowId 是视图层概念，不应进入持久化数据；剥离后再回传。
-  // 注意：依赖数组不包含 catalogModels，避免父→子更新触发子→父回调形成循环。
+  // Child → parent: rowId is a view layer concept and should not enter
+  // persisted data; strip it before passing back. Note: the dependency array
+  // does not include catalogModels, so parent→child updates do not trigger the
+  // child→parent callback and form a loop.
   useEffect(() => {
     if (!onCatalogModelsChange) return;
     const next: CodexCatalogModel[] = catalogRows.map(
       ({ rowId: _rowId, ...rest }) => rest,
     );
-    // 只有当数据真的变化时才通知父组件
+    // Notify the parent only when the data really changes
     if (catalogRowsMatchModels(catalogRows, lastSentModelsRef.current)) return;
     lastSentModelsRef.current = next;
     onCatalogModelsChange(next);
   }, [catalogRows, onCatalogModelsChange]);
 
-  // `model` 比列表晚到（编辑加载时父组件先给列表、再从 TOML 读出 `model`）：在当前行上把它
-  // 挪到第一行，行 id 不变，也不回传父组件。编辑中 `model` 只会跟着第一行变，这里不会动。
-  // 放在子 → 父 effect 之后：同一次渲染里改了的行先回传，再看要不要挪。
+  // `model` arrives later than the list (on edit load the parent gives the list
+  // first and then reads `model` from TOML): move it to the first row on the
+  // current rows, keeping row ids, without passing back to the parent. During
+  // editing `model` only follows the first row and nothing moves here. Placed
+  // after the child → parent effect: rows changed in the same render are passed
+  // back first, then check whether to move.
   useEffect(() => {
     if (!firstRowIsDefault) return;
     const ordered = withDefaultModelFirst(catalogRows, codexModel);
@@ -777,7 +802,8 @@ export function CodexFormFields({
           if (count === 0) {
             toast.info(t("providerForm.fetchModelsEmpty"));
           } else if (!canEditCatalog) {
-            // 有模型列表时拉取成功会直接打开选择弹窗，不再提示成功。
+            // With a model list, a successful fetch opens the selection popup
+            // directly without a success message.
             toast.success(t("providerForm.fetchModelsSuccess", { count }));
           }
         })
@@ -860,8 +886,9 @@ export function CodexFormFields({
       return;
     }
 
-    // xAI OAuth 托管预设：不走 base_url + key 的 /models 探测，
-    // 直接用托管账号 token 拉取（与 Claude 表单同一后端命令）
+    // xAI OAuth managed preset: does not probe /models with base_url + key;
+    // fetches directly with the managed account token (same backend command as
+    // the Claude form)
     if (isXaiOauthPreset) {
       if (!isXaiOauthAuthenticated) {
         toast.error(
@@ -928,13 +955,15 @@ export function CodexFormFields({
     presets: codexPresetModelSources,
     prefetch: fetchedModels.length > 0,
   });
-  // 补全要在「改模型名」提交后立刻读到那一行，所以这两处经 ref 同步提交。
+  // Completion must read that row right after the "change model name" commit,
+  // so these two places commit synchronously through the ref.
   const [catalogRowsRef, commitCatalogRows] = useCommittableRef(
     catalogRows,
     setCatalogRows,
   );
 
-  // 按模型名补上这一行已知的窗口、档位和模态（只补空着的）。
+  // Fill in this row's known window, tiers and modalities by model name (only
+  // the empty ones).
   const fillCatalogRowMetadata = useCallback(
     (rowId: string, modelId: string, silent?: boolean) =>
       fillModelMetadata(
@@ -959,19 +988,21 @@ export function CodexFormFields({
     [catalogRowsRef, commitCatalogRows, fillModelMetadata],
   );
 
-  // 第一行就是 `model`（加载时已挪到最前面）：它不在列表里时没有这样的行；没填时保存会用
-  // 第一行。
+  // The first row is `model` (moved to the front on load): when it is not in
+  // the list there is no such row; when not filled, saving uses the first row.
   const trimmedDefaultModel = codexModel.trim();
   const defaultRowIndex = trimmedDefaultModel
     ? catalogRows.findIndex((row) => row.model.trim() === trimmedDefaultModel)
     : 0;
-  // 默认模型那一行就代表 `model`：改它的名字、删掉它，`model` 当场跟着变。没有这样的行时
-  // 是 -1。
+  // The default model row represents `model`: changing its name or deleting it
+  // changes `model` immediately. It is -1 when there is no such row.
   const linkedDefaultIndex =
     firstRowIsDefault && trimmedDefaultModel ? defaultRowIndex : -1;
 
-  // 列表从空变成有行时，当前默认模型排第一行（已在新增的行里就挪到最前，否则补一行），
-  // 默认模型框随之隐藏，默认值不会悄悄换掉。
+  // When the list goes from empty to having rows, the current default model
+  // takes the first row (if already among the added rows, move it to the front,
+  // otherwise add a row), and the default model box hides accordingly, so the
+  // default is not silently swapped.
   const seedWithDefaultModel = useCallback(
     (additions: CodexCatalogRow[]): CodexCatalogRow[] => {
       if (!firstRowIsDefault || !trimmedDefaultModel) return additions;
@@ -1056,7 +1087,8 @@ export function CodexFormFields({
           .filter((_, i) => i !== index)
           .map((row) => row.model.trim())
           .find(Boolean);
-        // 删光了就留着 `model`：列表为空时发布的正是它。
+        // If all rows are deleted, keep `model`: it is exactly what is
+        // published when the list is empty.
         if (next) onModelChange?.(next);
       }
       setCatalogRows((current) => current.filter((_, i) => i !== index));
@@ -1064,7 +1096,9 @@ export function CodexFormFields({
     [catalogRows, linkedDefaultIndex, onModelChange],
   );
 
-  // 按弹窗里的勾选增删列表行：留下的行原样不动，新勾的追加到末尾并补参数。
+  // Add and remove list rows according to the checks in the popup: kept rows
+  // stay unchanged, newly checked ones are appended at the end and get their
+  // parameters filled.
   const handleApplyFetchedCatalogRows = useCallback(
     ({ add, remove }: FetchedModelSelection) => {
       const current = catalogRowsRef.current;
@@ -1077,13 +1111,15 @@ export function CodexFormFields({
       const additions =
         current.length === 0 ? seedWithDefaultModel(picked) : picked;
       const next = [...kept, ...additions];
-      // 默认模型那一行被取消：和删行一样改用新的第一行；删光了就留着 `model`。
+      // If the default model row is unchecked: like deleting a row, use the new
+      // first row; if all are deleted keep `model`.
       if (linkedDefaultIndex >= 0 && removed.has(trimmedDefaultModel)) {
         const first = next.map((row) => row.model.trim()).find(Boolean);
         if (first) onModelChange?.(first);
       }
       commitCatalogRows(next);
-      // 弹窗里已经显示过这些参数，补完不再提示。
+      // These parameters have already been shown in the popup; no further
+      // message after filling.
       for (const row of additions) {
         fillCatalogRowMetadata(row.rowId, row.model, true);
       }
@@ -1099,7 +1135,8 @@ export function CodexFormFields({
     ],
   );
 
-  // 默认模型下拉建议 = 模型映射的"实际请求模型"列 ∪ 拉取到的 /models 列表
+  // Default model dropdown suggestions = the "actual request model" column of
+  // the model mapping ∪ the fetched /models list
   const defaultModelSuggestions = useMemo<FetchedModel[]>(() => {
     const seen = new Set<string>();
     const suggestions: FetchedModel[] = [];
@@ -1122,7 +1159,8 @@ export function CodexFormFields({
     return suggestions;
   }, [catalogRows, fetchedModels, t]);
 
-  // 填了映射时才提示"默认模型不在映射中"（无映射的供应商本来就直接请求任意模型名）
+  // Hint "default model is not in the mapping" only when a mapping is filled
+  // (providers without mapping request arbitrary model names directly anyway)
   const isDefaultModelOutsideCatalog =
     catalogRows.length > 0 &&
     !!trimmedDefaultModel &&
@@ -1134,7 +1172,7 @@ export function CodexFormFields({
       model: trimmedDefaultModel,
       displayName: trimmedDefaultModel,
     });
-    // 默认模型排第一位。
+    // The default model ranks first.
     const rows = catalogRowsRef.current;
     commitCatalogRows(firstRowIsDefault ? [row, ...rows] : [...rows, row]);
     fillCatalogRowMetadata(row.rowId, trimmedDefaultModel);
@@ -1147,9 +1185,11 @@ export function CodexFormFields({
     trimmedDefaultModel,
   ]);
 
-  // 子代理模型不在模型映射里：Codex 拿不到它的窗口和推理档位；经路由转成 Chat / Anthropic
-  // 协议时还会被换成默认模型（转换路径只放行映射里的模型）。没有映射、走原生 Responses 的
-  // 供应商直接请求任意模型名，不提示。
+  // The subagent model is not in the model mapping: Codex cannot get its window
+  // and reasoning tiers; when converted through routing to the Chat / Anthropic
+  // protocol it is also replaced by the default model (the conversion path only
+  // passes models in the mapping). Providers without mapping that use native
+  // Responses request arbitrary model names directly, so no hint.
   const trimmedSubagentModel = subagentModel.trim();
   const isSubagentModelOutsideCatalog =
     !!trimmedSubagentModel &&
@@ -1160,7 +1200,8 @@ export function CodexFormFields({
     if (!onCatalogModelsChange || !trimmedSubagentModel) return;
     const rows = catalogRowsRef.current;
     const added: CodexCatalogRow[] = [];
-    // 映射原本为空时默认模型也一起加进去，不然加完它就成了映射外的模型。
+    // When the mapping was empty, add the default model too, otherwise after
+    // adding it becomes a model outside the mapping.
     if (
       rows.length === 0 &&
       trimmedDefaultModel &&
@@ -1216,9 +1257,12 @@ export function CodexFormFields({
     </div>
   );
 
-  // 上游格式及 Anthropic 格式专有的几项：经典布局都在高级选项里；Stack 布局把上游格式和
-  // 认证字段放进连接区，其余留在高级选项里。
-  // 字段名后面的「?」：规则和术语解释收进去；后果（要开路由、会报错）仍写在页面上。
+  // Upstream format and items specific to the Anthropic format: in the classic
+  // layout all are in advanced options; the Stack layout puts upstream format
+  // and auth field in the connection area and keeps the rest in advanced
+  // options. The "?" after field names holds rules and term explanations;
+  // consequences (routing must be on, an error will occur) are still written on
+  // the page.
   const labelWithHelp = (label: string, help: ReactNode, htmlFor?: string) => (
     <div className="flex items-center gap-0.5">
       <FormLabel htmlFor={htmlFor}>{label}</FormLabel>
@@ -1288,7 +1332,7 @@ export function CodexFormFields({
           )}
         </SelectContent>
       </Select>
-      {/* 直连下 Chat / Anthropic 发不出请求，按实际模式提示后果；Copilot 恒需路由，单独提示。 */}
+      {/* In direct mode Chat / Anthropic requests cannot be sent; hint the consequence by the actual mode; Copilot always needs routing and is hinted separately. */}
       {directModeFormatNotice &&
         !isCopilotPreset &&
         (isChatFormat || isAnthropicFormat) && (
@@ -1487,8 +1531,10 @@ export function CodexFormFields({
     </>
   );
 
-  // 两项都只在路由模式下生效：在分组开头说一次，各自的作用收进字段名后的「?」。
-  // Copilot 的请求由转发层按 Copilot 客户端的样子发，UA 和请求覆盖都会被跳过，不显示。
+  // Both items take effect only in routing mode: say so once at the start of
+  // the group, with each one's effect in the "?" after the field name. Copilot
+  // requests are sent by the forwarding layer in the form of the Copilot
+  // client, and UA and request overrides are skipped, so they are not shown.
   const userAgentAndOverrides = isCopilotPreset ? null : (
     <>
       <p className="text-xs leading-relaxed text-fg-2">
@@ -1522,10 +1568,10 @@ export function CodexFormFields({
     </>
   );
 
-  // 模型映射 / 模型列表的行。
+  // Rows of model mapping / model list.
   const renderCatalogRows = () => (
     <div className="space-y-2">
-      {/* 列头：md+ 显示 */}
+      {/* Column header: shown at md+ */}
       <div className="hidden grid-cols-[minmax(0,1fr)_minmax(0,1fr)_140px_minmax(0,1fr)_36px] gap-2 px-1 text-xs font-medium text-fg-2 md:grid">
         <span>
           {t("codexConfig.catalogColumnDisplay", {
@@ -1657,7 +1703,7 @@ export function CodexFormFields({
         />
       )}
 
-      {/* Codex OAuth 账号选择 */}
+      {/* Codex OAuth account selection */}
       {isCodexOauthPreset && (
         <CodexOAuthSection
           mode="select"
@@ -1682,7 +1728,7 @@ export function CodexFormFields({
         />
       )}
 
-      {/* xAI OAuth 认证（Grok 订阅托管账号） */}
+      {/* xAI OAuth authentication (Grok subscription managed account) */}
       {isXaiOauthPreset && (
         <XaiOAuthSection
           selectedAccountId={selectedXaiAccountId}
@@ -1694,7 +1740,7 @@ export function CodexFormFields({
 
   const apiKeySection = (
     <>
-      {/* Codex API Key 输入框（托管 OAuth 预设无需 Key） */}
+      {/* Codex API Key input (managed OAuth presets need no Key) */}
       {!isCopilotPreset && !isCodexOauthPreset && !isXaiOauthPreset && (
         <ApiKeySection
           id="codexApiKey"
@@ -1722,7 +1768,7 @@ export function CodexFormFields({
 
   const endpointSection = (
     <>
-      {/* Codex Base URL 输入框（托管 OAuth 端点由 adapter 硬定向，不展示） */}
+      {/* Codex Base URL input (managed OAuth endpoints are hard-routed by the adapter and not shown) */}
       {shouldShowSpeedTest && !isCopilotPreset && !isXaiOauthPreset && (
         <EndpointField
           id="codexBaseUrl"
@@ -1737,7 +1783,8 @@ export function CodexFormFields({
     </>
   );
 
-  // 完整 URL 跟着地址框（托管 OAuth 端点由 adapter 硬定向，没有这个开关）。
+  // Full URL follows the address box (managed OAuth endpoints are hard-routed
+  // by the adapter and have no such switch).
   const showFullUrlToggle =
     shouldShowSpeedTest && !isCopilotPreset && !isXaiOauthPreset;
   const fullUrlToggle = (
@@ -1750,7 +1797,7 @@ export function CodexFormFields({
 
   const speedTestModal = (
     <>
-      {/* 端点测速弹窗 - Codex */}
+      {/* Endpoint speed test popup - Codex */}
       {shouldShowSpeedTest && isEndpointModalOpen && (
         <EndpointSpeedTest
           appId={appId}
@@ -1768,7 +1815,8 @@ export function CodexFormFields({
     </>
   );
 
-  // 默认模型（`model`）不在列表里：没有哪一行是默认，提示并给出加入列表（排第一行）。
+  // The default model (`model`) is not in the list: no row is the default, so
+  // hint and offer to add it to the list (first row).
   const defaultModelNotInListNotice = isDefaultModelOutsideCatalog && (
     <p className="flex flex-wrap items-center gap-x-2 text-xs leading-relaxed text-fg-2">
       {t("codexConfig.defaultModelNotInList", {
@@ -1790,8 +1838,9 @@ export function CodexFormFields({
     </p>
   );
 
-  // 子代理推理强度下拉：第一项是不写这个键；值不在已知档位里时原样列出，
-  // 免得手写的值被下拉吞掉。
+  // Subagent reasoning effort dropdown: the first item means not writing this
+  // key; a value not among the known tiers is listed as is, so a hand-written
+  // value is not swallowed by the dropdown.
   const renderEffortSelect = (
     value: string,
     onChange: (effort: string) => void,
@@ -1821,9 +1870,11 @@ export function CodexFormFields({
     </Select>
   );
 
-  // 默认模型 —— config.toml 顶层 model，Codex 启动时默认请求的模型。实时写回 TOML；留空则删行。
-  // 有模型列表时第一行就是它，不显示这个框（Grok Build 没有列表，一直显示）；列表为空时
-  // 两种布局都显示，聚合模式下发布的就是它。
+  // Default model: the top-level model of config.toml, the model Codex requests
+  // by default at startup. Written back to TOML in real time; leaving it empty
+  // removes the line. With a model list the first row is it and this box is not
+  // shown (Grok Build has no list and always shows it); with an empty list both
+  // layouts show it, and in aggregation mode it is what is published.
   const defaultModelField = category !== "official" &&
     onModelChange &&
     (!firstRowIsDefault || catalogRows.length === 0) && (
@@ -1856,7 +1907,7 @@ export function CodexFormFields({
             }
             className="flex-1"
           />
-          {/* 有模型列表时用列表上的「获取模型列表」，这里不再放一个。 */}
+          {/* With a model list use "获取模型列表" (Fetch model list) on the list; do not put another one here. */}
           {!canEditCatalog && (
             <HoverTip content={t("providerForm.fetchModels")}>
               <Button
@@ -1889,7 +1940,8 @@ export function CodexFormFields({
   if (variant === "stack") {
     const showFormatFields = shouldShowSpeedTest && !isXaiOauthPreset;
     const showReasoning = isChatFormat && canEditReasoning;
-    // Copilot 不显示 UA 和请求覆盖，Responses 格式下高级区就空了。
+    // Copilot does not show UA and request overrides, so the advanced section
+    // is empty under the Responses format.
     const hasStackAdvancedContent =
       showFullUrlToggle ||
       (showFormatFields && isAnthropicFormat) ||
@@ -2025,8 +2077,12 @@ export function CodexFormFields({
       {apiKeySection}
       {endpointSection}
 
-      {/* 模型列表 —— 生成 Codex 的模型目录（model_catalog_json）：/model 菜单列哪些模型，
-          各自的窗口和思考等级。留空不生成。第一行是默认模型，子代理也从这里选。 */}
+      {/*
+       * Model list: generates Codex's model catalog (model_catalog_json): which
+       * models the /model menu lists, and each one's window and reasoning
+       * levels. Not generated if empty. The first row is the default model, and
+       * subagents also pick from here.
+       */}
       {firstRowIsDefault && (
         <div className="space-y-3">
           <div className="space-y-1">
@@ -2067,11 +2123,15 @@ export function CodexFormFields({
         </div>
       )}
 
-      {/* 默认模型：列表为空（或没有列表）时才显示 */}
+      {/* Default model: shown only when the list is empty (or there is no list) */}
       {defaultModelField}
 
-      {/* 子代理 —— config.toml 的 [agents] default_subagent_model / default_subagent_reasoning_effort。
-          留空删键，子代理跟随主模型；聚合模式下不写进 live。 */}
+      {/*
+       * Subagent: [agents] default_subagent_model /
+       * default_subagent_reasoning_effort of config.toml. Empty deletes the key
+       * and subagents follow the main model; not written into live in
+       * aggregation mode.
+       */}
       {category !== "official" && onSubagentModelChange && (
         <div className="space-y-1.5">
           {labelWithHelp(
@@ -2137,7 +2197,7 @@ export function CodexFormFields({
         </div>
       )}
 
-      {/* 高级选项 —— 上游格式/思考能力/自定义 UA；预设供应商通常无需展开 */}
+      {/* Advanced options: upstream format/reasoning capability/custom UA; preset providers usually need not expand */}
       {category !== "official" && (
         <Collapsible
           open={advancedExpanded}

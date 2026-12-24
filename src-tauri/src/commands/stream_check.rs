@@ -1,7 +1,8 @@
-//! 供应商连通性检查命令
+//! Provider connectivity check commands
 //!
-//! 注意：本检查只探测 base_url 是否可达，不发真实大模型请求，也不触碰故障转移
-//! 熔断器（熔断器由真实转发流量驱动）。详见 `services::stream_check`。
+//! Note: this check only probes whether base_url is reachable; it sends no real LLM request and
+//! doesn't touch the failover circuit breaker (the breaker is driven by real forwarded traffic).
+//! See `services::stream_check`.
 
 use crate::app_config::AppType;
 use crate::commands::copilot::CopilotAuthState;
@@ -10,7 +11,7 @@ use crate::services::stream_check::{StreamCheckConfig, StreamCheckResult, Stream
 use crate::store::AppState;
 use tauri::State;
 
-/// 连通性检查（单个供应商）
+/// Connectivity check (single provider)
 #[tauri::command]
 pub async fn stream_check_provider(
     state: State<'_, AppState>,
@@ -23,8 +24,9 @@ pub async fn stream_check_provider(
         .get(&provider_id)
         .ok_or_else(|| AppError::Message(format!("供应商 {provider_id} 不存在")))?;
 
-    // Copilot 端点是动态的（随 OAuth token 解析），需预先取出 host 再探测；
-    // 其余供应商传 None，由服务层从 settings_config 提取 base_url。无需鉴权。
+    // The Copilot endpoint is dynamic (resolved from the OAuth token), so the host must be
+    // fetched beforehand and then probed; other providers pass None, and the service layer
+    // extracts base_url from settings_config. No authentication needed.
     let base_url_override = resolve_copilot_base_url_override(provider, &copilot_state).await?;
     StreamCheckService::check_with_retry(
         &app_type,
@@ -35,8 +37,9 @@ pub async fn stream_check_provider(
     .await
 }
 
-/// Copilot 供应商的 base_url 需要从 OAuth 管理器动态解析（按账号或默认端点）。
-/// `is_full_url` 的供应商已是完整地址，无需解析。
+/// The base_url of a Copilot provider needs to be resolved dynamically from the OAuth manager (by
+/// account or the default endpoint). Providers with `is_full_url` already have a complete address
+/// and need no resolution.
 async fn resolve_copilot_base_url_override(
     provider: &crate::provider::Provider,
     copilot_state: &State<'_, CopilotAuthState>,

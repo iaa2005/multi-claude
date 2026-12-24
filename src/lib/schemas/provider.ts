@@ -1,7 +1,7 @@
 import { z } from "zod";
 
 /**
- * 解析 JSON 语法错误，提取位置信息
+ * Parse a JSON syntax error and extract position info
  */
 function parseJsonError(error: unknown): string {
   if (!(error instanceof SyntaxError)) {
@@ -10,7 +10,8 @@ function parseJsonError(error: unknown): string {
 
   const message = error.message;
 
-  // 提取位置信息：Chrome/V8: "Unexpected token ... in JSON at position 123"
+  // Extract position info: Chrome/V8: "Unexpected token ... in JSON at position
+  // 123"
   const positionMatch = message.match(/at position (\d+)/i);
   if (positionMatch) {
     const position = parseInt(positionMatch[1], 10);
@@ -25,7 +26,7 @@ function parseJsonError(error: unknown): string {
     return `JSON 格式错误：第 ${line} 行，第 ${column} 列`;
   }
 
-  // 通用情况：提取关键错误信息
+  // General case: extract the key error info
   const cleanMessage = message
     .replace(/^JSON\.parse:\s*/i, "")
     .replace(/^Unexpected\s+/i, "意外的 ")
@@ -36,7 +37,7 @@ function parseJsonError(error: unknown): string {
 }
 
 export const providerSchema = z.object({
-  name: z.string(), // 必填校验移至 handleSubmit 中用 toast 提示
+  name: z.string(), // Required-field validation moved to handleSubmit, prompting with toast
   websiteUrl: z.string().url("请输入有效的网址").optional().or(z.literal("")),
   notes: z.string().optional(),
   settingsConfig: z
@@ -52,7 +53,7 @@ export const providerSchema = z.object({
         });
       }
     }),
-  // 图标配置
+  // Icon config
   icon: z.string().optional(),
   iconColor: z.string().optional(),
 });

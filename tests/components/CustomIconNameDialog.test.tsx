@@ -4,8 +4,9 @@ import { CustomIconNameDialog } from "@/components/CustomIconNameDialog";
 import { pngDataUri } from "../fixtures/customIcon";
 
 describe("CustomIconNameDialog", () => {
-  // 选择器渲染在供应商表单里：起名框的提交事件会沿 React 组件树穿过 Portal 冒泡，
-  // 不拦住就会顺带提交外层表单，提前保存供应商
+  // The picker is rendered inside the provider form: the naming box's submit
+  // event bubbles along the React component tree through the Portal, and if not
+  // stopped it would submit the outer form too, saving the provider early
   it("does not submit the provider form it is rendered inside", () => {
     const onOuterSubmit = vi.fn((e: React.FormEvent) => e.preventDefault());
     const onConfirm = vi.fn();

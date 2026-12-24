@@ -1,17 +1,18 @@
 //! Claude (Anthropic) Provider Adapter
 //!
-//! 支持透传模式和 OpenAI 格式转换模式
+//! Supports pass-through mode and OpenAI format conversion mode
 //!
-//! ## API 格式
-//! - **anthropic** (默认): Anthropic Messages API 格式，直接透传
-//! - **openai_chat**: OpenAI Chat Completions 格式，需要 Anthropic ↔ OpenAI 转换
-//! - **openai_responses**: OpenAI Responses API 格式，需要 Anthropic ↔ Responses 转换
-//! - **gemini_native**: Google Gemini Native generateContent 格式，需要 Anthropic ↔ Gemini 转换
+//! ## API formats
+//! - **anthropic** (default): Anthropic Messages API format, passed through directly
+//! - **openai_chat**: OpenAI Chat Completions format, requires Anthropic ↔ OpenAI conversion
+//! - **openai_responses**: OpenAI Responses API format, requires Anthropic ↔ Responses conversion
+//! - **gemini_native**: Google Gemini Native generateContent format, requires Anthropic ↔ Gemini
+//!   conversion
 //!
-//! ## 认证模式
-//! - **Claude**: Anthropic 官方 API (x-api-key + anthropic-version)
-//! - **ClaudeAuth**: 中转服务 (仅 Bearer 认证，无 x-api-key)
-//! - **OpenRouter**: 已支持 Claude Code 兼容接口，默认透传
+//! ## Authentication modes
+//! - **Claude**: official Anthropic API (x-api-key + anthropic-version)
+//! - **ClaudeAuth**: relay service (Bearer authentication only, no x-api-key)
+//! - **OpenRouter**: already supports a Claude Code compatible endpoint, pass-through by default
 //! - **GitHubCopilot**: GitHub Copilot (OAuth + Copilot Token)
 
 use super::codex_oauth_auth::{CODEX_OAUTH_CLIENT_VERSION, CODEX_OAUTH_ORIGINATOR};
@@ -28,10 +29,11 @@ const ANTHROPIC_REDACTED_THINKING_PLACEHOLDER: &str = "[redacted thinking]";
 // disrupt the model's chain of thought. Do not re-add without re-confirming.
 const REASONING_VENDOR_HINTS: &[&str] = &["deepseek", "mimo", "xiaomimimo"];
 
-/// 获取 Claude 供应商的 API 格式
+/// Get the API format of a Claude provider
 ///
-/// 供 handler/forwarder 外部使用的公开函数。
-/// 优先级：meta.apiFormat > settings_config.api_format > openrouter_compat_mode > 默认 "anthropic"
+/// A public function for external use by the handler/forwarder.
+/// Priority: meta.apiFormat > settings_config.api_format > openrouter_compat_mode > default
+/// "anthropic"
 pub fn get_claude_api_format(provider: &Provider) -> &'static str {
     // 0) Managed Responses OAuth providers force their wire protocol. This is
     // an invariant, not a preset default: editable metadata must not be able to
@@ -345,9 +347,9 @@ pub fn transform_claude_request_for_api_format(
 ) -> Result<serde_json::Value, ProxyError> {
     let is_codex_oauth = provider.is_codex_oauth();
 
-    // Copilot 场景：优先从 metadata.user_id 提取 session ID 作为 cache key
-    // 格式: "uuid_sessionId" → 提取 "_" 后面的部分作为 session 标识
-    // 同一会话的请求共享 cache key，提升 Copilot 缓存命中率
+    // Copilot case: prefer extracting the session ID from metadata.user_id as the cache key
+    // Format: "uuid_sessionId" → extract the part after "_" as the session identifier
+    // Requests of the same session share a cache key, which improves the Copilot cache hit rate
     let is_copilot = provider.is_github_copilot()
         || provider
             .settings_config
@@ -356,9 +358,9 @@ pub fn transform_claude_request_for_api_format(
             .is_some_and(|u| u.contains("githubcopilot.com"));
     let session_cache_key: Option<String> = if is_copilot {
         let metadata = body.get("metadata");
-        // Session 提取优先级（与 forwarder 和 session.rs 统一）：
-        //   1. metadata.user_id 中的 _session_ 后缀
-        //   2. metadata.session_id（直接字段）
+        // Session extraction priority (unified with the forwarder and session.rs):
+        //   1. the _session_ suffix in metadata.user_id
+        //   2. metadata.session_id (direct field)
         metadata
             .and_then(|m| m.get("user_id"))
             .and_then(|v| v.as_str())
@@ -395,8 +397,9 @@ pub fn transform_claude_request_for_api_format(
                 provider.id,
                 cache_key.is_some()
             );
-            // Codex OAuth (ChatGPT Plus/Pro 反代) 需要在请求体里强制 store: false
-            // + include: ["reasoning.encrypted_content"]，由 transform 层统一处理。
+            // Codex OAuth (ChatGPT Plus/Pro reverse proxy) requires forcing store: false +
+            // include: ["reasoning.encrypted_content"] in the request body; the transform layer
+            // handles this in one place.
             let codex_fast_mode = provider.codex_fast_mode_enabled();
             let mut result = super::transform_responses::anthropic_to_responses(
                 body,
@@ -436,15 +439,17 @@ pub fn transform_claude_request_for_api_format(
             {
                 result["prompt_cache_key"] = serde_json::json!(key);
             }
-            // 流式请求必须注入 stream_options.include_usage，否则 OpenAI 兼容上游
-            // 不在 SSE 末尾吐 usage → 转换出的 Anthropic message_delta 全 0 →
-            // 整笔 input/output/cache 漏记（与 Codex Responses→Chat 路径同源）。
+            // Streaming requests must inject stream_options.include_usage, otherwise
+            // OpenAI-compatible upstreams do not emit usage at the end of the SSE → the converted
+            // Anthropic message_delta is all 0 → the whole input/output/cache goes unrecorded
+            // (same root cause as the Codex Responses→Chat path).
             super::transform::inject_openai_stream_include_usage(&mut result);
-            // GitHub Copilot 的 OpenAI Chat 端点不支持 `stop` 参数，携带该字段会
-            // 直接返回 400。Claude Code auto mode 的 classifier 请求会带
-            // stop_sequences（转换后即为 stop），导致 classifier 在 Copilot 下
-            // 始终不可用（Issue #5175）。仅在 Copilot 路径移除该字段，其它
-            // OpenAI 兼容上游（如 OpenRouter）继续保留 stop 语义。
+            // GitHub Copilot's OpenAI Chat endpoint does not support the `stop` parameter, and a
+            // request carrying that field gets a 400 straight away. The classifier requests of
+            // Claude Code auto mode carry stop_sequences (which becomes stop after conversion),
+            // so the classifier was always unavailable under Copilot (Issue #5175). The field is
+            // removed only on the Copilot path; other OpenAI-compatible upstreams (such as
+            // OpenRouter) keep the stop semantics.
             if is_copilot {
                 if let Some(obj) = result.as_object_mut() {
                     obj.remove("stop");
@@ -462,7 +467,7 @@ pub fn transform_claude_request_for_api_format(
     }
 }
 
-/// Claude 适配器
+/// Claude adapter
 pub struct ClaudeAdapter;
 
 impl ClaudeAdapter {
@@ -470,17 +475,18 @@ impl ClaudeAdapter {
         Self
     }
 
-    /// 获取供应商类型
+    /// Get the provider type
     ///
-    /// 根据 base_url 和 auth_mode 检测具体的供应商类型：
-    /// - GitHubCopilot: meta.provider_type 为 github_copilot 或 base_url 包含 githubcopilot.com
-    /// - CodexOAuth: meta.provider_type 为 codex_oauth
-    /// - XaiOAuth: meta.provider_type 为 xai_oauth
-    /// - OpenRouter: base_url 包含 openrouter.ai
-    /// - ClaudeAuth: auth_mode 为 bearer_only
-    /// - Claude: 默认 Anthropic 官方
+    /// Detects the specific provider type from base_url and auth_mode:
+    /// - GitHubCopilot: meta.provider_type is github_copilot, or base_url contains
+    ///   githubcopilot.com
+    /// - CodexOAuth: meta.provider_type is codex_oauth
+    /// - XaiOAuth: meta.provider_type is xai_oauth
+    /// - OpenRouter: base_url contains openrouter.ai
+    /// - ClaudeAuth: auth_mode is bearer_only
+    /// - Claude: official Anthropic by default
     pub fn provider_type(&self, provider: &Provider) -> ProviderType {
-        // 检测 Gemini Native 格式
+        // Detect the Gemini Native format
         if self.get_api_format(provider) == "gemini_native" {
             return match self.extract_key(provider) {
                 Some(key) if key.starts_with("ya29.") || key.starts_with('{') => {
@@ -490,7 +496,7 @@ impl ClaudeAdapter {
             };
         }
 
-        // 检测 Codex OAuth (ChatGPT Plus/Pro)
+        // Detect Codex OAuth (ChatGPT Plus/Pro)
         if self.is_codex_oauth(provider) {
             return ProviderType::CodexOAuth;
         }
@@ -499,22 +505,22 @@ impl ClaudeAdapter {
             return ProviderType::XaiOAuth;
         }
 
-        // 检测 Anthropic claude.ai OAuth（1P 连接）
+        // Detect Anthropic claude.ai OAuth (1P connection)
         if self.is_anthropic_oauth(provider) {
             return ProviderType::AnthropicOAuth;
         }
 
-        // 检测 GitHub Copilot
+        // Detect GitHub Copilot
         if self.is_github_copilot(provider) {
             return ProviderType::GitHubCopilot;
         }
 
-        // 检测 OpenRouter
+        // Detect OpenRouter
         if self.is_openrouter(provider) {
             return ProviderType::OpenRouter;
         }
 
-        // 检测 ClaudeAuth (仅 Bearer 认证)
+        // Detect ClaudeAuth (Bearer authentication only)
         if self.is_bearer_only_mode(provider) {
             return ProviderType::ClaudeAuth;
         }
@@ -522,7 +528,7 @@ impl ClaudeAdapter {
         ProviderType::Claude
     }
 
-    /// 检测是否为 Codex OAuth 供应商（ChatGPT Plus/Pro 反代）
+    /// Check whether this is a Codex OAuth provider (ChatGPT Plus/Pro reverse proxy)
     fn is_codex_oauth(&self, provider: &Provider) -> bool {
         if let Some(meta) = provider.meta.as_ref() {
             if meta.provider_type.as_deref() == Some("codex_oauth") {
@@ -536,10 +542,11 @@ impl ClaudeAdapter {
         provider.is_xai_oauth()
     }
 
-    /// 检测是否为 Anthropic claude.ai OAuth 供应商（1P 连接）。
+    /// Check whether this is an Anthropic claude.ai OAuth provider (1P connection).
     ///
-    /// 标记是 `meta.provider_type == "anthropic_oauth"`，和 codex_oauth 一致。token 不在
-    /// provider 里，转发时从 `~/.claude/.credentials.json` 动态取。
+    /// The marker is `meta.provider_type == "anthropic_oauth"`, consistent with codex_oauth. The
+    /// token is not stored in the provider; it is read dynamically from
+    /// `~/.claude/.credentials.json` when forwarding.
     fn is_anthropic_oauth(&self, provider: &Provider) -> bool {
         provider
             .meta
@@ -548,16 +555,17 @@ impl ClaudeAdapter {
             == Some("anthropic_oauth")
     }
 
-    /// 检测是否为 GitHub Copilot 供应商
+    /// Check whether this is a GitHub Copilot provider
     fn is_github_copilot(&self, provider: &Provider) -> bool {
-        // 方式1: 检查 meta.provider_type
+        // Method 1: check meta.provider_type
         if let Some(meta) = provider.meta.as_ref() {
             if meta.provider_type.as_deref() == Some("github_copilot") {
                 return true;
             }
         }
 
-        // 方式2: 检查 base_url（兼容旧数据的 fallback，后续应优先依赖 providerType）
+        // Method 2: check base_url (a fallback for compatibility with old data; providerType
+        // should be preferred from now on)
         if let Ok(base_url) = self.extract_base_url(provider) {
             if base_url.contains("githubcopilot.com") {
                 return true;
@@ -567,7 +575,7 @@ impl ClaudeAdapter {
         false
     }
 
-    /// 检测是否使用 OpenRouter
+    /// Check whether OpenRouter is used
     fn is_openrouter(&self, provider: &Provider) -> bool {
         if let Ok(base_url) = self.extract_base_url(provider) {
             return base_url.contains("openrouter.ai");
@@ -575,19 +583,19 @@ impl ClaudeAdapter {
         false
     }
 
-    /// 获取 API 格式
+    /// Get the API format
     ///
-    /// 从 provider.meta.api_format 读取格式设置：
-    /// - "anthropic" (默认): Anthropic Messages API 格式，直接透传
-    /// - "openai_chat": OpenAI Chat Completions 格式，需要格式转换
-    /// - "openai_responses": OpenAI Responses API 格式，需要格式转换
+    /// Reads the format setting from provider.meta.api_format:
+    /// - "anthropic" (default): Anthropic Messages API format, passed through directly
+    /// - "openai_chat": OpenAI Chat Completions format, requires format conversion
+    /// - "openai_responses": OpenAI Responses API format, requires format conversion
     fn get_api_format(&self, provider: &Provider) -> &'static str {
         get_claude_api_format(provider)
     }
 
-    /// 检测是否为仅 Bearer 认证模式
+    /// Check whether this is Bearer-only authentication mode
     fn is_bearer_only_mode(&self, provider: &Provider) -> bool {
-        // 检查 settings_config 中的 auth_mode
+        // Check auth_mode in settings_config
         if let Some(auth_mode) = provider
             .settings_config
             .get("auth_mode")
@@ -598,7 +606,7 @@ impl ClaudeAdapter {
             }
         }
 
-        // 检查 env 中的 AUTH_MODE
+        // Check AUTH_MODE in env
         if let Some(env) = provider.settings_config.get("env") {
             if let Some(auth_mode) = env.get("AUTH_MODE").and_then(|v| v.as_str()) {
                 if auth_mode == "bearer_only" {
@@ -610,10 +618,10 @@ impl ClaudeAdapter {
         false
     }
 
-    /// 从 Provider 配置中提取 API Key
+    /// Extract the API key from the Provider configuration
     fn extract_key(&self, provider: &Provider) -> Option<String> {
         if let Some(env) = provider.settings_config.get("env") {
-            // Anthropic 标准 key
+            // Standard Anthropic key
             if let Some(key) = env
                 .get("ANTHROPIC_AUTH_TOKEN")
                 .and_then(|v| v.as_str())
@@ -642,7 +650,7 @@ impl ClaudeAdapter {
                 log::debug!("[Claude] 使用 OPENROUTER_API_KEY");
                 return Some(key.to_string());
             }
-            // 备选 OpenAI key (用于 OpenRouter)
+            // Alternative OpenAI key (used for OpenRouter)
             if let Some(key) = env
                 .get("OPENAI_API_KEY")
                 .and_then(|v| v.as_str())
@@ -662,8 +670,8 @@ impl ClaudeAdapter {
                 log::debug!("[Claude] 使用 GEMINI_API_KEY");
                 return Some(key.to_string());
             }
-            // Bedrock API Key：Claude Code 读的变量名。旧版预设写在顶层 apiKey，
-            // 由下面的直接获取兜底。
+            // Bedrock API Key: the variable name that Claude Code reads. Old presets wrote it in
+            // the top-level apiKey, which the direct lookup below covers as a fallback.
             if let Some(key) = env
                 .get("AWS_BEARER_TOKEN_BEDROCK")
                 .and_then(|v| v.as_str())
@@ -675,7 +683,7 @@ impl ClaudeAdapter {
             }
         }
 
-        // 尝试直接获取
+        // Try reading it directly
         if let Some(key) = provider
             .settings_config
             .get("apiKey")
@@ -692,13 +700,15 @@ impl ClaudeAdapter {
         None
     }
 
-    /// 根据 env 中填写的变量名推断 Anthropic 默认走哪种鉴权策略。
+    /// Infer which authentication strategy Anthropic uses by default from the variable name filled
+    /// in env.
     ///
-    /// 与 Anthropic SDK 原生语义保持一致：
-    /// - `ANTHROPIC_AUTH_TOKEN` → `ClaudeAuth`（发送 `Authorization: Bearer`）
-    /// - `ANTHROPIC_API_KEY`    → `Anthropic` （发送 `x-api-key`）
+    /// Consistent with the native semantics of the Anthropic SDK:
+    /// - `ANTHROPIC_AUTH_TOKEN` → `ClaudeAuth` (sends `Authorization: Bearer`)
+    /// - `ANTHROPIC_API_KEY`    → `Anthropic` (sends `x-api-key`)
     ///
-    /// 优先级与 [`extract_key`] 一致；两者都缺时返回 `None` 由调用方决定 fallback。
+    /// The priority matches [`extract_key`]; when both are missing, `None` is returned and the
+    /// caller decides the fallback.
     fn infer_anthropic_auth_strategy(&self, provider: &Provider) -> Option<AuthStrategy> {
         let env = provider.settings_config.get("env")?;
 
@@ -732,7 +742,8 @@ impl ProviderAdapter for ClaudeAdapter {
     }
 
     fn extract_base_url(&self, provider: &Provider) -> Result<String, ProxyError> {
-        // Codex OAuth: 强制使用 ChatGPT 后端 API 端点（忽略用户配置的 base_url）
+        // Codex OAuth: force the ChatGPT backend API endpoint (ignoring the user-configured
+        // base_url)
         if self.is_codex_oauth(provider) {
             return Ok(super::CHATGPT_CODEX_BASE_URL.to_string());
         }
@@ -743,19 +754,19 @@ impl ProviderAdapter for ClaudeAdapter {
             return Ok(super::XAI_API_BASE_URL.to_string());
         }
 
-        // Anthropic claude.ai OAuth: 1P 连接固定打官方端点。
+        // Anthropic claude.ai OAuth: the 1P connection always hits the official endpoint.
         if self.is_anthropic_oauth(provider) {
             return Ok(ProviderType::AnthropicOAuth.default_endpoint().to_string());
         }
 
-        // 1. 从 env 中获取
+        // 1. Get it from env
         if let Some(env) = provider.settings_config.get("env") {
             if let Some(url) = env.get("ANTHROPIC_BASE_URL").and_then(|v| v.as_str()) {
                 return Ok(url.trim_end_matches('/').to_string());
             }
         }
 
-        // 2. 尝试直接获取
+        // 2. Try reading it directly
         if let Some(url) = provider
             .settings_config
             .get("base_url")
@@ -780,13 +791,17 @@ impl ProviderAdapter for ClaudeAdapter {
             return Ok(url.trim_end_matches('/').to_string());
         }
 
-        // Anthropic Messages 协议的默认上游就是官方 API。这里过去直接报
-        // 「Claude Provider 缺少 base_url 配置」，于是内置的 official 供应商（env 本来
-        // 就是空的）永远发不出请求，代理层只能一直失败。
+        // The default upstream of the Anthropic Messages protocol is the official API. This used
+        // to return the error 「Claude Provider 缺少 base_url 配置」 (Claude Provider is missing the
+        // base_url configuration) straight away, so the built-in official provider (whose env is
+        // empty by design) could never send a request and the proxy layer could only keep
+        // failing.
         //
-        // 只对官方协议回落——第三方中转服务缺 base_url 仍然要报错，否则请求会被悄悄发去
-        // api.anthropic.com。判断**不能**走 self.provider_type()：它会经 is_github_copilot
-        // 再调回本函数，直接把栈打爆。这两个判断都只读字段。
+        // Fall back only for the official protocol: a third-party relay service missing base_url
+        // must still report an error, otherwise requests would silently be sent to
+        // api.anthropic.com. The check **must not** go through self.provider_type(): it calls
+        // back into this function via is_github_copilot and would blow the stack. Both of these
+        // checks only read fields.
         let talks_to_anthropic = self.is_anthropic_oauth(provider)
             || provider.category.as_deref() == Some("official");
         if talks_to_anthropic {
@@ -801,18 +816,19 @@ impl ProviderAdapter for ClaudeAdapter {
     fn extract_auth(&self, provider: &Provider) -> Option<AuthInfo> {
         let provider_type = self.provider_type(provider);
 
-        // GitHub Copilot 使用特殊的认证策略
-        // 实际的 token 会在代理请求时动态获取
+        // GitHub Copilot uses a special authentication strategy
+        // The actual token is obtained dynamically when a request is proxied
         if provider_type == ProviderType::GitHubCopilot {
-            // 返回一个占位符，实际 token 由 CopilotAuthManager 动态提供
+            // Return a placeholder; the actual token is supplied dynamically by
+            // CopilotAuthManager
             return Some(AuthInfo::new(
                 "copilot_placeholder".to_string(),
                 AuthStrategy::GitHubCopilot,
             ));
         }
 
-        // Codex OAuth (ChatGPT Plus/Pro) 同样使用占位符
-        // 实际的 access_token 由 CodexOAuthManager 动态提供
+        // Codex OAuth (ChatGPT Plus/Pro) also uses a placeholder
+        // The actual access_token is supplied dynamically by CodexOAuthManager
         if provider_type == ProviderType::CodexOAuth {
             return Some(AuthInfo::new(
                 "codex_oauth_placeholder".to_string(),
@@ -827,9 +843,9 @@ impl ProviderAdapter for ClaudeAdapter {
             ));
         }
 
-        // Anthropic claude.ai OAuth 同样用占位符：真实 access_token 由 forwarder 从
-        // `~/.claude/.credentials.json` 动态取。这里**不能**走 extract_key——1P 连接
-        // 根本没有 API key。
+        // Anthropic claude.ai OAuth also uses a placeholder: the real access_token is read
+        // dynamically by the forwarder from `~/.claude/.credentials.json`. It **must not** go
+        // through extract_key here: a 1P connection has no API key at all.
         if provider_type == ProviderType::AnthropicOAuth {
             return Some(AuthInfo::new(
                 "anthropic_oauth_placeholder".to_string(),
@@ -873,18 +889,21 @@ impl ProviderAdapter for ClaudeAdapter {
             ProviderType::OpenRouter => Some(AuthInfo::new(key, AuthStrategy::Bearer)),
             ProviderType::ClaudeAuth => Some(AuthInfo::new(key, AuthStrategy::ClaudeAuth)),
             _ => {
-                // OpenAI Chat / Responses 协议只认 Authorization: Bearer；变量名推断只对
-                // Anthropic Messages 上游有意义，选了 ANTHROPIC_API_KEY 也不能发 x-api-key。
+                // The OpenAI Chat / Responses protocols only accept Authorization: Bearer;
+                // inferring from the variable name only makes sense for Anthropic Messages
+                // upstreams, so even if ANTHROPIC_API_KEY was chosen, x-api-key must not be sent.
                 if matches!(
                     self.get_api_format(provider),
                     "openai_chat" | "openai_responses"
                 ) {
                     return Some(AuthInfo::new(key, AuthStrategy::Bearer));
                 }
-                // 按 env 中的变量名推断鉴权策略，对齐 Anthropic SDK 语义：
+                // Infer the authentication strategy from the variable name in env, matching the
+                // Anthropic SDK semantics:
                 // ANTHROPIC_AUTH_TOKEN → Authorization: Bearer
                 // ANTHROPIC_API_KEY    → x-api-key
-                // 其他来源（apiKey 直填等）默认走 x-api-key（Anthropic 官方协议）。
+                // Other sources (apiKey filled in directly, etc.) use x-api-key by default (the
+                // official Anthropic protocol).
                 let strategy = self
                     .infer_anthropic_auth_strategy(provider)
                     .unwrap_or(AuthStrategy::Anthropic);
@@ -894,9 +913,9 @@ impl ProviderAdapter for ClaudeAdapter {
     }
 
     fn build_url(&self, base_url: &str, endpoint: &str) -> String {
-        // Codex OAuth: 所有请求统一走 /responses 端点
+        // Codex OAuth: all requests go to the /responses endpoint
         if base_url == super::CHATGPT_CODEX_BASE_URL {
-            let _ = endpoint; // 忽略原始 endpoint
+            let _ = endpoint; // Ignore the original endpoint
             return format!("{}/responses", super::CHATGPT_CODEX_BASE_URL);
         }
 
@@ -912,19 +931,21 @@ impl ProviderAdapter for ClaudeAdapter {
         }
 
         // NOTE:
-        // 过去 OpenRouter 只有 OpenAI Chat Completions 兼容接口，需要把 Claude 的 `/v1/messages`
-        // 映射到 `/v1/chat/completions`，并做 Anthropic ↔ OpenAI 的格式转换。
+        // OpenRouter used to have only an OpenAI Chat Completions compatible endpoint, which
+        // required mapping Claude's `/v1/messages` to `/v1/chat/completions` and doing the
+        // Anthropic ↔ OpenAI format conversion.
         //
-        // 现在 OpenRouter 已推出 Claude Code 兼容接口，因此默认直接透传 endpoint。
-        // 如需回退旧逻辑，可在 forwarder 中根据 needs_transform 改写 endpoint。
-        //
+        // OpenRouter has now launched a Claude Code compatible endpoint, so the endpoint is
+        // passed through by default. To fall back to the old logic, the endpoint can be rewritten
+        // in the forwarder based on needs_transform.
         let mut base = format!(
             "{}/{}",
             base_url.trim_end_matches('/'),
             endpoint.trim_start_matches('/')
         );
 
-        // 去除重复的 /v1/v1（可能由 base_url 与 endpoint 都带版本导致）
+        // Remove the duplicated /v1/v1 (which can happen when both base_url and endpoint carry
+        // the version)
         while base.contains("/v1/v1") {
             base = base.replace("/v1/v1", "/v1");
         }
@@ -938,7 +959,8 @@ impl ProviderAdapter for ClaudeAdapter {
     ) -> Result<Vec<(http::HeaderName, http::HeaderValue)>, ProxyError> {
         use super::adapter::auth_header_value as hv;
         use http::{HeaderName, HeaderValue};
-        // 注意：anthropic-version 由 forwarder.rs 统一处理（透传客户端值或设置默认值）
+        // Note: anthropic-version is handled in one place by forwarder.rs (passes through the
+        // client value or sets a default)
         let bearer = format!("Bearer {}", auth.api_key);
         Ok(match auth.strategy {
             AuthStrategy::Anthropic => {
@@ -965,8 +987,9 @@ impl ProviderAdapter for ClaudeAdapter {
                 ]
             }
             AuthStrategy::CodexOAuth => {
-                // 注意：bearer token 由 forwarder 动态注入到 auth.api_key
-                // ChatGPT-Account-Id 由 forwarder 注入额外 header
+                // Note: the bearer token is injected dynamically into auth.api_key by the
+                // forwarder
+                // ChatGPT-Account-Id is injected by the forwarder as an extra header
                 vec![
                     (HeaderName::from_static("authorization"), hv(&bearer)?),
                     (
@@ -983,9 +1006,10 @@ impl ProviderAdapter for ClaudeAdapter {
                 vec![(HeaderName::from_static("authorization"), hv(&bearer)?)]
             }
             AuthStrategy::AnthropicOAuth => {
-                // OAuth token 走 Bearer，不是 x-api-key。oauth beta 是强制的：没有它
-                // api.anthropic.com 按 API key 认证，会 401。access token 由 forwarder
-                // 动态注入到 auth.api_key（和 CodexOAuth 一样）。
+                // The OAuth token goes as Bearer, not x-api-key. The oauth beta is mandatory:
+                // without it api.anthropic.com authenticates as an API key and returns 401. The
+                // access token is injected dynamically into auth.api_key by the forwarder (the
+                // same as CodexOAuth).
                 vec![
                     (HeaderName::from_static("authorization"), hv(&bearer)?),
                     (
@@ -1001,12 +1025,12 @@ impl ProviderAdapter for ClaudeAdapter {
     }
 
     fn needs_transform(&self, provider: &Provider) -> bool {
-        // GitHub Copilot 总是需要格式转换 (Anthropic → OpenAI)
+        // GitHub Copilot always needs format conversion (Anthropic → OpenAI)
         if self.is_github_copilot(provider) {
             return true;
         }
 
-        // Codex OAuth 总是需要格式转换 (Anthropic → OpenAI Responses API)
+        // Codex OAuth always needs format conversion (Anthropic → OpenAI Responses API)
         if self.is_codex_oauth(provider) {
             return true;
         }
@@ -1015,10 +1039,10 @@ impl ProviderAdapter for ClaudeAdapter {
             return true;
         }
 
-        // 根据 api_format 配置决定是否需要格式转换
-        // - "anthropic" (默认): 直接透传，无需转换
-        // - "openai_chat": 需要 Anthropic ↔ OpenAI Chat Completions 格式转换
-        // - "openai_responses": 需要 Anthropic ↔ OpenAI Responses API 格式转换
+        // Decide from the api_format setting whether format conversion is needed
+        // - "anthropic" (default): passed through directly, no conversion needed
+        // - "openai_chat": requires Anthropic ↔ OpenAI Chat Completions format conversion
+        // - "openai_responses": requires Anthropic ↔ OpenAI Responses API format conversion
         matches!(
             self.get_api_format(provider),
             "openai_chat" | "openai_responses" | "gemini_native"
@@ -1110,8 +1134,8 @@ mod tests {
 
     #[test]
     fn test_extract_auth_anthropic_auth_token_uses_claude_auth_strategy() {
-        // ANTHROPIC_AUTH_TOKEN 在 Anthropic SDK 里语义就是 Authorization: Bearer，
-        // 因此走 ClaudeAuth strategy 而不是 Anthropic（x-api-key）。
+        // In the Anthropic SDK, ANTHROPIC_AUTH_TOKEN means exactly Authorization: Bearer, so it
+        // uses the ClaudeAuth strategy rather than Anthropic (x-api-key).
         let adapter = ClaudeAdapter::new();
         let provider = create_provider(json!({
             "env": {
@@ -1142,7 +1166,8 @@ mod tests {
 
     #[test]
     fn test_extract_auth_openai_formats_always_use_bearer() {
-        // 认证字段选了 ANTHROPIC_API_KEY、上游却是 OpenAI 协议：x-api-key 会被拒，必须发 Bearer。
+        // The auth field is set to ANTHROPIC_API_KEY but the upstream speaks the OpenAI protocol:
+        // x-api-key would be rejected, so Bearer must be sent.
         let adapter = ClaudeAdapter::new();
         for format in ["openai_chat", "openai_responses"] {
             for env in [
@@ -1174,7 +1199,8 @@ mod tests {
 
     #[test]
     fn test_extract_auth_anthropic_format_keeps_env_var_semantics() {
-        // Anthropic Messages 上游照旧按变量名区分（bdc4c1e8b 修的严格端点不能回退）。
+        // Anthropic Messages upstreams are still distinguished by variable name as before (the
+        // strict endpoints fixed by bdc4c1e8b must not regress).
         let adapter = ClaudeAdapter::new();
         let provider = create_provider_with_meta(
             json!({
@@ -1194,7 +1220,8 @@ mod tests {
 
     #[test]
     fn test_extract_auth_both_env_vars_prefer_auth_token() {
-        // 两个变量都填时，extract_key 选 AUTH_TOKEN，strategy 推断也必须保持一致。
+        // When both variables are filled in, extract_key picks AUTH_TOKEN, and the strategy
+        // inference must stay consistent with it.
         let adapter = ClaudeAdapter::new();
         let provider = create_provider(json!({
             "env": {
@@ -1211,8 +1238,9 @@ mod tests {
 
     #[test]
     fn test_extract_auth_apikey_field_fallback_uses_anthropic_strategy() {
-        // 当用户没填任一 ANTHROPIC_* env，而是直接使用 apiKey 字段时，
-        // 视为没有显式语义偏好，默认走 Anthropic 官方协议（x-api-key）。
+        // When the user has filled in neither ANTHROPIC_* env variable and uses the apiKey field
+        // directly, it is treated as having no explicit semantic preference, and the official
+        // Anthropic protocol (x-api-key) is used by default.
         let adapter = ClaudeAdapter::new();
         let provider = create_provider(json!({
             "apiKey": "sk-direct",
@@ -1228,8 +1256,9 @@ mod tests {
 
     #[test]
     fn test_extract_auth_reads_bedrock_bearer_token_env() {
-        // 新版 Bedrock API Key 预设把 Key 放在 env.AWS_BEARER_TOKEN_BEDROCK；
-        // 鉴权策略与旧版顶层 apiKey 保持一致，不在这次改动里变。
+        // The new Bedrock API Key preset puts the key in env.AWS_BEARER_TOKEN_BEDROCK; the
+        // authentication strategy stays the same as for the old top-level apiKey and is not
+        // changed by this modification.
         let adapter = ClaudeAdapter::new();
         let provider = create_provider(json!({
             "apiKey": "stale-top-level",
@@ -1305,7 +1334,7 @@ mod tests {
 
     #[test]
     fn test_get_auth_headers_rejects_illegal_header_chars() {
-        // 用户粘贴含 \r\n 的"脏"key 不能让进程 panic
+        // A "dirty" key pasted by the user containing \r\n must not make the process panic
         let adapter = ClaudeAdapter::new();
         let auth = AuthInfo::new(
             "sk-ant-bad\r\nX-Inject: 1".to_string(),
@@ -1471,10 +1500,10 @@ mod tests {
         assert_eq!(auth.strategy, AuthStrategy::GoogleOAuth);
     }
 
-    /// 回归:从 oauth_creds.json 复制时常带前导换行/空格。未 trim 时
-    /// `starts_with('{')` 会落空,导致误分类为 `ProviderType::Gemini`,再
-    /// 以 raw JSON 当 `x-goog-api-key` 发出去触发 401。trim 应在 provider
-    /// 类型判定和 OAuth 解析前统一生效。
+    /// Regression: copying from oauth_creds.json often brings leading newlines/spaces. Without
+    /// trim, `starts_with('{')` fails, so it gets misclassified as `ProviderType::Gemini`, and the
+    /// raw JSON is then sent as `x-goog-api-key`, triggering a 401. trim should be applied
+    /// consistently before provider type detection and OAuth parsing.
     #[test]
     fn test_extract_auth_gemini_cli_json_with_leading_whitespace_classifies_correctly() {
         let adapter = ClaudeAdapter::new();
@@ -1500,8 +1529,9 @@ mod tests {
         assert_eq!(auth.strategy, AuthStrategy::GoogleOAuth);
     }
 
-    /// 回归:裸 `ya29.` access_token 若带前导换行,也应被 trim 后识别为
-    /// Gemini CLI OAuth,避免前导空白把 `starts_with("ya29.")` 检查顶穿。
+    /// Regression: a bare `ya29.` access_token with a leading newline should also be recognized as
+    /// Gemini CLI OAuth after trim, so that leading whitespace does not defeat the
+    /// `starts_with("ya29.")` check.
     #[test]
     fn test_extract_auth_gemini_cli_access_token_with_leading_newline_classifies_correctly() {
         let adapter = ClaudeAdapter::new();
@@ -1529,7 +1559,7 @@ mod tests {
     fn test_provider_type_detection() {
         let adapter = ClaudeAdapter::new();
 
-        // Anthropic 官方
+        // Official Anthropic
         let anthropic = create_provider(json!({
             "env": {
                 "ANTHROPIC_BASE_URL": "https://api.anthropic.com",
@@ -1893,8 +1923,9 @@ mod tests {
         let provider = create_provider(json!({
             "env": { "ANTHROPIC_BASE_URL": "https://openrouter.ai/api/v1" }
         }));
-        // 流式请求必须注入 stream_options.include_usage，否则 OpenAI 兼容上游不在
-        // SSE 末尾吐 usage → 转换出的 Anthropic message_delta 全 0 → 整笔 usage 漏记。
+        // Streaming requests must inject stream_options.include_usage, otherwise
+        // OpenAI-compatible upstreams do not emit usage at the end of the SSE → the converted
+        // Anthropic message_delta is all 0 → the whole usage goes unrecorded.
         let body = json!({
             "model": "moonshotai/kimi-k2",
             "messages": [{ "role": "user", "content": "hello" }],
@@ -1913,7 +1944,8 @@ mod tests {
         let provider = create_provider(json!({
             "env": { "ANTHROPIC_BASE_URL": "https://openrouter.ai/api/v1" }
         }));
-        // 非流式请求不应注入 stream_options（usage 在非流式响应体里恒有）。
+        // Non-streaming requests should not inject stream_options (usage is always present in a
+        // non-streaming response body).
         let body = json!({
             "model": "moonshotai/kimi-k2",
             "messages": [{ "role": "user", "content": "hello" }],
@@ -2156,9 +2188,10 @@ mod tests {
 
     #[test]
     fn test_transform_claude_request_openai_chat_strips_stop_for_copilot() {
-        // Issue #5175: GitHub Copilot 的 OpenAI Chat 端点不支持 `stop` 参数，
-        // 携带该字段会返回 400，导致 Claude Code auto mode 的 classifier
-        // 请求（携带 stop_sequences）始终失败。修复后 Copilot 路径应移除转换出的 stop。
+        // Issue #5175: GitHub Copilot's OpenAI Chat endpoint does not support the `stop`
+        // parameter; a request carrying it gets a 400, so the classifier requests of Claude Code
+        // auto mode (which carry stop_sequences) always failed. With the fix, the Copilot path
+        // should remove the converted stop.
         let provider = create_provider_with_meta(
             json!({
                 "env": {
@@ -2187,8 +2220,8 @@ mod tests {
 
     #[test]
     fn test_transform_claude_request_openai_chat_strips_stop_for_copilot_env_url() {
-        // 兼容旧/手动 Copilot provider：即使没有 meta.provider_type，
-        // 只要 ANTHROPIC_BASE_URL 指向 Copilot，也应移除 stop。
+        // Compatibility with old/manual Copilot providers: even without meta.provider_type, stop
+        // should be removed as long as ANTHROPIC_BASE_URL points to Copilot.
         let provider = create_provider(json!({
             "env": {
                 "ANTHROPIC_BASE_URL": "https://api.githubcopilot.com",
@@ -2211,8 +2244,8 @@ mod tests {
 
     #[test]
     fn test_transform_claude_request_openai_chat_keeps_stop_for_generic_provider() {
-        // 非 Copilot 的 OpenAI 兼容上游（如 OpenRouter）应继续保留 stop 语义，
-        // 确认修复未影响其它 provider。
+        // Non-Copilot OpenAI-compatible upstreams (such as OpenRouter) should keep the stop
+        // semantics, confirming that the fix does not affect other providers.
         let provider = create_provider(json!({
             "env": { "ANTHROPIC_BASE_URL": "https://openrouter.ai/api/v1" }
         }));
@@ -2323,8 +2356,9 @@ mod tests {
 
     #[test]
     fn test_transform_openai_chat_skips_reasoning_content_for_kimi_provider() {
-        // Kimi 2026-08 反馈：不再需要 reasoning_content 回放，注入反而扰乱思维链。
-        // Kimi/Moonshot 已从 REASONING_VENDOR_HINTS 撤出，应与通用 provider 同行为。
+        // Kimi feedback from 2026-08: reasoning_content replay is no longer needed, and injecting
+        // it actually disrupts the chain of thought. Kimi/Moonshot have been removed from
+        // REASONING_VENDOR_HINTS and should behave the same as generic providers.
         let provider = create_provider_with_meta(
             json!({
                 "env": {
@@ -2522,8 +2556,10 @@ mod tests {
 
     #[test]
     fn test_kimi_anthropic_tool_history_not_modified() {
-        // Kimi 2026-08 反馈：Anthropic 兼容端点不再要求 tool_use 轮回放 thinking，
-        // 注入占位符反而扰乱思维链。Kimi 应走通用透传，请求体一字不动。
+        // Kimi feedback from 2026-08: the Anthropic-compatible endpoint no longer requires
+        // replaying thinking for tool_use turns, and injecting a placeholder actually disrupts
+        // the chain of thought. Kimi should go through generic pass-through, with the request
+        // body left completely untouched.
         let provider = create_provider(json!({
             "env": {
                 "ANTHROPIC_BASE_URL": "https://api.kimi.com/coding",
@@ -2647,7 +2683,8 @@ mod tests {
         assert_eq!(body, original);
     }
 
-    // ==================== normalize_deepseek_thinking_disabled_strip_effort 测试 ====================
+    // ==================== normalize_deepseek_thinking_disabled_strip_effort tests
+    // ====================
 
     fn deepseek_official_provider() -> Provider {
         create_provider(json!({

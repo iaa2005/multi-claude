@@ -34,8 +34,9 @@ pub fn merge_deeplink_config(
     crate::deeplink::parse_and_merge_config(&request).map_err(|e| e.to_string())
 }
 
-/// 下载深链接 `iconUrl` 指向的图标，返回核对过类型的 data URI；任何失败都返回 None，
-/// 确认框退回内置图标或首字母（原因只写日志，见 `deeplink::icon_fetch`）
+/// Downloads the icon pointed to by the deep link's `iconUrl` and returns a data URI with a
+/// verified type; any failure returns None, and the confirmation dialog falls back to the built-in
+/// icon or the initial letter (the reason is only logged, see `deeplink::icon_fetch`)
 #[tauri::command]
 pub async fn fetch_deeplink_icon(url: String) -> Option<String> {
     crate::deeplink::fetch_deeplink_icon(&url).await

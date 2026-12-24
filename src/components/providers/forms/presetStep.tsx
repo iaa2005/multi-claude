@@ -2,16 +2,18 @@ import { createContext, useContext } from "react";
 import type { AppId } from "@/lib/api";
 
 /**
- * 添加供应商分两步（v7）：先选预设，再填写。表单一直挂着（预设列表和填写状态都在表单里），
- * 选预设那一步由预设选择器画进 `host`，表单本身先藏起来。
+ * Adding a provider has two steps (v7): pick a preset, then fill in. The form
+ * stays mounted (both the preset list and the filled state live in the form);
+ * in the preset step the preset selector draws into `host`, and the form itself
+ * is hidden for the moment.
  */
 export interface PresetStepState {
   appId: AppId;
   step: "pick" | "form";
   setStep: (step: "pick" | "form") => void;
-  /** 第 1 步的画布（添加页的内容区） */
+  /** The canvas of step 1 (the content area of the add page) */
   host: HTMLElement | null;
-  /** 预设选择器挂上时登记；表单里没有选择器时外壳直接进第 2 步 */
+  /** Registered when the preset selector mounts; when the form has no selector, the shell goes straight to step 2 */
   registerSelector: () => () => void;
 }
 

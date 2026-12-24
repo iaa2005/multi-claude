@@ -2,13 +2,17 @@ import { describe, expect, it } from "vitest";
 
 import { codexProviderPresets } from "./codexProviderPresets";
 
-// DeepSeek 官方端点已把 `deepseek-v4-flash` 路由到识图的 V4.1 Flash，全局纯文本
-// 名单因此不再收录该 id（#7283）。千帆 / 腾讯 Token Plan 托管的仍是纯文本的 V4
-// 部署（千帆 Coding Plan 文档明写附图 400），必须靠预设行的显式声明兜住，
-// 否则会 fail-open 成"可附图"。
+// The DeepSeek official endpoint has routed `deepseek-v4-flash` to the
+// image-capable V4.1 Flash, so the global text-only list no longer includes
+// this id (#7283). What Qianfan / Tencent Token Plan host is still the
+// text-only V4 deployment (the Qianfan Coding Plan documentation explicitly
+// says attaching an image gives 400), so it has to be covered by an explicit
+// declaration in the preset row, otherwise it fails open to "can attach
+// images".
 const textOnlyDeepSeekHosts = [
   "Baidu Qianfan Token Plan",
-  // FluxA 转售的是同一套千帆 Token Plan（国际 team 部署），同样纯文本
+  // FluxA resells the same Qianfan Token Plan (the international team
+  // deployment), likewise text-only
   "FluxA Token Plan",
   "Tencent Token Plan Enterprise Pro",
   "Tencent Token Plan Enterprise Pro (Intl)",

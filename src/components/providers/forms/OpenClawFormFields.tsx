@@ -177,8 +177,9 @@ export function OpenClawFormFields({
     onModelsChange(newModels);
   };
 
-  // 选中拉取到的模型：改 ID，再补上它已知的窗口、输出上限、推理、模态和价格。
-  // 补全可能晚到，要用最新的列表和回调提交。
+  // Pick a fetched model: change the ID, then fill in its known window, output
+  // limit, reasoning, modalities and price.
+  // The fill may arrive late, so commit with the latest list and callback.
   const [modelsRef, commitModels] = useCommittableRef(models, onModelsChange);
   const fillModelMetadata = useModelMetadataFill({
     baseUrl,
@@ -191,7 +192,8 @@ export function OpenClawFormFields({
         i === index ? { ...model, id } : model,
       ),
     );
-    // 补全晚到时这一行可能已经挪了位置（删了上面的行），按行 key 重新找。
+    // When the fill arrives late this row may have moved (a row above was
+    // deleted), so find it again by row key.
     const rowKey = modelKeysRef.current[index];
     fillModelMetadata(id, (metadata) => {
       const at = modelKeysRef.current.indexOf(rowKey);
@@ -280,8 +282,9 @@ export function OpenClawFormFields({
       <ApiKeySection
         value={apiKey}
         onChange={onApiKeyChange}
-        // OpenClaw 的 API key 始终由用户自填，没有 OAuth-only 的免 key 官方供应商，
-        // 故不让 official 禁用输入框（与 Hermes 对齐）。
+        // OpenClaw's API key is always filled in by the user and there is no
+        // OAuth-only key-free official provider, so official doesn't disable
+        // the input (consistent with Hermes).
         category={category === "official" ? undefined : category}
         shouldShowLink={shouldShowApiKeyLink}
         websiteUrl={websiteUrl}

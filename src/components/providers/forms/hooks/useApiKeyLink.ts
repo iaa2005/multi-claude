@@ -26,7 +26,7 @@ interface UseApiKeyLinkProps {
 }
 
 /**
- * 管理 API Key 获取链接的显示和 URL
+ * Manage the display and URL of the API Key link
  */
 export function useApiKeyLink({
   appId,
@@ -35,7 +35,7 @@ export function useApiKeyLink({
   presetEntries,
   formWebsiteUrl,
 }: UseApiKeyLinkProps) {
-  // 判断是否显示 API Key 获取链接
+  // Decide whether to show the API Key link
   const shouldShowApiKeyLink = useMemo(() => {
     return (
       category !== "official" &&
@@ -45,7 +45,7 @@ export function useApiKeyLink({
     );
   }, [category]);
 
-  // 获取当前预设条目
+  // Get the current preset entry
   const currentPresetEntry = useMemo(() => {
     if (selectedPresetId && selectedPresetId !== "custom") {
       return presetEntries.find((item) => item.id === selectedPresetId);
@@ -53,11 +53,12 @@ export function useApiKeyLink({
     return undefined;
   }, [selectedPresetId, presetEntries]);
 
-  // 获取当前供应商的网址（用于 API Key 链接）
+  // Get the current provider's website URL (used for the API Key link)
   const getWebsiteUrl = useMemo(() => {
     if (currentPresetEntry) {
       const preset = currentPresetEntry.preset;
-      // 对于 cn_official、aggregator、third_party，优先使用 apiKeyUrl（可能包含推广参数）
+      // For cn_official, aggregator and third_party, prefer apiKeyUrl (may
+      // contain referral parameters)
       if (
         preset.category === "cn_official" ||
         preset.category === "aggregator" ||
@@ -70,7 +71,7 @@ export function useApiKeyLink({
     return formWebsiteUrl || "";
   }, [currentPresetEntry, formWebsiteUrl]);
 
-  // 提取合作伙伴信息
+  // Extract partner information
   const isPartner = useMemo(() => {
     return currentPresetEntry?.preset.isPartner ?? false;
   }, [currentPresetEntry]);

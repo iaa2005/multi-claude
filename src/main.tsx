@@ -4,7 +4,7 @@ import App from "./App";
 import { DatabaseUpgrade } from "./components/DatabaseUpgrade";
 import { UpdateProvider } from "./contexts/UpdateContext";
 import "./index.css";
-// 导入国际化配置
+// Import the internationalization config
 import i18n, { syncLanguageFromSettings } from "./i18n";
 import { QueryClientProvider } from "@tanstack/react-query";
 import { ThemeProvider } from "@/components/theme-provider";
@@ -31,7 +31,7 @@ import { initializeInputModality } from "@/lib/inputModality";
 
 installGlobalErrorHandlers();
 
-// 根据平台添加 body class，便于平台特定样式
+// Add a body class by platform, for platform-specific styles
 try {
   const ua = navigator.userAgent || "";
   const plat = (navigator.platform || "").toLowerCase();
@@ -40,20 +40,21 @@ try {
     document.body.classList.add("is-mac");
   }
 } catch {
-  // 忽略平台检测失败
+  // Ignore platform detection failures
 }
 
-// 配置加载错误payload类型
+// Config load error payload type
 interface ConfigLoadErrorPayload {
   path?: string;
   error?: string;
-  /** "db_version_too_new" 表示数据库版本过新，渲染应用内升级恢复界面 */
+  /** "db_version_too_new" means the database version is too new; render the in-app upgrade recovery screen */
   kind?: string;
 }
 
 /**
- * 处理配置加载失败：显示错误消息并强制退出应用
- * 不给用户"取消"选项，因为配置损坏时应用无法正常运行
+ * Handle config load failure: show an error message and force quit the app. No
+ * "cancel" option for the user, because the app cannot run properly with a
+ * corrupted config
  */
 async function handleConfigLoadError(
   payload: ConfigLoadErrorPayload | null,
@@ -79,24 +80,27 @@ async function handleConfigLoadError(
   await exit(1);
 }
 
-// 监听后端的配置加载错误事件：仅提醒用户并强制退出，不修改任何配置文件
+// Listen for the backend's config load error event: only notify the user and
+// force quit, without modifying any config file
 try {
   void listen("configLoadError", async (evt) => {
     await handleConfigLoadError(evt.payload as ConfigLoadErrorPayload | null);
   });
 } catch (e) {
-  // 忽略事件订阅异常（例如在非 Tauri 环境下）
+  // Ignore event subscription exceptions (e.g. in non-Tauri environments)
   reportFrontendError("config_load_error_listener", e);
 }
 
 async function bootstrap() {
-  // 启动早期主动查询后端初始化错误，避免事件竞态
+  // Query backend initialization errors actively early in startup, avoiding an
+  // event race
   try {
     const initError = (await invoke(
       "get_init_error",
     )) as ConfigLoadErrorPayload | null;
     if (initError && initError.kind === "db_version_too_new") {
-      // 数据库版本过新：渲染应用内「升级应用」恢复界面，不进入正常 App
+      // Database version too new: render the in-app "upgrade the app" recovery
+      // screen and do not enter the normal App
       ReactDOM.createRoot(document.getElementById("root")!).render(
         <React.StrictMode>
           <FrontendErrorBoundary>
@@ -111,19 +115,22 @@ async function bootstrap() {
     }
     if (initError && (initError.path || initError.error)) {
       await handleConfigLoadError(initError);
-      // 注意：不会执行到这里，因为 exit(1) 会终止进程
+      // Note: execution never reaches here, because exit(1) terminates the
+      // process
       return;
     }
   } catch (e) {
-    // 忽略拉取错误，继续渲染
+    // Ignore fetch errors and continue rendering
     reportFrontendError("get_init_error", e);
   }
 
   initializeWindowActivity();
   initializeInputModality();
 
-  // 首屏语言来自 localStorage 缓存；拿到后端保存的语言后再校正一次。
-  // 与 useSettingsQuery 共用 ["settings"] 缓存，进设置页不会重复拉取。
+  // The first-screen language comes from the localStorage cache; correct it
+  // once after getting the language saved by the backend. Shares the
+  // ["settings"] cache with useSettingsQuery, so entering the settings page
+  // does not fetch again.
   void queryClient
     .fetchQuery({ queryKey: ["settings"], queryFn: () => settingsApi.get() })
     .then((settings) => syncLanguageFromSettings(settings.language))
@@ -135,9 +142,9 @@ async function bootstrap() {
         <QueryClientProvider client={queryClient}>
           <ThemeProvider defaultTheme="system" storageKey="cc-switch-theme">
             <UpdateProvider>
-              {/* 系统开了「减少动态效果」时，framer-motion 的位移动画一律跳过 */}
+              {/* When "reduce motion" is on in the system, framer-motion movement animations are all skipped */}
               <MotionConfig reducedMotion="user">
-                {/* 全局悬停提示：移上去立即出现（HoverTip） */}
+                {/* Global hover hints: appear immediately on hover (HoverTip) */}
                 <TooltipProvider delayDuration={0} skipDelayDuration={0}>
                   <App />
                 </TooltipProvider>
@@ -162,7 +169,8 @@ async function bootstrap() {
       }
     })
     .catch((error) => {
-      // 离线或 models.dev 暂时不可用不应阻塞应用启动。
+      // Being offline or models.dev temporarily unavailable should not block
+      // app startup.
       reportFrontendError("models_dev_startup_sync", error);
       void queryClient.invalidateQueries({
         queryKey: MODELS_DEV_SYNC_CONFIG_QUERY_KEY,

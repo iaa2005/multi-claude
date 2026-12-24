@@ -88,12 +88,13 @@ export function useDragSort(providers: Record<string, Provider>, appId: AppId) {
           });
         }
 
-        // 更新托盘菜单以反映新的排序（失败不影响主操作）
+        // Update the tray menu to reflect the new order (failure doesn't affect
+        // the main operation)
         try {
           await providersApi.updateTrayMenu();
         } catch (trayError) {
           console.error("Failed to update tray menu after sort", trayError);
-          // 托盘菜单更新失败不影响排序成功
+          // A failed tray menu update doesn't affect the success of sorting
         }
 
         toast.success(

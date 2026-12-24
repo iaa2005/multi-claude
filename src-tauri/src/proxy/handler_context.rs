@@ -1,6 +1,6 @@
-//! 请求上下文模块
+//! Request context module
 //!
-//! 提供请求生命周期的上下文管理，封装通用初始化逻辑
+//! Provides context management over the request lifecycle and wraps common initialization logic
 
 use crate::app_config::AppType;
 use crate::mode::stack::StackTarget;
@@ -15,80 +15,88 @@ use crate::proxy::{
 use axum::http::HeaderMap;
 use std::time::Instant;
 
-/// 流式超时配置
+/// Streaming timeout config
 #[derive(Debug, Clone, Copy)]
 pub struct StreamingTimeoutConfig {
-    /// 首字节超时（秒），0 表示禁用
+    /// First-byte timeout (seconds), 0 means disabled
     pub first_byte_timeout: u64,
-    /// 静默期超时（秒），0 表示禁用
+    /// Idle-period timeout (seconds), 0 means disabled
     pub idle_timeout: u64,
 }
 
-/// 请求上下文
+/// Request context
 ///
-/// 贯穿整个请求生命周期，包含：
-/// - 计时信息
-/// - 应用级代理配置（per-app）
-/// - 选中的 Provider 列表（用于故障转移）
-/// - 请求模型名称
-/// - 日志标签
-/// - Session ID（用于日志关联）
+/// Lives through the whole request lifecycle and contains:
+/// - timing information
+/// - app-level proxy config (per-app)
+/// - list of selected providers (used for failover)
+/// - request model name
+/// - log tag
+/// - Session ID (used for log correlation)
 pub struct RequestContext {
-    /// 请求开始时间
+    /// Request start time
     pub start_time: Instant,
-    /// 应用级代理配置（per-app，包含重试次数和超时配置）
+    /// App-level proxy config (per-app, includes retry count and timeout settings)
     pub app_config: AppProxyConfig,
-    /// 选中的 Provider（故障转移链的第一个）
+    /// Selected provider (the first of the failover chain)
     pub provider: Provider,
-    /// 完整的 Provider 列表（用于故障转移）
+    /// Full provider list (used for failover)
     providers: Vec<Provider>,
-    /// 请求开始时的"当前供应商"（用于判断是否需要同步 UI/托盘）
+    /// "Current provider" at the start of the request (used to decide whether the UI/tray needs
+    /// syncing)
     ///
-    /// 这里使用本地 settings 的设备级 current provider。
-    /// 代理模式下如果实际使用的 provider 与此不一致，会触发切换以确保 UI 始终准确。
+    /// This uses the device-level current provider from local settings.
+    /// In proxy mode, if the provider actually used differs from it, a switch is triggered so the
+    /// UI stays accurate.
     pub current_provider_id: String,
-    /// 请求中的模型名称
+    /// Model name in the request
     pub request_model: String,
-    /// 实际发往上游的模型名（路由接管/模型映射后的真值，forward 成功后回填）。
+    /// Model name actually sent upstream (the true value after routing takeover / model mapping,
+    /// filled in after a successful forward).
     ///
-    /// usage 归因的兜底顺序：上游响应回显 → outbound_model → request_model。
-    /// 不能直接用 request_model 兜底：接管场景下它是映射前的客户端别名。
+    /// Fallback order for usage attribution: upstream response echo → outbound_model →
+    /// request_model.
+    /// request_model can't be used directly as the fallback: in the takeover scenario it is the
+    /// client alias before mapping.
     pub outbound_model: Option<String>,
-    /// 日志标签（如 "Claude"、"Codex"、"Gemini"）
+    /// Log tag (such as "Claude", "Codex", "Gemini")
     pub tag: &'static str,
-    /// 应用类型字符串（如 "claude"、"codex"、"gemini"）
+    /// App type string (such as "claude", "codex", "gemini")
     pub app_type_str: &'static str,
-    /// 应用类型（预留，目前通过 app_type_str 使用）
+    /// App type (reserved, currently used through app_type_str)
     #[allow(dead_code)]
     pub app_type: AppType,
-    /// Session ID（从客户端请求提取或新生成）
+    /// Session ID (extracted from the client request or newly generated)
     pub session_id: String,
-    /// Session ID 是否由客户端提供。生成的 UUID 不能作为上游缓存 key，否则每个请求都会换 key。
+    /// Whether the Session ID was provided by the client. A generated UUID can't be used as the
+    /// upstream cache key, otherwise every request would change the key.
     pub session_client_provided: bool,
-    /// 整流器配置
+    /// Rectifier config
     pub rectifier_config: RectifierConfig,
-    /// 优化器配置
+    /// Optimizer config
     pub optimizer_config: OptimizerConfig,
-    /// Copilot 优化器配置
+    /// Copilot optimizer config
     pub copilot_optimizer_config: CopilotOptimizerConfig,
-    /// Stack 模型的请求（`mode::stack`）：直达 Stack 里的那一家，不读也不写任何路由状态。
+    /// Stack model request (`mode::stack`): goes straight to that one provider in the Stack,
+    /// neither reading nor writing any routing state.
     pub is_stack: bool,
 }
 
 impl RequestContext {
-    /// 创建请求上下文
+    /// Create the request context
     ///
     /// # Arguments
-    /// * `state` - 代理服务器状态
-    /// * `body` - 请求体 JSON
-    /// * `headers` - 请求头（用于提取 Session ID）
-    /// * `app_type` - 应用类型
-    /// * `tag` - 日志标签
-    /// * `app_type_str` - 应用类型字符串
-    /// * `stack` - Stack 模型的目标（请求体里的 `model` 已换成上游名）
+    /// * `state` - proxy server state
+    /// * `body` - request body JSON
+    /// * `headers` - request headers (used to extract the Session ID)
+    /// * `app_type` - app type
+    /// * `tag` - log tag
+    /// * `app_type_str` - app type string
+    /// * `stack` - target of a Stack model (the `model` in the request body has already been
+    ///   replaced with the upstream name)
     ///
     /// # Errors
-    /// 返回 `ProxyError` 如果 Provider 选择失败
+    /// Returns `ProxyError` if provider selection fails
     pub async fn new(
         state: &ProxyState,
         body: &serde_json::Value,
@@ -100,19 +108,19 @@ impl RequestContext {
     ) -> Result<Self, ProxyError> {
         let start_time = Instant::now();
 
-        // 从数据库读取应用级代理配置（per-app）
+        // Read the app-level proxy config (per-app) from the database
         let mut app_config = state
             .db
             .get_proxy_config_for_app(app_type_str)
             .await
             .map_err(|e| ProxyError::DatabaseError(e.to_string()))?;
 
-        // 从数据库读取整流器配置
+        // Read the rectifier config from the database
         let rectifier_config = state.db.get_rectifier_config().unwrap_or_default();
         let optimizer_config = state.db.get_optimizer_config().unwrap_or_default();
         let copilot_optimizer_config = state.db.get_copilot_optimizer_config().unwrap_or_default();
 
-        // 提取 Session ID
+        // Extract the Session ID
         let session_result = extract_session_id(headers, body, app_type_str);
         let session_id = session_result.session_id.clone();
 
@@ -127,9 +135,11 @@ impl RequestContext {
         let is_stack = stack.is_some();
         let (provider, providers, current_provider_id, request_model) = match stack {
             Some(target) => {
-                // Stack 模型：只发往 Stack 里的那一家，不读代理路由、不经熔断器选家。按「单家、
-                // 不转移」处理：换成有效副本，转发和读响应两个阶段都从这里取，超时和重试
-                // 跟着关掉（见 `create_forwarder`）。
+                // Stack model: send only to that one provider in the Stack, without reading proxy
+                // routing or choosing a provider through the circuit breaker. Handled as "single
+                // provider, no failover": swap in an effective copy from which both the
+                // forwarding and response reading stages take it, and timeouts and retries are
+                // turned off along with it (see `create_forwarder`).
                 app_config.auto_failover_enabled = false;
                 log::debug!(
                     "[{}] Stacked model {} → provider {}, upstream model {}, session: {}",
@@ -155,23 +165,27 @@ impl RequestContext {
                     .map(|provider| provider.id.clone())
                     .unwrap_or_default();
 
-                // 从请求体提取模型名称
+                // Extract the model name from the request body
                 let request_model = body
                     .get("model")
                     .and_then(|m| m.as_str())
                     .unwrap_or("unknown")
                     .to_string();
 
-                // Stack 模式不做故障转移：只发往默认那家，和故障转移关着时一样跳过熔断器选家；
-                // 队列留着，回到路由模式恢复。故障转移本来就关着时不用读模式。
+                // Stack mode does no failover: send only to the default provider and, as when
+                // failover is off, skip choosing a provider through the circuit breaker; the
+                // queue is kept and restored on returning to routing mode. When failover is
+                // already off the mode needn't be read.
                 let stack_mode = app_config.auto_failover_enabled
                     && crate::mode::stack::stack_mode_now(&app_type);
                 let providers = if stack_mode {
                     app_config.auto_failover_enabled = false;
                     vec![current_provider.ok_or(ProxyError::NoProvidersConfigured)?]
                 } else {
-                    // 使用共享的 ProviderRouter 选择 Provider（熔断器状态跨请求保持）
-                    // 注意：只在这里调用一次，结果传递给 forwarder，避免重复消耗 HalfOpen 名额
+                    // Use the shared ProviderRouter to select providers (circuit breaker state
+                    // persists across requests).
+                    // Note: call it only once here and pass the result to the forwarder, to avoid
+                    // consuming HalfOpen slots twice
                     state
                         .provider_router
                         .select_providers_with_current(app_type_str, current_provider)
@@ -224,13 +238,14 @@ impl RequestContext {
         })
     }
 
-    /// 从 URI 提取模型名称（Gemini 专用）
+    /// Extract the model name from the URI (Gemini only)
     ///
-    /// Gemini API 的模型名称在 URI 中，格式如：
+    /// The Gemini API model name is in the URI, in a format like:
     /// `/v1beta/models/gemini-pro:generateContent`
     pub fn with_model_from_uri(mut self, uri: &axum::http::Uri) -> Self {
-        // 用 path() 而不是 path_and_query()：模型名必须从路径段中解析，
-        // 否则 GET /v1beta/models/<id>?key=... 会把 query 拼到 request_model 上。
+        // Use path() rather than path_and_query(): the model name must be parsed from the path
+        // segment, otherwise GET /v1beta/models/<id>?key=... would append the query to
+        // request_model.
         let endpoint = uri.path();
 
         self.request_model =
@@ -239,24 +254,24 @@ impl RequestContext {
         self
     }
 
-    /// 创建 RequestForwarder
+    /// Create the RequestForwarder
     ///
-    /// 使用共享的 ProviderRouter，确保熔断器状态跨请求保持
+    /// Uses the shared ProviderRouter so that circuit breaker state persists across requests
     ///
-    /// 配置生效规则：
-    /// - 故障转移开启：超时配置正常生效（0 表示禁用超时）
-    /// - 故障转移关闭：超时配置不生效（全部传入 0）
+    /// Rules for which config applies:
+    /// - Failover on: timeout settings apply normally (0 means timeout disabled)
+    /// - Failover off: timeout settings don't apply (all passed as 0)
     pub fn create_forwarder(&self, state: &ProxyState) -> RequestForwarder {
         let (non_streaming_timeout, first_byte_timeout, idle_timeout) =
             if self.app_config.auto_failover_enabled {
-                // 故障转移开启：使用配置的值（0 = 禁用超时）
+                // Failover on: use the configured values (0 = timeout disabled)
                 (
                     self.app_config.non_streaming_timeout as u64,
                     self.app_config.streaming_first_byte_timeout as u64,
                     self.app_config.streaming_idle_timeout as u64,
                 )
             } else {
-                // 故障转移关闭：不启用超时配置
+                // Failover off: don't enable the timeout settings
                 log::debug!(
                     "[{}] Failover disabled, timeout configs are bypassed",
                     self.tag
@@ -264,7 +279,8 @@ impl RequestContext {
                 (0, 0, 0)
             };
 
-        // 故障转移关闭时强制 max_retries=0（仅尝试 1 个 provider），与「不超时 + 不切换」语义一致。
+        // With failover off, force max_retries=0 (try only 1 provider), consistent with the "no
+        // timeout + no switching" semantics.
         let max_retries = if self.app_config.auto_failover_enabled {
             self.app_config.max_retries
         } else {
@@ -293,34 +309,35 @@ impl RequestContext {
         .stack_request(self.is_stack)
     }
 
-    /// 获取 Provider 列表（用于故障转移）
+    /// Get the provider list (used for failover)
     ///
-    /// 返回在创建上下文时已选择的 providers，避免重复调用 select_providers()
+    /// Returns the providers already selected when the context was created, to avoid calling
+    /// select_providers() again
     pub fn get_providers(&self) -> Vec<Provider> {
         self.providers.clone()
     }
 
-    /// 计算请求延迟（毫秒）
+    /// Compute the request latency (milliseconds)
     #[inline]
     pub fn latency_ms(&self) -> u64 {
         self.start_time.elapsed().as_millis() as u64
     }
 
-    /// 获取流式超时配置
+    /// Get the streaming timeout config
     ///
-    /// 配置生效规则：
-    /// - 故障转移开启：返回配置的值（0 表示禁用超时检查）
-    /// - 故障转移关闭：返回 0（禁用超时检查）
+    /// Rules for which config applies:
+    /// - Failover on: return the configured values (0 means the timeout check is disabled)
+    /// - Failover off: return 0 (timeout check disabled)
     #[inline]
     pub fn streaming_timeout_config(&self) -> StreamingTimeoutConfig {
         if self.app_config.auto_failover_enabled {
-            // 故障转移开启：使用配置的值（0 = 禁用超时）
+            // Failover on: use the configured values (0 = timeout disabled)
             StreamingTimeoutConfig {
                 first_byte_timeout: self.app_config.streaming_first_byte_timeout as u64,
                 idle_timeout: self.app_config.streaming_idle_timeout as u64,
             }
         } else {
-            // 故障转移关闭：禁用流式超时检查
+            // Failover off: disable the streaming timeout check
             StreamingTimeoutConfig {
                 first_byte_timeout: 0,
                 idle_timeout: 0,
@@ -340,7 +357,8 @@ pub(crate) fn extract_gemini_model_from_path(endpoint: &str) -> Option<String> {
         .iter()
         .position(|s| *s == "models")
         .and_then(|i| segments.get(i + 1).copied())
-        // 防御性裁剪：即便调用方传入带 ? 或 :action 的字符串，也只保留 model id 本身
+        // Defensive trimming: even if the caller passes a string with ? or :action, keep only the
+        // model id itself
         .map(|s| s.split('?').next().unwrap_or(s))
         .map(|s| s.split(':').next().unwrap_or(s))
         .filter(|s| !s.is_empty())
@@ -407,8 +425,9 @@ mod tests {
 
     #[test]
     fn extract_model_get_with_query_only() {
-        // GET /v1beta/models/<id>?key=... 无 action verb，仅靠 ':' 拆分会把 query 带进 model 名。
-        // 修复后应该把 query 剥掉。
+        // GET /v1beta/models/<id>?key=... has no action verb, so splitting on ':' alone would
+        // carry the query into the model name.
+        // After the fix the query should be stripped.
         assert_eq!(
             extract_gemini_model_from_path("/v1beta/models/gemini-pro?key=abc").as_deref(),
             Some("gemini-pro"),

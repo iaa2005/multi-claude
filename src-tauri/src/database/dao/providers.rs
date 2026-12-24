@@ -687,10 +687,11 @@ impl Database {
         }))
     }
 
-    /// 判断 providers 表是否为空（全 app_type 一起算）。
+    /// Check whether the providers table is empty (counting all app_type values together).
     ///
-    /// 用于区分"全新安装"和"升级用户"：在启动流程 import/seed 之前调用。
-    /// 使用 `EXISTS` 短路查询，比 `COUNT(*)` 在将来表变大时更高效。
+    /// Used to distinguish a "fresh install" from an "upgrading user": call it before import/seed
+    /// in the startup flow. Uses a short-circuiting `EXISTS` query, which is more efficient than
+    /// `COUNT(*)` if the table grows large in the future.
     pub fn is_providers_empty(&self) -> Result<bool, AppError> {
         let conn = lock_conn!(self.conn);
         let exists: bool = conn
@@ -701,10 +702,11 @@ impl Database {
         Ok(!exists)
     }
 
-    /// 仅获取指定 app 下所有 provider 的 id 集合。
+    /// Get only the set of all provider ids under the specified app.
     ///
-    /// 比 `get_all_providers` 轻量得多：只读 id 列、无 endpoint 子查询。
-    /// 用于只需要做存在性检查的场景（如 additive 模式的 live 同步去重）。
+    /// Much lighter than `get_all_providers`: reads only the id column, with no endpoint subquery.
+    /// Used where only an existence check is needed (such as deduplication during live sync in
+    /// additive mode).
     pub fn get_provider_ids(&self, app_type: &str) -> Result<HashSet<String>, AppError> {
         let conn = lock_conn!(self.conn);
         let mut stmt = conn
@@ -720,10 +722,10 @@ impl Database {
         Ok(ids)
     }
 
-    /// 判断指定 app 下是否已存在任意 provider。
+    /// Check whether any provider already exists under the specified app.
     ///
-    /// 启动阶段的 live import 需要使用这个更严格的判断：
-    /// 只要该 app 已经有任何 provider（包括官方 seed），就不应再自动导入 `default`。
+    /// The live import at startup needs this stricter check: as long as the app already has any
+    /// provider (including official seeds), `default` should no longer be imported automatically.
     pub fn has_any_provider_for_app(&self, app_type: &str) -> Result<bool, AppError> {
         let conn = lock_conn!(self.conn);
         let exists: bool = conn
@@ -736,10 +738,11 @@ impl Database {
         Ok(exists)
     }
 
-    /// 判断指定 app 下是否存在非官方种子的供应商。
+    /// Check whether there is a provider that is not an official seed under the specified app.
     ///
-    /// 比 `get_all_providers` 轻量得多：只读 id 列、无 endpoint 子查询、首条命中即返回。
-    /// 用于 `import_default_config` 决定是否跳过 live 导入。
+    /// Much lighter than `get_all_providers`: reads only the id column, with no endpoint subquery,
+    /// and returns on the first hit. Used by `import_default_config` to decide whether to skip the
+    /// live import.
     pub fn has_non_official_seed_provider(&self, app_type: &str) -> Result<bool, AppError> {
         use crate::database::dao::providers_seed::is_official_seed_id;
         let conn = lock_conn!(self.conn);
@@ -758,7 +761,7 @@ impl Database {
         Ok(false)
     }
 
-    /// 计算指定 app 下一个可用的 sort_index（追加到末尾）。
+    /// Compute the next available sort_index under the specified app (append to the end).
     fn next_sort_index_for_app(&self, app_type: &str) -> Result<usize, AppError> {
         let conn = lock_conn!(self.conn);
         let max: Option<i64> = conn
@@ -771,15 +774,19 @@ impl Database {
         Ok(max.map(|v| (v + 1) as usize).unwrap_or(0))
     }
 
-    /// 启动时调用：补齐缺失的官方预设供应商（Claude / Codex / Gemini）。
+    /// Called at startup: adds missing official preset providers (Claude / Codex / Gemini).
     ///
-    /// 使用 settings flag `official_providers_seeded` 保证每个数据库只执行一次：
-    /// - 全新用户：seed 三条官方预设
-    /// - 老用户升级：同样会触发一次（flag 不存在），追加到末尾，不影响已有排序
-    /// - 用户删除 seed 后：不再重建（flag 已为 true），尊重用户意图
+    /// Uses the settings flag `official_providers_seeded` to guarantee it runs only once per
+    /// database:
+    /// - New users: seed the three official presets
+    /// - Existing users upgrading: it is also triggered once (the flag does not exist), appending
+    ///   to the end without affecting the existing order
+    /// - After the user deletes a seed: it is not recreated (the flag is already true), respecting
+    ///   the user's intent
     ///
-    /// 与 `Database::save_provider` 的 UPSERT 语义配合，即使被意外重复调用
-    /// 也不会覆盖用户当前激活的供应商（is_current 字段会被保留）。
+    /// Combined with the UPSERT semantics of `Database::save_provider`, even an accidental
+    /// repeated call does not override the provider the user currently has active (the is_current
+    /// field is preserved).
     pub fn init_default_official_providers(&self) -> Result<usize, AppError> {
         use crate::database::dao::providers_seed::OFFICIAL_SEEDS;
 
@@ -796,7 +803,8 @@ impl Database {
         for seed in OFFICIAL_SEEDS {
             let app_type_str = seed.app_type.as_str();
 
-            // 若该 id 已存在（极端情况：用户曾手动用过同 id），跳过
+            // If the id already exists (edge case: the user once manually used the same id), skip
+            // it
             if self.get_provider_by_id(seed.id, app_type_str)?.is_some() {
                 continue;
             }
@@ -829,14 +837,16 @@ impl Database {
             );
         }
 
-        // 即使 inserted=0（例如用户手动创建过同 id）也设置 flag 防止反复检查
+        // Set the flag even when inserted=0 (e.g. the user manually created the same id), to
+        // avoid checking again and again
         self.set_setting("official_providers_seeded", "true")?;
 
         Ok(inserted)
     }
 
-    /// Claude Science 晚于全局种子加入：已经播过种的库补一次它的官方条目。
-    /// 有自己的 flag，用户删掉后重启不会复活（和其它官方条目同一惯例）。
+    /// Claude Science was added after the global seeding: a database that has already been seeded
+    /// gets its official entry added once. It has its own flag, so after the user deletes it, it
+    /// does not come back on restart (same convention as the other official entries).
     pub fn backfill_claude_science_official_seed(&self) -> Result<bool, AppError> {
         const FLAG: &str = "claude_science_official_seeded";
         if self.get_bool_flag(FLAG).unwrap_or(false) {
@@ -859,14 +869,16 @@ impl Database {
         Ok(inserted)
     }
 
-    /// 按 id 兜底插入单条 official seed（仅当目标表中该 id 不存在时插入）。
+    /// Insert a single official seed by id as a fallback (only when the id does not exist in the
+    /// target table).
     ///
-    /// 与 `init_default_official_providers` 不同：
-    /// - 不触碰 `official_providers_seeded` 全局 flag，是 on-demand 修复
-    /// - 只处理一条 seed，由调用方决定 id + app_type
-    /// - 已存在则尊重用户自定义，不覆盖
+    /// Unlike `init_default_official_providers`:
+    /// - Does not touch the global `official_providers_seeded` flag; it is an on-demand repair
+    /// - Handles only one seed, with id + app_type decided by the caller
+    /// - If it already exists, the user's customization is respected and not overwritten
     ///
-    /// 返回 Ok(true) 表示插入了新行，Ok(false) 表示已存在被跳过。
+    /// Returns Ok(true) if a new row was inserted, Ok(false) if it already existed and was
+    /// skipped.
     pub fn ensure_official_seed_by_id(
         &self,
         seed_id: &str,
@@ -1016,7 +1028,8 @@ mod ensure_official_seed_tests {
             .expect("query")
             .expect("Grok Build official restored");
         assert_eq!(provider.category.as_deref(), Some("official"));
-        // 空 config：切换时不注入自定义模型表，Grok CLI 回落到自带 OAuth 登录
+        // Empty config: no custom model table is injected when switching, and Grok CLI falls back
+        // to its built-in OAuth login
         assert_eq!(provider.settings_config["config"], serde_json::json!(""));
     }
 

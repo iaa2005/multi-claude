@@ -147,7 +147,8 @@ fn sync_pi_files(db: &Database, files: &[PathBuf]) -> SessionSyncResult {
         ..Default::default()
     };
 
-    // 游标预取失败必须中止本轮（不能当空表全量重导，见 load_sync_cursors 文档）
+    // A cursor prefetch failure must abort this round (it must not be treated as an empty table
+    // and trigger a full re-import, see the load_sync_cursors docs)
     let cursors = match crate::services::session_usage::load_sync_cursors(db) {
         Ok(cursors) => cursors,
         Err(error) => {
@@ -250,7 +251,8 @@ fn sync_single_pi_file(
     Ok(result)
 }
 
-/// 从批量预取的游标解码 Pi 同步状态（revision 编码在 `last_synced_at`）。
+/// Decode the Pi sync state from the batch-prefetched cursors (the revision is encoded in
+/// `last_synced_at`).
 fn decode_pi_sync_state(
     cursor: Option<&crate::services::session_usage::SyncCursor>,
 ) -> Option<PiSyncState> {

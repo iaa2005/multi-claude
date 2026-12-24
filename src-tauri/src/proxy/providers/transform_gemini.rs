@@ -42,10 +42,12 @@ pub(crate) fn is_synthesized_tool_call_id(id: &str) -> bool {
     id.starts_with(SYNTHESIZED_ID_PREFIX)
 }
 
-/// Anthropic 请求 → Gemini 原生请求。
+/// Anthropic request → native Gemini request.
 ///
-/// 转换工具库 API：当前无生产调用方（连通性检查不再发真实请求，曾是其唯一 crate 内
-/// 消费者），但保留其转换逻辑与下方测试套件，供代理转换路径复用 / 未来接线。
+/// Conversion utility library API: there is currently no production caller (the connectivity check
+/// no longer sends real requests, and it was the only consumer inside the crate), but the
+/// conversion logic and the test suite below are kept for reuse by the proxy conversion path /
+/// future wiring.
 #[allow(dead_code)]
 pub fn anthropic_to_gemini(body: Value) -> Result<Value, ProxyError> {
     anthropic_to_gemini_with_shadow(body, None, None, None)
@@ -1217,12 +1219,14 @@ pub(crate) fn build_anthropic_usage(usage: Option<&Value>) -> Value {
         .get("cachedContentTokenCount")
         .and_then(|value| value.as_u64())
         .unwrap_or(0);
-    // Gemini 的 promptTokenCount 含缓存命中（cachedContentTokenCount）；而 Anthropic
-    // 语义下 input_tokens 必须是不含 cache 的 fresh input、cache_read 单列。本路径转成
-    // Anthropic 后以 app_type=claude 记账，calculator 对 claude 设 input_includes_cache_read
-    // =false 不再从 input 扣 cache，因此这里必须先扣减，否则缓存 token 会被双重计费
-    // （一次按完整 input 价、一次按 cache_read 价）。output 仍按 total-prompt 计算
-    // （prompt 是总输入，扣减只作用于 input/cache 的拆分，不影响 output）。
+    // Gemini's promptTokenCount includes cache hits (cachedContentTokenCount), whereas under
+    // Anthropic semantics input_tokens must be fresh input without cache, with cache_read listed
+    // separately. After this path converts to Anthropic, it is billed as app_type=claude; the
+    // calculator sets input_includes_cache_read=false for claude and no longer subtracts cache
+    // from input, so it must be subtracted here first, otherwise cache tokens would be billed
+    // twice (once at the full input price and once at the cache_read price). output is still
+    // computed as total-prompt (prompt is the total input, and the subtraction only affects the
+    // input/cache split, not output).
     let input_tokens = prompt_tokens.saturating_sub(cached_tokens);
     let output_tokens = total_tokens.saturating_sub(prompt_tokens);
 
@@ -1766,10 +1770,11 @@ mod tests {
         assert_eq!(result["content"][0]["type"], "text");
         assert_eq!(result["content"][0]["text"], "Hello from Gemini");
         assert_eq!(result["stop_reason"], "end_turn");
-        // input_tokens = promptTokenCount(12) - cachedContentTokenCount(3) = 9（fresh input）。
-        // Gemini 的 promptTokenCount 含缓存命中，但 Anthropic 语义要求 input 不含 cache、
-        // cache_read 单列；二者相加(9+3)=总输入 12。扣减避免本路径以 app_type=claude
-        // 记账时把缓存 token 双重计费。
+        // input_tokens = promptTokenCount(12) - cachedContentTokenCount(3) = 9 (fresh input).
+        // Gemini's promptTokenCount includes cache hits, but Anthropic semantics require input
+        // without cache and cache_read listed separately; the two add up (9+3) = total input 12.
+        // The subtraction prevents this path from billing cache tokens twice when accounting as
+        // app_type=claude.
         assert_eq!(result["usage"]["input_tokens"], 9);
         assert_eq!(result["usage"]["output_tokens"], 8);
         assert_eq!(result["usage"]["cache_read_input_tokens"], 3);

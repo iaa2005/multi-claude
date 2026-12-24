@@ -1,36 +1,46 @@
-//! Grok Build (Grok CLI) 会话用量追踪
+//! Grok Build (Grok CLI) session usage tracking
 //!
-//! 从 `~/.grok/{sessions,archived_sessions}/<enc-cwd>/<session-id>/updates.jsonl`
-//! 的 `turn_completed` 事件中提取用量，写入 proxy_request_logs，实现官方
-//! OAuth 直连态（无代理数据）下的用量统计。
+//! Extracts usage from the `turn_completed` events in
+//! `~/.grok/{sessions,archived_sessions}/<enc-cwd>/<session-id>/updates.jsonl` and writes it into
+//! proxy_request_logs, providing usage statistics for the official OAuth direct state (no proxy
+//! data).
 //!
-//! ## 数据流
+//! ## Data flow
 //! ```text
-//! updates.jsonl（逐轮 turn_completed） → 沉降窗/接管守卫 → 费用计算 → proxy_request_logs
+//! updates.jsonl (per-turn turn_completed) → settle window / takeover guard → cost calculation →
+//! proxy_request_logs
 //! ```
 //!
-//! ## 事件口径（2026-07-23 单进程双 prompt 实测 + CLI 二进制逆向双重确证）
-//! - `sessionUpdate == "turn_completed"` 事件的 usage 是【该 user prompt 一轮
-//!   的独立总量】：轮内跨 inference loop 累加（`modelCalls`/`numTurns` = 本轮
-//!   loop 数），下一轮从零起算。【不是】进程或会话累计——进程累计走 CLI 内
-//!   另一条独立通道（`GetSessionUsage`，"since start or last resume"），不落
-//!   updates.jsonl。🔴 勿改回相邻事件差分：那是把每轮总量误当累计快照，会把
-//!   第二轮记成两轮之差造成巨量漏记（曾犯，实测单进程双 prompt 证伪）。
-//! - 逐事件按面值入账即为正确的逐轮记录；两轮数值完全相同 = 两笔真实用量，
-//!   照常都入账。
-//! - `reasoningTokens` ⊂ `outputTokens`（totalTokens = input + output，且
-//!   costUsdTicks 反推 output 未加计 reasoning），不参与计费。
-//! - `costUsdTicks`（1 tick = 1e-10 USD）是 CLI 自报的本轮精确成本，6 个实测
-//!   样本与本地定价 grok-4.5-build 2/6/0.30 分毫不差。**有自报且完整时
-//!   total_cost 以自报为准**（回填只补 total<=0 的行、不修正错价，入账后无
-//!   修复路径，所以定价漂移窗口不能押在本地价上）；本地定价负责分项成本与
-//!   漂移告警。`costIsPartial` 标记自报为下界：有本地价回退本地全额复算并
-//!   抑制漂移告警，无价才用下界入账（分项记 0）。
-//! - 防接管态双算不用指纹去重：接管态下 CLI 照写 updates.jsonl，但轮事件是
-//!   聚合值（多 loop 求和），与代理逐请求行结构性不相等。改用「沉降窗 +
-//!   接管活动时间窗守卫」：只导入足够旧的事件（届时接管态的代理行必已
-//!   落库），插入前按事件时刻查询附近是否存在代理直录行（见
-//!   `has_recent_grokbuild_proxy_activity`）。
+//! ## Event rules (doubly confirmed on 2026-07-23 by a single-process two-prompt measurement +
+//! reverse engineering of the CLI binary)
+//! - The usage of a `sessionUpdate == "turn_completed"` event is the [independent total of that
+//!   one user prompt turn]: accumulated across inference loops within the turn
+//!   (`modelCalls`/`numTurns` = number of loops this turn), starting from zero for the next turn.
+//!   It is [not] a process or session cumulative: the process cumulative goes through a separate
+//!   channel inside the CLI (`GetSessionUsage`, "since start or last resume") and is not written
+//!   to updates.jsonl. 🔴 Don't change back to adjacent event differencing: that treats each
+//!   turn's total as a cumulative snapshot, records the second turn as the difference of two turns
+//!   and causes massive undercounting (it happened once, disproven by a single-process two-prompt
+//!   measurement).
+//! - Recording each event at face value is the correct per-turn record; two turns with identical
+//!   values = two real usages, and both are recorded as usual.
+//! - `reasoningTokens` ⊂ `outputTokens` (totalTokens = input + output, and reverse deriving from
+//!   costUsdTicks shows output doesn't add reasoning again), so it doesn't take part in billing.
+//! - `costUsdTicks` (1 tick = 1e-10 USD) is the exact cost of this turn as reported by the CLI; 6
+//!   measured samples match the local pricing grok-4.5-build 2/6/0.30 to the cent. **When
+//!   self-reported and complete, total_cost follows the self-reported value** (backfill only fills
+//!   rows with total<=0 and doesn't correct wrong prices, so there is no repair path after
+//!   recording, and the local price can't be bet on during a pricing drift window); local pricing
+//!   handles the itemized costs and drift alerts. `costIsPartial` marks the self-report as a lower
+//!   bound: with a local price, fall back to a full local recomputation and suppress the drift
+//!   alert; only without a price is the lower bound recorded (itemized as 0).
+//! - Fingerprint dedup isn't used to prevent double counting in takeover state: in takeover state
+//!   the CLI still writes updates.jsonl, but turn events are aggregated values (summed over
+//!   several loops), structurally unequal to the proxy's per-request rows. Instead use "settle
+//!   window + takeover activity time window guard": only import events old enough (by then the
+//!   takeover-state proxy rows must have been saved), and before inserting query whether there are
+//!   rows recorded directly by the proxy near the event time (see
+//!   `has_recent_grokbuild_proxy_activity`).
 
 use crate::database::{lock_conn, Database};
 use crate::error::AppError;
@@ -48,24 +58,30 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
-/// 事件沉降窗：只导入早于「现在 − 窗口」的事件。
+/// Event settle window: only import events earlier than "now − window".
 ///
-/// 接管态下 CLI 照写 updates.jsonl，同一请求代理已逐请求记账；代理行与
-/// 会话事件几乎同时产生，若导入抢在代理行落库前运行，接管守卫会因查不到
-/// 代理行而放行，双算永久留存。让事件先「沉降」再导入后，守卫查询必然
-/// 能看到已落库的代理行，竞态从源头消除。代价：官方态用量最多延迟约一个
-/// 窗口 + 一次后台同步周期（60s）上屏。
+/// In takeover state the CLI still writes updates.jsonl while the proxy already records the same
+/// requests one by one; proxy rows and session events are produced almost simultaneously, and if
+/// the import ran before the proxy rows were saved, the takeover guard would find no proxy row and
+/// let it through, leaving a permanent double count. Letting events "settle" before importing
+/// means the guard query necessarily sees the saved proxy rows, eliminating the race at the
+/// source. The price: official-state usage reaches the screen at most about one window + one
+/// background sync cycle (60s) late.
 ///
-/// 窗口只需盖住「代理行落库比 turn_completed 写盘晚」的那几秒：本轮每个
-/// 请求的代理行都在响应结束时写入，而 turn_completed 要等最后一个请求结束
-/// 才写。🔴 勿再与守卫的 ±`SESSION_PROXY_DEDUP_WINDOW_SECONDS` 绑成同一
-/// 常量——两者语义不同，绑定曾让官方态用量平白延迟 10 分钟以上。
+/// The window only needs to cover the few seconds by which "the proxy row is saved later than
+/// turn_completed is written": the proxy row of each request in this turn is written when its
+/// response ends, and turn_completed is only written after the last request ends. 🔴 Don't bind it
+/// again to the same constant as the guard's ±`SESSION_PROXY_DEDUP_WINDOW_SECONDS`: the two have
+/// different semantics, and binding them once delayed official-state usage by over 10 minutes for
+/// nothing.
 const SETTLE_WINDOW_SECONDS: i64 = 60;
 
-// 沉降期间落库的代理行，时刻最多比事件晚一个沉降窗，必须仍落在守卫窗口内。
+// A proxy row saved during settling is at most one settle window later than the event, and must
+// still fall within the guard window.
 const _: () = assert!(SETTLE_WINDOW_SECONDS < SESSION_PROXY_DEDUP_WINDOW_SECONDS);
 
-/// 单个模型的本轮用量（从 `modelUsage` 或顶层 usage 提取，均为逐轮口径）
+/// This turn's usage for a single model (extracted from `modelUsage` or the top-level usage, both
+/// per-turn)
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 struct GrokCounters {
     input: u64,
@@ -73,9 +89,11 @@ struct GrokCounters {
     cached: u64,
     api_ms: u64,
     model_calls: u64,
-    /// CLI 自报本轮成本，1 tick = 1e-10 USD；0 = 上游未提供
+    /// This turn's cost as self-reported by the CLI, 1 tick = 1e-10 USD; 0 = not provided by the
+    /// upstream
     cost_ticks: u64,
-    /// 上游标记 cost_ticks 只是部分费用（`costIsPartial`）：此时它是下界
+    /// The upstream marks cost_ticks as only a partial cost (`costIsPartial`): it is then a lower
+    /// bound
     cost_partial: bool,
 }
 
@@ -90,17 +108,18 @@ impl GrokCounters {
     }
 }
 
-/// 一条 `turn_completed` 用量事件
+/// One `turn_completed` usage event
 #[derive(Debug)]
 struct GrokUsageEvent {
     created_at: i64,
     prompt_id: String,
-    /// 事件级 `costIsPartial`（顶层 usage 上观测到的位置；对本事件全部模型生效）
+    /// Event-level `costIsPartial` (the position observed on the top-level usage; applies to all
+    /// models of this event)
     cost_is_partial: bool,
     per_model: Vec<(String, GrokCounters)>,
 }
 
-/// 同步 Grok Build 使用数据（从 updates.jsonl 会话日志）
+/// Sync Grok Build usage data (from the updates.jsonl session logs)
 pub fn sync_grokbuild_usage(db: &Database) -> Result<SessionSyncResult, AppError> {
     let files = collect_grok_updates_files();
 
@@ -135,7 +154,8 @@ pub fn sync_grokbuild_usage(db: &Database) -> Result<SessionSyncResult, AppError
     Ok(result)
 }
 
-/// 收集所有 Grok 会话的 updates.jsonl（含归档会话，与会话浏览器同根）
+/// Collect updates.jsonl of all Grok sessions (including archived sessions, same roots as the
+/// session browser)
 fn collect_grok_updates_files() -> Vec<PathBuf> {
     let mut files = Vec::new();
     for root in crate::session_manager::providers::grokbuild::session_roots() {
@@ -144,13 +164,16 @@ fn collect_grok_updates_files() -> Vec<PathBuf> {
     files
 }
 
-/// 单个 updates.jsonl 文件读取上限（50 MiB）。JSONL 单行事件通常几 KiB，
-/// 正常活跃会话数月也到不了这个量级；超过则视为异常/恶意文件，跳过。
+/// Read limit for a single updates.jsonl file (50 MiB). A single JSONL event line is usually a few
+/// KiB, and a normal active session wouldn't reach this magnitude in months; anything beyond is
+/// treated as an abnormal/malicious file and skipped.
 const MAX_GROK_FILE_BYTES: u64 = 50 * 1024 * 1024;
-/// 递归收集 session 日志时的最大目录深度，防止 symlink 循环导致栈溢出。
+/// Maximum directory depth when recursively collecting session logs, to prevent a stack overflow
+/// from symlink loops.
 const MAX_COLLECT_DEPTH: usize = 16;
 
-/// 递归收集目录下指定文件名的文件（容忍布局深度变化，对齐会话浏览器的做法）
+/// Recursively collect files with the given name under a directory (tolerates layout depth
+/// changes, matching the session browser)
 fn collect_files_named(root: &Path, name: &str, files: &mut Vec<PathBuf>, depth: usize) {
     if depth > MAX_COLLECT_DEPTH {
         log::warn!(
@@ -165,11 +188,13 @@ fn collect_files_named(root: &Path, name: &str, files: &mut Vec<PathBuf>, depth:
     };
     for entry in entries.flatten() {
         let path = entry.path();
-        // `entry.metadata()` 不跟随符号链接（不同于 `path.is_dir()`），这里据此
-        // **无条件跳过一切 symlink**：目录 symlink 不递归（避免循环），文件
-        // symlink 也不收集——同名文件若经 symlink 指向 sessions 根之外，会把用户
-        // 意料之外的内容当作会话日志读入。代价：把 sessions 目录整体做成 symlink
-        // 的用户会同步不到数据，所以跳过必须留日志，便于排查"用量数据静默缺失"。
+        // `entry.metadata()` doesn't follow symlinks (unlike `path.is_dir()`), and based on this
+        // **every symlink is skipped unconditionally**: directory symlinks aren't recursed into
+        // (avoiding loops), and file symlinks aren't collected either. A file of the same name
+        // pointing outside the sessions root through a symlink would get content the user didn't
+        // expect read as a session log. The price: users who made the whole sessions directory a
+        // symlink won't get data synced, so the skip must be logged, to help troubleshoot "usage
+        // data silently missing".
         let metadata = entry.metadata();
         if metadata.as_ref().map(|m| m.is_symlink()).unwrap_or(false) {
             log::info!("[GROK-SYNC] 跳过符号链接（不跟随）: {}", path.display());
@@ -184,7 +209,7 @@ fn collect_files_named(root: &Path, name: &str, files: &mut Vec<PathBuf>, depth:
     }
 }
 
-/// 同步单个 updates.jsonl 文件。游标来自调用方批量预取。
+/// Sync a single updates.jsonl file. The cursor comes from the caller's batch prefetch.
 fn sync_single_grok_file(
     db: &Database,
     file_path: &Path,
@@ -196,7 +221,8 @@ fn sync_single_grok_file(
         .map_err(|e| AppError::Config(format!("无法读取文件元数据: {e}")))?;
     let file_modified = metadata_modified_nanos(&metadata);
 
-    // 异常大文件直接跳过，避免一次性读取耗尽内存。
+    // Skip abnormally large files directly, to avoid exhausting memory by reading them all at
+    // once.
     if metadata.len() > MAX_GROK_FILE_BYTES {
         log::warn!(
             "Grok session log too large ({} bytes), skipping: {}",
@@ -211,17 +237,20 @@ fn sync_single_grok_file(
         return Ok(SessionSyncResult::default());
     }
 
-    // 文件变更时全量重读：UPSERT 幂等使重读无害，且沉降窗延后的事件本就
-    // 依赖下一轮重读补入。事件已是逐轮独立值，改 offset 增量读在正确性上
-    // 可行（无差分基线依赖），但需另行处理延后事件的 offset 回退，收益
-    // （活跃会话每周期省一次 O(N) 解析）暂不值得该复杂度。
+    // When the file changes, reread it in full: idempotent UPSERT makes rereading harmless, and
+    // events delayed by the settle window already rely on the next round's reread to be filled
+    // in. Events are now independent per-turn values, so switching to incremental reads by offset
+    // is feasible for correctness (no dependency on a differencing baseline), but would require
+    // handling offset rollback for delayed events separately; the benefit (saving one O(N) parse
+    // per cycle for active sessions) isn't worth that complexity for now.
     let content = fs::read_to_string(file_path)
         .map_err(|e| AppError::Config(format!("无法读取文件: {e}")))?;
     let events = parse_grok_usage_events(&content);
 
-    // 会话 ID = 会话目录名（与 summary.json 的 info.id 一致）。request_id
-    // 唯一性押在该 UUIDv7 全局唯一上：同 ID 的归档/活跃副本经 UPSERT 幂等
-    // 收敛（有意），不同 <enc-cwd> 下撞 ID 视为不可能。
+    // Session ID = session directory name (matches info.id of summary.json). request_id
+    // uniqueness rests on that UUIDv7 being globally unique: archived/active copies with the same
+    // ID converge through idempotent UPSERT (intentional), and ID collisions across different
+    // <enc-cwd> are considered impossible.
     let session_id = file_path
         .parent()
         .and_then(|dir| dir.file_name())
@@ -238,18 +267,21 @@ fn sync_single_grok_file(
     let mut deferred = false;
 
     for (idx, event) in events.iter().enumerate() {
-        // 沉降窗：事件按 append 顺序时间单调，遇到第一条未沉降的事件即停，
-        // 后续事件与它一起等下一轮（保持"文件前缀已导入"的简单不变量）。
-        // 已知局限：未来时间戳（时钟误设）会让该文件持续延后并整文件重扫，
-        // 墙钟越过 事件时刻+窗口 后自愈；活跃会话每周期全量重读为设计代价。
+        // Settle window: events are time-monotonic in append order, so stop at the first
+        // unsettled event, and later events wait with it for the next round (keeping the simple
+        // invariant "a file prefix has been imported"). Known limitation: a future timestamp
+        // (clock set wrong) keeps delaying that file and rescanning it entirely, self-healing
+        // once the wall clock passes event time + window; rereading active sessions in full every
+        // cycle is a design cost.
         if now.saturating_sub(event.created_at) < SETTLE_WINDOW_SECONDS {
             deferred = true;
             break;
         }
 
-        // 接管守卫按事件时刻判定一次，整条事件的所有模型行同进退；
-        // 被守卫跳过的 token 已由代理行记账，跳过即终态（同步状态照常
-        // 推进）。已知局限：守卫无 session 维度，见 usage_stats.rs 注释。
+        // The takeover guard decides once by event time, and all model rows of an event go or
+        // stay together; tokens skipped by the guard have already been recorded by proxy rows, so
+        // skipping is final (sync state advances as usual). Known limitation: the guard has no
+        // session dimension, see the comment in usage_stats.rs.
         let takeover_active = {
             let conn = lock_conn!(db.conn);
             has_recent_grokbuild_proxy_activity(&conn, event.created_at)?
@@ -260,20 +292,23 @@ fn sync_single_grok_file(
                 continue;
             }
             if takeover_active {
-                // 计入 skipped（对齐 gemini 指纹去重跳过的语义：未入账，代理
-                // 行权威）。勿改用 suspected_duplicates——codex 对它的语义相反
-                // （已入账待查），而 merge() 会把两义直接求和。
+                // Count towards skipped (matching the semantics of gemini's fingerprint dedup
+                // skips: not recorded, the proxy row is authoritative). Don't switch to
+                // suspected_duplicates: codex's semantics for it are the opposite (recorded,
+                // pending review), and merge() would sum the two meanings directly.
                 result.skipped += 1;
                 continue;
             }
 
-            // 幂等键锚定上游稳定 ID（prompt_id 是每轮唯一的 UUID），不含文件
-            // 内序号：updates.jsonl 前缀被改写（如 rewind 截断）导致事件序号
-            // 前移时，幸存轮次仍命中原行不会双算；被移除轮次的行保留——
-            // rewind 不退还已消耗的 token，留存即正确记账。若上游对同一
-            // prompt_id 写多条 turn_completed（未观测到），UPSERT 取后者，
-            // 方向是少记不双算。prompt_id 缺失时回退 "idx{N}"（UUID 形态的
-            // prompt_id 不可能与之撞名）。
+            // The idempotency key is anchored to a stable upstream ID (prompt_id is a UUID unique
+            // per turn), without the in-file sequence number: when an updates.jsonl prefix is
+            // rewritten (such as rewind truncation) and event numbers move forward, surviving
+            // turns still hit their original rows and aren't double counted; rows of removed
+            // turns are kept: rewind doesn't refund consumed tokens, so keeping them is correct
+            // accounting. If the upstream wrote several turn_completed for the same prompt_id
+            // (not observed), UPSERT takes the later one, erring towards undercounting rather
+            // than double counting. When prompt_id is missing, fall back to "idx{N}" (a UUID-form
+            // prompt_id can't collide with it).
             let turn_key = if event.prompt_id.is_empty() {
                 format!("idx{idx}")
             } else {
@@ -300,7 +335,8 @@ fn sync_single_grok_file(
     }
 
     if deferred {
-        // 不落同步状态：下一轮重读整个文件，把沉降后的事件补入。
+        // Don't save the sync state: the next round rereads the whole file and fills in the
+        // events once they have settled.
         result.deferred_files += 1;
     } else {
         update_sync_state(db, &file_path_str, file_modified, events.len() as i64)?;
@@ -309,7 +345,7 @@ fn sync_single_grok_file(
     Ok(result)
 }
 
-/// 从 updates.jsonl 内容解析出全部逐轮用量事件（保持文件顺序）
+/// Parse all per-turn usage events from the updates.jsonl content (keeping file order)
 fn parse_grok_usage_events(content: &str) -> Vec<GrokUsageEvent> {
     let mut events = Vec::new();
 
@@ -325,10 +361,11 @@ fn parse_grok_usage_events(content: &str) -> Vec<GrokUsageEvent> {
             continue;
         }
         let update = record.get("params").and_then(|p| p.get("update"));
-        // 只认 turn_completed（实测全体带 usage 的事件均为此类；判别字段是
-        // sessionUpdate，serde internally-tagged）。字段缺失时向后兼容放行，
-        // 但显式标为其它类型的事件即使带 usage 也不导入——中途快照若与轮末
-        // 事件并存，双导会双算。
+        // Only accept turn_completed (measured, all events carrying usage are of this kind; the
+        // discriminator field is sessionUpdate, serde internally-tagged). When the field is
+        // missing, let it through for backward compatibility, but events explicitly marked as
+        // another type aren't imported even with usage: if a mid-turn snapshot coexisted with the
+        // end-of-turn event, importing both would double count.
         let kind = update
             .and_then(|u| u.get("sessionUpdate"))
             .and_then(|v| v.as_str());
@@ -341,7 +378,8 @@ fn parse_grok_usage_events(content: &str) -> Vec<GrokUsageEvent> {
         else {
             continue;
         };
-        // 沉降窗与接管守卫都依赖事件时刻，没有时间戳的事件无法安全导入。
+        // Both the settle window and the takeover guard depend on the event time; events without
+        // a timestamp can't be imported safely.
         let Some(created_at) = parse_event_timestamp(record.get("timestamp")) else {
             continue;
         };
@@ -362,11 +400,12 @@ fn parse_grok_usage_events(content: &str) -> Vec<GrokUsageEvent> {
             })
             .unwrap_or_default();
         if per_model.is_empty() {
-            // 缺 modelUsage 时退回顶层逐轮值；模型名未知，交由查价层兜底。
+            // When modelUsage is missing, fall back to the top-level per-turn values; the model
+            // name is unknown and left to the price lookup layer as a fallback.
             per_model.push(("unknown".to_string(), parse_grok_counters(usage)));
         }
-        // modelUsage 是 JSON object，遍历序不保证稳定；排序保证插入顺序
-        // 与日志在多次重扫间确定。
+        // modelUsage is a JSON object and iteration order isn't guaranteed stable; sorting
+        // guarantees the insert order and logs are deterministic across repeated rescans.
         per_model.sort_by(|a, b| a.0.cmp(&b.0));
 
         events.push(GrokUsageEvent {
@@ -399,12 +438,13 @@ fn parse_grok_counters(value: &serde_json::Value) -> GrokCounters {
     }
 }
 
-/// updates.jsonl 顶层 `timestamp` 实测为数字 epoch 秒（勿与 summary.json 的
-/// RFC3339 字符串混淆）；字符串形态仅作防御性兜底。
+/// The top-level `timestamp` of updates.jsonl is measured to be numeric epoch seconds (not to be
+/// confused with the RFC3339 string in summary.json); the string form is only a defensive
+/// fallback.
 fn parse_event_timestamp(value: Option<&serde_json::Value>) -> Option<i64> {
     let value = value?;
     if let Some(n) = value.as_i64() {
-        // 防未来毫秒形态：超过 1e11 视作毫秒
+        // Guard against a future millisecond form: above 1e11 is treated as milliseconds
         return Some(if n > 100_000_000_000 { n / 1000 } else { n });
     }
     value
@@ -413,7 +453,7 @@ fn parse_event_timestamp(value: Option<&serde_json::Value>) -> Option<i64> {
         .map(|dt| dt.timestamp())
 }
 
-/// 插入单条 Grok 会话记录到 proxy_request_logs
+/// Insert a single Grok session record into proxy_request_logs
 fn insert_grok_session_entry(
     db: &Database,
     request_id: &str,
@@ -439,25 +479,30 @@ fn insert_grok_session_entry(
     let pricing = find_model_pricing(&conn, model);
     let multiplier = Decimal::from(1);
     let reported = turn.reported_cost_usd();
-    // 插入成功（changed）后才发，避免重扫时重复刷日志
+    // Only emit after a successful insert (changed), to avoid repeated log spam on rescans
     let mut deferred_warn: Option<String> = None;
 
-    // total_cost 取值优先级（🔴 回填机制只补 total<=0 的行、从不修正已有正值，
-    // 见 backfill_missing_usage_costs；本导入器 UPSERT 也不因 cost 单独变化而
-    // 更新——所以入账时就必须写对，事后没有修复路径）：
-    // 1. 有自报且完整 → 以自报为准（上游 ground truth，定价漂移窗口内也准确；
-    //    本地定价负责分项与漂移告警，漂移时分项与 total 允许暂不自洽）；
-    // 2. 自报不完整（costIsPartial）→ 有本地价用本地全额复算（token 数完整），
-    //    并抑制此时无意义的漂移告警；无价则仍用自报下界（好过记 0）；
-    // 3. 无自报 → 本地复算；彻底无价才整单记 0。
+    // Priority for total_cost (🔴 the backfill mechanism only fills rows with total<=0 and never
+    // corrects existing positive values, see backfill_missing_usage_costs; this importer's UPSERT
+    // also doesn't update just because cost changes, so it must be right at recording time, with
+    // no repair path afterwards):
+    // 1. Self-reported and complete → follow the self-report (upstream ground truth, accurate
+    //    even during a pricing drift window; local pricing handles itemization and drift alerts,
+    //    and during drift the itemization and total may be temporarily inconsistent);
+    // 2. Incomplete self-report (costIsPartial) → with a local price, recompute fully locally
+    //    (token counts are complete) and suppress the drift alert, which is meaningless then;
+    //    without a price still use the self-reported lower bound (better than recording 0);
+    // 3. No self-report → recompute locally; only when completely unpriced record the whole turn
+    //    as 0.
     let (input_cost, output_cost, cache_read_cost, cache_creation_cost, total_cost) = match pricing
     {
         Some(p) => {
             let cost = CostCalculator::calculate_for_app("grokbuild", &usage, &p, multiplier);
             let total = match reported {
                 Some(reported) if !cost_is_partial => {
-                    // 偏差超 1%（微额下限 1e-6）即本地定价漂移——xAI 调价时
-                    // 最早的可观测信号，提醒更新 seed/repair。
+                    // A deviation over 1% (lower bound 1e-6 for tiny amounts) means local pricing
+                    // drift: the earliest observable signal when xAI reprices, a reminder to
+                    // update seed/repair.
                     let tolerance = (reported * Decimal::new(1, 2)).max(Decimal::new(1, 6));
                     if (cost.total_cost - reported).abs() > tolerance {
                         deferred_warn = Some(format!(
@@ -478,9 +523,10 @@ fn insert_grok_session_entry(
             )
         }
         None => {
-            // 未 seed 的新别名：token 照常入账；有自报成本时直接采用（分项
-            // 记 0），彻底无价才整单记 0。xAI 内部别名会周期性变动
-            // （grok-4.5-build 即先例），两种情况都要留下可排查的痕迹。
+            // An unseeded new alias: tokens are recorded as usual; with a self-reported cost use
+            // it directly (itemized as 0), and only when completely unpriced record the whole
+            // turn as 0. xAI internal aliases change periodically (grok-4.5-build is a
+            // precedent), and both cases must leave traces for troubleshooting.
             let total = match reported {
                 Some(reported) => {
                     if model != "unknown" {
@@ -514,12 +560,14 @@ fn insert_grok_session_entry(
         }
     };
 
-    // UPSERT：重扫幂等；解析口径修正后重扫时更新既有行（token/成本/
-    // latency；created_at 保持首插值不动，避免行在沉降窗与 rollup 边界间漂移）。
-    // WHERE 的 data_source 守卫是纵深防御：request_id 前缀命名空间已隔离，
-    // 万一撞上非本导入器的行也绝不改写它。
-    // input_token_semantics 显式写 TOTAL——xAI 口径 inputTokens 含 cache read，
-    // 与代理路径的 grokbuild 行（logger）保持同一语义，勿依赖列默认值。
+    // UPSERT: rescans are idempotent; after the parsing rules are fixed, rescans update existing
+    // rows (token/cost/latency; created_at keeps the first inserted value, to avoid rows drifting
+    // across the settle window and rollup boundaries). The data_source guard in WHERE is defense
+    // in depth: the request_id prefix namespaces are already isolated, and if it ever collided
+    // with a row not from this importer, it must never rewrite it. input_token_semantics is
+    // explicitly written as TOTAL: xAI's inputTokens includes cache read, keeping the same
+    // semantics as the grokbuild rows of the proxy path (logger); don't rely on the column
+    // default.
     conn.execute(
         "INSERT INTO proxy_request_logs (
             request_id, provider_id, app_type, model, request_model,
@@ -561,7 +609,7 @@ fn insert_grok_session_entry(
             cache_read_cost,
             cache_creation_cost,
             total_cost,
-            turn.api_ms.min(i64::MAX as u64) as i64, // latency_ms（本轮 API 时长）
+            turn.api_ms.min(i64::MAX as u64) as i64, // latency_ms (this turn's API duration)
             Option::<i64>::None, // first_token_ms
             200i64,              // status_code
             Option::<String>::None, // error_message
@@ -576,7 +624,8 @@ fn insert_grok_session_entry(
     )
     .map_err(|e| AppError::Database(format!("插入 Grok Build 会话日志失败: {e}")))?;
 
-    // changes() > 0 表示新插入或已更新，== 0 表示值完全相同（无实际变更）
+    // changes() > 0 means newly inserted or updated, == 0 means the values are identical (no
+    // actual change)
     let changed = conn.changes() > 0;
     if changed {
         if let Some(msg) = deferred_warn {
@@ -593,7 +642,7 @@ mod tests {
     use std::io::Write;
     use tempfile::tempdir;
 
-    /// 早于沉降窗的固定基准时刻（2023-11-14T22:13:20Z）
+    /// A fixed reference time earlier than the settle window (2023-11-14T22:13:20Z)
     const OLD_EPOCH: i64 = 1_700_000_000;
 
     fn epoch_to_rfc3339(epoch: i64) -> String {
@@ -602,14 +651,15 @@ mod tests {
             .to_rfc3339()
     }
 
-    /// 顶层 timestamp 用真实的数字 epoch 秒格式（RFC3339 兜底见 parses 测试）
+    /// The top-level timestamp uses the real numeric epoch seconds format (for the RFC3339
+    /// fallback see the parses test)
     fn usage_event_line(epoch: i64, prompt_id: &str, model_usage: &str) -> String {
         format!(
             r#"{{"timestamp":{epoch},"method":"_x.ai/session/update","params":{{"update":{{"sessionUpdate":"turn_completed","prompt_id":"{prompt_id}","stop_reason":"end_turn","usage":{{"modelUsage":{{{model_usage}}}}}}}}}}}"#
         )
     }
 
-    /// 带事件级 costIsPartial 标记的变体
+    /// Variant with the event-level costIsPartial flag
     fn usage_event_line_partial(epoch: i64, prompt_id: &str, model_usage: &str) -> String {
         format!(
             r#"{{"timestamp":{epoch},"method":"_x.ai/session/update","params":{{"update":{{"sessionUpdate":"turn_completed","prompt_id":"{prompt_id}","stop_reason":"end_turn","usage":{{"costIsPartial":true,"modelUsage":{{{model_usage}}}}}}}}}}}"#
@@ -692,7 +742,8 @@ mod tests {
         let content = concat!(
             "{\"timestamp\":\"2026-07-20T13:26:10Z\",\"method\":\"session/update\",\"params\":{\"update\":{\"sessionUpdate\":\"agent_message_chunk\",\"content\":{}}}}\n",
             "not json at all\n",
-            // 显式标为非 turn_completed 却带 usage：防中途快照双算，不得导入
+            // Explicitly marked as not turn_completed but carrying usage: guards against mid-turn
+            // snapshot double counting, must not be imported
             "{\"timestamp\":\"2026-07-20T13:26:20Z\",\"method\":\"_x.ai/session/update\",\"params\":{\"update\":{\"sessionUpdate\":\"usage_snapshot\",\"prompt_id\":\"px\",\"usage\":{\"inputTokens\":9999,\"outputTokens\":9,\"cachedReadTokens\":0}}}}\n",
             "{\"timestamp\":\"2026-07-20T13:26:24Z\",\"method\":\"_x.ai/session/update\",\"params\":{\"update\":{\"sessionUpdate\":\"turn_completed\",\"prompt_id\":\"p1\",\"usage\":{\"inputTokens\":16632,\"outputTokens\":104,\"cachedReadTokens\":0,\"modelUsage\":{\"grok-4.5-build\":{\"inputTokens\":16632,\"outputTokens\":104,\"cachedReadTokens\":0,\"apiDurationMs\":5342,\"costUsdTicks\":338880000}}}}}}\n",
         );
@@ -717,7 +768,8 @@ mod tests {
 
     #[test]
     fn missing_model_usage_falls_back_to_top_level_counters() {
-        // 同时覆盖：sessionUpdate 字段缺失时向后兼容放行
+        // Also covers: letting it through for backward compatibility when the sessionUpdate field
+        // is missing
         let line = format!(
             r#"{{"timestamp":"{}","method":"_x.ai/session/update","params":{{"update":{{"prompt_id":"p1","usage":{{"inputTokens":100,"outputTokens":10,"cachedReadTokens":5}}}}}}}}"#,
             epoch_to_rfc3339(OLD_EPOCH)
@@ -731,11 +783,12 @@ mod tests {
     #[test]
     fn two_turns_import_at_face_value_matching_reported_ticks() -> Result<(), AppError> {
         use std::str::FromStr;
-        // 2026-07-23 单进程双 prompt 实测原值：turn_completed 是逐轮独立总量。
-        // 若误用相邻差分，第二轮会被记成 53/28/6144 的假增量（曾犯）。
-        // 每轮 ticks 同时钉死逐轮口径与 2/6/0.30 定价：
-        //   轮1 (17294-11136)×2 + 11136×0.30 + 28×6 = 15824.8 µUSD = 158248000 ticks
-        //   轮2 (17347-17280)×2 + 17280×0.30 + 56×6 =  5654.0 µUSD =  56540000 ticks
+        // Original values measured on 2026-07-23 with a single process and two prompts:
+        // turn_completed is an independent per-turn total. If adjacent differencing were wrongly
+        // used, the second turn would be recorded as the fake increment 53/28/6144 (it happened
+        // once). Each turn's ticks also pin down the per-turn rule and the 2/6/0.30 pricing:
+        //   turn 1 (17294-11136)×2 + 11136×0.30 + 28×6 = 15824.8 µUSD = 158248000 ticks turn 2
+        //   (17347-17280)×2 + 17280×0.30 + 56×6 =  5654.0 µUSD =  56540000 ticks
         let db = Database::memory()?;
         let temp = tempdir().expect("tempdir");
         let lines = vec![
@@ -764,10 +817,11 @@ mod tests {
         assert_eq!(rows.len(), 2);
         assert_eq!((rows[0].1, rows[0].2, rows[0].3), (17294, 28, 11136));
         assert_eq!((rows[1].1, rows[1].2, rows[1].3), (17347, 56, 17280));
-        // 语义列显式为 TOTAL，与代理路径一致
+        // The semantics column is explicitly TOTAL, consistent with the proxy path
         assert!(rows.iter().all(|r| r.4 == INPUT_TOKEN_SEMANTICS_TOTAL));
 
-        // 本地定价复算须与 CLI 自报 ticks 分毫不差（漂移告警在此阈值内静默）
+        // The local pricing recomputation must match the CLI's self-reported ticks exactly (the
+        // drift alert stays silent within this threshold)
         let costs = query_costs(&db)?;
         let expected1 = Decimal::from(158_248_000u64) / Decimal::from(10_000_000_000u64);
         let expected2 = Decimal::from(56_540_000u64) / Decimal::from(10_000_000_000u64);
@@ -778,9 +832,10 @@ mod tests {
 
     #[test]
     fn second_turn_with_smaller_counters_imports_at_face_value() -> Result<(), AppError> {
-        // 2026-07-23 跨进程实测原值（进程 A 单轮 27386/74/15360，--resume 的
-        // 进程 B 单轮 13793/21/13696）。逐轮口径下"第二轮更小"是常态，
-        // 与是否跨进程无关，一律按面值入账。
+        // Original values measured across processes on 2026-07-23 (process A single turn
+        // 27386/74/15360, the single turn of the --resume process B 13793/21/13696). Under the
+        // per-turn rule "the second turn being smaller" is normal, regardless of whether it is
+        // cross-process, and everything is recorded at face value.
         let db = Database::memory()?;
         let temp = tempdir().expect("tempdir");
         let lines = vec![
@@ -813,8 +868,9 @@ mod tests {
 
     #[test]
     fn identical_turns_both_import() -> Result<(), AppError> {
-        // 回归（逐轮口径）：两轮数值完全相同 = 两笔真实用量，都必须入账。
-        // 差分口径会把第二轮当零增量整轮跳过——那正是被证伪的旧行为。
+        // Regression (per-turn rule): two turns with identical values = two real usages, and both
+        // must be recorded. Differencing would skip the second turn entirely as a zero increment,
+        // which is exactly the disproven old behavior.
         let db = Database::memory()?;
         let temp = tempdir().expect("tempdir");
         let lines = vec![
@@ -879,7 +935,8 @@ mod tests {
                 "p1",
                 &model_counters("grok-4.5-build", 100, 10, 0, 1),
             ),
-            // 未沉降的新事件：本轮延后，且不落同步状态以便下一轮重读
+            // A new unsettled event: deferred this round, and the sync state isn't saved so the
+            // next round rereads it
             usage_event_line(now, "p2", &model_counters("grok-4.5-build", 250, 30, 0, 1)),
         ];
         let path = write_session_file(temp.path(), "sess-settle", &lines);
@@ -896,7 +953,8 @@ mod tests {
         let (last_modified, _) = get_sync_state(&db, &path.to_string_lossy())?;
         assert_eq!(last_modified, 0, "延后时不得记录同步状态");
 
-        // 下一轮重读：旧事件 UPSERT 无变化，新事件仍未沉降继续延后
+        // Next round reread: the old event's UPSERT changes nothing, and the new event is still
+        // unsettled and stays deferred
         let rerun = sync_single_grok_file(
             &db,
             &path,
@@ -920,8 +978,9 @@ mod tests {
     fn settled_event_imports_without_waiting_for_dedup_window() -> Result<(), AppError> {
         let db = Database::memory()?;
         let temp = tempdir().expect("tempdir");
-        // 一分半钟前结束的一轮（远未到守卫窗口的 10 分钟）应当已经导入；
-        // 用固定偏移而非沉降窗推算，沉降窗被调回大值时本测试才会失败
+        // A turn that ended a minute and a half ago (far short of the guard window's 10 minutes)
+        // should already be imported; computed with a fixed offset rather than from the settle
+        // window, so this test fails only if the settle window is raised back to a large value
         let event_at = unix_now() - 90;
         let lines = vec![usage_event_line(
             event_at,
@@ -946,7 +1005,7 @@ mod tests {
         let db = Database::memory()?;
         let event_at = unix_now() - SETTLE_WINDOW_SECONDS - 5;
         {
-            // 接管态：代理行比 turn_completed 晚几秒落库
+            // Takeover state: the proxy row is saved a few seconds after turn_completed
             let conn = lock_conn!(db.conn);
             conn.execute(
                 "INSERT INTO proxy_request_logs (
@@ -1022,13 +1081,14 @@ mod tests {
         }
         let temp = tempdir().expect("tempdir");
         let lines = vec![
-            // 事件时刻落在代理行 ±窗口内 → 接管态，跳过（代理行权威）
+            // The event time falls within ±window of a proxy row → takeover state, skip (the
+            // proxy row is authoritative)
             usage_event_line(
                 OLD_EPOCH,
                 "p1",
                 &model_counters("grok-4.5-build", 100, 10, 0, 1),
             ),
-            // 远离接管窗口的后续事件按面值正常导入
+            // Later events far from the takeover window are imported normally at face value
             usage_event_line(
                 OLD_EPOCH + SESSION_PROXY_DEDUP_WINDOW_SECONDS + 3600,
                 "p2",
@@ -1076,7 +1136,7 @@ mod tests {
         )?;
         assert_eq!(first.imported, 2);
 
-        // mtime 未变 → 短路
+        // mtime unchanged → short-circuit
         let second = sync_single_grok_file(
             &db,
             &path,
@@ -1084,7 +1144,7 @@ mod tests {
         )?;
         assert_eq!(second.imported + second.skipped, 0);
 
-        // 强制重读（清同步状态）→ UPSERT 全部无变化
+        // Forced reread (clear sync state) → UPSERT changes nothing at all
         {
             let conn = lock_conn!(db.conn);
             conn.execute("DELETE FROM session_log_sync", [])?;
@@ -1102,10 +1162,12 @@ mod tests {
 
     #[test]
     fn rewind_truncation_does_not_double_count() -> Result<(), AppError> {
-        // 回归（对比评审发现）：幂等键若含文件内序号，updates.jsonl 前缀被
-        // 改写（rewind 截断）后幸存事件序号前移会生成新 request_id 造成双算。
-        // prompt_id 锚定键下：幸存轮命中原行；被移除轮的行保留（rewind 不
-        // 退还已消耗 token，留存即正确）。
+        // Regression (found in a comparison review): if the idempotency key contained the in-file
+        // sequence number, after the updates.jsonl prefix is rewritten (rewind truncation)
+        // surviving events would move forward in number and generate new request_ids, causing
+        // double counting. Under a key anchored on prompt_id: surviving turns hit their original
+        // rows; rows of removed turns are kept (rewind doesn't refund consumed tokens, so keeping
+        // them is correct).
         let db = Database::memory()?;
         let temp = tempdir().expect("tempdir");
         let full = vec![
@@ -1136,7 +1198,7 @@ mod tests {
             3
         );
 
-        // 模拟 rewind 截掉 p2：p3 从 idx2 前移到 idx1
+        // Simulate rewind cutting off p2: p3 moves from idx2 forward to idx1
         let truncated = vec![full[0].clone(), full[2].clone()];
         write_session_file(temp.path(), "sess-rewind", &truncated);
         {
@@ -1187,10 +1249,10 @@ mod tests {
     #[test]
     fn cost_matches_cli_reported_ticks_for_seeded_grok45_build() -> Result<(), AppError> {
         use std::str::FromStr;
-        // 真实样本：inputTokens=16632, outputTokens=104, cache=0,
-        // costUsdTicks=338880000（1 tick = 1e-10 USD）。seed 的 grok-4.5-build
-        // 定价（2/6）应精确复现 CLI 自报成本。fixture 故意不带 ticks，
-        // 验证的是本地定价独立复算。
+        // Real sample: inputTokens=16632, outputTokens=104, cache=0, costUsdTicks=338880000 (1
+        // tick = 1e-10 USD). The seeded grok-4.5-build pricing (2/6) should reproduce the CLI's
+        // self-reported cost exactly. The fixture deliberately carries no ticks, to verify that
+        // local pricing recomputes independently.
         let db = Database::memory()?;
         let temp = tempdir().expect("tempdir");
         let lines = vec![usage_event_line(
@@ -1221,9 +1283,10 @@ mod tests {
     #[test]
     fn cost_matches_cli_reported_ticks_with_cache_reads() -> Result<(), AppError> {
         use std::str::FromStr;
-        // 2026-07-23 实测带缓存样本：13793/21/13696，costUsdTicks=44288000。
-        // 钉死 cache read 实测单价 0.30：billable_input=(13793-13696)×2/1M
-        // + 21×6/1M + 13696×0.30/1M = 0.0044288。seed 若改回 0.50 此测试即红。
+        // Sample with cache measured on 2026-07-23: 13793/21/13696, costUsdTicks=44288000. Pins
+        // down the measured cache read unit price of 0.30: billable_input=(13793-13696)×2/1M +
+        // 21×6/1M + 13696×0.30/1M = 0.0044288. If the seed is changed back to 0.50 this test goes
+        // red.
         let db = Database::memory()?;
         let temp = tempdir().expect("tempdir");
         let lines = vec![usage_event_line(
@@ -1254,9 +1317,11 @@ mod tests {
     #[test]
     fn reported_ticks_override_stale_local_pricing() -> Result<(), AppError> {
         use std::str::FromStr;
-        // 定价漂移窗口：CLI 自报为本地复算（338880000 ticks）的两倍，模拟
-        // xAI 调价而 seed 未更新。total 必须以自报为准（回填不修正正值行，
-        // 本地价错就永久错）；分项仍按本地价（暂不自洽，有漂移告警提示）。
+        // Pricing drift window: the CLI self-report is twice the local recomputation (338880000
+        // ticks), simulating xAI repricing without a seed update. total must follow the
+        // self-report (backfill doesn't correct positive rows, so a wrong local price is wrong
+        // forever); itemization still uses local prices (temporarily inconsistent, flagged by the
+        // drift alert).
         let db = Database::memory()?;
         let temp = tempdir().expect("tempdir");
         let lines = vec![usage_event_line(
@@ -1296,8 +1361,9 @@ mod tests {
     #[test]
     fn partial_reported_cost_prefers_local_pricing_when_priced() -> Result<(), AppError> {
         use std::str::FromStr;
-        // costIsPartial=true：自报只是下界，不可作 total。token 数是完整的，
-        // 有本地价时用本地全额复算（此处应得 338880000 ticks 等值）。
+        // costIsPartial=true: the self-report is only a lower bound and can't be the total. Token
+        // counts are complete, and with a local price a full local recomputation is used (should
+        // give the 338880000 ticks equivalent here).
         let db = Database::memory()?;
         let temp = tempdir().expect("tempdir");
         let lines = vec![usage_event_line_partial(
@@ -1328,8 +1394,8 @@ mod tests {
     #[test]
     fn unpriced_model_falls_back_to_reported_ticks() -> Result<(), AppError> {
         use std::str::FromStr;
-        // 未 seed 的新别名：total_cost 采用 CLI 自报 ticks（分项记 0），
-        // 不再整单记 0。
+        // An unseeded new alias: total_cost takes the CLI's self-reported ticks (itemized as 0),
+        // no longer recording the whole turn as 0.
         let db = Database::memory()?;
         let temp = tempdir().expect("tempdir");
         let lines = vec![usage_event_line(
@@ -1368,7 +1434,7 @@ mod tests {
         let temp = tempdir().expect("tempdir");
         let path = write_session_file(temp.path(), "sess-huge", &[]);
 
-        // 制造一个超过 50 MiB 的文件，但内容为空（不会被解析）。
+        // Create a file over 50 MiB but with empty content (it won't be parsed).
         let huge = std::fs::OpenOptions::new()
             .write(true)
             .truncate(true)
@@ -1396,19 +1462,20 @@ mod tests {
         let sub = enc.join("sub");
         std::fs::create_dir_all(&sub).expect("create dirs");
 
-        // 构造循环：sub/cycle -> enc 父目录
+        // Build a loop: sub/cycle -> the enc parent directory
         #[cfg(unix)]
         let linked = std::os::unix::fs::symlink(&enc, sub.join("cycle"));
         #[cfg(windows)]
         let linked = std::os::windows::fs::symlink_dir(&enc, sub.join("cycle"));
         if let Err(err) = linked {
-            // Windows 在 \\wsl.localhost 上建不了符号链接（Incorrect function），夹具无从构造
+            // Windows can't create symlinks on \\wsl.localhost (Incorrect function), so the
+            // fixture can't be built
             assert!(crate::config::is_wsl_path(temp.path()), "symlink: {err}");
             eprintln!("cannot create symlinks on WSL share ({err}); skipping");
             return;
         }
 
-        // 也放一个真实的目标文件，确认正常遍历仍工作
+        // Also put a real target file there, to confirm normal traversal still works
         std::fs::write(enc.join("updates.jsonl"), b"{}\n").expect("write real file");
 
         let mut files = Vec::new();

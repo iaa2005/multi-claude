@@ -180,18 +180,18 @@ fn pi_toggle_writes_its_mcp_json_and_keeps_pi_fields() {
     assert_eq!(docs["timeout"], 30);
     assert!(state.db.get_all_mcp_servers().unwrap()["docs"].apps.pi);
 
-    // 取消勾选只在 Pi 里禁用，保留条目和 Pi 自己的设置
+    // Unchecking only disables it in Pi, keeping the entry and Pi's own settings
     McpService::toggle_app(&state, "docs", AppType::Pi, false).unwrap();
     let disabled = &read()["mcpServers"]["docs"];
     assert_eq!(disabled["enabled"], false);
     assert_eq!(disabled["exposure"], "direct");
     assert!(!state.db.get_all_mcp_servers().unwrap()["docs"].apps.pi);
 
-    // 在 CC Switch 里删除服务器才删掉条目
+    // The entry is removed only when the server is deleted in CC Switch
     McpService::delete_server(&state, "docs").unwrap();
     assert!(read()["mcpServers"].get("docs").is_none());
 
-    // Pi 不支持 SSE：拒绝写入，数据库也不勾选
+    // Pi doesn't support SSE: the write is rejected and the database isn't checked either
     let sse: McpServer = serde_json::from_value(json!({
         "id":"remote", "name":"Remote", "server":{"type":"sse","url":"https://example.com/sse"}, "apps":{}
     }))
@@ -202,8 +202,9 @@ fn pi_toggle_writes_its_mcp_json_and_keeps_pi_fields() {
     assert!(read()["mcpServers"].get("remote").is_none());
 }
 
-/// 审查 #7862：导入 → 取消勾选 → 重新勾选（含批量禁用后撤销：前端逐个 toggle）
-/// 不能丢掉 timeout、toolExposure、oauth 等 Pi 自己的设置
+/// Review of #7862: import → uncheck → check again (including undo after bulk disable: the
+/// frontend toggles one by one) must not lose Pi's own settings such as timeout, toolExposure and
+/// oauth
 #[test]
 fn pi_disable_then_enable_round_trip_keeps_pi_settings() {
     let _guard = test_mutex().lock().unwrap();
@@ -246,7 +247,8 @@ fn pi_disable_then_enable_round_trip_keeps_pi_settings() {
         }
     }
 
-    // 条目在 Pi 里被删掉后再勾选：从导入时保存的 Pi 字段重建
+    // Checking again after the entry was deleted in Pi: rebuild from the Pi fields saved at
+    // import
     fs::write(&path, json!({"mcpServers": {}}).to_string()).unwrap();
     McpService::toggle_app(&state, "a", AppType::Pi, false).unwrap();
     McpService::toggle_app(&state, "a", AppType::Pi, true).unwrap();
@@ -309,7 +311,7 @@ fn import_default_config_claude_persists_provider() {
     import_default_config_test_hook(&state, AppType::Claude)
         .expect("import default config succeeds");
 
-    // 验证内存状态
+    // Verify in-memory state
     let providers = state
         .db
         .get_all_providers(AppType::Claude.as_str())
@@ -325,7 +327,8 @@ fn import_default_config_claude_persists_provider() {
         "default provider should capture live settings"
     );
 
-    // 验证数据已持久化到数据库（v3.7.0+ 使用 SQLite 而非 config.json）
+    // Verify the data has been persisted to the database (v3.7.0+ uses SQLite rather than
+    // config.json)
     let db_path = home.join(".cc-switch").join("cc-switch.db");
     assert!(
         db_path.exists(),
@@ -375,14 +378,16 @@ context_window = 500000
         "live imported as default"
     );
 
-    // 初次导入已有配置时应同时补出官方入口（其它应用靠首启动主播种，
-    // grokbuild 种子晚于该 flag，挂在导入动作上）
+    // The first import of an existing config should also add the official entry (other apps rely
+    // on the first-run seeding; the grokbuild seed came later than that flag, so it hangs off the
+    // import action)
     let official = providers
         .get("grokbuild-official")
         .expect("official seed ensured alongside import");
     assert_eq!(official.category.as_deref(), Some("official"));
 
-    // 激活的仍是导入的原配置，官方入口只是备选
+    // The active one is still the imported original config; the official entry is only an
+    // alternative
     let current_id = state
         .db
         .get_current_provider(AppType::GrokBuild.as_str())
@@ -396,8 +401,9 @@ fn import_default_config_grokbuild_official_live_imports_official_as_current() {
     reset_test_fs();
     let _home = ensure_test_home();
 
-    // 官方登录态的 live：无自定义模型表（允许 MCP 等其它内容）。
-    // 导入的正确结果 = Grok Official 成为当前供应商，而非报错。
+    // Live in official login state: no custom model tables (other content such as MCP is
+    // allowed).
+    // The correct import result = Grok Official becomes the current provider, not an error.
     let config_path = get_grok_config_path();
     if let Some(parent) = config_path.parent() {
         fs::create_dir_all(parent).expect("create grok config dir");
@@ -443,10 +449,11 @@ fn startup_import_grokbuild_official_live_does_not_resurrect_official() {
     reset_test_fs();
     let _home = ensure_test_home();
 
-    // 启动自动导入走 service 层（lib.rs 启动循环直接调用它）：官方态 live
-    // 必须报错且不产出任何条目——全项目惯例是启动自动导入只产出 default、
-    // 从不产出官方条目，否则删掉的官方条目每次重启都会复活。
-    // 官方态的成功导入只挂在手动导入的命令层。
+    // Startup auto-import goes through the service layer (the startup loop in lib.rs calls it
+    // directly): an official-state live must error and produce no entries. The project-wide
+    // convention is that startup auto-import only produces default and never official entries,
+    // otherwise a deleted official entry would be revived on every restart.
+    // A successful official-state import hangs only off the command layer of manual import.
     let config_path = get_grok_config_path();
     if let Some(parent) = config_path.parent() {
         fs::create_dir_all(parent).expect("create grok config dir");
@@ -476,8 +483,9 @@ fn import_default_config_grokbuild_broken_custom_live_still_errors() {
     reset_test_fs();
     let _home = ensure_test_home();
 
-    // 有自定义痕迹但残缺（[models] 存在、缺 [model.*]）：必须报真实错误，
-    // 不能被误判成官方态静默吞掉；官方入口仍由命令层前置 ensure 补出。
+    // Traces of customization but incomplete ([models] exists, [model.*] missing): a real error
+    // must be reported; it must not be misjudged as official state and silently swallowed; the
+    // official entry is still added by the ensure step before it in the command layer.
     let config_path = get_grok_config_path();
     if let Some(parent) = config_path.parent() {
         fs::create_dir_all(parent).expect("create grok config dir");
@@ -536,8 +544,8 @@ fn import_default_config_without_live_file_returns_error() {
         other => panic!("unexpected error variant: {other:?}"),
     }
 
-    // 使用数据库架构，不再检查 config.json
-    // 失败的导入不应该向数据库写入任何供应商
+    // Uses the database architecture, no longer checking config.json
+    // A failed import should not write any provider into the database
     let providers = state
         .db
         .get_all_providers(AppType::Claude.as_str())
@@ -587,7 +595,7 @@ fn import_mcp_from_claude_creates_config_and_enables_servers() {
         "imported server should have Claude app enabled"
     );
 
-    // 验证数据已持久化到数据库
+    // Verify the data has been persisted to the database
     let db_path = home.join(".cc-switch").join("cc-switch.db");
     assert!(
         db_path.exists(),
@@ -636,7 +644,7 @@ fn import_mcp_from_codex_infers_http_from_url_without_type() {
 
     let codex_dir = home.join(".codex");
     fs::create_dir_all(&codex_dir).expect("create codex dir");
-    // Codex 的 [mcp_servers.*] 没有 `type`：HTTP server 只带 `url`。
+    // Codex's [mcp_servers.*] has no `type`: an HTTP server carries only `url`.
     fs::write(
         codex_dir.join("config.toml"),
         "[mcp_servers.remote]\nurl = \"https://mcp.example.com/mcp\"\n\n\
@@ -754,7 +762,7 @@ fn import_mcp_from_claude_invalid_json_preserves_state() {
     let _home = ensure_test_home();
 
     let mcp_path = get_claude_mcp_path();
-    fs::write(&mcp_path, "{\"mcpServers\":") // 不完整 JSON
+    fs::write(&mcp_path, "{\"mcpServers\":") // Incomplete JSON
         .expect("seed invalid ~/.claude.json");
 
     let state = create_test_state().expect("create test state");
@@ -769,7 +777,7 @@ fn import_mcp_from_claude_invalid_json_preserves_state() {
         other => panic!("unexpected error variant: {other:?}"),
     }
 
-    // 使用数据库架构，检查 MCP 服务器未被写入
+    // Uses the database architecture, check the MCP server wasn't written
     let servers = state.db.get_all_mcp_servers().expect("get all mcp servers");
     assert!(
         servers.is_empty(),
@@ -777,9 +785,10 @@ fn import_mcp_from_claude_invalid_json_preserves_state() {
     );
 }
 
-/// "从应用导入"是 best-effort：单个应用的坏配置文件不阻断其余应用的
-/// 导入，但失败必须聚合上报——历史实现逐应用 `unwrap_or(0)` 吞错，
-/// 坏 config.toml 只会表现为"导入成功 0 个"，用户无从得知出了什么问题。
+/// "Import from apps" is best-effort: a bad config file for one app doesn't block importing from
+/// the others, but failures must be aggregated and reported. The historical implementation
+/// swallowed errors per app with `unwrap_or(0)`, so a bad config.toml only showed up as "0
+/// imported successfully" and users had no way of knowing what went wrong.
 #[test]
 fn import_from_all_apps_reports_broken_app_but_imports_the_rest() {
     use support::create_test_state;
@@ -788,7 +797,7 @@ fn import_from_all_apps_reports_broken_app_but_imports_the_rest() {
     reset_test_fs();
     let home = ensure_test_home();
 
-    // 好的 ~/.claude.json：应正常导入
+    // A good ~/.claude.json: should import normally
     let claude_json = json!({
         "mcpServers": {
             "alpha": { "type": "stdio", "command": "echo" }
@@ -800,7 +809,7 @@ fn import_from_all_apps_reports_broken_app_but_imports_the_rest() {
     )
     .expect("seed ~/.claude.json");
 
-    // 坏的 ~/.codex/config.toml：解析必然失败
+    // A bad ~/.codex/config.toml: parsing is bound to fail
     let codex_dir = home.join(".codex");
     fs::create_dir_all(&codex_dir).expect("create codex dir");
     fs::write(codex_dir.join("config.toml"), "not = = valid toml")
@@ -816,7 +825,7 @@ fn import_from_all_apps_reports_broken_app_but_imports_the_rest() {
         "aggregated error should name the failing app, got: {message}"
     );
 
-    // Codex 的失败不阻断 Claude：alpha 应已入库并启用 Claude
+    // Codex's failure doesn't block Claude: alpha should be in the database with Claude enabled
     let servers = state.db.get_all_mcp_servers().expect("get all mcp servers");
     let entry = servers
         .get("alpha")
@@ -833,7 +842,7 @@ fn set_mcp_enabled_for_codex_writes_live_config() {
     reset_test_fs();
     let home = ensure_test_home();
 
-    // 创建 Codex 配置目录和文件
+    // Create the Codex config directory and files
     let codex_dir = home.join(".codex");
     fs::create_dir_all(&codex_dir).expect("create codex dir");
     fs::write(
@@ -846,7 +855,7 @@ fn set_mcp_enabled_for_codex_writes_live_config() {
     let mut config = MultiAppConfig::default();
     config.ensure_app(&AppType::Codex);
 
-    // v3.7.0: 使用统一结构
+    // v3.7.0: use the unified structure
     config.mcp.servers = Some(HashMap::new());
     config.mcp.servers.as_mut().unwrap().insert(
         "codex-server".into(),
@@ -859,7 +868,7 @@ fn set_mcp_enabled_for_codex_writes_live_config() {
             }),
             apps: McpApps {
                 claude: false,
-                codex: false, // 初始未启用
+                codex: false, // Initially not enabled
                 gemini: false,
                 grokbuild: false,
                 opencode: false,
@@ -876,7 +885,7 @@ fn set_mcp_enabled_for_codex_writes_live_config() {
 
     let state = create_test_state_with_config(&config).expect("create test state");
 
-    // v3.7.0: 使用 toggle_app 替代 set_enabled
+    // v3.7.0: use toggle_app instead of set_enabled
     McpService::toggle_app(&state, "codex-server", AppType::Codex, true)
         .expect("toggle_app should succeed");
 
@@ -907,7 +916,8 @@ fn enabling_codex_mcp_skips_when_codex_dir_missing() {
     reset_test_fs();
     let home = ensure_test_home();
 
-    // 确认 Codex 配置目录不存在（模拟“未安装/未运行过 Codex CLI”）
+    // Make sure the Codex config directory doesn't exist (simulating "Codex CLI not installed /
+    // never run")
     assert!(
         !home.join(".codex").exists(),
         "~/.codex should not exist in fresh test environment"
@@ -915,7 +925,7 @@ fn enabling_codex_mcp_skips_when_codex_dir_missing() {
 
     let state = create_test_state().expect("create test state");
 
-    // 先插入一个未启用 Codex 的 MCP 服务器（避免 upsert 触发同步）
+    // First insert an MCP server not enabled for Codex (to avoid upsert triggering a sync)
     McpService::upsert_server(
         &state,
         McpServer {
@@ -943,7 +953,8 @@ fn enabling_codex_mcp_skips_when_codex_dir_missing() {
     )
     .expect("insert server without syncing");
 
-    // 启用 Codex：目录缺失时应跳过写入（不创建 ~/.codex/config.toml）
+    // Enable Codex: when the directory is missing the write should be skipped
+    // (~/.codex/config.toml is not created)
     McpService::toggle_app(&state, "codex-server", AppType::Codex, true)
         .expect("toggle codex should succeed even when ~/.codex is missing");
 
@@ -959,10 +970,10 @@ fn upsert_mcp_server_disabling_app_removes_from_claude_live_config() {
     reset_test_fs();
     let home = ensure_test_home();
 
-    // 模拟 Claude 已安装/已初始化：存在 ~/.claude 目录
+    // Simulate Claude installed / initialized: the ~/.claude directory exists
     fs::create_dir_all(home.join(".claude")).expect("create ~/.claude dir");
 
-    // 先创建一个启用 Claude 的 MCP 服务器
+    // First create an MCP server enabled for Claude
     let state = support::create_test_state().expect("create test state");
     McpService::upsert_server(
         &state,
@@ -991,7 +1002,7 @@ fn upsert_mcp_server_disabling_app_removes_from_claude_live_config() {
     )
     .expect("upsert should sync to Claude live config");
 
-    // 确认已写入 ~/.claude.json
+    // Confirm it has been written to ~/.claude.json
     let mcp_path = get_claude_mcp_path();
     let text = fs::read_to_string(&mcp_path).expect("read ~/.claude.json");
     let v: serde_json::Value = serde_json::from_str(&text).expect("parse ~/.claude.json");
@@ -1000,7 +1011,8 @@ fn upsert_mcp_server_disabling_app_removes_from_claude_live_config() {
         "echo should exist in Claude live config after enabling"
     );
 
-    // 再次 upsert：取消勾选 Claude（apps.claude=false），应从 Claude live 配置中移除
+    // Upsert again: uncheck Claude (apps.claude=false); it should be removed from the Claude live
+    // config
     McpService::upsert_server(
         &state,
         McpServer {
@@ -1050,7 +1062,8 @@ fn projecting_an_app_continues_past_a_server_that_cannot_be_written() {
     .expect("seed ~/.claude.json");
 
     let state = support::create_test_state().expect("create test state");
-    // 直接入库，绕过面板校验：规范不是对象的行可能来自云同步或旧数据。
+    // Store directly in the database, bypassing panel validation: rows whose spec isn't an object
+    // may come from cloud sync or old data.
     for (id, server, claude) in [
         ("a-broken", json!("not an object"), true),
         ("b-good", json!({"type": "stdio", "command": "echo"}), true),
@@ -1134,12 +1147,12 @@ fn import_mcp_from_gemini_sse_url_only_is_valid() {
     reset_test_fs();
     let home = ensure_test_home();
 
-    // Gemini MCP 位于 ~/.gemini/settings.json
+    // Gemini MCP lives in ~/.gemini/settings.json
     let gemini_dir = home.join(".gemini");
     fs::create_dir_all(&gemini_dir).expect("create gemini dir");
     let settings_path = gemini_dir.join("settings.json");
 
-    // Gemini SSE：只包含 url（Gemini 不使用 type 字段）
+    // Gemini SSE: contains only url (Gemini doesn't use the type field)
     let gemini_settings = json!({
         "mcpServers": {
             "sse-server": {
@@ -1175,7 +1188,8 @@ fn enabling_gemini_mcp_skips_when_gemini_dir_missing() {
     reset_test_fs();
     let home = ensure_test_home();
 
-    // 确认 Gemini 配置目录不存在（模拟“未安装/未运行过 Gemini CLI”）
+    // Make sure the Gemini config directory doesn't exist (simulating "Gemini CLI not installed /
+    // never run")
     assert!(
         !home.join(".gemini").exists(),
         "~/.gemini should not exist in fresh test environment"
@@ -1183,7 +1197,7 @@ fn enabling_gemini_mcp_skips_when_gemini_dir_missing() {
 
     let state = create_test_state().expect("create test state");
 
-    // 先插入一个未启用 Gemini 的 MCP 服务器（避免 upsert 触发同步）
+    // First insert an MCP server not enabled for Gemini (to avoid upsert triggering a sync)
     McpService::upsert_server(
         &state,
         McpServer {
@@ -1211,7 +1225,8 @@ fn enabling_gemini_mcp_skips_when_gemini_dir_missing() {
     )
     .expect("insert server without syncing");
 
-    // 启用 Gemini：目录缺失时应跳过写入（不创建 ~/.gemini/settings.json）
+    // Enable Gemini: when the directory is missing the write should be skipped
+    // (~/.gemini/settings.json is not created)
     McpService::toggle_app(&state, "gemini-server", AppType::Gemini, true)
         .expect("toggle gemini should succeed even when ~/.gemini is missing");
 
@@ -1229,7 +1244,8 @@ fn enabling_claude_mcp_skips_when_claude_config_absent() {
     reset_test_fs();
     let home = ensure_test_home();
 
-    // 确认 Claude 相关目录/文件都不存在（模拟“未安装/未运行过 Claude”）
+    // Make sure none of the Claude directories / files exist (simulating "Claude not installed /
+    // never run")
     assert!(
         !home.join(".claude").exists(),
         "~/.claude should not exist in fresh test environment"
@@ -1241,7 +1257,7 @@ fn enabling_claude_mcp_skips_when_claude_config_absent() {
 
     let state = create_test_state().expect("create test state");
 
-    // 先插入一个未启用 Claude 的 MCP 服务器（避免 upsert 触发同步）
+    // First insert an MCP server not enabled for Claude (to avoid upsert triggering a sync)
     McpService::upsert_server(
         &state,
         McpServer {
@@ -1269,7 +1285,8 @@ fn enabling_claude_mcp_skips_when_claude_config_absent() {
     )
     .expect("insert server without syncing");
 
-    // 启用 Claude：配置缺失时应跳过写入（不创建 ~/.claude.json）
+    // Enable Claude: when the config is missing the write should be skipped (~/.claude.json is
+    // not created)
     McpService::toggle_app(&state, "claude-server", AppType::Claude, true)
         .expect("toggle claude should succeed even when ~/.claude is missing");
 
@@ -1687,8 +1704,9 @@ fn resync_targets_default_to_managed_apps_and_reject_unsupported() {
     assert!(McpService::resync_targets(Some(&["not-an-app".to_string()])).is_err());
 }
 
-/// 「重新同步到各应用」逐应用报告：Codex 配置坏了只让 Codex 失败、文件不动，
-/// Claude 照常按数据库里的开关写入。
+/// "重新同步到各应用" (resync to all apps) reports per app: a broken Codex config only makes Codex fail,
+/// leaving its file alone, while Claude is written according to the switches in the database as
+/// usual.
 #[test]
 fn resync_app_reports_each_app_and_leaves_broken_config_untouched() {
     let _guard = test_mutex().lock().unwrap_or_else(|e| e.into_inner());

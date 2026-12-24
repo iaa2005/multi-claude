@@ -24,7 +24,7 @@ import type { MergedStep, TimelineStep, ToolStep } from "./turns";
 
 export type StepToggle = (id: string, expanded: boolean) => void;
 
-/** 标题：动作（品牌字面）+ 对象；call 格式包括号，icon 格式前置符号 */
+/** Title: action (brand wording) + object; the call format includes parentheses, the icon format prefixes a symbol */
 const TitleText = ({
   title,
   style,
@@ -78,7 +78,7 @@ interface ToolRowProps {
   onToggle: StepToggle;
 }
 
-/** 工具步骤 / 合并步骤的一行：glyph、标题、detail、状态、元信息；点开看详情 */
+/** One row of a tool step / merged step: glyph, title, detail, status, meta; click for details */
 const ToolRow = memo(function ToolRow({
   step,
   expanded,
@@ -97,7 +97,8 @@ const ToolRow = memo(function ToolRow({
   const meta = useMemo(() => formatStepMeta(step, style), [step, style]);
   let detail = step.kind === "merged" ? mergedDetail(step, rt) : title.detail;
   if (detail && step.kind === "tool") {
-    // workdir 之类的路径缩短；就是项目目录本身时不再重复
+    // Shorten paths such as workdir; don't repeat it when it is the project
+    // directory itself
     const short = shortenPath(detail, projectDir);
     detail = short === "." ? undefined : short;
   }
@@ -164,7 +165,7 @@ export interface SessionStepProps {
   onToggle: StepToggle;
 }
 
-/** 执行过程里的一步：按类型分派到工具行 / 思考 / 说明 / 图片 / 事件 */
+/** One step in the execution process: dispatched by type to tool row / thinking / explanation / image / event */
 export const SessionStep = memo(function SessionStep({
   step,
   expanded,

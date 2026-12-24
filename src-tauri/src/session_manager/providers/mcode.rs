@@ -107,7 +107,7 @@ fn read_messages(conn: &Connection, id: &str) -> rusqlite::Result<Vec<SessionMes
                 .filter(|time| time.is_finite())
                 .map(|time| time.floor() as i64)
         });
-        // 只暴露展示行，没有执行过程：只有 Text
+        // Only the display rows are exposed, with no execution process: Text only
         let text = super::utils::extract_text(&value["msg_content"]);
         let blocks = if text.trim().is_empty() {
             Vec::new()

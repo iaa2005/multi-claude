@@ -22,7 +22,7 @@ const byId = (...list: Provider[]) =>
 
 describe("findManagedAccountUsers", () => {
   const claude = byId(
-    // 指定了 a1
+    // a1 specified
     provider("bound-a1", {
       meta: {
         providerType: "github_copilot",
@@ -33,21 +33,21 @@ describe("findManagedAccountUsers", () => {
         },
       },
     }),
-    // 旧字段 githubAccountId 指定了 a2
+    // The old field githubAccountId specified a2
     provider("legacy-a2", {
       meta: { providerType: "github_copilot", githubAccountId: "a2" },
     }),
-    // 没指定：跟着默认账号
+    // Not specified: follow the default account
     provider("follows-default", { meta: { providerType: "github_copilot" } }),
-    // 没写 providerType 的旧卡按地址认
+    // Old cards without providerType are recognized by address
     provider(
       "by-url",
       {},
       { env: { ANTHROPIC_BASE_URL: "https://api.githubcopilot.com" } },
     ),
-    // 别的服务
+    // Another service
     provider("xai", { meta: { providerType: "xai_oauth" } }),
-    // 普通供应商
+    // An ordinary provider
     provider("plain", {}, { env: { ANTHROPIC_BASE_URL: "https://x.test" } }),
   );
 

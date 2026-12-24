@@ -55,7 +55,7 @@ import {
   type SessionTurn,
 } from "./turns";
 
-/** 「展开全部过程」偏好（与会话列表的分组方式一样存在 localStorage） */
+/** The "展开全部过程" (Expand all processes) preference (stored in localStorage like the session list's grouping mode) */
 const EXPAND_ALL_STORAGE_KEY = "cc-switch.sessionReader.expandTimelines";
 
 const readExpandAll = () => {
@@ -68,14 +68,14 @@ const readExpandAll = () => {
 
 const EMPTY_OVERRIDES: ReadonlyMap<string, boolean> = new Map();
 
-/** 会话标题：会话自带标题 → 第一条提问 → 项目目录名 → 会话 ID 前 8 位 */
+/** Session title: the session's own title → first question → project directory name → first 8 characters of the session ID */
 export const readerTitle = (session: SessionMeta, turns: TurnIndex[]) =>
   session.title?.trim() ||
   turns[0]?.questionPreview ||
   getBaseName(session.projectDir) ||
   session.sessionId.slice(0, 8);
 
-/** 最近一条带模型名的消息 */
+/** The latest message with a model name */
 const latestModel = (messages: SessionMessage[]) => {
   for (let i = messages.length - 1; i >= 0; i -= 1) {
     const model = messages[i].meta?.model;
@@ -84,10 +84,10 @@ const latestModel = (messages: SessionMessage[]) => {
   return undefined;
 };
 
-/** 该轮的执行过程有没有摘要行（规则 5：只有 1 步且没失败时没有） */
+/** Whether this turn's execution process has a summary row (rule 5: none when there is only 1 step and nothing failed) */
 const OUTLINE_STORAGE_KEY = "cc-switch.sessionReader.outline";
 
-/** 会话标题转成文件名：去掉各系统不允许的字符，压掉空白，限制长度 */
+/** Turn a session title into a file name: remove characters disallowed on various systems, collapse whitespace, limit the length */
 const toFileName = (title: string) =>
   title
     .replace(/[\\/:*?"<>|\u0000-\u001f]+/g, " ")
@@ -95,7 +95,7 @@ const toFileName = (title: string) =>
     .trim()
     .slice(0, 60);
 
-/** 属于 Agent 一侧（靠左、带头像列）的行；提问靠右，事件和分隔线居中 */
+/** Rows belonging to the Agent side (left, with the avatar column); questions are on the right, events and separators centered */
 const AGENT_ROW_KINDS: ReadonlySet<ReaderRow["kind"]> = new Set([
   "timeline",
   "step",
@@ -107,7 +107,7 @@ const hasTimelineRow = (turn: SessionTurn) =>
   turn.steps.length > 1 ||
   (turn.steps.length === 1 && isFailureStep(turn.steps[0]));
 
-/** 第 n 处命中（从 1 计）落在哪个 SearchMatch 上 */
+/** Which SearchMatch the nth hit (counting from 1) falls on */
 const matchAt = (matches: SearchMatch[], position: number) => {
   let remaining = position;
   for (const match of matches) {
@@ -131,9 +131,9 @@ export interface SessionReaderProps {
   session: SessionMeta;
   appName: string;
   transcript: SessionTranscriptResult;
-  /** 列表的搜索词：阅读页里照样高亮 */
+  /** The list's search term: highlighted in the reader page too */
   listQuery: string;
-  /** 一键恢复用的终端名；不是 macOS 时为 null（只能复制命令） */
+  /** Terminal name used for one-click resume; null when not on macOS (only copying the command is possible) */
   launchTerminal: string | null;
   hasPrev: boolean;
   hasNext: boolean;
@@ -148,8 +148,10 @@ export interface SessionReaderProps {
 }
 
 /**
- * 会话阅读页：只做编排——页头、信息栏、阅读工具、
- * 流式加载状态、虚拟列表、查找与跳转。turn 结构与折叠规则在 turns.ts，各行由独立组件渲染。
+ * Session reader page: only orchestration (header, info bar, reading tools,
+ * streaming load state, virtual list, find and jump). The turn structure and
+ * collapse rules are in turns.ts, and each row is rendered by its own
+ * component.
  */
 export function SessionReader({
   session,
@@ -185,7 +187,8 @@ export function SessionReader({
   const [findIndex, setFindIndex] = useState(1);
   const [flashKey, setFlashKey] = useState<string | null>(null);
   const [atBottom, setAtBottom] = useState<boolean | null>(null);
-  // 右侧对话目录：默认打开，开关记在本地
+  // Conversation outline on the right: open by default, the toggle is
+  // remembered locally
   const [outlineOpen, setOutlineOpen] = useState(() => {
     try {
       return window.localStorage.getItem(OUTLINE_STORAGE_KEY) !== "false";
@@ -198,7 +201,7 @@ export function SessionReader({
       try {
         window.localStorage.setItem(OUTLINE_STORAGE_KEY, String(!open));
       } catch {
-        // 存不了就只在本次生效
+        // If it can't be saved, it only applies for this run
       }
       return !open;
     });
@@ -210,7 +213,8 @@ export function SessionReader({
   );
   const failed = transcript.isError;
 
-  // 流式数据每到一批就重建 turn；交给低优先级渲染，滚动和点击不被打断
+  // Rebuild turns each time a batch of streaming data arrives; handed to
+  // low-priority rendering so scrolling and clicking aren't interrupted
   const messages = useDeferredValue(transcript.messages);
   const turns = useMemo(
     () => buildTurns(messages, { style }),
@@ -249,7 +253,8 @@ export function SessionReader({
     ],
   );
 
-  // 左右布局：每轮 Agent 输出的第一行（折叠摘要 / 首个步骤 / 最终回复）左侧挂一次头像
+  // Left/right layout: one avatar is placed to the left of the first line of
+  // each turn's Agent output (collapsed summary / first step / final reply)
   const agentStartKeys = useMemo(() => {
     const keys = new Set<string>();
     const seen = new Set<number>();
@@ -269,7 +274,9 @@ export function SessionReader({
     ? findMatchRowIndex(rows, activeMatch)
     : -1;
   const activeKey = activeRowIndex >= 0 ? rows[activeRowIndex].key : null;
-  // 高亮词跟命中计算用同一个低优先级值：长会话里每次按键都整页重新解析 Markdown 会卡输入
+  // The highlight term uses the same low-priority value as the match
+  // computation: reparsing Markdown across the whole page on every keystroke in
+  // a long session would lag the input
   const highlightQuery = deferredFind || listQuery;
 
   const virtualizer = useVirtualizer({
@@ -283,7 +290,7 @@ export function SessionReader({
     paddingEnd: 64,
   });
 
-  // 查找：跳到当前命中所在行
+  // Find: jump to the row of the current hit
   useEffect(() => {
     if (activeRowIndex < 0) return;
     virtualizer.scrollToIndex(activeRowIndex, { align: "center" });
@@ -317,7 +324,7 @@ export function SessionReader({
     [rows, scrollToRow, turns],
   );
 
-  /** 目录里点 Agent：优先跳到最终回复，没有回复时跳到这一轮 Agent 输出的第一行 */
+  /** Clicking the Agent in the outline: prefer jumping to the final reply; without a reply, jump to the first line of this turn's Agent output */
   const jumpToReply = useCallback(
     (turn: SessionTurn) => {
       let index = rows.findIndex(
@@ -333,7 +340,7 @@ export function SessionReader({
     [rows, scrollToRow, turns],
   );
 
-  // j / k 在轮之间跳（‹ › 是会话之间）
+  // j / k jump between turns (‹ › is between sessions)
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key !== "j" && event.key !== "k") return;
@@ -380,12 +387,14 @@ export function SessionReader({
 
   const handleExpandAll = useCallback((value: boolean) => {
     setExpandAll(value);
-    // 切换「展开全部」时清掉逐轮的手动开合，免得部分轮不跟随
+    // When toggling "展开全部" (Expand all), clear the per-turn manual open/close
+    // state, so some turns don't fail to follow
     setTurnOverrides(EMPTY_OVERRIDES);
     try {
       window.localStorage.setItem(EXPAND_ALL_STORAGE_KEY, value ? "1" : "0");
     } catch {
-      // 隐私模式等写不了 localStorage：只在本次生效
+      // localStorage can't be written, e.g. in private mode: only applies for
+      // this run
     }
   }, []);
 
@@ -501,12 +510,14 @@ export function SessionReader({
     transcript.isStreaming || messages !== transcript.messages
       ? transcript.progress
       : null;
-  // 正文顶部停在哪一轮：目录据此高亮（虚拟列表滚动时会重渲染，这里直接算）
+  // Which turn the top of the body is on: the outline highlights accordingly
+  // (the virtual list rerenders on scroll, so it is computed directly here)
   const scrollOffset = virtualizer.scrollOffset ?? 0;
   const firstVisible = virtualizer
     .getVirtualItems()
     .find((item) => item.end > scrollOffset + 8);
-  // 滚到底时最后几轮到不了顶部，直接算作最后一轮
+  // When scrolled to the bottom the last few turns can't reach the top, so
+  // count it directly as the last turn
   const activeTurn =
     atBottom && rows.length > 0
       ? rows[rows.length - 1].turn
@@ -519,7 +530,7 @@ export function SessionReader({
     rows.length > 0 &&
     (atBottom === null ? rows.length >= 8 : !atBottom);
 
-  /** Agent 输出一侧：左边 40px 头像列，右边留白和人的气泡错开 */
+  /** Agent output side: a 40px avatar column on the left, with space on the right offset from the human bubbles */
   const renderAgentRow = (row: ReaderRow, content: ReactNode): ReactNode => {
     const start = agentStartKeys.has(row.key);
     const turn = turns[row.turn];
@@ -530,7 +541,7 @@ export function SessionReader({
             <span className="absolute start-0 top-0">
               <SessionAgentAvatar />
             </span>
-            {/* Agent 名 · 时间 · 模型 与头像同一行；最终回复不再重复这一行 */}
+            {/* Agent name · time · model on the same line as the avatar; the final reply doesn't repeat this line */}
             <SessionAgentHeader
               ts={agentTurnTs(turn, messages)}
               model={turn.final?.model}
@@ -553,7 +564,8 @@ export function SessionReader({
     const turn = turns[row.turn];
     switch (row.kind) {
       case "question":
-        // 人的输入靠右，气泡最宽 85%，左边留出 Agent 侧的空间
+        // Human input on the right, bubble at most 85% wide, leaving room on
+        // the left for the Agent side
         return turn.question ? (
           <div className="flex justify-end pb-3 ps-16">
             <div className="min-w-0 max-w-[72%]">

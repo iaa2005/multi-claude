@@ -11,15 +11,15 @@
      主题色 #F97316 只覆盖 --action-* 与 --ring（index.css 注释约定的主题色槽位）。
      ============================================================ */
   :root {
-    /* 主题色（操作色）——实心按钮、开关的开、勾选框、焦点环、链接 */
+    /* Theme colour (action colour): solid buttons, switches that are on, checkboxes, focus ring, links */
     --action-bg: #f97316;
     --action-hover: #ea620a;
     --action-fg: #ffffff;
-    --action-text: #c2410c;   /* 橙色当文字用（链接、选中文字）时用深一档，对白底 5.2:1 */
+    --action-text: #c2410c;   /* Orange used as text (links, selected text) takes a darker shade: 5.2:1 on white */
     --action-soft: #fff1e6;
     --ring: #f97316;
 
-    /* 中性面（v7 tokens） */
+    /* Neutral surfaces (v7 tokens) */
     --bg-app: #ffffff;
     --bg-sidebar: #f5f5f7;
     --bg-subtle: #efeff2;
@@ -35,12 +35,12 @@
     --overlay: rgba(9, 9, 11, .36);
     --control-off: #888890;
 
-    /* 模式色：直连 / 路由 / 聚合 */
+    /* Mode colours: Direct / Routing / Aggregation */
     --direct-fill: #0a84ff; --direct-text: #0063c7; --direct-soft: #eaf3ff; --direct-solid: #0066cc; --direct-on: #ffffff;
     --route-fill: #0d9488; --route-text: #06726b; --route-soft: #e7f6f4; --route-solid: #0f766e; --route-on: #ffffff;
     --stack-fill: #7c3aed; --stack-text: #6d28d9; --stack-soft: #f2ecfe; --stack-solid: #6d28d9; --stack-on: #ffffff;
 
-    /* 语义色 */
+    /* Semantic colours */
     --success: #16a34a; --success-text: #007634; --success-soft: #e8f7ee;
     --warning: #d97706; --warning-text: #a64a00; --warning-soft: #fef3c7;
     --danger: #dc2626;  --danger-text: #b91c1c;  --danger-soft: #fee2e2;
@@ -113,7 +113,7 @@
   svg.i { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 1.75; stroke-linecap: round; stroke-linejoin: round; flex-shrink: 0; }
   svg.i.sm { width: 14px; height: 14px; }
 
-  /* ---------- 外壳：照 app 的侧栏 200 + 内容 ---------- */
+  /* ---------- Shell: the app's 200px sidebar + content ---------- */
   .shell { display: grid; grid-template-columns: 200px minmax(0, 1fr); min-height: 100vh; }
   .rail {
     position: sticky; top: 0; align-self: start; height: 100vh; overflow-y: auto;
@@ -158,7 +158,7 @@
   h3.sub { font-size: 15px; line-height: 22px; font-weight: 600; margin: 32px 0 12px; }
   .note { font-size: 12px; line-height: 18px; color: var(--text-2); margin-top: 10px; }
 
-  /* 展示框 */
+  /* Showcase frame */
   .stage {
     border: 1px solid var(--border); border-radius: var(--r-panel); background: var(--bg-card);
     padding: 22px; display: flex; flex-wrap: wrap; align-items: center; gap: 12px;
@@ -170,7 +170,7 @@
   .cap { font-size: 11px; line-height: 16px; color: var(--text-3); }
   .spec { display: flex; flex-direction: column; gap: 8px; align-items: flex-start; }
 
-  /* ---------- 色板 ---------- */
+  /* ---------- Swatches ---------- */
   .swatches { display: grid; grid-template-columns: repeat(auto-fill, minmax(168px, 1fr)); gap: 10px; }
   .sw { border: 1px solid var(--border); border-radius: var(--r-panel); overflow: hidden; background: var(--bg-card); }
   .sw .fill { height: 64px; border-bottom: 1px solid var(--border); display: flex; align-items: flex-end; padding: 8px 10px; font-size: 12px; font-weight: 600; }
@@ -196,13 +196,13 @@
   .modecol .row i { width: 18px; height: 18px; border-radius: 5px; border: 1px solid var(--border); }
   .modecol .row span:last-child { margin-left: auto; font-family: var(--font-mono); font-size: 11px; color: var(--text-3); }
 
-  /* ---------- 字体 ---------- */
+  /* ---------- Fonts ---------- */
   .typerow { display: grid; grid-template-columns: 110px 130px minmax(0, 1fr); align-items: baseline; gap: 16px; padding: 12px 0; border-top: 1px solid var(--border); }
   .typerow:first-of-type { border-top: 0; }
   .typerow .tk { font-family: var(--font-mono); font-size: 12px; color: var(--action-text); }
   .typerow .sz { font-family: var(--font-mono); font-size: 11px; color: var(--text-3); }
 
-  /* ---------- 间距 / 圆角 / 阴影 ---------- */
+  /* ---------- Spacing / corners / shadows ---------- */
   .spacebar { display: flex; align-items: center; gap: 14px; padding: 5px 0; font-size: 12px; }
   .spacebar .bar { height: 10px; background: var(--action-bg); border-radius: 2px; opacity: .85; }
   .spacebar .k { width: 60px; font-family: var(--font-mono); color: var(--text-2); }
@@ -214,7 +214,7 @@
   .elev div { background: var(--bg-card); border-radius: var(--r-panel); padding: 18px 14px; min-height: 96px; display: flex; flex-direction: column; justify-content: flex-end; font-size: 12px; }
   .elev b { font-size: 13px; }
 
-  /* ========== 组件（照 src/components/ui 的 class 还原） ========== */
+  /* ========== Components (reproduced from the classes in src/components/ui) ========== */
   .btn {
     display: inline-flex; align-items: center; justify-content: center; gap: 6px; white-space: nowrap;
     height: 32px; padding: 0 14px; border-radius: var(--r-control); border: 1px solid transparent;
@@ -239,7 +239,7 @@
   .btn.icon:hover { background: var(--bg-subtle); color: var(--text-1); }
   .btn.icon.lg { width: 32px; height: 32px; }
 
-  /* HoverTip：悬停立即出现的深色胶囊（src/components/ui/hover-tip.tsx） */
+  /* HoverTip: a dark capsule that appears immediately on hover (src/components/ui/hover-tip.tsx) */
   [data-tip] { position: relative; }
   [data-tip]::after {
     content: attr(data-tip); position: absolute; left: 50%; top: calc(100% + 6px); translate: -50% 0;
@@ -251,7 +251,7 @@
   [data-tip]:hover::after, [data-tip]:focus-visible::after { opacity: 1; }
   [data-tip-side="top"]::after { top: auto; bottom: calc(100% + 6px); }
 
-  /* 输入 */
+  /* Inputs */
   .field { display: flex; flex-direction: column; gap: 6px; min-width: 220px; flex: 1; }
   .field label { font-size: 12px; font-weight: 500; color: var(--text-1); }
   .field .hint { font-size: 12px; color: var(--text-2); }
@@ -269,7 +269,7 @@
   .inputwrap svg { position: absolute; left: 9px; top: 8px; color: var(--text-3); }
   .inputwrap .input { padding-left: 30px; }
 
-  /* 开关 30×18 / 26×16 */
+  /* Switches 30x18 / 26x16 */
   .switch {
     position: relative; width: 30px; height: 18px; border-radius: 9999px; border: 0; padding: 0; cursor: pointer;
     background: var(--control-off); transition: background-color var(--dur);
@@ -292,9 +292,9 @@
   .radio .box { border-radius: 50%; }
   .radio.on .box { background: var(--bg-card); border: 5px solid var(--action-bg); }
 
-  /* 分段控件 */
+  /* Segmented control */
   .seg { position: relative; display: inline-flex; align-items: stretch; height: 36px; padding: 3px; gap: 2px; border-radius: 10px; background: var(--bg-subtle); }
-  /* 选中块是单独一块滑块（sliding-indicator.tsx），切换时 200ms 滑过去 */
+  /* The selected block is a separate slider (sliding-indicator.tsx) that glides over in 200ms */
   .seg .thumb { position: absolute; left: 0; top: 0; border-radius: 7px; background: var(--bg-card); box-shadow: var(--shadow-sm); pointer-events: none; }
   .seg .thumb.anim { transition: transform 200ms var(--ease), width 200ms var(--ease); }
   .seg.sm .thumb { border-radius: 5px; }
@@ -307,7 +307,7 @@
   .seg button[aria-pressed="true"] { color: var(--text-1); }
   .seg.sm { height: 28px; border-radius: 8px; }
   .seg.sm button { padding: 0 10px; border-radius: 5px; font-size: 12px; }
-  /* 模式 tab：图标 + 文字，最小宽 96，不挂提示 */
+  /* Mode tabs: icon + text, minimum width 96, no tooltip */
   .seg.modes button { min-width: 96px; padding: 0 16px; }
   .seg.modes button[aria-pressed="true"], .seg.modes button[class^="act-"] { font-weight: 600; }
   .seg.modes button .dot { width: 6px; height: 6px; border-radius: 50%; }
@@ -315,14 +315,14 @@
   .seg.modes button.act-route { color: var(--route-text); }   .seg.modes .act-route .dot { background: var(--route-fill); }
   .seg.modes button.act-stack { color: var(--stack-text); }   .seg.modes .act-stack .dot { background: var(--stack-fill); }
 
-  /* 下划线页签 */
+  /* Underlined tabs */
   .ptabs { display: flex; gap: 20px; border-bottom: 1px solid var(--border); position: relative; }
   .ptabs button { height: 36px; border: 0; background: none; padding: 0; color: var(--text-2); font: 500 13px var(--font-sans); cursor: pointer; }
   .ptabs button:hover { color: var(--text-1); }
   .ptabs button.on { color: var(--text-1); font-weight: 600; }
   .ptabs .ul { position: absolute; bottom: -1px; height: 2px; background: var(--text-1); border-radius: 2px; transition: transform 200ms var(--ease), width 200ms var(--ease); }
 
-  /* 徽章 / chip */
+  /* Badges / chips */
   .chip { display: inline-flex; align-items: center; gap: 4px; height: 20px; padding: 0 7px; border-radius: 9999px; font-size: 11px; line-height: 16px; font-weight: 500; white-space: nowrap; }
   .chip.outline { border: 1px solid var(--border-strong); color: var(--text-2); }
   .chip.direct { background: var(--direct-soft); color: var(--direct-text); }
@@ -334,7 +334,7 @@
   .chip.action { background: var(--action-soft); color: var(--action-text); }
   .chip .d { width: 6px; height: 6px; border-radius: 50%; background: currentColor; }
 
-  /* 供应商卡片 */
+  /* Provider cards */
   .pcard {
     position: relative; display: flex; align-items: center; gap: 12px; min-height: 58px; padding: 10px 12px 10px 8px;
     border: 1px solid var(--border); border-radius: var(--r-panel); background: var(--bg-card);
@@ -353,7 +353,7 @@
   .pcard .acts { display: flex; align-items: center; gap: 2px; opacity: 0; transition: opacity var(--dur); }
   .pcard:hover .acts, .pcard:focus-within .acts { opacity: 1; }
 
-  /* 通知条 */
+  /* Notices */
   .notice { display: flex; align-items: flex-start; gap: 10px; border-radius: var(--r-panel); padding: 10px 14px 10px 19px; font-size: 13px; }
   .notice svg { margin-top: 2px; }
   .notice.one { align-items: center; min-height: 44px; }
@@ -367,7 +367,7 @@
   .notice.route { background: var(--route-soft); } .notice.route svg { color: var(--route-text); }
   .notice.stack { background: var(--stack-soft); } .notice.stack svg { color: var(--stack-text); }
 
-  /* 说明卡 HelpTip */
+  /* HelpTip */
   .helptip { position: relative; display: inline-flex; }
   .helptip > button { width: 20px; height: 20px; padding: 0; border: 0; border-radius: 50%; background: none; color: var(--text-3); display: grid; place-items: center; cursor: pointer; }
   .helptip > button:hover { background: var(--bg-subtle); color: var(--text-1); }
@@ -380,7 +380,7 @@
   .helptip .card b { display: block; margin-bottom: 2px; font-weight: 600; }
   .helptip:hover .card { opacity: 1; visibility: visible; transition: opacity 120ms 300ms, visibility 0s 300ms; }
 
-  /* 菜单 / 对话框 / toast */
+  /* Menus / dialogs / toasts */
   .menu { width: 200px; padding: 4px; border: 1px solid var(--border); border-radius: var(--r-panel); background: var(--bg-card); box-shadow: var(--shadow-md); }
   .menu .it { display: flex; align-items: center; gap: 8px; height: 30px; padding: 0 8px; border-radius: var(--r-control); font-size: 13px; color: var(--text-1); cursor: pointer; }
   .menu .it svg { color: var(--text-2); }
@@ -399,7 +399,7 @@
   .dialog p { margin-top: 6px; color: var(--text-2); font-size: 13px; }
   .dialog .ft { display: flex; justify-content: flex-end; gap: 8px; margin-top: 20px; }
 
-  /* Toast（sonner.tsx，unstyled 自己画）：白卡片 + 状态色图标，关闭按钮压在右上角 */
+  /* Toast (sonner.tsx, unstyled and drawn by us): white card + icon in the status colour, close button over the top right corner */
   .toast { position: relative; display: flex; align-items: center; gap: 10px; width: 340px; max-width: 100%; padding: 10px 14px 10px 12px; border: 1px solid var(--border); border-radius: var(--r-panel); background: var(--bg-card); color: var(--text-1); box-shadow: var(--shadow-lg); font-size: 13px; font-weight: 500; }
   .toast > svg { color: var(--success); }
   .toast.err > svg { color: var(--danger); }
@@ -413,12 +413,12 @@
   #toaster .toast { animation: tin 200ms var(--ease); }
   @keyframes tin { from { opacity: 0; transform: translateY(8px); } }
 
-  /* app 局部复原：模式行 */
+  /* Reproduced app parts: mode row */
   .moderow { display: flex; align-items: center; gap: 16px; padding: 12px 0 4px; flex-wrap: wrap; }
   .moderow .status { flex: 1; min-width: 0; font-size: 12px; color: var(--text-2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .moderow label { display: flex; align-items: center; gap: 6px; color: var(--text-2); }
 
-  /* 侧栏复原 */
+  /* Reproduced sidebar */
   .side-demo { width: 200px; background: var(--bg-sidebar); border: 1px solid var(--border); border-radius: var(--r-panel); padding: 8px 0; }
   .side-demo .row { display: flex; align-items: center; gap: 8px; height: 28px; margin: 0 8px; padding: 0 8px; border-radius: var(--r-control); font-size: 13px; color: var(--text-2); }
   .side-demo .row.on { background: var(--bg-selected); color: var(--text-1); font-weight: 500; }
@@ -426,7 +426,7 @@
   .side-demo .row .lab { margin-left: auto; font-size: 11px; font-weight: 500; }
   .side-demo .gh { padding: 10px 16px 4px; font-size: 11px; color: var(--text-3); }
 
-  /* 数据 */
+  /* Data */
   .stats { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px; }
   .stat { border: 1px solid var(--border); border-radius: var(--r-panel); padding: 12px 14px; background: var(--bg-card); }
   .stat .k { font-size: 12px; color: var(--text-2); }
@@ -440,7 +440,7 @@
   table.log tr:hover td { background: var(--bg-subtle); }
   table.log .num { text-align: right; font-variant-numeric: tabular-nums; font-family: var(--font-mono); font-size: 11.5px; }
 
-  /* 规约 */
+  /* Conventions */
   .rules { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
   .rule { border: 1px solid var(--border); border-radius: var(--r-panel); padding: 16px; background: var(--bg-card); }
   .rule h4 { margin: 0 0 6px; font-size: 14px; }
@@ -471,7 +471,7 @@
 </head>
 <body>
 
-<!-- 图标：lucide（与 app 同源） -->
+<!-- Icons: lucide (same as the app) -->
 <svg width="0" height="0" style="position:absolute" aria-hidden="true">
   <symbol id="plug" viewBox="0 0 24 24"><path d="M12 22v-5M9 8V2M15 8V2M18 8v5a4 4 0 0 1-4 4h-4a4 4 0 0 1-4-4V8Z"/></symbol>
   <symbol id="route" viewBox="0 0 24 24"><circle cx="6" cy="19" r="3"/><path d="M9 19h8.5a3.5 3.5 0 0 0 0-7h-11a3.5 3.5 0 0 1 0-7H15"/><circle cx="18" cy="5" r="3"/></symbol>
@@ -553,7 +553,7 @@
       </div>
     </header>
 
-    <!-- ================= 色彩 ================= -->
+    <!-- ================= Colours ================= -->
     <section id="color">
       <div class="kicker">基础 / 01</div>
       <h2>色彩</h2>
@@ -636,7 +636,7 @@
       <p class="note"><b>橙 vs 琥珀：</b>主题橙和 warning 琥珀色相接近。警告永远是「soft 底 + 三角图标 + 文字」，从不单独用一块橙/琥珀色表达状态；橙色只出现在能点的东西上。</p>
     </section>
 
-    <!-- ================= 字体 ================= -->
+    <!-- ================= Fonts ================= -->
     <section id="type">
       <div class="kicker">基础 / 02</div>
       <h2>字体</h2>
@@ -655,7 +655,7 @@
       </div>
     </section>
 
-    <!-- ================= 间距 / 圆角 ================= -->
+    <!-- ================= Spacing / corners ================= -->
     <section id="space">
       <div class="kicker">基础 / 03</div>
       <h2>间距 · 圆角</h2>
@@ -682,7 +682,7 @@
       <p class="note">嵌套圆角：内圆角 = 外圆角 − 内衬。分段控件轨道 10、内衬 3 → 选中块 7。</p>
     </section>
 
-    <!-- ================= 层级 ================= -->
+    <!-- ================= Elevation ================= -->
     <section id="elevation">
       <div class="kicker">基础 / 04</div>
       <h2>层级 · 阴影</h2>
@@ -695,7 +695,7 @@
       <p class="note">z 轴：对话框 40 → 嵌套 50 → 确认 60 → 命令面板 80 → Tooltip 130 → 说明卡 120（与 Tooltip 互斥，不会同时出现）。</p>
     </section>
 
-    <!-- ================= 动效 ================= -->
+    <!-- ================= Motion ================= -->
     <section id="motion">
       <div class="kicker">基础 / 05</div>
       <h2>动效</h2>
@@ -709,7 +709,7 @@
       </div>
     </section>
 
-    <!-- ================= 按钮 ================= -->
+    <!-- ================= Buttons ================= -->
     <section id="buttons">
       <div class="kicker">组件 / 01 · src/components/ui/button.tsx</div>
       <h2>按钮</h2>
@@ -759,7 +759,7 @@
       <p class="note">HoverTip 与 HelpTip 分工：HoverTip 只报「这个按钮是什么 / 做什么」；规则和术语解释放 HelpTip 的「?」说明卡（见通知条一节）。</p>
     </section>
 
-    <!-- ================= 输入 ================= -->
+    <!-- ================= Inputs ================= -->
     <section id="inputs">
       <div class="kicker">组件 / 03</div>
       <h2>输入</h2>
@@ -774,7 +774,7 @@
       </div>
     </section>
 
-    <!-- ================= 开关 ================= -->
+    <!-- ================= Switches ================= -->
     <section id="controls">
       <div class="kicker">组件 / 04 · switch.tsx · checkbox.tsx</div>
       <h2>开关 · 勾选</h2>
@@ -794,7 +794,7 @@
       </div>
     </section>
 
-    <!-- ================= 分段 ================= -->
+    <!-- ================= Segments ================= -->
     <section id="segmented">
       <div class="kicker">组件 / 05 · segmented-control.tsx · page-tabs.tsx</div>
       <h2>分段控件 · 页签</h2>
@@ -823,7 +823,7 @@
       </div>
     </section>
 
-    <!-- ================= 徽章 ================= -->
+    <!-- ================= Badges ================= -->
     <section id="chips">
       <div class="kicker">组件 / 06</div>
       <h2>徽章</h2>
@@ -840,7 +840,7 @@
       </div>
     </section>
 
-    <!-- ================= 卡片 ================= -->
+    <!-- ================= Cards ================= -->
     <section id="cards">
       <div class="kicker">组件 / 07 · providers/ProviderCard.tsx</div>
       <h2>供应商卡片</h2>
@@ -904,7 +904,7 @@
       <p class="note">供应商图标框固定白底深色图标，深色主题里也不反色——单色品牌图标继承浅色文字会看不见。</p>
     </section>
 
-    <!-- ================= 通知 ================= -->
+    <!-- ================= Notices ================= -->
     <section id="notices">
       <div class="kicker">组件 / 08 · notice.tsx · help-tip.tsx</div>
       <h2>通知条 · 说明卡</h2>
@@ -925,7 +925,7 @@
       </div>
     </section>
 
-    <!-- ================= 浮层 ================= -->
+    <!-- ================= Overlays ================= -->
     <section id="overlays">
       <div class="kicker">组件 / 09</div>
       <h2>菜单 · 对话框 · Toast</h2>
@@ -956,7 +956,7 @@
       <p class="note">Toast 是白卡片（深色主题为深灰）、底部居中、2 秒消失；状态只看图标颜色——成功<strong style="color:var(--success-text)">绿勾</strong>、失败红、警告琥珀、提示灰；带关闭按钮时一律在<strong>右上角</strong>（RTL 镜像到左上）。对话框圆角 14、遮罩 <code>--overlay</code>、shadow-lg。确认危险操作时，按钮写具体动作（「删除」），不写「确定」。会丢东西、要重启这类后果写在对话框或 toast 里，不进说明卡。</p>
     </section>
 
-    <!-- ================= 数据 ================= -->
+    <!-- ================= Data ================= -->
     <section id="data">
       <div class="kicker">组件 / 10 · usage/</div>
       <h2>数据展示</h2>
@@ -979,7 +979,7 @@
       <p class="note">数字列右对齐、<code>tabular-nums</code>；状态码、模型名、时间用等宽；额度条 &gt;30% 绿、10–30% 琥珀、&lt;10% 红。</p>
     </section>
 
-    <!-- ================= 模式 ================= -->
+    <!-- ================= Modes ================= -->
     <section id="modes">
       <div class="kicker">CC Switch / 01 · providers/mode/ModeTabs.tsx</div>
       <h2>连接模式</h2>
@@ -1007,7 +1007,7 @@
       </div>
     </section>
 
-    <!-- ================= 侧栏 ================= -->
+    <!-- ================= Sidebar ================= -->
     <section id="sidebar">
       <div class="kicker">CC Switch / 02 · shell/Sidebar.tsx</div>
       <h2>侧栏</h2>
@@ -1025,7 +1025,7 @@
       </div>
     </section>
 
-    <!-- ================= 原则 ================= -->
+    <!-- ================= Principles ================= -->
     <section id="principles">
       <div class="kicker">规约 / 01</div>
       <h2>交互原则</h2>
@@ -1078,7 +1078,7 @@
     el.setAttribute('aria-checked', el.getAttribute('aria-checked') === 'true' ? 'false' : 'true');
   }
 
-  // 分段控件：选中块滑到当前项（和 app 的 SegmentThumb 一样，首帧不播动画）
+  // Segmented control: the selected block glides to the current item (like the app's SegmentThumb, no animation on the first frame)
   document.querySelectorAll('.seg').forEach((seg) => {
     const thumb = document.createElement('span');
     thumb.className = 'thumb';
@@ -1102,7 +1102,7 @@
     if (window.ResizeObserver) new ResizeObserver(move).observe(seg);
   });
 
-  // 模式 tab：点 = 查看；生效的仍是路由
+  // Mode tabs: a click only views; Routing stays the active one
   const modeSeg = document.getElementById('modeSeg');
   modeSeg.querySelectorAll('button').forEach((b) => b.addEventListener('click', () => {
     modeSeg.querySelectorAll('button').forEach((x) => {
@@ -1113,7 +1113,7 @@
     });
   }));
 
-  // 下划线页签
+  // Underlined tabs
   document.querySelectorAll('.ptabs').forEach((tabs) => {
     const ul = tabs.querySelector('.ul');
     const btns = tabs.querySelectorAll('button');
@@ -1122,7 +1122,7 @@
     requestAnimationFrame(() => move(tabs.querySelector('.on')));
   });
 
-  // 侧栏当前节
+  // Current section in the sidebar
   const links = [...document.querySelectorAll('.rail a')];
   const io = new IntersectionObserver((entries) => {
     entries.forEach((e) => {

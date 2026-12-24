@@ -123,7 +123,7 @@ impl serde::Serialize for AppError {
     }
 }
 
-/// 格式化为 JSON 错误字符串，前端可解析为结构化错误
+/// Format as a JSON error string that the frontend can parse into a structured error
 pub fn format_skill_error(
     code: &str,
     context: &[(&str, &str)],
@@ -143,7 +143,7 @@ pub fn format_skill_error(
     });
 
     serde_json::to_string(&error_obj).unwrap_or_else(|_| {
-        // 如果 JSON 序列化失败，返回简单格式
+        // If JSON serialization fails, return a simple format
         format!("ERROR:{code}")
     })
 }

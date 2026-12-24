@@ -1,14 +1,15 @@
-//! Token Plan / 编程套餐额度查询服务
+//! Token Plan / coding plan quota query service
 //!
-//! 支持 Kimi For Coding、智谱 GLM、MiniMax、ZenMux、火山方舟、OpenCode Go、Command Code
-//! 的套餐额度查询。复用 subscription 模块的 SubscriptionQuota / QuotaTier 类型。
+//! Supports plan quota queries for Kimi For Coding, Zhipu GLM, MiniMax, ZenMux, Volcengine Ark,
+//! OpenCode Go and Command Code. Reuses the SubscriptionQuota / QuotaTier types of the
+//! subscription module.
 
 use super::subscription::{
     CredentialStatus, QuotaTier, SubscriptionQuota, TIER_FIVE_HOUR, TIER_MONTHLY, TIER_WEEKLY_LIMIT,
 };
 use std::time::{SystemTime, UNIX_EPOCH};
 
-// ── 供应商检测 ──────────────────────────────────────────────
+// ── Provider detection ──────────────────────────────────────────────
 
 enum CodingPlanProvider {
     Kimi,
@@ -17,15 +18,16 @@ enum CodingPlanProvider {
     MiniMaxCn,
     MiniMaxEn,
     ZenMux,
-    /// 火山方舟 Agent Plan / Coding Plan（base_url 形如
-    /// `https://ark.cn-beijing.volces.com/api/plan[/v3]`（Agent Plan）
-    /// 或 `/api/coding[/v3]`（Coding Plan））。
+    /// Volcengine Ark Agent Plan / Coding Plan (base_url of the form
+    /// `https://ark.cn-beijing.volces.com/api/plan[/v3]` (Agent Plan) or `/api/coding[/v3]`
+    /// (Coding Plan)).
     Volcengine,
-    /// OpenCode Go（$10/月订阅，美元额度三时间窗口）。base_url 分两档：
-    /// `https://opencode.ai/zen/go`（claude/claude-desktop 直连 /messages）
-    /// 与 `https://opencode.ai/zen/go/v1`（codex/opencode/pi 走 Chat）。
+    /// OpenCode Go ($10/month subscription, USD quota with three time windows). base_url comes in
+    /// two forms:
+    /// `https://opencode.ai/zen/go` (claude/claude-desktop connect directly to /messages) and
+    /// `https://opencode.ai/zen/go/v1` (codex/opencode/pi go through Chat).
     OpencodeGo,
-    /// Command Code（Claude 使用 `/provider`，Codex 使用 `/provider/v1`）。
+    /// Command Code (Claude uses `/provider`, Codex uses `/provider/v1`).
     CommandCode,
 }
 
@@ -47,25 +49,27 @@ fn detect_provider(base_url: &str) -> Option<CodingPlanProvider> {
     } else if url.contains("zenmux") {
         Some(CodingPlanProvider::ZenMux)
     } else if url.contains("opencode.ai/zen/go") {
-        // 同时覆盖 /zen/go 与 /zen/go/v1 两档 base；Zen 按量版（/zen/v1）
-        // 没有任何用量/余额 API（实测 404），刻意不命中。
+        // Covers both the /zen/go and /zen/go/v1 bases; the Zen pay-as-you-go edition (/zen/v1)
+        // has no usage/balance API at all (404 in testing), so it is deliberately not matched.
         Some(CodingPlanProvider::OpencodeGo)
     } else if url.contains("api.commandcode.ai/provider") {
         Some(CodingPlanProvider::CommandCode)
     } else if url.contains("volces.com/api/plan") || url.contains("volces.com/api/coding") {
-        // 仅匹配 Agent Plan（/api/plan[/v3]）与 Coding Plan（/api/coding[/v3]）
-        // 入口；DouBaoSeed 按量付费走 /api/v3 与 /api/compatible，没有套餐
-        // 额度，不在此命中。用量探测本身是双 plan 自动探测（GetAFPUsage →
-        // GetCodingPlanUsage），无需在此区分两种订阅。
+        // Only match the Agent Plan (/api/plan[/v3]) and Coding Plan (/api/coding[/v3]) entry
+        // points; DouBaoSeed pay-as-you-go uses /api/v3 and /api/compatible, has no plan quota,
+        // and is not matched here. The usage probe itself auto-detects both plans (GetAFPUsage →
+        // GetCodingPlanUsage), so there is no need to tell the two subscriptions apart here.
         Some(CodingPlanProvider::Volcengine)
     } else {
         None
     }
 }
 
-/// 按地址认出的套餐 id，取值与前端 `CodingPlanProviderEntry.id` 一致
-/// （写进 `usage_script.coding_plan_provider`，用量弹窗下拉按它回显）。
-/// 智谱团队版与个人版地址相同、无法自动区分，这里永远返回个人版。
+/// Plan id recognized by address, with values matching the frontend's `CodingPlanProviderEntry.id`
+/// (written into `usage_script.coding_plan_provider`; the usage popup dropdown shows the selection
+/// from it).
+/// The Zhipu team and personal editions have the same address and cannot be told apart
+/// automatically, so this always returns the personal edition.
 pub(crate) fn detect_provider_id(base_url: &str) -> Option<&'static str> {
     Some(match detect_provider(base_url)? {
         CodingPlanProvider::Kimi => "kimi",
@@ -91,26 +95,27 @@ fn millis_to_iso8601(ms: i64) -> Option<String> {
     chrono::DateTime::from_timestamp(secs, nsecs).map(|dt| dt.to_rfc3339())
 }
 
-/// 从 JSON 值提取重置时间，兼容字符串和数字格式
-/// - 字符串：直接返回（ISO 8601）
-/// - 数字：自动判断秒/毫秒并转为 ISO 8601
+/// Extract the reset time from a JSON value, accepting both string and number formats
+/// - String: returned as is (ISO 8601)
+/// - Number: automatically detect seconds / milliseconds and convert to ISO 8601
 fn extract_reset_time(value: &serde_json::Value) -> Option<String> {
     if let Some(s) = value.as_str() {
         return Some(s.to_string());
     }
     if let Some(n) = value.as_i64() {
-        // 0/负时间戳（如火山 session 无活跃窗口回 -1）视为无重置时间
+        // 0 / negative timestamps (such as Volcengine returning -1 for a session with no active
+        // window) count as no reset time
         if n <= 0 {
             return None;
         }
-        // 区分秒和毫秒：秒级时间戳 < 1e12，毫秒 >= 1e12
+        // Distinguish seconds from milliseconds: second timestamps < 1e12, milliseconds >= 1e12
         let ms = if n < 1_000_000_000_000 { n * 1000 } else { n };
         return millis_to_iso8601(ms);
     }
     None
 }
 
-/// 解析 JSON 值为 f64，兼容数字和字符串格式（如 `100` 和 `"100"`）
+/// Parse a JSON value as f64, accepting both number and string formats (such as `100` and `"100"`)
 fn parse_f64(value: &serde_json::Value) -> Option<f64> {
     value
         .as_f64()
@@ -171,8 +176,10 @@ async fn query_kimi(api_key: &str) -> Result<SubscriptionQuota, String> {
         return Ok(make_error(format!("API error (HTTP {status}): {body}")));
     }
 
-    // 先 bytes() 再解析：读体失败（超时/连接中断）是瞬时 → Err；拿到完整响应体
-    // 后解析失败才是确定性。reqwest 的 json() 把读体错误也包成 decode，无法区分。
+    // bytes() first and then parse: failing to read the body (timeout / connection broken) is
+    // transient → Err; only a parse failure after receiving the full response body is
+    // deterministic. reqwest's json() also wraps body read errors as decode, so they can't be
+    // told apart.
     let raw = match resp.bytes().await {
         Ok(b) => b,
         Err(e) => return Err(format!("Failed to read response: {e}")),
@@ -184,7 +191,7 @@ async fn query_kimi(api_key: &str) -> Result<SubscriptionQuota, String> {
 
     let mut tiers = Vec::new();
 
-    // 5 小时窗口限额（优先显示）
+    // 5-hour window limit (shown first)
     if let Some(limits) = body.get("limits").and_then(|v| v.as_array()) {
         for limit_item in limits {
             if let Some(detail) = limit_item.get("detail") {
@@ -209,7 +216,7 @@ async fn query_kimi(api_key: &str) -> Result<SubscriptionQuota, String> {
         }
     }
 
-    // 总体用量（周限额）
+    // Overall usage (weekly limit)
     if let Some(usage) = body.get("usage") {
         let limit = usage.get("limit").and_then(parse_f64).unwrap_or(1.0);
         let remaining = usage.get("remaining").and_then(parse_f64).unwrap_or(0.0);
@@ -244,22 +251,24 @@ async fn query_kimi(api_key: &str) -> Result<SubscriptionQuota, String> {
     })
 }
 
-// ── 智谱 GLM ────────────────────────────────────────────────
+// ── Zhipu GLM ────────────────────────────────────────────────
 
-/// 智谱 TOKENS_LIMIT 条目按 `unit` 字段的显式窗口分类。
+/// Zhipu TOKENS_LIMIT entries are classified by the explicit window of the `unit` field.
 enum ZhipuWindow {
     FiveHour,
     Weekly,
 }
 
-/// 按 `unit` 字段判定 TOKENS_LIMIT 条目所属窗口。
+/// Determine from the `unit` field which window a TOKENS_LIMIT entry belongs to.
 ///
-/// 实测形态（bigmodel.cn 与 z.ai 共用同一后端，字段一致）：
-/// - `unit: 3, number: 5` → 5 小时滚动窗口（老/新套餐均有）
-/// - `unit: 6, number: 7` 与 `unit: 6, number: 1` → 每周窗口（两种取值都被
-///   实测过，故只锚定 `unit`、不绑 `number`）
+/// Shapes observed in testing (bigmodel.cn and z.ai share the same backend, with identical
+/// fields):
+/// - `unit: 3, number: 5` → 5-hour rolling window (present in both old and new plans)
+/// - `unit: 6, number: 7` and `unit: 6, number: 1` → weekly window (both values have been
+///   observed, so only anchor on `unit`, not `number`)
 ///
-/// `unit` 缺失或值不认识时返回 None，由调用方走重置时间启发式兜底。
+/// Returns None when `unit` is missing or unrecognized, and the caller falls back to the reset
+/// time heuristic.
 fn classify_zhipu_window(item: &serde_json::Value) -> Option<ZhipuWindow> {
     match item.get("unit").and_then(|v| v.as_i64()) {
         Some(3) => Some(ZhipuWindow::FiveHour),
@@ -268,18 +277,19 @@ fn classify_zhipu_window(item: &serde_json::Value) -> Option<ZhipuWindow> {
     }
 }
 
-/// 把智谱 `data` 里的 `limits[]` 解析成 tier 列表。
+/// Parse `limits[]` in Zhipu's `data` into a tier list.
 ///
-/// 分类优先级：
-/// 1. 显式字段：`unit` 标识窗口类型（见 [`classify_zhipu_window`]）。不能按
-///    `nextResetTime` 排序代替——周期末尾每周窗口会比 5 小时窗口更早重置
-///    （issue #3036），时间排序在该场景必然把两桶标反。
-/// 2. 兜底启发式（`unit` 缺失或不识别）：无 `nextResetTime` 的条目优先归
-///    five_hour（5 小时桶在 0% 等状态下可能没有 reset），其余按 reset 升序
-///    依次填入仍空缺的槽位。
+/// Classification priority:
+/// 1. Explicit field: `unit` identifies the window type (see [`classify_zhipu_window`]). Sorting
+///    by `nextResetTime` cannot replace it: at the end of a cycle the weekly window resets earlier
+///    than the 5-hour window (issue #3036), and time sorting would necessarily label the two
+///    buckets backwards in that case.
+/// 2. Fallback heuristic (`unit` missing or unrecognized): entries without `nextResetTime` go to
+///    five_hour first (the 5-hour bucket may have no reset in states such as 0%), and the rest
+///    fill the still-empty slots in ascending order of reset.
 ///
-/// 老套餐（2026-02-12 前订阅）只回 1 条
-/// `TOKENS_LIMIT`，自然降级为仅展示 `five_hour`；新套餐回 2 条。
+/// Old plans (subscribed before 2026-02-12) return only 1 `TOKENS_LIMIT` entry, which naturally
+/// degrades to showing only `five_hour`; new plans return 2.
 fn parse_zhipu_token_tiers(data: &serde_json::Value) -> Vec<QuotaTier> {
     type Entry = (Option<i64>, f64, Option<String>);
     let mut five_hour: Option<Entry> = None;
@@ -292,7 +302,8 @@ fn parse_zhipu_token_tiers(data: &serde_json::Value) -> Vec<QuotaTier> {
                 .get("type")
                 .and_then(|v| v.as_str())
                 .unwrap_or("");
-            // 大小写不敏感比较：上游若把 "TOKENS_LIMIT" 改成小写或驼峰，依然能识别
+            // Case-insensitive comparison: still recognized if the upstream changes
+            // "TOKENS_LIMIT" to lowercase or camel case
             if !(limit_type.eq_ignore_ascii_case("TOKENS_LIMIT")
                 || limit_type.eq_ignore_ascii_case("CREDIT_LIMIT"))
             {
@@ -320,7 +331,7 @@ fn parse_zhipu_token_tiers(data: &serde_json::Value) -> Vec<QuotaTier> {
         } else if weekly.is_none() {
             weekly = Some(entry);
         }
-        // 智谱当前最多两条 TOKENS_LIMIT，多余的忽略
+        // Zhipu currently has at most two TOKENS_LIMIT entries; extra ones are ignored
     }
 
     let mut tiers = Vec::new();
@@ -363,7 +374,7 @@ async fn query_zhipu(base_url: &str, api_key: &str) -> Result<SubscriptionQuota,
 
     let resp = client
         .get(&url)
-        .header("Authorization", api_key) // 注意：智谱不加 Bearer 前缀
+        .header("Authorization", api_key) // Note: Zhipu takes no Bearer prefix
         .header("Content-Type", "application/json")
         .header("Accept-Language", "en-US,en")
         .timeout(std::time::Duration::from_secs(15))
@@ -396,8 +407,10 @@ async fn query_zhipu(base_url: &str, api_key: &str) -> Result<SubscriptionQuota,
         return Ok(make_error(format!("API error (HTTP {status}): {body}")));
     }
 
-    // 先 bytes() 再解析：读体失败（超时/连接中断）是瞬时 → Err；拿到完整响应体
-    // 后解析失败才是确定性。reqwest 的 json() 把读体错误也包成 decode，无法区分。
+    // bytes() first and then parse: failing to read the body (timeout / connection broken) is
+    // transient → Err; only a parse failure after receiving the full response body is
+    // deterministic. reqwest's json() also wraps body read errors as decode, so they can't be
+    // told apart.
     let raw = match resp.bytes().await {
         Ok(b) => b,
         Err(e) => return Err(format!("Failed to read response: {e}")),
@@ -410,11 +423,12 @@ async fn query_zhipu(base_url: &str, api_key: &str) -> Result<SubscriptionQuota,
     Ok(zhipu_quota_from_body(&body))
 }
 
-/// 解析智谱额度响应体（个人版与团队版共用同一 shape）。
-/// 仅在 HTTP 成功、body 已完整读取并解析为 JSON 后调用——本函数不做任何网络 IO，
-/// 故无瞬时失败通道，确定性失败直接落进 `Ok(success:false)`。
+/// Parse the Zhipu quota response body (the personal and team editions share the same shape).
+/// Called only after HTTP success and with the body fully read and parsed as JSON; this function
+/// does no network IO, so there is no transient failure channel and deterministic failures land
+/// directly in `Ok(success:false)`.
 fn zhipu_quota_from_body(body: &serde_json::Value) -> SubscriptionQuota {
-    // 检查业务级别错误
+    // Check business-level errors
     if body.get("success").and_then(|v| v.as_bool()) == Some(false) {
         let msg = body
             .get("msg")
@@ -430,7 +444,7 @@ fn zhipu_quota_from_body(body: &serde_json::Value) -> SubscriptionQuota {
 
     let tiers = parse_zhipu_token_tiers(data);
 
-    // 套餐等级存入 credential_message
+    // The plan level is stored in credential_message
     let level = data
         .get("level")
         .and_then(|v| v.as_str())
@@ -455,8 +469,9 @@ fn zhipu_quota_from_body(body: &serde_json::Value) -> SubscriptionQuota {
 async fn query_minimax(api_key: &str, is_cn: bool) -> Result<SubscriptionQuota, String> {
     let client = crate::proxy::http_client::get();
 
-    // 额度接口只在 api.minimaxi.com / api.minimax.io 有公开出处；国内新推理域名
-    // api.minimax.cn 未见该接口文档，沿用旧域名（同一账号体系与 Key）
+    // The quota endpoint is only publicly documented on api.minimaxi.com / api.minimax.io; the
+    // new domestic inference domain api.minimax.cn has no documentation for it, so keep the old
+    // domain (same account system and key)
     let api_domain = if is_cn {
         "api.minimaxi.com"
     } else {
@@ -498,8 +513,10 @@ async fn query_minimax(api_key: &str, is_cn: bool) -> Result<SubscriptionQuota, 
         return Ok(make_error(format!("API error (HTTP {status}): {body}")));
     }
 
-    // 先 bytes() 再解析：读体失败（超时/连接中断）是瞬时 → Err；拿到完整响应体
-    // 后解析失败才是确定性。reqwest 的 json() 把读体错误也包成 decode，无法区分。
+    // bytes() first and then parse: failing to read the body (timeout / connection broken) is
+    // transient → Err; only a parse failure after receiving the full response body is
+    // deterministic. reqwest's json() also wraps body read errors as decode, so they can't be
+    // told apart.
     let raw = match resp.bytes().await {
         Ok(b) => b,
         Err(e) => return Err(format!("Failed to read response: {e}")),
@@ -509,7 +526,7 @@ async fn query_minimax(api_key: &str, is_cn: bool) -> Result<SubscriptionQuota, 
         Err(e) => return Ok(make_error(format!("Failed to parse response: {e}"))),
     };
 
-    // 检查业务级别错误
+    // Check business-level errors
     if let Some(base_resp) = body.get("base_resp") {
         let status_code = base_resp
             .get("status_code")
@@ -524,7 +541,8 @@ async fn query_minimax(api_key: &str, is_cn: bool) -> Result<SubscriptionQuota, 
         }
     }
 
-    // 提取纯函数便于无 mock 单元测试;新接口直接给"剩余百分比",反转为已用百分比
+    // Extracted as a pure function for mock-free unit tests; the new endpoint gives the
+    // "remaining percentage" directly, inverted here into the used percentage
     let tiers = parse_minimax_tiers(&body);
 
     Ok(SubscriptionQuota {
@@ -580,8 +598,10 @@ async fn query_zenmux(base_url: &str, api_key: &str) -> Result<SubscriptionQuota
         return Ok(make_error(format!("API error (HTTP {status}): {body}")));
     }
 
-    // 先 bytes() 再解析：读体失败（超时/连接中断）是瞬时 → Err；拿到完整响应体
-    // 后解析失败才是确定性。reqwest 的 json() 把读体错误也包成 decode，无法区分。
+    // bytes() first and then parse: failing to read the body (timeout / connection broken) is
+    // transient → Err; only a parse failure after receiving the full response body is
+    // deterministic. reqwest's json() also wraps body read errors as decode, so they can't be
+    // told apart.
     let raw = match resp.bytes().await {
         Ok(b) => b,
         Err(e) => return Err(format!("Failed to read response: {e}")),
@@ -591,7 +611,7 @@ async fn query_zenmux(base_url: &str, api_key: &str) -> Result<SubscriptionQuota
         Err(e) => return Ok(make_error(format!("Failed to parse response: {e}"))),
     };
 
-    // 检查业务级别错误
+    // Check business-level errors
     if body.get("success").and_then(|v| v.as_bool()) != Some(true) {
         let msg = body
             .get("message")
@@ -607,7 +627,7 @@ async fn query_zenmux(base_url: &str, api_key: &str) -> Result<SubscriptionQuota
 
     let mut tiers = Vec::new();
 
-    // 5 小时窗口限额
+    // 5-hour window limit
     if let Some(q5h) = data.get("quota_5_hour") {
         let usage_pct = q5h
             .get("usage_percentage")
@@ -628,7 +648,7 @@ async fn query_zenmux(base_url: &str, api_key: &str) -> Result<SubscriptionQuota
         });
     }
 
-    // 7 天窗口限额
+    // 7-day window limit
     if let Some(q7d) = data.get("quota_7_day") {
         let usage_pct = q7d
             .get("usage_percentage")
@@ -649,7 +669,7 @@ async fn query_zenmux(base_url: &str, api_key: &str) -> Result<SubscriptionQuota
         });
     }
 
-    // 套餐等级和账户状态存入 credential_message
+    // The plan level and account status are stored in credential_message
     let plan_tier = data
         .get("plan")
         .and_then(|p| p.get("tier"))
@@ -683,14 +703,15 @@ async fn query_zenmux(base_url: &str, api_key: &str) -> Result<SubscriptionQuota
     })
 }
 
-/// 从 `/coding_plan/remains` 响应中解析 MiniMax 编程套餐的额度 tier。
+/// Parse the quota tiers of the MiniMax coding plan from the `/coding_plan/remains` response.
 ///
-/// 新接口语义:`current_*_remaining_percent` 是"剩余百分比"(0-100),
-/// `model_remains` 数组里有 `general`(编程套餐)和 `video` 等其他模型,
-/// 这里只取 `general`,跳过 video。
+/// New endpoint semantics: `current_*_remaining_percent` is the "remaining percentage" (0-100);
+/// the `model_remains` array holds `general` (coding plan) and other models such as `video`; only
+/// `general` is taken here and video is skipped.
 ///
-/// 5h 桶始终存在;周桶并非所有套餐都有,靠 `current_weekly_status == 1`
-/// 判定激活(无周限额套餐该字段为 3,`remaining_percent` 恒为 100,不应展示)。
+/// The 5h bucket always exists; not every plan has the weekly bucket, which is considered active
+/// via `current_weekly_status == 1` (for plans without a weekly limit the field is 3 and
+/// `remaining_percent` is always 100, so it should not be shown).
 fn parse_minimax_tiers(body: &serde_json::Value) -> Vec<QuotaTier> {
     let mut tiers = Vec::new();
 
@@ -698,7 +719,7 @@ fn parse_minimax_tiers(body: &serde_json::Value) -> Vec<QuotaTier> {
         return tiers;
     };
 
-    // 只取 model_name == "general" 的条目,跳过 video 等非编程模型
+    // Only take the entry with model_name == "general", skipping non-coding models such as video
     let Some(item) = model_remains.iter().find(|item| {
         item.get("model_name")
             .and_then(|v| v.as_str())
@@ -708,7 +729,7 @@ fn parse_minimax_tiers(body: &serde_json::Value) -> Vec<QuotaTier> {
         return tiers;
     };
 
-    // 5h 桶:剩余百分比 → 已用百分比
+    // 5h bucket: remaining percentage → used percentage
     if let Some(remain_pct) = item
         .get("current_interval_remaining_percent")
         .and_then(|v| v.as_f64())
@@ -726,7 +747,8 @@ fn parse_minimax_tiers(body: &serde_json::Value) -> Vec<QuotaTier> {
         });
     }
 
-    // 周桶:仅当 status=1 时激活;status=3 等表示该套餐无周限额,跳过
+    // Weekly bucket: active only when status=1; status=3 and the like mean the plan has no weekly
+    // limit, so skip
     if item.get("current_weekly_status").and_then(|v| v.as_i64()) == Some(1) {
         if let Some(remain_pct) = item
             .get("current_weekly_remaining_percent")
@@ -751,20 +773,23 @@ fn parse_minimax_tiers(body: &serde_json::Value) -> Vec<QuotaTier> {
 
 // ── OpenCode Go ─────────────────────────────────────────────
 
-/// 解析 OpenCode Go usage 端点响应为 tier 列表。
+/// Parse the OpenCode Go usage endpoint response into a tier list.
 ///
-/// 响应形态（上游 `packages/console/app/src/routes/zen/go/v1/usage.ts`）：
-/// `{"usage":{"rolling"|"weekly"|"monthly":{"status":"ok"|"rate-limited",
-/// "percent":0-100 已用整数,"resetsAt":ISO8601}}}`，三窗口对应文档口径
-/// $12/5h、$30/周、$60/月（端点不回传金额，仅百分比）。
+/// Response shape (upstream `packages/console/app/src/routes/zen/go/v1/usage.ts`):
+/// `{"usage":{"rolling"|"weekly"|"monthly":{"status":"ok"|"rate-limited", "percent":0-100 used
+/// integer,"resetsAt":ISO8601}}}`; the three windows correspond to the documented $12/5h,
+/// $30/week, $60/month (the endpoint returns no amounts, only percentages).
 ///
-/// 该端点是第一方但未文档化的路由，上线当天（2026-08-11）就改过一次形态
-/// （旧扁平 `rollingUsage/usagePercent/resetInSec` 已作废），故逐窗口防御
-/// 解析：缺失或 percent 不可解析的窗口跳过，不整体失败。
+/// The endpoint is a first-party but undocumented route whose shape already changed once on its
+/// launch day (2026-08-11) (the old flat `rollingUsage/usagePercent/resetInSec` is obsolete), so
+/// each window is parsed defensively: windows that are missing or have an unparseable percent are
+/// skipped rather than failing the whole response.
 ///
-/// `status=="rate-limited"` 时上游已把 percent 钉在 100，无需特判；
-/// percent 为 0 时上游的 `resetsAt` 是「now+窗口时长」的占位值（滚动窗按
-/// 最后记账时间整窗清零，此时窗口早已过期），丢弃不展示倒计时。
+/// When `status=="rate-limited"` the upstream has already pinned percent at 100, so no special
+/// case is needed;
+/// when percent is 0 the upstream's `resetsAt` is a placeholder of "now + window length" (rolling
+/// windows are zeroed as a whole based on the last billed time, and by then the window has long
+/// expired), so discard it and show no countdown.
 fn parse_opencode_go_tiers(body: &serde_json::Value) -> Vec<QuotaTier> {
     const WINDOWS: [(&str, &str); 3] = [
         ("rolling", TIER_FIVE_HOUR),
@@ -801,8 +826,8 @@ fn parse_opencode_go_tiers(body: &serde_json::Value) -> Vec<QuotaTier> {
 async fn query_opencode_go(api_key: &str) -> Result<SubscriptionQuota, String> {
     let client = crate::proxy::http_client::get();
 
-    // 用量端点只认 `Authorization: Bearer`——与推理侧 /messages 只认
-    // x-api-key 正好相反，不能互换。
+    // The usage endpoint only accepts `Authorization: Bearer`, the exact opposite of the
+    // inference side's /messages, which only accepts x-api-key; they are not interchangeable.
     let resp = client
         .get("https://opencode.ai/zen/go/v1/usage")
         .header("Authorization", format!("Bearer {api_key}"))
@@ -817,8 +842,9 @@ async fn query_opencode_go(api_key: &str) -> Result<SubscriptionQuota, String> {
     };
 
     let status = resp.status();
-    // 403 EntitlementError：key 本身有效（Zen 与 Go 共用同一把 workspace
-    // API key），但该 workspace 没有 Go 订阅——与 401 认证失败分开提示。
+    // 403 EntitlementError: the key itself is valid (Zen and Go share the same workspace API
+    // key), but the workspace has no Go subscription; report it separately from a 401
+    // authentication failure.
     if status == reqwest::StatusCode::FORBIDDEN {
         return Ok(make_error(
             "API key is valid but has no OpenCode Go subscription (HTTP 403)".to_string(),
@@ -853,8 +879,8 @@ async fn query_opencode_go(api_key: &str) -> Result<SubscriptionQuota, String> {
     };
 
     let tiers = parse_opencode_go_tiers(&body);
-    // 三个窗口一个都没解析出来 = 响应形态不认识（未文档化端点可能再次
-    // 变形），明确报错而不是渲染一张空卡片。
+    // None of the three windows parsed = unrecognized response shape (the undocumented endpoint
+    // may change shape again); report an explicit error instead of rendering an empty card.
     if tiers.is_empty() {
         return Ok(make_error("Unexpected usage response shape".to_string()));
     }
@@ -875,8 +901,8 @@ async fn query_opencode_go(api_key: &str) -> Result<SubscriptionQuota, String> {
 
 // ── Command Code ─────────────────────────────────────────────
 
-/// Command Code 的 `/alpha` 控制面接口固定在根域名；推理数据面才使用
-/// `/provider` / `/provider/v1`。不要复用 provider 的 base_url。
+/// Command Code's `/alpha` control plane endpoints are fixed at the root domain; only the
+/// inference data plane uses `/provider` / `/provider/v1`. Don't reuse the provider's base_url.
 const COMMAND_CODE_API_BASE: &str = "https://api.commandcode.ai";
 
 enum CommandCodeFetch {
@@ -897,7 +923,8 @@ fn command_code_url(base_url: &str, path: &str, params: &[(&str, &str)]) -> Resu
     Ok(url.into())
 }
 
-/// `/alpha` 是官方 CLI 使用的私有路由，未公开文档化；保持宽松解析。
+/// `/alpha` is a private route used by the official CLI and is not publicly documented; keep
+/// parsing lenient.
 async fn fetch_command_code_json(
     client: &reqwest::Client,
     base_url: &str,
@@ -980,9 +1007,10 @@ fn parse_command_code_quota(
     };
     let credit_values = credit_root;
 
-    // Command Code 的 monthly tier 是套餐级月度额度；purchased/free credits
-    // 只参与月度百分比计算，不参与 5h/weekly rolling window。与 OpenCode Go
-    // 一致，frontend 只展示三类窗口的百分比和重置倒计时。
+    // Command Code's monthly tier is a plan-level monthly quota; purchased/free credits only
+    // enter the monthly percentage calculation, not the 5h/weekly rolling windows. As with
+    // OpenCode Go, the frontend shows only the percentages and reset countdowns of the three
+    // window types.
     let monthly_remaining = credit_values
         .get("monthlyCredits")
         .and_then(parse_f64)
@@ -1016,8 +1044,8 @@ fn parse_command_code_quota(
         .map(str::to_string);
 
     let mut tiers = Vec::new();
-    // 实际 credits 响应把 windowLimits 放在 credits 同级；保留嵌套位置兼容
-    // 已出现过的响应变体。
+    // Actual credits responses put windowLimits at the same level as credits; the nested location
+    // is kept for compatibility with response variants that have appeared.
     if let Some(window_limits) = credits_response
         .get("windowLimits")
         .or_else(|| credit_root.get("windowLimits"))
@@ -1159,43 +1187,51 @@ async fn query_command_code(api_key: &str) -> Result<SubscriptionQuota, String> 
     query_command_code_at(COMMAND_CODE_API_BASE, api_key).await
 }
 
-// ── 火山方舟 Agent Plan / Coding Plan ───────────────────────
+// ── Volcengine Ark Agent Plan / Coding Plan ───────────────────────
 //
-// 与 Kimi/MiniMax（数据面 Bearer 余额接口）不同，火山用量接口是**控制面
-// OpenAPI**：统一网关 `open.volcengineapi.com`（**不是**数据面推理域名
-// `ark.cn-beijing.volces.com`），形如
-// `POST https://open.volcengineapi.com/?Action=...&Version=2024-01-01&Region=cn-beijing`，
-// **强制火山引擎签名 V4（AK/SK）**——实测复用推理 Bearer Key 会被网关以
-// `400 InvalidAuthorization` 拒绝（格式层拒绝，非权限问题）。因此用户需在用量查询
-// 里另填火山账号的 AccessKey ID + Secret（与推理 Key 是两套凭据）。两个 plan 用
-// 同一份 AK/SK，故鉴权类错误直接停、不再试另一个 plan。
+// Unlike Kimi/MiniMax (data plane Bearer balance endpoints), the Volcengine usage endpoint is a
+// **control plane OpenAPI**: the unified gateway `open.volcengineapi.com` (**not** the data plane
+// inference domain `ark.cn-beijing.volces.com`), of the form `POST
+// https://open.volcengineapi.com/?Action=...&Version=2024-01-01&Region=cn-beijing`, which
+// **mandates Volcengine Signature V4 (AK/SK)**: in testing, reusing the inference Bearer key is
+// rejected by the gateway with `400 InvalidAuthorization` (a format-level rejection, not a
+// permission problem). Users therefore need to enter the AccessKey ID + Secret of their
+// Volcengine account separately in the usage query settings (a different set of credentials from
+// the inference key). Both plans use the same AK/SK, so authentication errors stop right there
+// without trying the other plan.
 //
-// 自动探测：先调 `GetAFPUsage`（Agent Plan，回绝对额度 Quota/Used），未订阅再调
-// `GetCodingPlanUsage`（Coding Plan，回百分比）。
+// Auto-detection: call `GetAFPUsage` first (Agent Plan, returns absolute Quota/Used), and if not
+// subscribed, call `GetCodingPlanUsage` (Coding Plan, returns percentages).
 
-/// 控制面 OpenAPI 统一网关（区别于数据面推理域名 ark.cn-beijing.volces.com）。
+/// Unified control plane OpenAPI gateway (as distinct from the data plane inference domain
+/// ark.cn-beijing.volces.com).
 const VOLCENGINE_OPENAPI_HOST: &str = "open.volcengineapi.com";
 const VOLCENGINE_API_VERSION: &str = "2024-01-01";
-/// ark 控制面 OpenAPI 的默认 Region（Agent/Coding Plan 目前在 cn-beijing）。
+/// Default Region of the ark control plane OpenAPI (Agent/Coding Plan are currently in
+/// cn-beijing).
 const VOLCENGINE_DEFAULT_REGION: &str = "cn-beijing";
 
-/// 单次 OpenAPI 调用的归类结果。
+/// Classification of the result of a single OpenAPI call.
 enum VolcCall {
-    /// 2xx 且 JSON 可解析、无 OpenAPI 级错误（业务 Result 仍可能为空=未订阅）。
+    /// 2xx with parseable JSON and no OpenAPI-level error (the business Result may still be empty
+    /// = not subscribed).
     Body(serde_json::Value),
-    /// 硬鉴权失败（HTTP 401/403 或 AccessDenied/Signature 等错误码）——两个 plan
-    /// 共用凭据，命中即停。
+    /// Hard authentication failure (HTTP 401/403 or error codes such as AccessDenied/Signature):
+    /// both plans share the credentials, so stop on hit.
     Auth(String),
-    /// 非鉴权 HTTP 错误 / 响应体非法 JSON——记录后可继续尝试另一个 plan。
+    /// Non-authentication HTTP error / response body is invalid JSON: record it and the other plan
+    /// can still be tried.
     Soft(String),
-    /// 瞬时传输失败（网络/超时/读体中断）——同 host 的另一个 plan 大概率同样
-    /// 失败，调用方应立即以 `Err` 传播（前端 reject → retry + 保留上次成功值）。
+    /// Transient transport failure (network / timeout / body read interrupted): the other plan on
+    /// the same host will most likely fail too, so the caller should propagate it as `Err` right
+    /// away (frontend reject → retry + keep the last successful value).
     Transient(String),
 }
 
-/// 从数据面 base_url 提取控制面 OpenAPI 所需的 Region（如
-/// `ark.cn-beijing.volces.com` → `cn-beijing`）；无法识别时回落 cn-beijing。
-/// 控制面 Host 是固定网关（`VOLCENGINE_OPENAPI_HOST`），不随 base_url 变化。
+/// Extract the Region needed by the control plane OpenAPI from the data plane base_url (such as
+/// `ark.cn-beijing.volces.com` → `cn-beijing`); fall back to cn-beijing when unrecognized.
+/// The control plane Host is a fixed gateway (`VOLCENGINE_OPENAPI_HOST`) and does not change with
+/// base_url.
 fn volcengine_region(base_url: &str) -> String {
     let host = base_url
         .split_once("://")
@@ -1210,7 +1246,8 @@ fn volcengine_region(base_url: &str) -> String {
         .unwrap_or_else(|| VOLCENGINE_DEFAULT_REGION.to_string())
 }
 
-/// 判断 OpenAPI 错误码是否属于鉴权类（需要硬停并提示换 AK/SK）。
+/// Determine whether an OpenAPI error code is authentication-related (needs a hard stop and a
+/// prompt to change the AK/SK).
 fn volcengine_is_auth_error_code(code: &str) -> bool {
     let c = code.to_lowercase();
     c.contains("auth")
@@ -1223,7 +1260,7 @@ fn volcengine_is_auth_error_code(code: &str) -> bool {
         || c.contains("token")
 }
 
-/// 提取火山 OpenAPI 响应里的 `ResponseMetadata.Error`（或顶层 `Error`）。
+/// Extract `ResponseMetadata.Error` (or top-level `Error`) from a Volcengine OpenAPI response.
 fn volcengine_response_error(body: &serde_json::Value) -> Option<(String, String)> {
     let err = body
         .get("ResponseMetadata")
@@ -1246,19 +1283,22 @@ fn volcengine_response_error(body: &serde_json::Value) -> Option<(String, String
     }
 }
 
-/// 鉴权失败时的引导文案，附加在错误后。
+/// Guidance text for authentication failures, appended after the error.
 const VOLCENGINE_AKSK_HINT: &str =
     "Check the AccessKey ID / Secret are correct and the account has Ark usage-query (OpenAPI) permission.";
 
-// ── 火山引擎签名 V4（AK/SK）─────────────────────────────────
+// ── Volcengine Signature V4 (AK/SK) ─────────────────────────────────
 //
-// 算法是 AWS SigV4 的火山变体（对照官方 volc-openapi-demos/signature/java/Sign.java）。
-// **两处致命差异，照搬 s3.rs 的标准 SigV4 会签名失败**：
-//   1. canonical headers 与 SignedHeaders 用**固定顺序**
-//      `host;x-date;x-content-sha256;content-type`（**不按字母序**，s3.rs 是字母序）；
-//   2. algorithm 串 `HMAC-SHA256`（无 `AWS4` 前缀）、credential scope 结尾 `request`
-//      （非 `aws4_request`）、签名密钥 `kDate=HMAC(SK, date)`（SK 不加 `AWS4` 前缀）。
-// canonical query 仍按 key 字母序（与标准 SigV4 一致）；service=`ark`、POST、空 body。
+// The algorithm is Volcengine's variant of AWS SigV4 (checked against the official
+// volc-openapi-demos/signature/java/Sign.java).
+// **Two fatal differences; copying the standard SigV4 of s3.rs will fail to sign**:
+//   1. canonical headers and SignedHeaders use a **fixed order**
+//      `host;x-date;x-content-sha256;content-type` (**not alphabetical**; s3.rs is alphabetical);
+//   2. the algorithm string is `HMAC-SHA256` (no `AWS4` prefix), the credential scope ends in
+//      `request` (not `aws4_request`), and the signing key is `kDate=HMAC(SK, date)` (no `AWS4`
+//      prefix on SK).
+// The canonical query is still ordered alphabetically by key (same as standard SigV4);
+// service=`ark`, POST, empty body.
 
 const VOLCENGINE_SERVICE: &str = "ark";
 const VOLCENGINE_CONTENT_TYPE: &str = "application/json; charset=utf-8";
@@ -1277,7 +1317,8 @@ fn volc_sha256_hex(data: &[u8]) -> String {
     format!("{:x}", Sha256::digest(data))
 }
 
-/// RFC3986 unreserved 之外全部按 `%XX` 编码（用于 canonical query string）。
+/// Percent-encode everything outside RFC3986 unreserved as `%XX` (used for the canonical query
+/// string).
 fn volc_uri_encode(input: &str) -> String {
     let mut out = String::with_capacity(input.len());
     for byte in input.bytes() {
@@ -1294,8 +1335,9 @@ fn volc_uri_encode(input: &str) -> String {
     out
 }
 
-/// 构造按 key 字母序排序、逐段 URL 编码的 canonical query string。
-/// 同一份字符串既用于签名也用于实际请求 URL，保证两者完全一致。
+/// Build the canonical query string, sorted alphabetically by key with each part URL-encoded.
+/// The same string is used both for signing and for the actual request URL, guaranteeing the two
+/// are identical.
 fn volcengine_canonical_query(action: &str, region: &str) -> String {
     let mut pairs = [
         ("Action", action),
@@ -1310,9 +1352,10 @@ fn volcengine_canonical_query(action: &str, region: &str) -> String {
         .join("&")
 }
 
-/// 生成火山引擎签名 V4 的鉴权头，返回 `(Authorization, X-Date, X-Content-Sha256)`，
-/// 三者都要塞进请求头；`canonical_query` 必须与实际请求 URL 的 query 完全一致。
-/// `now` 作参数传入便于写确定性单测。
+/// Generate the authentication headers of Volcengine Signature V4, returning `(Authorization,
+/// X-Date, X-Content-Sha256)`; all three must go into the request headers; `canonical_query` must
+/// be exactly the same as the query of the actual request URL.
+/// `now` is passed in as a parameter to make deterministic unit tests easy.
 fn volcengine_sign(
     access_key_id: &str,
     secret_access_key: &str,
@@ -1325,7 +1368,7 @@ fn volcengine_sign(
     let short_date = now.format("%Y%m%d").to_string();
     let x_content_sha256 = volc_sha256_hex(body);
 
-    // 固定顺序 canonical headers（火山特有，**不排序**）。
+    // Fixed-order canonical headers (Volcengine specific, **not sorted**).
     let canonical_headers = format!(
         "host:{VOLCENGINE_OPENAPI_HOST}\nx-date:{x_date}\nx-content-sha256:{x_content_sha256}\ncontent-type:{VOLCENGINE_CONTENT_TYPE}\n"
     );
@@ -1339,7 +1382,8 @@ fn volcengine_sign(
         volc_sha256_hex(canonical_request.as_bytes())
     );
 
-    // 签名密钥派生：kDate=HMAC(SK, date)（SK **不加** AWS4 前缀），终止串 `request`。
+    // Signing key derivation: kDate=HMAC(SK, date) (**no** AWS4 prefix on SK), termination string
+    // `request`.
     let k_date = volc_hmac_sha256(secret_access_key.as_bytes(), short_date.as_bytes());
     let k_region = volc_hmac_sha256(&k_date, region.as_bytes());
     let k_service = volc_hmac_sha256(&k_region, VOLCENGINE_SERVICE.as_bytes());
@@ -1362,7 +1406,8 @@ async fn volcengine_openapi_call(
     action: &str,
 ) -> VolcCall {
     let client = crate::proxy::http_client::get();
-    // canonical query 同时用于签名与实际 URL，确保两者逐字一致（否则签名不匹配）。
+    // The canonical query is used both for signing and for the actual URL, ensuring the two are
+    // identical character for character (otherwise the signature doesn't match).
     let canonical_query = volcengine_canonical_query(action, region);
     let url = format!("https://{VOLCENGINE_OPENAPI_HOST}/?{canonical_query}");
     let body: &[u8] = b"";
@@ -1398,9 +1443,11 @@ async fn volcengine_openapi_call(
         ));
     }
     if !status.is_success() {
-        // 火山 OpenAPI 网关对签名/凭据类错误常返 4xx（多为 HTTP 400）并携带与 200
-        // 路径相同的 ResponseMetadata.Error 信封，而非 401/403。这里也解析信封，让
-        // Bearer 被拒时仍能给出 AK/SK 引导并标记凭据失效，而不是当成普通 API 错误。
+        // The Volcengine OpenAPI gateway often returns 4xx (mostly HTTP 400) rather than 401/403
+        // for signature / credential errors, carrying the same ResponseMetadata.Error envelope as
+        // the 200 path. Parse the envelope here too, so that a rejected Bearer still gets the
+        // AK/SK guidance and marks the credential invalid instead of being treated as an ordinary
+        // API error.
         let raw = resp.text().await.unwrap_or_default();
         if let Ok(body) = serde_json::from_str::<serde_json::Value>(&raw) {
             if let Some((code, msg)) = volcengine_response_error(&body) {
@@ -1415,8 +1462,9 @@ async fn volcengine_openapi_call(
         return VolcCall::Soft(format!("API error (HTTP {status}): {raw}"));
     }
 
-    // 同 Bearer 路径：先 bytes() 再解析——读体失败是瞬时（Transient），解析失败
-    // 是确定性（Soft）。reqwest 的 json() 把读体错误也包成 decode，无法区分。
+    // Same as the Bearer path: bytes() first and then parse. A body read failure is transient
+    // (Transient), a parse failure is deterministic (Soft). reqwest's json() also wraps body read
+    // errors as decode, so they can't be told apart.
     let raw = match resp.bytes().await {
         Ok(b) => b,
         Err(e) => return VolcCall::Transient(format!("Failed to read response: {e}")),
@@ -1426,7 +1474,7 @@ async fn volcengine_openapi_call(
         Err(e) => return VolcCall::Soft(format!("Failed to parse response: {e}")),
     };
 
-    // 火山 OpenAPI 业务错误常以 200 + ResponseMetadata.Error 返回。
+    // Volcengine OpenAPI business errors are often returned as 200 + ResponseMetadata.Error.
     if let Some((code, msg)) = volcengine_response_error(&body) {
         if volcengine_is_auth_error_code(&code) {
             return VolcCall::Auth(format!(
@@ -1439,13 +1487,15 @@ async fn volcengine_openapi_call(
     VolcCall::Body(body)
 }
 
-/// 解析 `GetAFPUsage` 的 `Result` 为 tier 列表。
+/// Parse the `Result` of `GetAFPUsage` into a tier list.
 ///
-/// 展示 5h / 周 / 月三个窗口（与控制台一致）；`AFPDaily` 被官方控制台隐藏
-/// （其 Quota 常高于周上限，属历史默认值而非强制限额），故跳过。
-/// `Quota`/`Used` 是绝对 AFP 值，已用百分比 = Used/Quota×100；`Quota<=0` 视为
-/// 该窗口未订阅/未启用，跳过——也用于把"已鉴权但无 Agent Plan"识别为空结果，
-/// 从而回落到 Coding Plan 探测。
+/// Show the three windows 5h / weekly / monthly (matching the console); `AFPDaily` is hidden by
+/// the official console (its Quota is often higher than the weekly cap; it is a historical default
+/// rather than an enforced limit), so skip it.
+/// `Quota`/`Used` are absolute AFP values, used percentage = Used/Quota×100; `Quota<=0` means the
+/// window is not subscribed / not enabled, so skip it. This is also used to recognize
+/// "authenticated but no Agent Plan" as an empty result, and so fall back to the Coding Plan
+/// probe.
 fn parse_afp_tiers(result: &serde_json::Value) -> Vec<QuotaTier> {
     let mut tiers = Vec::new();
     for (key, name) in [
@@ -1459,8 +1509,9 @@ fn parse_afp_tiers(result: &serde_json::Value) -> Vec<QuotaTier> {
             continue;
         }
         let used = win.get("Used").and_then(parse_f64).unwrap_or(0.0);
-        // 已用百分比；不做范围裁剪，与 parse_zhipu_token_tiers/parse_minimax_tiers
-        // 的约定一致（下游渲染层负责显示策略）。
+        // Used percentage; no range clamping, consistent with the convention of
+        // parse_zhipu_token_tiers/parse_minimax_tiers (the display policy is the downstream
+        // rendering layer's job).
         let utilization = used / quota * 100.0;
         let resets_at = win.get("ResetTime").and_then(extract_reset_time);
         tiers.push(QuotaTier {
@@ -1474,7 +1525,7 @@ fn parse_afp_tiers(result: &serde_json::Value) -> Vec<QuotaTier> {
     tiers
 }
 
-/// 把 `GetCodingPlanUsage` 的 window 标签归一到 tier 名。
+/// Normalize the window label of `GetCodingPlanUsage` to a tier name.
 fn volcengine_coding_window(label: &str) -> Option<&'static str> {
     match label.to_lowercase().as_str() {
         "session" | "5h" | "fivehour" | "five_hour" | "rolling_5h" => Some(TIER_FIVE_HOUR),
@@ -1484,11 +1535,12 @@ fn volcengine_coding_window(label: &str) -> Option<&'static str> {
     }
 }
 
-/// 解析 `GetCodingPlanUsage` 的 `Result` 为 tier 列表（防御式）。
+/// Parse the `Result` of `GetCodingPlanUsage` into a tier list (defensively).
 ///
-/// 该接口官方文档未给出逐字段规格，依据官方 ark-cli 描述：回 session/weekly/
-/// monthly 窗口、**只给百分比**（已用）、重置时间是秒级。这里宽松匹配
-/// `QuotaUsage`/`Usages`/`Details` 数组及多种字段名，命中即用、未命中跳过。
+/// The official docs for this endpoint give no field-by-field spec; based on the official ark-cli
+/// description: it returns session/weekly/monthly windows, **only percentages** (used), and reset
+/// times in seconds. This matches `QuotaUsage`/`Usages`/`Details` arrays and several field names
+/// loosely, using whatever hits and skipping misses.
 fn parse_coding_plan_tiers(result: &serde_json::Value) -> Vec<QuotaTier> {
     let mut tiers = Vec::new();
     let arr = result
@@ -1499,7 +1551,8 @@ fn parse_coding_plan_tiers(result: &serde_json::Value) -> Vec<QuotaTier> {
     let Some(arr) = arr else { return tiers };
 
     for item in arr {
-        // 真实字段是 `Level`（实测 2026-06-21：session/weekly/monthly）；其余作防御式 fallback。
+        // The real field is `Level` (tested 2026-06-21: session/weekly/monthly); the others are
+        // defensive fallbacks.
         let label = item
             .get("Level")
             .and_then(|v| v.as_str())
@@ -1517,7 +1570,8 @@ fn parse_coding_plan_tiers(result: &serde_json::Value) -> Vec<QuotaTier> {
             .or_else(|| item.get("UsedPercent").and_then(parse_f64))
             .or_else(|| item.get("UsagePercent").and_then(parse_f64))
             .unwrap_or(0.0);
-        // 兼容秒/毫秒/字符串（extract_reset_time 内部已区分秒与毫秒）。
+        // Accepts seconds / milliseconds / strings (extract_reset_time already distinguishes
+        // seconds from milliseconds internally).
         let resets_at = item
             .get("ResetTime")
             .or_else(|| item.get("ResetTimestamp"))
@@ -1570,8 +1624,9 @@ async fn query_volcengine(
 ) -> Result<SubscriptionQuota, String> {
     let region = volcengine_region(base_url);
     let mut soft_errors: Vec<String> = Vec::new();
-    // 2xx + 无 Error 信封但解析不出额度时，截断原始响应用于诊断（区分"真没订阅"
-    // 与"字段名/包裹层猜错"）。签名若不通会走 Auth/Soft 分支，到不了这里。
+    // When it is 2xx with no Error envelope but no quota can be parsed, truncate the raw response
+    // for diagnosis (to distinguish "really not subscribed" from "wrong guess about field names /
+    // wrapper layers"). A failing signature takes the Auth/Soft branch and never gets here.
     let mut empty_responses: Vec<String> = Vec::new();
     let summarize = |action: &str, body: &serde_json::Value| -> String {
         let raw: String = body.to_string().chars().take(700).collect();
@@ -1624,8 +1679,9 @@ async fn query_volcengine(
     if !soft_errors.is_empty() {
         Ok(make_error(soft_errors.join("; ")))
     } else if !empty_responses.is_empty() {
-        // 签名已通过、请求到达业务层，但响应里没有可解析的额度。带上原始响应，
-        // 便于核对真实字段名/包裹层，或确认确实未订阅。
+        // The signature passed and the request reached the business layer, but the response has
+        // no parseable quota. Include the raw response so the real field names / wrapper layers
+        // can be checked, or to confirm there really is no subscription.
         Ok(make_error(format!(
             "No active subscription found (signature OK). Raw: {}",
             empty_responses.join(" || ")
@@ -1638,9 +1694,10 @@ async fn query_volcengine(
     }
 }
 
-// ── 公开入口 ────────────────────────────────────────────────
+// ── Public entry points ────────────────────────────────────────────────
 
-/// 构造"凭据缺失 / 域名未命中"的失败结果（NotFound 状态 + 明确错误文案）。
+/// Build the failure result for "credentials missing / domain not matched" (NotFound status +
+/// clear error text).
 fn coding_plan_not_found(error: &str) -> SubscriptionQuota {
     SubscriptionQuota {
         tool: "coding_plan".to_string(),
@@ -1656,13 +1713,17 @@ fn coding_plan_not_found(error: &str) -> SubscriptionQuota {
     }
 }
 
-// ── 智谱团队套餐（Team Plan）──────────────────────────────────
+// ── Zhipu team plan (Team Plan) ──────────────────────────────────
 //
-// 与个人版的差异仅在请求构造（参考 token-monitor/src/shared/zaiTeamLimits.js）：
-// - 固定走国内站 open.bigmodel.cn（团队版仅存在于国内站，z.ai 国际站无 team 档）
-// - 同一 quota 路径加 `?type=2`
-// - 额外请求头 bigmodel-organization / bigmodel-project（两者 + api_key 缺一不可）
-// 响应 shape 与个人版完全一致 → 复用 zhipu_quota_from_body / parse_zhipu_token_tiers。
+// The only difference from the personal edition is how the request is built (see
+// token-monitor/src/shared/zaiTeamLimits.js):
+// - always use the domestic site open.bigmodel.cn (the team edition exists only there; the
+//   international z.ai site has no team tier)
+// - add `?type=2` to the same quota path
+// - extra request headers bigmodel-organization / bigmodel-project (both of them + api_key are
+//   all required)
+// The response shape is exactly the same as the personal edition → reuse zhipu_quota_from_body /
+// parse_zhipu_token_tiers.
 const ZHIPU_TEAM_QUOTA_URL: &str = "https://open.bigmodel.cn/api/monitor/usage/quota/limit";
 
 async fn query_zhipu_team(
@@ -1673,8 +1734,9 @@ async fn query_zhipu_team(
     query_zhipu_team_at(ZHIPU_TEAM_QUOTA_URL, api_key, organization_id, project_id).await
 }
 
-/// 团队版额度查询。`quota_url_base` 为不含 query 的 quota 端点；团队版与个人版同路径，
-/// 靠 `?type=2` 区分（在此拼上）。拆出 url 参数便于用本地 server 测试请求形状。
+/// Team edition quota query. `quota_url_base` is the quota endpoint without a query; the team and
+/// personal editions share the path and are distinguished by `?type=2` (appended here). The url is
+/// split out as a parameter to make testing the request shape with a local server easy.
 async fn query_zhipu_team_at(
     quota_url_base: &str,
     api_key: &str,
@@ -1686,7 +1748,7 @@ async fn query_zhipu_team_at(
 
     let resp = client
         .get(&url)
-        .header("Authorization", api_key) // 与个人版一致：智谱不加 Bearer 前缀
+        .header("Authorization", api_key) // Same as the personal edition: Zhipu takes no Bearer prefix
         .header("bigmodel-organization", organization_id)
         .header("bigmodel-project", project_id)
         .header("Content-Type", "application/json")
@@ -1721,8 +1783,10 @@ async fn query_zhipu_team_at(
         return Ok(make_error(format!("API error (HTTP {status}): {body}")));
     }
 
-    // 先 bytes() 再解析：读体失败（超时/连接中断）是瞬时 → Err；拿到完整响应体
-    // 后解析失败才是确定性。reqwest 的 json() 把读体错误也包成 decode，无法区分。
+    // bytes() first and then parse: failing to read the body (timeout / connection broken) is
+    // transient → Err; only a parse failure after receiving the full response body is
+    // deterministic. reqwest's json() also wraps body read errors as decode, so they can't be
+    // told apart.
     let raw = match resp.bytes().await {
         Ok(b) => b,
         Err(e) => return Err(format!("Failed to read response: {e}")),
@@ -1735,12 +1799,15 @@ async fn query_zhipu_team_at(
     Ok(zhipu_quota_from_body(&body))
 }
 
-/// 查询编程套餐额度。瞬时传输失败（网络/超时/读体中断）返回 `Err`（前端 reject →
-/// retry + 保留上次成功值）；确定性失败（凭据缺失/未知域名/鉴权/非 2xx/业务错误）
-/// 返回 `Ok(success:false)` 立即透出文案。判定按 reqwest 错误种类在折叠点完成。
+/// Query the coding plan quota. Transient transport failures (network / timeout / body read
+/// interrupted) return `Err` (frontend reject → retry + keep the last successful value);
+/// deterministic failures (missing credentials / unknown domain / authentication / non-2xx /
+/// business error) return `Ok(success:false)` and surface the message right away. The decision is
+/// made at the fold point according to the kind of reqwest error.
 ///
-/// `coding_plan_provider` 显式标识用于无法靠 base_url 区分的供应商（当前为智谱团队版
-/// `zhipu_team`——其 base_url 与个人版智谱相同）；其余情况走 `detect_provider`。
+/// The explicit `coding_plan_provider` identifier is for providers that can't be distinguished by
+/// base_url (currently the Zhipu team edition `zhipu_team`, whose base_url is the same as personal
+/// Zhipu); everything else goes through `detect_provider`.
 pub async fn get_coding_plan_quota(
     base_url: &str,
     api_key: &str,
@@ -1750,9 +1817,10 @@ pub async fn get_coding_plan_quota(
     team_organization_id: Option<&str>,
     team_project_id: Option<&str>,
 ) -> Result<SubscriptionQuota, String> {
-    // 智谱团队版：base_url 与个人版智谱（open.bigmodel.cn）相同，detect_provider 无法
-    // 区分，必须靠显式 coding_plan_provider == "zhipu_team" 路由。需 api_key + 组织 ID
-    // + 项目 ID 三者齐全，缺任一返回 NotFound 引导补全。
+    // Zhipu team edition: base_url is the same as personal Zhipu (open.bigmodel.cn),
+    // detect_provider cannot distinguish them, so routing must rely on an explicit
+    // coding_plan_provider == "zhipu_team". api_key + organization ID + project ID are all
+    // required; missing any returns NotFound with guidance to fill them in.
     if coding_plan_provider
         .map(|p| p.eq_ignore_ascii_case("zhipu_team"))
         .unwrap_or(false)
@@ -1769,12 +1837,14 @@ pub async fn get_coding_plan_quota(
 
     let provider = match detect_provider(base_url) {
         Some(p) => p,
-        // 域名未命中已知套餐供应商（如第三方中转站）：给出明确错误而非静默失败
+        // The domain matches no known plan provider (such as a third-party relay): give a clear
+        // error instead of failing silently
         None => return Ok(coding_plan_not_found("Unknown coding plan provider")),
     };
 
-    // 火山方舟走控制面 AK/SK 签名（区别于其他供应商的数据面 Bearer api_key），凭据
-    // 校验与查询路径都不同，单独分支提前处理。
+    // Volcengine Ark uses control plane AK/SK signing (unlike the data plane Bearer api_key of
+    // other providers); both credential validation and the query path differ, so it is handled
+    // early in its own branch.
     if let CodingPlanProvider::Volcengine = provider {
         let ak = access_key_id.unwrap_or("").trim();
         let sk = secret_access_key.unwrap_or("").trim();
@@ -1786,8 +1856,9 @@ pub async fn get_coding_plan_quota(
         return query_volcengine(base_url, ak, sk).await;
     }
 
-    // 其余供应商：数据面 Bearer api_key。
-    // 与 balance::get_balance 一致：给出明确错误，避免 footer 显示无信息的失败
+    // Other providers: data plane Bearer api_key.
+    // Consistent with balance::get_balance: give a clear error, so the footer doesn't show a
+    // failure with no information
     if api_key.trim().is_empty() {
         return Ok(coding_plan_not_found("API key is empty"));
     }
@@ -1802,7 +1873,7 @@ pub async fn get_coding_plan_quota(
         CodingPlanProvider::ZenMux => query_zenmux(base_url, api_key).await,
         CodingPlanProvider::OpencodeGo => query_opencode_go(api_key).await,
         CodingPlanProvider::CommandCode => query_command_code(api_key).await,
-        // 火山已在上面的 AK/SK 分支提前返回，此处不可达。
+        // Volcengine already returned early in the AK/SK branch above; unreachable here.
         CodingPlanProvider::Volcengine => {
             unreachable!("volcengine handled via AK/SK branch above")
         }
@@ -2243,8 +2314,9 @@ mod tests {
 
     #[test]
     fn opencode_go_detects_both_base_variants_but_not_zen() {
-        // claude/claude-desktop 预设 base 是 /zen/go，codex/opencode/pi 是
-        // /zen/go/v1，两档都要命中；Zen 按量版（/zen/v1）无用量 API，不得命中。
+        // The claude/claude-desktop preset base is /zen/go and codex/opencode/pi use /zen/go/v1,
+        // both must match; the Zen pay-as-you-go edition (/zen/v1) has no usage API and must not
+        // match.
         assert!(matches!(
             detect_provider("https://opencode.ai/zen/go"),
             Some(CodingPlanProvider::OpencodeGo)
@@ -2281,8 +2353,9 @@ mod tests {
 
     #[test]
     fn opencode_go_zero_percent_drops_placeholder_reset_time() {
-        // percent==0 时上游 resetsAt 是 now+窗口时长的占位值（整窗早已清零），
-        // 不能当真实重置时刻展示倒计时。
+        // When percent==0 the upstream resetsAt is a placeholder of now + window length (the
+        // whole window was zeroed long ago), so it must not be shown as a countdown to a real
+        // reset time.
         let body = json!({
             "usage": {
                 "rolling": { "status": "ok", "percent": 0, "resetsAt": "2026-08-26T15:00:00.000Z" }
@@ -2296,8 +2369,8 @@ mod tests {
 
     #[test]
     fn opencode_go_partial_windows_skip_malformed() {
-        // 防御：未文档化端点上线当天就改过形态——坏窗口跳过、好窗口保留，
-        // percent 兼容字符串数字。
+        // Defensive: the undocumented endpoint changed shape on its launch day: skip bad windows
+        // and keep good ones, and accept percent as a numeric string.
         let body = json!({
             "usage": {
                 "rolling": { "status": "ok" },
@@ -2313,8 +2386,8 @@ mod tests {
 
     #[test]
     fn opencode_go_legacy_flat_shape_returns_empty() {
-        // 2026-08-11 上线当天仅存在 53 分钟的旧扁平形态：不兼容，返回空
-        // 由调用方按「响应形态不认识」报错。
+        // The old flat shape that existed for only 53 minutes on launch day 2026-08-11: not
+        // compatible, returns empty, and the caller reports it as "unrecognized response shape".
         let body = json!({
             "useBalance": false,
             "rollingUsage": { "status": "ok", "usagePercent": 37, "resetInSec": 3600 }
@@ -2324,8 +2397,10 @@ mod tests {
 
     #[test]
     fn zhipu_new_plan_two_tiers_sorted_by_reset_time() {
-        // 新套餐：两条 TOKENS_LIMIT，nextResetTime 较近的归 five_hour、较远的归 weekly_limit。
-        // 故意把"周限"放数组前面，验证不依赖输入顺序。
+        // New plan: two TOKENS_LIMIT entries, the one with the nearer nextResetTime goes to
+        // five_hour and the farther to weekly_limit.
+        // The "weekly limit" is deliberately put first in the array to verify there is no
+        // dependence on input order.
         let data = json!({
             "limits": [
                 { "type": "TOKENS_LIMIT", "percentage": 53.0, "nextResetTime": 2_000_000_000_000_i64 },
@@ -2343,7 +2418,7 @@ mod tests {
 
     #[test]
     fn zhipu_old_plan_single_tier_falls_back_to_five_hour() {
-        // 老套餐（2026-02-12 前订阅）：仅一条 TOKENS_LIMIT，无周限。
+        // Old plan (subscribed before 2026-02-12): only one TOKENS_LIMIT entry, no weekly limit.
         let data = json!({
             "limits": [
                 {
@@ -2368,8 +2443,10 @@ mod tests {
 
     #[test]
     fn zhipu_missing_reset_time_is_five_hour_when_weekly_has_reset() {
-        // 真实反馈：5 小时桶为 0% 时可能没有 nextResetTime；每周桶带 reset。
-        // 这种形态不能按 reset 升序把每周桶误判为 five_hour。
+        // Real user feedback: the 5-hour bucket may have no nextResetTime at 0%; the weekly
+        // bucket carries a reset.
+        // With this shape the weekly bucket must not be misjudged as five_hour by ascending reset
+        // order.
         let data = json!({
             "limits": [
                 { "type": "TOKENS_LIMIT", "percentage": 25.0, "nextResetTime": 2_000_000_000_000_i64 },
@@ -2388,8 +2465,10 @@ mod tests {
 
     #[test]
     fn zhipu_type_is_case_insensitive() {
-        // 防御性：上游若把 "TOKENS_LIMIT" 改成 "tokens_limit"（仅大小写变化）仍能识别。
-        // 注意：分隔符差异（如 "TokensLimit" 去掉下划线）不在兼容范围。
+        // Defensive: still recognized if the upstream changes "TOKENS_LIMIT" to "tokens_limit"
+        // (case change only).
+        // Note: separator differences (such as "TokensLimit" without the underscore) are outside
+        // the compatibility scope.
         let data = json!({
             "limits": [
                 { "type": "tokens_limit", "percentage": 12.0, "nextResetTime": 1_000_000_000_000_i64 },
@@ -2406,7 +2485,8 @@ mod tests {
 
     #[test]
     fn zhipu_invalid_percentage_falls_back_to_zero() {
-        // percentage 为字符串或 null 时不应崩溃，按 0 处理（仍展示 tier，但用量为 0）。
+        // A percentage that is a string or null must not crash; treat it as 0 (the tier is still
+        // shown, but with usage 0).
         let data = json!({
             "limits": [
                 { "type": "TOKENS_LIMIT", "percentage": "invalid", "nextResetTime": 1_000_000_000_000_i64 },
@@ -2421,7 +2501,8 @@ mod tests {
 
     #[test]
     fn zhipu_extreme_percentage_values_pass_through() {
-        // 负数 / 超 100 不做范围裁剪——下游渲染层负责显示策略，解析层只负责忠实搬运。
+        // Negative / over 100 values are not clamped: the display policy is the downstream
+        // rendering layer's job, and the parsing layer only carries values faithfully.
         let data = json!({
             "limits": [
                 { "type": "TOKENS_LIMIT", "percentage": -5.0,  "nextResetTime": 1_000_000_000_000_i64 },
@@ -2436,9 +2517,11 @@ mod tests {
 
     #[test]
     fn zhipu_unit_field_overrides_reset_order_when_weekly_resets_sooner() {
-        // 真实案例（issue #3036，2026-06-10 再次复现）：每周周期末尾，周桶比
-        // 5 小时桶更早重置。官网真实值：5h 用 1%（约 5h 后重置）、每周用 42%
-        // （约 1h 后重置）。旧逻辑按 reset 升序必然标反，unit 字段须优先。
+        // Real case (issue #3036, reproduced again 2026-06-10): at the end of the weekly cycle,
+        // the weekly bucket resets earlier than the 5-hour bucket. Real values on the official
+        // site: 5h used 1% (resets in about 5h), weekly used 42% (resets in about 1h). The old
+        // logic sorting by reset necessarily labeled them backwards, so the unit field must take
+        // priority.
         let data = json!({
             "limits": [
                 { "type": "TOKENS_LIMIT", "unit": 6, "number": 7, "percentage": 42.0, "nextResetTime": 1_000_003_600_000_i64 },
@@ -2455,8 +2538,8 @@ mod tests {
 
     #[test]
     fn zhipu_weekly_unit_six_number_one_variant() {
-        // z.ai 也观测过 (unit:6, number:1) 表示每周窗口（按"1 周"计），
-        // 分类只看 unit，number 取值不影响。
+        // z.ai has also been observed using (unit:6, number:1) for the weekly window (counted as
+        // "1 week"); classification looks only at unit, and the number value has no effect.
         let data = json!({
             "limits": [
                 { "type": "TOKENS_LIMIT", "unit": 6, "number": 1, "percentage": 30.0, "nextResetTime": 1_000_000_000_000_i64 },
@@ -2473,8 +2556,9 @@ mod tests {
 
     #[test]
     fn zhipu_partial_unit_fields_fill_remaining_slot() {
-        // 只有周桶带 unit 时，缺 unit 的另一条应填入剩下的 five_hour 槽位，
-        // 即便它的 reset 更晚——显式分类结果不受时间排序干扰。
+        // When only the weekly bucket carries unit, the other entry lacking unit should fill the
+        // remaining five_hour slot even if its reset is later: explicit classification results
+        // are not disturbed by time sorting.
         let data = json!({
             "limits": [
                 { "type": "TOKENS_LIMIT", "unit": 6, "number": 7, "percentage": 42.0, "nextResetTime": 1_000_000_000_000_i64 },
@@ -2491,7 +2575,8 @@ mod tests {
 
     #[test]
     fn zhipu_unknown_unit_values_fall_back_to_reset_order() {
-        // 未识别的 unit 枚举值不猜语义，整体回落旧的重置时间启发式。
+        // Don't guess the meaning of an unrecognized unit enum value; fall back entirely to the
+        // old reset time heuristic.
         let data = json!({
             "limits": [
                 { "type": "TOKENS_LIMIT", "unit": 9, "percentage": 44.0, "nextResetTime": 1_000_000_000_000_i64 },
@@ -2508,8 +2593,9 @@ mod tests {
 
     #[test]
     fn zhipu_duplicate_unit_classification_fills_other_slot() {
-        // 防御性：两条都标成 5 小时窗（上游异常）时，第一条占 five_hour，
-        // 第二条降级走兜底填入 weekly，保证不丢数据也不 panic。
+        // Defensive: when both entries are marked as 5-hour windows (upstream anomaly), the first
+        // takes five_hour and the second is demoted to the fallback and fills weekly,
+        // guaranteeing no data is lost and no panic.
         let data = json!({
             "limits": [
                 { "type": "TOKENS_LIMIT", "unit": 3, "number": 5, "percentage": 10.0, "nextResetTime": 1_000_000_000_000_i64 },
@@ -2526,7 +2612,8 @@ mod tests {
 
     #[test]
     fn zhipu_more_than_two_token_limits_keeps_first_two() {
-        // 防御性：智谱当前最多两条 TOKENS_LIMIT，若上游意外增加第三条应被丢弃，避免命名空缺。
+        // Defensive: Zhipu currently has at most two TOKENS_LIMIT entries; if the upstream
+        // unexpectedly adds a third it should be discarded, to avoid running out of names.
         let data = json!({
             "limits": [
                 { "type": "TOKENS_LIMIT", "percentage": 1.0, "nextResetTime": 1_000_000_000_000_i64 },
@@ -2544,7 +2631,7 @@ mod tests {
 
     #[test]
     fn minimax_general_two_tiers_from_remaining_percent() {
-        // 主路径:general 桶 5h 剩 98% / weekly 剩 95% → 已用 2% / 5%
+        // Main path: general bucket 5h 98% remaining / weekly 95% remaining → 2% / 5% used
         let body = json!({
             "model_remains": [
                 {
@@ -2576,7 +2663,7 @@ mod tests {
 
     #[test]
     fn minimax_skips_video_and_finds_general_in_any_position() {
-        // 防御性:即使 video 排在数组前面,general 排在后面,仍应被定位到。
+        // Defensive: it should still be found even if video comes before general in the array.
         let body = json!({
             "model_remains": [
                 {
@@ -2595,14 +2682,15 @@ mod tests {
         });
         let tiers = parse_minimax_tiers(&body);
         assert_eq!(tiers.len(), 2);
-        // 取的是 general 桶,不是 video(20%/30% 而非 50%/50%)
+        // The general bucket is taken, not video (20%/30% rather than 50%/50%)
         assert_eq!(tiers[0].utilization, 20.0);
         assert_eq!(tiers[1].utilization, 30.0);
     }
 
     #[test]
     fn minimax_missing_general_returns_empty() {
-        // model_remains 只有 video / 空 / 缺字段 → 不应崩溃,tiers 为空
+        // model_remains has only video / is empty / is missing fields → must not crash, tiers is
+        // empty
         let body = json!({
             "model_remains": [
                 {
@@ -2623,13 +2711,14 @@ mod tests {
 
     #[test]
     fn minimax_missing_percent_fields_skips_tier() {
-        // 字段缺失时只跳过对应桶,另一边仍能展示
+        // When a field is missing only the corresponding bucket is skipped; the other can still
+        // be shown
         let body = json!({
             "model_remains": [{
                 "model_name": "general",
                 "current_interval_remaining_percent": 60.0,
                 "current_weekly_status": 1
-                // 缺 current_weekly_remaining_percent
+                // current_weekly_remaining_percent is missing
             }]
         });
         let tiers = parse_minimax_tiers(&body);
@@ -2640,7 +2729,8 @@ mod tests {
 
     #[test]
     fn minimax_negative_percent_passes_through() {
-        // 防御性:与 parse_zhipu_token_tiers 约定一致,负数 / 超 100 不做范围裁剪
+        // Defensive: consistent with the convention of parse_zhipu_token_tiers, negative / over
+        // 100 values are not clamped
         let body = json!({
             "model_remains": [{
                 "model_name": "general",
@@ -2658,8 +2748,9 @@ mod tests {
 
     #[test]
     fn minimax_weekly_status_3_skips_weekly_tier() {
-        // 无周限额套餐:current_weekly_status=3,remaining_percent 恒为 100,
-        // 不应推 weekly_limit tier(否则会显示"0% 已用"的假周桶)
+        // Plan without a weekly limit: current_weekly_status=3 and remaining_percent is always
+        // 100; no weekly_limit tier should be pushed (otherwise a fake weekly bucket showing "0%
+        // used" would appear)
         let body = json!({
             "model_remains": [
                 {
@@ -2695,7 +2786,8 @@ mod tests {
 
     #[test]
     fn minimax_weekly_status_2_also_skips_weekly_tier() {
-        // 防御性:除 1 之外的 status 都视为周桶未激活,跳过
+        // Defensive: any status other than 1 counts as the weekly bucket being inactive, so skip
+        // it
         let body = json!({
             "model_remains": [{
                 "model_name": "general",
@@ -2728,7 +2820,8 @@ mod tests {
 
     #[test]
     fn zhipu_quota_base_defaults_to_en_for_unknown_url() {
-        // 没有明显 Zhipu 域名特征时,默认走国际站(更通用的入口)
+        // Without an obvious Zhipu domain signature, default to the international site (the more
+        // general entry point)
         assert_eq!(
             zhipu_quota_base("https://example.com/zhipu"),
             "https://api.z.ai"
@@ -2737,7 +2830,8 @@ mod tests {
 
     #[test]
     fn zhipu_quota_base_routes_uppercase_cn_url_to_cn_endpoint() {
-        // 大小写不敏感:与 detect_provider 保持一致的约定,避免大写 preset URL 静默路由到国际站
+        // Case-insensitive: keeps the same convention as detect_provider, so that an uppercase
+        // preset URL isn't silently routed to the international site
         assert_eq!(
             zhipu_quota_base("HTTPS://OPEN.BIGMODEL.CN/api/paas/v4"),
             "https://open.bigmodel.cn"
@@ -2748,12 +2842,12 @@ mod tests {
         );
     }
 
-    // ── 火山方舟 Agent Plan / Coding Plan ──
+    // ── Volcengine Ark Agent Plan / Coding Plan ──
 
     #[test]
     fn volcengine_afp_three_windows_from_official_example() {
-        // 官方文档 GetAFPUsage 返回示例（逐字）：5h 25% / weekly 30% / monthly
-        // 42.525%；AFPDaily 被控制台隐藏，应跳过。
+        // GetAFPUsage response example from the official docs (verbatim): 5h 25% / weekly 30% /
+        // monthly 42.525%; AFPDaily is hidden by the console and should be skipped.
         let result = json!({
             "PlanType": "Large",
             "AFPFiveHour": { "Quota": 50.0,   "Used": 12.5,  "SubscribeTime": 1778788800000_i64, "ResetTime": 1778806800000_i64 },
@@ -2775,7 +2869,8 @@ mod tests {
 
     #[test]
     fn volcengine_afp_zero_quota_windows_treated_as_unbound() {
-        // 已鉴权但无 Agent Plan：窗口 Quota=0 → 空结果，调用方据此回落 Coding Plan。
+        // Authenticated but no Agent Plan: window Quota=0 → empty result, on which the caller
+        // falls back to the Coding Plan.
         let result = json!({
             "PlanType": "",
             "AFPFiveHour": { "Quota": 0.0, "Used": 0.0 },
@@ -2787,7 +2882,7 @@ mod tests {
 
     #[test]
     fn volcengine_afp_partial_windows_only_subscribed_ones() {
-        // 仅 5h 窗口有额度（缺周/月）→ 只产出一个 tier。
+        // Only the 5h window has a quota (weekly / monthly missing) → only one tier is produced.
         let result = json!({
             "AFPFiveHour": { "Quota": 40.0, "Used": 10.0, "ResetTime": 1778806800000_i64 },
             "AFPWeekly":   { "Quota": 0.0,  "Used": 0.0 }
@@ -2800,8 +2895,9 @@ mod tests {
 
     #[test]
     fn volcengine_coding_plan_real_response_levels() {
-        // 真实 GetCodingPlanUsage 响应（用户实测 2026-06-21）：字段名是 `Level`（非 `Type`），
-        // 仅百分比，秒级 ResetTimestamp；session 无活跃窗口回 -1 → 无重置时间。
+        // Real GetCodingPlanUsage response (tested by a user 2026-06-21): the field name is
+        // `Level` (not `Type`), percentages only, ResetTimestamp in seconds; a session with no
+        // active window returns -1 → no reset time.
         let result = json!({
             "Status": "Running",
             "UpdateTimestamp": 1782053286_i64,
@@ -2847,12 +2943,12 @@ mod tests {
             volcengine_region("https://ark.cn-beijing.volces.com/api/coding"),
             "cn-beijing"
         );
-        // 其他 region 的数据面域名按段提取。
+        // Data plane domains of other regions are extracted by segment.
         assert_eq!(
             volcengine_region("https://ark.cn-shanghai.volces.com/api/coding/v3"),
             "cn-shanghai"
         );
-        // 无可识别 region 段时回落默认 cn-beijing。
+        // Fall back to the default cn-beijing when there is no recognizable region segment.
         assert_eq!(
             volcengine_region("https://example.com/api/coding"),
             "cn-beijing"
@@ -2861,7 +2957,8 @@ mod tests {
 
     #[test]
     fn volcengine_canonical_query_is_sorted_and_encoded() {
-        // 按 key 字母序：Action < Region < Version；值含 `-` 属 unreserved，不编码。
+        // Alphabetical by key: Action < Region < Version; values containing `-` are unreserved
+        // and not encoded.
         assert_eq!(
             volcengine_canonical_query("GetAFPUsage", "cn-beijing"),
             "Action=GetAFPUsage&Region=cn-beijing&Version=2024-01-01"
@@ -2870,8 +2967,9 @@ mod tests {
 
     #[test]
     fn volcengine_sign_structure_and_determinism() {
-        // 没有服务端金标准向量时，锁定签名的结构契约 + 确定性（足以抓住 header 顺序、
-        // scope 后缀、algorithm 前缀、空 body hash 等实现错误）。真实正确性靠用户实测。
+        // Without server-side golden vectors, lock down the structural contract of the signature
+        // + determinism (enough to catch implementation errors such as header order, scope
+        // suffix, algorithm prefix or empty body hash). Real correctness relies on user testing.
         let now = chrono::DateTime::parse_from_rfc3339("2024-06-21T00:00:00Z")
             .unwrap()
             .with_timezone(&chrono::Utc);
@@ -2880,14 +2978,15 @@ mod tests {
         let (auth, x_date, x_content) =
             volcengine_sign("AKLTtest", "secretkey", region, &query, b"", now);
 
-        // 空 body 的 SHA-256（固定值），证明走的是空 body。
+        // SHA-256 of an empty body (a fixed value), proving an empty body is used.
         assert_eq!(
             x_content,
             "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
         );
-        // X-Date 形如 20240621T000000Z。
+        // X-Date looks like 20240621T000000Z.
         assert_eq!(x_date, "20240621T000000Z");
-        // Authorization 结构：算法无 AWS4 前缀、scope 结尾 ark/request、固定 SignedHeaders。
+        // Authorization structure: algorithm without AWS4 prefix, scope ending in ark/request,
+        // fixed SignedHeaders.
         assert!(
             auth.starts_with("HMAC-SHA256 Credential=AKLTtest/20240621/cn-beijing/ark/request,"),
             "unexpected credential/scope: {auth}"
@@ -2896,12 +2995,12 @@ mod tests {
             auth.contains("SignedHeaders=host;x-date;x-content-sha256;content-type,"),
             "unexpected signed headers: {auth}"
         );
-        // Signature 是 64 位十六进制。
+        // Signature is 64 hexadecimal characters.
         let sig = auth.rsplit("Signature=").next().unwrap();
         assert_eq!(sig.len(), 64);
         assert!(sig.bytes().all(|b| b.is_ascii_hexdigit()));
 
-        // 确定性：同输入同输出。
+        // Determinism: same input, same output.
         let (auth2, _, _) = volcengine_sign("AKLTtest", "secretkey", region, &query, b"", now);
         assert_eq!(auth, auth2);
     }
@@ -2915,7 +3014,7 @@ mod tests {
         assert!(!volcengine_is_auth_error_code("InvalidParameter.Action"));
         assert!(!volcengine_is_auth_error_code("InternalError"));
 
-        // ResponseMetadata.Error 抽取
+        // ResponseMetadata.Error extraction
         let body = json!({
             "ResponseMetadata": { "RequestId": "x", "Error": { "Code": "AccessDenied", "Message": "no permission" } }
         });
@@ -2923,23 +3022,26 @@ mod tests {
         assert_eq!(code, "AccessDenied");
         assert_eq!(msg, "no permission");
 
-        // 无 Error 时返回 None
+        // Returns None when there is no Error
         let ok_body = json!({ "ResponseMetadata": { "RequestId": "x" }, "Result": {} });
         assert!(volcengine_response_error(&ok_body).is_none());
     }
 
-    // ── 传输层错误通道语义：瞬时 → Err（前端 reject/retry），确定性 → Ok(success:false) ──
+    // ── Transport layer error channel semantics: transient → Err (frontend reject/retry),
+    // deterministic → Ok(success:false) ──
     //
-    // 借 ZenMux 分支可指向任意 base_url 的特性，用本地 listener 驱动真实 HTTP
-    // 路径，锁定 send 失败 / 读体中断 / 4xx / 非法 JSON 各自落在哪条通道。
-    // balance / subscription 服务与本文件共用同一折叠模式，这里的用例同时充当
-    // 三个服务的语义回归锚。
+    // Taking advantage of the ZenMux branch being able to point at any base_url, drive the real
+    // HTTP path with a local listener and lock down which channel send failure / body read
+    // interruption / 4xx / invalid JSON each land in.
+    // The balance / subscription services share the same folding pattern as this file, so the
+    // cases here also serve as semantic regression anchors for all three services.
 
     use super::get_coding_plan_quota;
     use std::io::{Read, Write};
 
-    /// 测试进程内可能有其他用例临时 set_var HTTP_PROXY（http_client 的
-    /// loopback 检测测试），NO_PROXY 保证本地回环请求始终直连。
+    /// Other test cases in the test process may temporarily set_var HTTP_PROXY (the loopback
+    /// detection test of http_client); NO_PROXY guarantees local loopback requests always connect
+    /// directly.
     fn ensure_no_proxy_for_loopback() {
         static ONCE: std::sync::Once = std::sync::Once::new();
         ONCE.call_once(|| {
@@ -2948,8 +3050,9 @@ mod tests {
         });
     }
 
-    /// 起一个只服务一次连接的本地 HTTP server。`response=None` 表示读完请求
-    /// 直接断开（模拟响应前连接中断）。返回可命中 ZenMux 分支的 base_url。
+    /// Start a local HTTP server that serves only one connection. `response=None` means
+    /// disconnecting right after reading the request (simulating a connection broken before the
+    /// response). Returns a base_url that hits the ZenMux branch.
     fn spawn_once_server(response: Option<String>) -> (String, std::thread::JoinHandle<()>) {
         let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("bind local listener");
         let port = listener.local_addr().expect("local addr").port();
@@ -2973,7 +3076,8 @@ mod tests {
         )
     }
 
-    /// 起一个本地 HTTP server，按顺序返回 responses，并记录每次请求的 path。
+    /// Start a local HTTP server that returns responses in order and records the path of each
+    /// request.
     fn spawn_sequence_server(
         responses: Vec<Option<String>>,
     ) -> (
@@ -3011,7 +3115,7 @@ mod tests {
     #[tokio::test]
     async fn transient_connection_refused_returns_err() {
         ensure_no_proxy_for_loopback();
-        // 绑定后立刻释放端口 → 连接被拒（send 失败）
+        // Release the port right after binding → connection refused (send failure)
         let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("bind");
         let port = listener.local_addr().expect("local addr").port();
         drop(listener);
@@ -3044,9 +3148,11 @@ mod tests {
     #[tokio::test]
     async fn transient_truncated_body_returns_err() {
         ensure_no_proxy_for_loopback();
-        // 声明 content-length: 100 但只写一小段就断开 → 读体中断。
-        // 锁定 bytes() 先于解析：这类失败必须走 Err（瞬时），不能因 reqwest 把
-        // 读体错误包成 decode 而被误判成确定性的 "Failed to parse response"。
+        // Declare content-length: 100 but write only a small piece and disconnect → body read
+        // interrupted.
+        // Locks down that bytes() comes before parsing: this kind of failure must take Err
+        // (transient), and must not be misjudged as a deterministic "Failed to parse response"
+        // because reqwest wraps body read errors as decode.
         let (base_url, handle) = spawn_once_server(Some(
             "HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: 100\r\n\r\npartial"
                 .to_string(),
@@ -3083,8 +3189,9 @@ mod tests {
             .await
             .expect("非 2xx 保持 Ok(success:false)，状态码留在文案里交前端分类");
         assert!(!quota.success);
-        // 前端 isTransientUsageError 靠 /http\s+(\d{3})/ 提取状态码把 429 归瞬时，
-        // 文案格式是跨层契约，勿改。
+        // The frontend's isTransientUsageError extracts the status code with /http\s+(\d{3})/ to
+        // classify 429 as transient; the message format is a cross-layer contract, don't change
+        // it.
         let err = quota.error.expect("应有错误文案");
         assert!(err.contains("HTTP 429"), "err={err}");
         handle.join().expect("server thread");
@@ -3093,7 +3200,7 @@ mod tests {
     #[tokio::test]
     async fn deterministic_invalid_json_body_stays_ok_with_parse_error() {
         ensure_no_proxy_for_loopback();
-        // 完整读到响应体但不是 JSON → is_decode → 确定性解析失败
+        // Response body read completely but not JSON → is_decode → deterministic parse failure
         let (base_url, handle) = spawn_once_server(Some(http_response("200 OK", "not-json")));
 
         let quota = get_coding_plan_quota(&base_url, "k", None, None, None, None, None)
@@ -3105,10 +3212,11 @@ mod tests {
         handle.join().expect("server thread");
     }
 
-    // ── 智谱团队套餐（Team Plan）──
+    // ── Zhipu team plan (Team Plan) ──
 
-    /// 起一个只服务一次连接的本地 HTTP server，捕获原始请求文本（请求行 + 头），
-    /// 用于断言 team 查询发出的 URL query 与组织/项目请求头。`response=None` 时只捕获不回包。
+    /// Start a local HTTP server that serves only one connection and captures the raw request text
+    /// (request line + headers), to assert the URL query and organization / project request
+    /// headers sent by the team query. With `response=None` it only captures and sends no reply.
     fn spawn_request_capturing_server(
         response: Option<String>,
     ) -> (
@@ -3124,7 +3232,7 @@ mod tests {
             if let Ok((mut stream, _)) = listener.accept() {
                 let mut buf: Vec<u8> = Vec::new();
                 let mut tmp = [0u8; 4096];
-                // GET 无 body，读到 header 末尾（\r\n\r\n）即可
+                // GET has no body, so reading up to the end of the headers (\r\n\r\n) is enough
                 while !buf.windows(4).any(|w| w == b"\r\n\r\n") {
                     match stream.read(&mut tmp) {
                         Ok(0) | Err(_) => break,
@@ -3148,11 +3256,12 @@ mod tests {
 
     #[tokio::test]
     async fn zhipu_team_missing_creds_returns_not_found() {
-        // 团队版必需 api_key + 组织 ID + 项目 ID，缺任一在触网前返回 NotFound（不联网）。
+        // The team edition requires api_key + organization ID + project ID; missing any returns
+        // NotFound before touching the network (no network access).
         let cases: [(&str, Option<&str>, Option<&str>); 3] = [
-            ("key", Some("org"), None),        // 缺 project
-            ("key", None, Some("proj")),       // 缺 organization
-            ("  ", Some("org"), Some("proj")), // 空 api_key
+            ("key", Some("org"), None),        // Missing project
+            ("key", None, Some("proj")),       // Missing organization
+            ("  ", Some("org"), Some("proj")), // Empty api_key
         ];
         for (api_key, org, project) in cases {
             let q = get_coding_plan_quota(
@@ -3173,7 +3282,8 @@ mod tests {
             );
         }
 
-        // 标识大小写不敏感（eq_ignore_ascii_case），大写仍命中 team 分支并返回引导文案。
+        // The identifier is case-insensitive (eq_ignore_ascii_case); uppercase still hits the
+        // team branch and returns the guidance text.
         let msg = get_coding_plan_quota(
             "https://open.bigmodel.cn/api/coding",
             "key",
@@ -3196,7 +3306,8 @@ mod tests {
     #[tokio::test]
     async fn zhipu_team_request_carries_type2_and_org_project_headers() {
         ensure_no_proxy_for_loopback();
-        // 响应 shape 与个人版一致：两条 TOKENS_LIMIT（unit 3/6）→ five_hour + weekly。
+        // The response shape matches the personal edition: two TOKENS_LIMIT entries (unit 3/6) →
+        // five_hour + weekly.
         let body = serde_json::json!({
             "success": true,
             "data": {
@@ -3219,9 +3330,11 @@ mod tests {
             .expect("2xx + 合法 body 应成功");
         handle.join().expect("server thread");
 
-        // 请求形状契约（与 token-monitor zaiTeamLimits 对齐）：
-        // 同路径加 ?type=2 + bigmodel-organization / bigmodel-project 头 + 鉴权头。
-        // reqwest/hyper 发头会小写化，故整体转小写做包含匹配。
+        // Request shape contract (aligned with token-monitor zaiTeamLimits):
+        // same path with ?type=2 + bigmodel-organization / bigmodel-project headers + the auth
+        // header.
+        // reqwest/hyper lowercases headers when sending, so lowercase everything and do contains
+        // matching.
         let raw = captured.lock().unwrap().clone().expect("应捕获到请求");
         let raw_lc = raw.to_lowercase();
         assert!(raw_lc.contains("/team?type=2"), "缺 ?type=2: {raw}");
@@ -3238,7 +3351,7 @@ mod tests {
             "缺鉴权头: {raw}"
         );
 
-        // 解析复用个人版 zhipu_quota_from_body / parse_zhipu_token_tiers。
+        // Parsing reuses the personal edition's zhipu_quota_from_body / parse_zhipu_token_tiers.
         assert!(quota.success);
         assert_eq!(quota.tiers.len(), 2);
         assert_eq!(quota.tiers[0].name, TIER_FIVE_HOUR);

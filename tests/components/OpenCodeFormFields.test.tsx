@@ -101,7 +101,8 @@ describe("OpenCodeFormFields", () => {
       "vendor/model-a": { name: "vendor/model-a" },
     });
     expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
-    // 拉过之后按钮直接打开弹窗，不再请求
+    // After fetching once, the button opens the dialog directly without another
+    // request
     fireEvent.click(screen.getByRole("button", { name: PICK }));
     expect(await screen.findByRole("dialog")).toBeInTheDocument();
     expect(fetchModelsForConfig).toHaveBeenCalledTimes(1);
@@ -174,7 +175,8 @@ describe("OpenCodeFormFields", () => {
     const existing = within(dialog).getByRole("checkbox", { name: "kimi-k2" });
     expect(existing).toBeChecked();
     expect(existing).toBeEnabled();
-    // 配置里有、供应商没返回的模型单独列出，也能取消
+    // Models configured but not returned by the provider are listed separately
+    // and can be unticked too
     expect(
       within(dialog).getByText("providerForm.modelPicker.notInProvider"),
     ).toBeInTheDocument();

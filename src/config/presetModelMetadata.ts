@@ -1,5 +1,7 @@
-// 把各应用预设里手工核实过的模型参数整理成 `PresetModelSource`，作为表单补全
-// 模型参数时的第一优先级（见 `resolveModelMetadata`）。每个应用首次用到时才整理。
+// Collects the manually verified model parameters from each app's presets into
+// `PresetModelSource`, used as the first priority when the form fills in model
+// parameters (see `resolveModelMetadata`). Each app is collected only when
+// first used.
 
 import {
   positiveInteger,

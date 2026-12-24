@@ -24,7 +24,8 @@ beforeAll(async () => {
 
 afterEach(() => {
   cleanup();
-  // 页面数据的本地缓存（src/lib/localCache.ts）不能从一个用例带到下一个
+  // The local cache of page data (src/lib/localCache.ts) must not carry from
+  // one case to the next
   for (const key of Object.keys(localStorage)) {
     if (key.startsWith("cc-switch-cache:")) localStorage.removeItem(key);
   }

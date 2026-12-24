@@ -1,5 +1,6 @@
-// models.dev 公共数据（https://models.dev/api.json）的拉取与原始结构。
-// 用量统计的价格导入和供应商表单的模型参数补全共用这一份数据和查询缓存。
+// Fetching and raw structure of the public models.dev data
+// (https://models.dev/api.json). Price import for usage statistics and model
+// parameter completion of the provider form share this data and query cache.
 
 import { queryOptions } from "@tanstack/react-query";
 
@@ -39,7 +40,8 @@ export interface ModelsDevModel {
   limit?: ModelsDevLimit;
   reasoning?: boolean;
   reasoning_options?: ModelsDevReasoningOption[];
-  // 转售 / 聚合商的条目指回原厂条目，形如 "zhipuai/glm-5"。
+  // Entries of resellers / aggregators point back to the original vendor entry,
+  // in the form "zhipuai/glm-5".
   canonical_model_id?: string;
   status?: string;
 }
@@ -47,7 +49,8 @@ export interface ModelsDevModel {
 export interface ModelsDevProvider {
   id?: string;
   name?: string;
-  // 供应商的 API 基址，按它把用户填的地址认成某一家。
+  // The provider's API base URL, used to recognize the user's address as a
+  // particular vendor.
   api?: string;
   models?: Record<string, ModelsDevModel>;
 }
@@ -74,9 +77,10 @@ export async function fetchModelsDev(): Promise<ModelsDevResponse> {
 }
 
 /**
- * models.dev 的查询参数，所有用到它的地方共用一份缓存，1 小时内不重新请求。
- * 表单只预取不订阅，没有订阅者时缓存按 gcTime 回收（默认 5 分钟），这里与
- * staleTime 对齐。
+ * Query parameters for models.dev; all places using it share one cache and do
+ * not re-request within 1 hour. The form only prefetches without subscribing,
+ * and without subscribers the cache is collected by gcTime (default 5 minutes),
+ * so here it is matched with staleTime.
  */
 export const modelsDevQueryOptions = queryOptions({
   queryKey: ["models-dev"],
@@ -86,8 +90,9 @@ export const modelsDevQueryOptions = queryOptions({
 });
 
 /**
- * 去掉命名空间前缀（`vendor/`）、`:变体` 后缀和 `[1m]` 标记后小写，
- * 让同一个模型在不同供应商那里的写法落到同一个 ID 上。
+ * Removes namespace prefix (`vendor/`), `:variant` suffix and `[1m]` mark, then
+ * lowercases, so the ways the same model is written at different providers land
+ * on the same ID.
  */
 export function normalizeModelsDevModelId(modelId: string): string {
   const afterSlash = modelId.slice(modelId.lastIndexOf("/") + 1);

@@ -1,6 +1,7 @@
-//! 故障转移队列命令
+//! Failover queue commands
 //!
-//! 管理代理模式下的故障转移队列（基于 providers 表的 in_failover_queue 字段）
+//! Manage the failover queue in proxy mode (based on the in_failover_queue field of the providers
+//! table)
 
 use crate::database::FailoverQueueItem;
 use crate::provider::Provider;
@@ -69,7 +70,7 @@ mod tests {
     }
 }
 
-/// 获取故障转移队列
+/// Gets the failover queue
 #[tauri::command]
 pub async fn get_failover_queue(
     state: tauri::State<'_, AppState>,
@@ -97,7 +98,7 @@ pub async fn get_failover_queue(
         .collect())
 }
 
-/// 获取可添加到故障转移队列的供应商（不在队列中的）
+/// Gets the providers that can be added to the failover queue (not already in it)
 #[tauri::command]
 pub async fn get_available_providers_for_failover(
     state: tauri::State<'_, AppState>,
@@ -116,7 +117,8 @@ pub async fn get_available_providers_for_failover(
         .collect())
 }
 
-/// 添加供应商到故障转移队列。托盘的故障转移子菜单只列队列成员：队列一变就重建。
+/// Adds a provider to the failover queue. The tray's failover submenu lists only queue members:
+/// rebuild it whenever the queue changes.
 #[tauri::command]
 pub async fn add_to_failover_queue(
     app: tauri::AppHandle,
@@ -134,7 +136,7 @@ pub async fn add_to_failover_queue(
     Ok(())
 }
 
-/// 从故障转移队列移除供应商
+/// Removes a provider from the failover queue
 #[tauri::command]
 pub async fn remove_from_failover_queue(
     app: tauri::AppHandle,
@@ -151,7 +153,7 @@ pub async fn remove_from_failover_queue(
     Ok(())
 }
 
-/// 获取指定应用的自动故障转移开关状态（从 proxy_config 表读取）
+/// Gets the auto failover switch state for the given app (read from the proxy_config table)
 #[tauri::command]
 pub async fn get_auto_failover_enabled(
     state: tauri::State<'_, AppState>,
@@ -166,9 +168,10 @@ pub async fn get_auto_failover_enabled(
         .map_err(|e| e.to_string())
 }
 
-/// 设置指定应用的自动故障转移开关状态（写入 proxy_config 表）
+/// Sets the auto failover switch state for the given app (written to the proxy_config table)
 ///
-/// 注意：关闭故障转移时不会清除队列，队列内容会保留供下次开启时使用
+/// Note: turning failover off does not clear the queue; its contents are kept for the next time it
+/// is enabled
 #[tauri::command]
 pub async fn set_auto_failover_enabled(
     app: tauri::AppHandle,
@@ -183,7 +186,7 @@ pub async fn set_auto_failover_enabled(
         "[Failover] Setting auto_failover_enabled: app_type='{app_type}', enabled={enabled}"
     );
 
-    // 读取当前配置
+    // Read the current config
     let mut config = state
         .db
         .get_proxy_config_for_app(&app_type)
@@ -194,7 +197,8 @@ pub async fn set_auto_failover_enabled(
         return Err("需要先让该应用进入路由模式，再开启故障转移".to_string());
     }
 
-    // 队列为空时把当前供应商自动加入作为 P1，避免用户陷入"必须先加队列才能开启"的死锁
+    // When the queue is empty, automatically add the current provider as P1, to avoid the
+    // deadlock where the user "must add to the queue before it can be enabled"
     let mut auto_added_provider_id: Option<String> = None;
     let p1_provider_id = if enabled {
         let all_providers = state
@@ -262,9 +266,10 @@ pub async fn set_auto_failover_enabled(
         String::new()
     };
 
-    // 开启前先切到 P1。只有切换成功后才写入 auto_failover_enabled=true，
-    // 避免 P1 不可切换（例如 official provider）时留下“开关已开但目标未切”的脏状态。
-    // Stack 模式不做故障转移，切换在锁内拒绝（见 `switch_route_for_failover`）。
+    // Switch to P1 before enabling. Write auto_failover_enabled=true only after the switch
+    // succeeds, to avoid leaving the dirty state "switch is on but the target was not switched"
+    // when P1 cannot be switched to (e.g. an official provider). Stack mode does no failover, and
+    // the switch is refused inside the lock (see `switch_route_for_failover`).
     if enabled {
         if let Err(e) = crate::mode::controller::switch_route_for_failover(
             state.inner(),
@@ -280,11 +285,12 @@ pub async fn set_auto_failover_enabled(
         }
     }
 
-    // 更新 auto_failover_enabled 字段（enabled 是模式的镜像，保持和模式一致）
+    // Update the auto_failover_enabled field (enabled mirrors the mode, keep it consistent with
+    // the mode)
     config.auto_failover_enabled = enabled;
     config.enabled = crate::mode::current::is_proxy(&app_enum);
 
-    // 写回数据库
+    // Write back to the database
     state
         .db
         .update_proxy_config_for_app(config)
@@ -292,7 +298,7 @@ pub async fn set_auto_failover_enabled(
         .map_err(|e| e.to_string())?;
 
     if enabled {
-        // 发射 provider-switched 事件（让前端刷新当前供应商）
+        // Emit the provider-switched event (so the frontend refreshes the current provider)
         let event_data = serde_json::json!({
             "appType": app_type,
             "providerId": p1_provider_id,
@@ -301,7 +307,7 @@ pub async fn set_auto_failover_enabled(
         let _ = app.emit("provider-switched", event_data);
     }
 
-    // 刷新托盘菜单，确保状态同步
+    // Refresh the tray menu to keep the state in sync
     if let Ok(new_menu) = crate::tray::create_tray_menu(&app, &state) {
         if let Some(tray) = app.tray_by_id(crate::tray::TRAY_ID) {
             let _ = tray.set_menu(Some(new_menu));

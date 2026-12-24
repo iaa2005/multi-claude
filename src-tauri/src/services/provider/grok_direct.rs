@@ -1,9 +1,11 @@
-//! 写 Grok Build 的 `config.toml`：只替换 `models.default` 和 MultiClaude 写的那张模型表，
-//! 其余字节不碰。
+//! Writes Grok Build's `config.toml`: replaces only `models.default` and the model table
+//! MultiClaude writes, leaving all other bytes untouched.
 //!
-//! 写 Grok live 的入口（切换、新增第一个供应商、编辑当前供应商、同步、统一供应商、
-//! 进入 / 退出代理）都走这里：先拿应用写锁，再经 `mode::operation` 记下 pending，文件、
-//! 指针和写入记录在同一个操作里提交。不回填：用户的设置和 MCP 本来就留在 live 里。
+//! All entry points that write Grok live (switching, adding the first provider, editing the
+//! current provider, syncing, universal provider, entering/leaving the proxy) go through here:
+//! first take the app write lock, then record pending via `mode::operation`, and commit the file,
+//! pointer and write record in the same operation. No backfill: the user's settings and MCP stay
+//! in live to begin with.
 
 use crate::app_config::AppType;
 use crate::database::Database;
@@ -24,24 +26,28 @@ fn app() -> &'static str {
     AppType::GrokBuild.as_str()
 }
 
-/// `~/.grok/config.toml`：模型表里有 Key，按 0600 写。
+/// `~/.grok/config.toml`: the model table contains a Key, written with 0600.
 pub(crate) fn config_file() -> LiveFile {
     LiveFile::private(get_grok_config_path())
 }
 
-/// 官方卡：不写模型表，Grok 回落到内置模型和自带的 xAI 登录。
+/// Official card: writes no model table; Grok falls back to the built-in model and its own xAI
+/// login.
 pub(crate) fn is_official(provider: &Provider) -> bool {
     provider.category.as_deref() == Some("official")
 }
 
-/// 供应商要写的模型表。写之前校验，校验不过什么都不写。
+/// The model table the provider is to write. Validate before writing, and write nothing if
+/// validation fails.
 pub(crate) fn projection(provider: &Provider) -> Result<GrokProjection, AppError> {
     GrokProjection::of(&provider.settings_config, is_official(provider))
 }
 
-/// 上次写进 live 的表。有写入记录就按记录；这台设备上新版还没写过（刚从旧版升级）时，
-/// 按旧版的写法推断：旧版把 `live_owner` 的行整份写进 live，它的 `models.default` 指的就是
-/// MultiClaude 的表。用户的其他表旧版也会原样写回，但证明不了是 MultiClaude 的，不删。
+/// The table last written into live. If there is a write record, follow it; when the new version
+/// has not yet written on this device (just upgraded from an old version), infer from how the old
+/// version wrote: the old version wrote the `live_owner` row whole into live, and its
+/// `models.default` points to MultiClaude's table. The old version also wrote back the user's
+/// other tables as is, but they cannot be proven to be MultiClaude's, so they are not deleted.
 pub(crate) fn retired_tables(
     store: &DeviceStore,
     live_owner: Option<&Provider>,
@@ -55,7 +61,8 @@ pub(crate) fn retired_tables(
     if let Ok(projection) = projection(owner) {
         return Ok(projection.written_tables());
     }
-    // 行本身过不了校验（比如旧版回填把默认模型改成了内置的），就按行里写的名字删。
+    // The row itself fails validation (e.g. old backfill changed the default model to a built-in
+    // one), so delete by the name written in the row.
     Ok(owner
         .settings_config
         .get("config")
@@ -73,8 +80,9 @@ pub(crate) fn retired_tables(
         .collect())
 }
 
-/// 切到 `target`：同一个操作里写 live、改指针、记下写的表。`live_owner` 是 live 现在
-/// 对应的供应商（直连指针那家），只在没有写入记录时用来推断旧版写的表。
+/// Switch to `target`: in the same operation write live, change the pointer and record the table
+/// written. `live_owner` is the provider live currently corresponds to (the direct pointer's),
+/// used only to infer the old version's table when there is no write record.
 pub(crate) fn switch_to(
     db: &Database,
     live_owner: Option<&Provider>,
@@ -83,7 +91,7 @@ pub(crate) fn switch_to(
     write(db, op::SWITCH, live_owner, target, Some(&target.id))
 }
 
-/// 把当前供应商重新投影到 live，不改指针。
+/// Re-project the current provider into live without changing the pointer.
 pub(crate) fn reapply(
     db: &Database,
     live_owner: Option<&Provider>,
@@ -109,8 +117,9 @@ fn write(
     )
 }
 
-/// 把 `projection` 写进 `config.toml`，和 `target` 在同一个操作里提交，并记下写的表；
-/// `projection` 为空时只落定状态、不读也不写文件。
+/// Writes `projection` into `config.toml`, committed in the same operation as `target`, and
+/// records the table written; when `projection` is empty, only settle the state without reading or
+/// writing files.
 pub(crate) fn run(
     db: &Database,
     op: &str,
@@ -121,7 +130,8 @@ pub(crate) fn run(
     run_with_edits(db, op, live_owner, projection, target, None)
 }
 
-/// 同 [`run`]，另把编辑器保存的全局改动在同一次写入里写进去（先改动，后模型表）。
+/// Same as [`run`], and additionally writes the global changes saved by the editor in the same
+/// write (changes first, then the model table).
 pub(crate) fn run_with_edits(
     db: &Database,
     op: &str,
@@ -130,7 +140,8 @@ pub(crate) fn run_with_edits(
     mut target: PendingTarget,
     edits: Option<&TomlEdits>,
 ) -> Result<OperationReport, AppError> {
-    // 先补完上一次没做完的操作：它可能改了写入记录和指针，下面要按最新的记录删表。
+    // First complete the previous unfinished operation: it may have changed the write record and
+    // pointer, and the table below must be deleted by the latest record.
     let app_write = AppWrite::begin(db, app())?;
     let patch = match projection {
         Some(projection) => {
@@ -147,7 +158,7 @@ pub(crate) fn run_with_edits(
         None => None,
     };
     let edits = edits.filter(|edits| !edits.is_empty());
-    // 先按三方比较应用编辑器的改动，再换模型表。
+    // First apply the editor's changes by three-way comparison, then swap the model table.
     let mut steps: Vec<&dyn TomlDocPatch> = Vec::new();
     if let Some(edits) = edits {
         steps.push(edits);

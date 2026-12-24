@@ -22,9 +22,12 @@ interface ToolUpgradeConfirmDialogProps {
 }
 
 /**
- * 升级前的「多处安装确认」。仅当某工具检测到 ≥2 处安装时弹出：展示命令行实际命中
- * 哪处（标「默认」= 升级目标）、各处版本，以及锚定后将执行的命令，让用户在
- * 「升级只动其中一处、其余不动」这件事上知情后再确认。单处安装不会走到这里。
+ * "多处安装确认" (Multiple installs confirmation) before upgrading. Pops up only when
+ * a tool is detected with ≥2 installs: shows which one the command line
+ * actually resolves to (marked "默认" (default) = upgrade target), the version of
+ * each, and the command that will run after anchoring, so the user confirms
+ * knowing that "升级只动其中一处、其余不动" (the upgrade touches only one of them and leaves
+ * the others). Single installs never get here.
  */
 export function ToolUpgradeConfirmDialog({
   isOpen,
@@ -36,7 +39,8 @@ export function ToolUpgradeConfirmDialog({
   const { t } = useTranslation();
   const titleRef = useRef<HTMLHeadingElement>(null);
 
-  // 队首切换后移开操作按钮的焦点，按住 Enter/Space 不能继续处理下一项。
+  // After the head of the queue switches, move focus away from the action
+  // button, so holding Enter/Space can't go on to handle the next item.
   useEffect(() => {
     if (isOpen) titleRef.current?.focus();
   }, [isOpen, plans]);
@@ -117,7 +121,8 @@ export function ToolUpgradeConfirmDialog({
           </Button>
           <Button
             onClick={(event) => {
-              // 第二次 click 可能已经面对下一项计划，不能把双击视作两次授权。
+              // The second click may already face the next plan, so a double
+              // click must not be treated as two authorizations.
               if (event.detail <= 1) onConfirm();
             }}
           >

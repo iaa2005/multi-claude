@@ -18,14 +18,14 @@ interface SkillRestoreDialogProps {
   isLoading: boolean;
   isRestoring: boolean;
   isDeleting: boolean;
-  /** 恢复后会在这些应用启用（写在说明里，不藏） */
+  /** After restoring they will be enabled in these apps (written in the explanation, not hidden) */
   targetsLabel: string;
   onRestore: (backupId: string) => void;
   onDelete: (backup: SkillBackupEntry) => void;
   onClose: () => void;
 }
 
-/** 「从备份恢复…」：列出卸载 / 更新前留下的备份。 */
+/** "从备份恢复…" (Restore from backup…): lists the backups left before uninstall / update. */
 export function SkillRestoreDialog({
   open,
   backups,

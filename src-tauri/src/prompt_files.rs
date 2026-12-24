@@ -17,7 +17,7 @@ pub(crate) fn validate_prompt_content(app: &AppType, content: &str) -> Result<()
     Ok(())
 }
 
-/// 返回指定应用所使用的提示词文件路径。
+/// Returns the prompt file path used by the given app.
 pub fn prompt_file_path(app: &AppType) -> Result<PathBuf, AppError> {
     if matches!(app, AppType::ClaudeDesktop | AppType::ClaudeScience) {
         return Err(AppError::localized(
@@ -53,7 +53,8 @@ pub fn prompt_file_path(app: &AppType) -> Result<PathBuf, AppError> {
     Ok(base_dir.join(filename))
 }
 
-/// 把用户主目录前缀换成 `~`，给界面显示用（复制路径仍用完整路径）。
+/// Replace the user home directory prefix with `~`, for display in the UI (copying the path still
+/// uses the full path).
 pub fn display_path(path: &Path) -> String {
     display_path_with_home(path, &crate::config::get_home_dir())
 }
@@ -108,7 +109,7 @@ mod tests {
             display_path_with_home(Path::new("/opt/hermes/SOUL.md"), home),
             "/opt/hermes/SOUL.md"
         );
-        // 只认整段目录前缀，不把 /Users/meow 当成 /Users/me 下面
+        // Only match whole directory prefixes; don't treat /Users/meow as being under /Users/me
         assert_eq!(
             display_path_with_home(Path::new("/Users/meow/SOUL.md"), home),
             "/Users/meow/SOUL.md"

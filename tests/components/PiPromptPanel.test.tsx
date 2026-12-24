@@ -174,7 +174,8 @@ describe("Pi prompts page", () => {
         expect.anything(),
       ),
     );
-    // 导入的那条按内容相等就是启用中的，删不掉：不给一个一定失败的「撤销」
+    // The imported entry is active because the content is equal and can't be
+    // deleted: don't offer an "Undo" that is bound to fail
     const options = mocks.toastSuccess.mock.calls.find(
       (call) => call[0] === "prompts.toast.importedPi",
     )?.[1];

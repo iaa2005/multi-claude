@@ -45,7 +45,7 @@ import { CHECKBOX_CLASS } from "@/components/mcp/formBits";
 import { countRepoSkills } from "./RepoManagerPanel";
 import { describeRepoFailures, repoFailureKey } from "./repoFailures";
 
-/** 发现列表每行高度（h-14），虚拟化按这个算 */
+/** Height of each row in the discovery list (h-14); virtualization computes by it */
 const ROW_HEIGHT = 56;
 export type SkillsPageSource = "repos" | "skillssh";
 
@@ -61,7 +61,7 @@ const SKILLSSH_PAGE_SIZE = 20;
 const POPOVER_CLASS =
   "z-[110] rounded-panel border border-border bg-surface p-1 text-fg-1 shadow-v7-md outline-none data-[state=open]:animate-in data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=open]:fade-in-0 data-[state=closed]:zoom-out-95 data-[state=open]:zoom-in-95 data-[side=bottom]:slide-in-from-top-2 data-[side=top]:slide-in-from-bottom-2";
 
-/** 仓库的增删和停用（发现段的「仓库」弹层和仓库管理抽屉共用） */
+/** Add/delete and disable of repos (shared by the "仓库" (Repos) popover of the discovery section and the repo management drawer) */
 export function useSkillRepoActions() {
   const { t } = useTranslation();
   const { refetch: refetchDiscoverable } = useDiscoverableSkills();
@@ -92,7 +92,7 @@ export function useSkillRepoActions() {
     }
   };
 
-  /** 勾掉 = 停用：add_skill_repo 是 INSERT OR REPLACE，带 enabled=false 写回即可 */
+  /** Unticking = disable: add_skill_repo is INSERT OR REPLACE, so writing back with enabled=false is enough */
   const setRepoEnabled = async (repo: SkillRepo, enabled: boolean) => {
     try {
       await addRepoMutation.mutateAsync({ ...repo, enabled });
@@ -106,18 +106,19 @@ export function useSkillRepoActions() {
 
 interface SkillsPageProps {
   /**
-   * 「已安装 / 发现」页签（由外层渲染，两段共用一条页签行）；
-   * 传入的内容放在页签行右侧（安装到、搜索）。
+   * "已安装 / 发现" (Installed / Discover) tabs (rendered by the outer layer, both
+   * sections share one tab row); the passed content is placed on the right of
+   * the tab row (install to, search).
    */
   renderViewTabs: (trailing: React.ReactNode) => React.ReactNode;
   visibleAppIds: AppId[];
   installTargets: AppId[];
   onInstallTargetsChange: (apps: AppId[]) => void;
   installTo: InstallRunner;
-  /** 「已安装 · 3 个应用 ›」：切到已安装段并定位到那一行 */
+  /** "已安装 · 3 个应用 ›" (Installed · 3 apps ›): switch to the installed section and locate that row */
   onShowInstalled: (skillId: string) => void;
   onOpenRepoManager: () => void;
-  /** 安装后有应用没能启用：交给已安装段标 ⚠ */
+  /** Some apps failed to enable after install: handed to the installed section to mark ⚠ */
   onEnableFailures: (
     failures: Array<{ id: string; app: AppId; error: unknown }>,
   ) => void;
@@ -152,7 +153,8 @@ function formatInstalls(count: number, locale: string): string {
 }
 
 /**
- * Skills 的「发现」段：仓库 / skills.sh 两个来源，结果是行列表；显式「安装到」哪些应用。
+ * The "发现" (Discover) section of Skills: two sources, repos / skills.sh, with
+ * results as a row list; explicitly choose which apps to "安装到" (Install to).
  */
 export function SkillsPage({
   renderViewTabs,
@@ -215,7 +217,8 @@ export function SkillsPage({
     }
   }, [skillsShResult, skillsShOffset, placeholderSkillsSh]);
 
-  // 没配置任何仓库时直接看 skills.sh；仓库读出来是空的仍留在仓库，方便重试
+  // With no repos configured, go straight to skills.sh; when repos read out
+  // empty, stay on repos for easy retry
   const effectiveSource: SkillsPageSource =
     source === "repos" && !loadingRepos && repos.length === 0
       ? "skillssh"
@@ -232,7 +235,8 @@ export function SkillsPage({
     setSkillsShQuery(trimmed);
   };
 
-  // 第一页失败时 query key 没变，光把 offset 设回 0 什么都不会发生，要显式重新请求
+  // When the first page fails the query key doesn't change, so setting offset
+  // back to 0 does nothing; it must be explicitly refetched
   const retrySkillsSh = () => {
     setAccumulated([]);
     if (skillsShOffset === 0) {
@@ -242,7 +246,8 @@ export function SkillsPage({
     }
   };
 
-  // ─── 已安装 / 目录名占用 ────────────────────────────────────────────
+  // ─── Installed / directory name taken
+  // ────────────────────────────────────────────
   const installedByKey = useMemo(() => {
     const map = new Map<string, InstalledSkill>();
     for (const skill of installedSkills) {
@@ -270,7 +275,7 @@ export function SkillsPage({
       ? `${skill.repoOwner}/${skill.repoName}`
       : t("skillsPage.source.local");
 
-  // ─── 行数据 ─────────────────────────────────────────────────────────
+  // ─── Row data ─────────────────────────────────────────────────────────
   const repoRows: DiscoverRow[] = useMemo(
     () =>
       (discoverable ?? []).map((skill) => ({
@@ -338,7 +343,8 @@ export function SkillsPage({
         ].some((value) => value?.toLowerCase().includes(normalizedQuery));
       });
 
-  // 列表虚拟化：几个仓库加起来上千行，只渲染可视区域和前后各几行（每行固定 56）
+  // List virtualization: a few repos add up to over a thousand rows, so only
+  // render the visible area and a few rows before and after (each row fixed 56)
   const listScrollRef = useRef<HTMLDivElement>(null);
   const rowVirtualizer = useVirtualizer({
     count: visibleRows.length,
@@ -348,7 +354,7 @@ export function SkillsPage({
     overscan: 8,
   });
 
-  // ─── 安装 ───────────────────────────────────────────────────────────
+  // ─── Install ───────────────────────────────────────────────────────────
   const names = (apps: AppId[]) =>
     apps.map((app) => APP_DISPLAY_NAME[app]).join(t("mcpPage.listSeparator"));
 
@@ -405,7 +411,7 @@ export function SkillsPage({
     void refetchRepos();
   };
 
-  // ─── 渲染 ───────────────────────────────────────────────────────────
+  // ─── Rendering ───────────────────────────────────────────────────────────
   const installToLabel =
     installTargets.length <= 2
       ? names(installTargets)
@@ -447,7 +453,8 @@ export function SkillsPage({
         },
       ];
     } else if (repoRows.length === 0) {
-      // 后端逐仓库报告了失败：如实写哪些没读到、为什么；否则是读到了但里面没有 Skill
+      // The backend reported failures per repo: state truthfully which weren't
+      // read and why; otherwise they were read but contain no Skill
       title =
         repoFailures.length > 0
           ? t("skillsPage.discover.loadFailed")
@@ -515,7 +522,7 @@ export function SkillsPage({
 
   return (
     <div className="flex min-h-0 flex-1 flex-col">
-      {/* 页签行在外层（UnifiedSkillsPanel），这里只把右侧控件交出去 */}
+      {/* The tab row is in the outer layer (UnifiedSkillsPanel); here only the right-side controls are handed out */}
       {renderViewTabs(
         <div className="flex min-w-0 items-center gap-2">
           <InstallToPopover
@@ -552,7 +559,7 @@ export function SkillsPage({
         </div>,
       )}
 
-      {/* 页签下面一行：来源是发现里的模式（分段控件），其余是页内筛选（更轻的样式） */}
+      {/* The row below the tabs: the source is the mode within discovery (segmented control), the rest are in-page filters (lighter style) */}
       <div className="flex h-12 shrink-0 items-center gap-2 px-6">
         <SegmentedControl<SkillsPageSource>
           aria-label={t("skillsPage.discover.sourceAria")}
@@ -615,7 +622,7 @@ export function SkillsPage({
         )}
       </div>
 
-      {/* 部分仓库没读到：列表照常显示读到的，横幅如实说哪些没读到。全部没读到时由空状态说明。 */}
+      {/* Some repos weren't read: the list shows what was read as usual, and a banner says truthfully which weren't. When none were read, the empty state explains. */}
       {!isSkillsSh && repoFailures.length > 0 && repoRows.length > 0 && (
         <div className="px-6 pb-3">
           <Notice
@@ -837,7 +844,8 @@ export function SkillsPage({
   );
 }
 
-// ─── 「安装到」弹层 ──────────────────────────────────────────────────────
+// ─── "安装到" (Install to) popover
+// ──────────────────────────────────────────────────────
 function InstallToPopover({
   label,
   fullLabel,
@@ -901,7 +909,8 @@ function InstallToPopover({
                       const next = event.target.checked
                         ? [...targets, app]
                         : targets.filter((item) => item !== app);
-                      // 至少留一个：后端安装必须落到某个应用
+                      // Keep at least one: the backend install must land in
+                      // some app
                       if (next.length) onChange(next);
                     }}
                   />
@@ -917,7 +926,8 @@ function InstallToPopover({
   );
 }
 
-// ─── 「仓库」弹层：勾掉即停用 ────────────────────────────────────────────
+// ─── "仓库" (Repos) popover: untick to disable
+// ────────────────────────────────────────────
 function RepoPopover({
   repos,
   discoverable,

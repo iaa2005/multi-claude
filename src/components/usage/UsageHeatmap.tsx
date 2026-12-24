@@ -17,7 +17,7 @@ import { UsageTooltipCard } from "./UsageTooltipCard";
 
 const WEEKS = 53;
 const DAY_MS = 24 * 60 * 60 * 1000;
-/** 0 档用底色，1–4 档是 --heat-1…4（与趋势图同一色相，色阶在 index.css 按深浅色分别定） */
+/** Level 0 uses the background color, levels 1–4 are --heat-1…4 (same hue as the trend chart; the color scale is defined in index.css separately for light and dark) */
 const LEVELS = [0, 1, 2, 3, 4];
 
 type HeatMetric = "tokens" | "requests" | "cost";
@@ -39,10 +39,10 @@ interface DayCell {
   future: boolean;
 }
 
-/** 一段 53 周：最新一段右端是今天，更早的段首尾相接往前排 */
+/** 53 weeks per section: the right end of the newest section is today, and earlier sections are laid end to end going back */
 interface SpanGrid {
   start: Date;
-  /** 这段的最后一天（最新一段是今天） */
+  /** The last day of this section (today for the newest section) */
   end: Date;
   weeks: DayCell[][];
   monthLabels: (number | null)[];
@@ -51,7 +51,7 @@ interface SpanGrid {
 
 interface HoverState {
   cell: DayCell;
-  /** 相对热力图卡片的格子顶部中点 */
+  /** Top center of the cell relative to the heatmap card */
   x: number;
   y: number;
 }
@@ -64,12 +64,12 @@ function dayKey(date: Date): string {
   return `${date.getFullYear()}-${date.getMonth() + 1}-${date.getDate()}`;
 }
 
-/** 周一为一周第一天：0 = 周一 … 6 = 周日 */
+/** Monday is the first day of the week: 0 = Monday … 6 = Sunday */
 function weekdayIndex(date: Date): number {
   return (date.getDay() + 6) % 7;
 }
 
-/** 两个本地日期相差的天数（按 UTC 日历算，不受夏令时影响） */
+/** Number of days between two local dates (computed on the UTC calendar, unaffected by daylight saving time) */
 function daysBetween(from: Date, to: Date): number {
   return Math.round(
     (Date.UTC(to.getFullYear(), to.getMonth(), to.getDate()) -
@@ -83,15 +83,16 @@ function addDays(date: Date, days: number): Date {
 }
 
 /**
- * 第 index 段的起点（周一）：第 0 段是往前 52 周那一周的周一，凑满 53 列、右端是本周；
- * 再往前每段 53 周，首尾相接。
+ * Start (Monday) of section index: section 0 is the Monday of the week 52 weeks
+ * back, making up 53 columns with the current week at the right end; further
+ * back, each section is 53 weeks, laid end to end.
  */
 function spanStart(today: Date, index: number): Date {
   const thisMonday = addDays(today, -weekdayIndex(today));
   return addDays(thisMonday, -((WEEKS - 1) * 7 + index * WEEKS * 7));
 }
 
-/** 一共几段：最早有记录的那天落在哪一段；没有记录或在第 0 段里时只有 1 段 */
+/** Number of sections: which section the earliest recorded day falls into; only 1 when there is no record or it is within section 0 */
 function spanCountFor(
   firstDate: string | null | undefined,
   today: Date,
@@ -118,7 +119,7 @@ function metricValue(stat: UsageTrendStatLike, metric: HeatMetric): number {
   );
 }
 
-/** 按非零天的四分位分档，避免个别高峰日把其余格子都压成最浅 */
+/** Bucket by the quartiles of non-zero days, to avoid a few peak days pushing all other cells to the lightest shade */
 function buildThresholds(values: number[]): number[] {
   const sorted = values.filter((v) => v > 0).sort((a, b) => a - b);
   if (sorted.length === 0) return [Infinity, Infinity, Infinity];
@@ -144,8 +145,10 @@ function cellStyle(level: number) {
 }
 
 /**
- * 从最早一段的起点到现在的按天数据。先查最早日期算出要几段，再查趋势；
- * 起点按周取整，同一周内查询键不变。
+ * Daily data from the start of the earliest section until now. First query the
+ * earliest date to work out how many sections are needed, then query the trend;
+ * the start is rounded to the week, so the query key stays the same within a
+ * week.
  */
 function useAllSpansDailyTrends(
   filters: { appType?: string; providerName?: string; model?: string },
@@ -181,7 +184,7 @@ function useAllSpansDailyTrends(
   };
 }
 
-/** 把后端按天的数据铺成一段 53 周 × 7 天的格子（周一开头，未来的日子标记出来）。 */
+/** Lay the backend's daily data out into a section of 53 weeks × 7 days of cells (starting on Monday, with future days marked). */
 function buildSpan(
   index: number,
   byDay: Map<string, UsageTrendStatLike>,
@@ -214,7 +217,8 @@ function buildSpan(
     weeks.push(column);
   }
 
-  // 月份标签：某一列包含当月 1 号（或第一列）时标出月份
+  // Month label: mark the month when a column contains the 1st of the month (or
+  // for the first column)
   const monthLabels = weeks.map((column, w) => {
     if (w === 0) return column[0].date.getMonth() + 1;
     const first = column.find((cell) => cell.date.getDate() === 1);
@@ -234,7 +238,9 @@ export function UsageHeatmap({
   const [metric, setMetric] = useState<HeatMetric>("tokens");
   const sectionRef = useRef<HTMLElement>(null);
   const [hover, setHover] = useState<HoverState | null>(null);
-  // 默认只画最近 53 周，点「显示更多」才把更早的段全部展开；不记住，每次进来都是收起
+  // Only the latest 53 weeks are drawn by default, and clicking 「显示更多」 (Show
+  // more) expands all earlier sections; this is not remembered, so it is
+  // collapsed every time you enter
   const [showEarlier, setShowEarlier] = useState(false);
 
   const showTooltip = (cell: DayCell, target: HTMLElement) => {
@@ -262,11 +268,12 @@ export function UsageHeatmap({
       byDay.set(dayKey(new Date(stat.date)), stat);
     }
     const today = startOfDay(new Date());
-    // 最新的一段在上
+    // The newest section is on top
     const spans = Array.from({ length: spanCount }, (_, index) =>
       buildSpan(index, byDay, metric, today),
     );
-    // 深浅按所有段一起分档，上下几段才能直接比
+    // Shades are bucketed across all sections together, so that upper and lower
+    // sections can be compared directly
     const days = spans
       .flatMap((span) => span.weeks.flat())
       .filter((cell) => !cell.future);
@@ -285,7 +292,7 @@ export function UsageHeatmap({
     });
 
   const weekdayLabels = useMemo(() => {
-    // 2024-01-01 是周一
+    // 2024-01-01 is a Monday
     return Array.from({ length: 7 }, (_, d) =>
       new Date(2024, 0, 1 + d).toLocaleDateString(locale, {
         weekday: "short",
@@ -407,7 +414,8 @@ export function UsageHeatmap({
           style={{
             left: hover.x,
             top: hover.y - 8,
-            // 靠近左右边缘时往里收，别被卡片裁掉
+            // Pull it inward near the left and right edges so the card does not
+            // clip it
             transform: `translate(${
               hover.x < 110
                 ? "-15%"

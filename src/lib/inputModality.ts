@@ -1,8 +1,11 @@
 /**
- * 记录用户最近用的是键盘还是指针：按 Tab / 方向键等「移动焦点」的键时给 <html> 加 data-keyboard
- * （Enter、空格、Esc 不算：在输入框里打字、回车不该让之后的点击带上焦点框），
- * 鼠标 / 触摸按下时去掉。index.css 只在 data-keyboard 下画焦点框，
- * 鼠标点按钮、页签不会留下一圈主题色描边（WebView 有时会对点击也触发 :focus-visible）。
+ * Records whether the user last used the keyboard or the pointer: add
+ * data-keyboard to <html> when a "focus moving" key such as Tab / arrow keys is
+ * pressed (Enter, space and Esc do not count: typing and pressing Enter in an
+ * input should not give later clicks a focus ring), and remove it on mouse /
+ * touch press. index.css draws focus rings only under data-keyboard, so
+ * clicking buttons and tabs with the mouse does not leave a theme color outline
+ * (WebView sometimes triggers :focus-visible on clicks too).
  */
 const NAVIGATION_KEYS = new Set([
   "Tab",
@@ -35,7 +38,7 @@ export function initializeInputModality() {
   );
 }
 
-/** 最近一次操作是不是键盘（按过导航键、之后没再点鼠标） */
+/** Whether the latest operation was keyboard (a navigation key was pressed and the mouse not clicked since) */
 export function isKeyboardModality() {
   return document.documentElement.hasAttribute("data-keyboard");
 }

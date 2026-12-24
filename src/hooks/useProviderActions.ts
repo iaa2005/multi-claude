@@ -47,7 +47,7 @@ export function useProviderActions(
   const deleteProviderMutation = useDeleteProviderMutation(activeApp);
   const switchProviderMutation = useSwitchProviderMutation(activeApp);
 
-  // Claude 插件同步逻辑
+  // Claude plugin sync logic
   const syncClaudePlugin = useCallback(
     async (provider: Provider) => {
       if (activeApp !== "claude") return;
@@ -61,7 +61,7 @@ export function useProviderActions(
         const isOfficial = provider.category === "official";
         await settingsApi.applyClaudePluginConfig({ official: isOfficial });
 
-        // 静默执行，不显示成功通知
+        // Run silently, without a success notification
       } catch (error) {
         const detail =
           extractErrorMessage(error) ||
@@ -74,7 +74,7 @@ export function useProviderActions(
     [activeApp, t],
   );
 
-  // 添加供应商
+  // Add provider
   const addProvider = useCallback(
     async (
       provider: Omit<Provider, "id"> & {
@@ -138,7 +138,7 @@ export function useProviderActions(
     [addProviderMutation, activeApp, queryClient, t],
   );
 
-  // 更新供应商
+  // Update provider
   const updateProvider = useCallback(
     async (
       provider: Provider,
@@ -151,7 +151,7 @@ export function useProviderActions(
         editorSave,
       });
 
-      // 更新托盘菜单（失败不影响主操作）
+      // Update the tray menu (failure doesn't affect the main operation)
       try {
         await providersApi.updateTrayMenu();
       } catch (trayError) {
@@ -164,12 +164,16 @@ export function useProviderActions(
     [updateProviderMutation],
   );
 
-  // 切换供应商
+  // Switch provider
   const switchProvider = useCallback(
     async (provider: Provider, options?: { acknowledgedRouting?: boolean }) => {
-      // Claude Desktop 切到模型映射卡时，后端会自动拉起路由服务，不用提醒；
-      // 其余应用必须开启当前应用的 takeover（只看全局进程会漏判别的应用已接管的情况）。
-      // 确认框 F 里选了「仍然直连切换」的不再重复提醒。
+      // When Claude Desktop switches to a model-mapping card, the backend
+      // brings up the routing service automatically, so no reminder is needed;
+      // other apps must have takeover enabled for the current app (looking only
+      // at the global process would miss the case where another app has already
+      // taken over).
+      // Don't remind again if "仍然直连切换" (switch directly anyway) was chosen in
+      // confirmation dialog F.
       const routingReady =
         activeApp === "claude-desktop" ||
         isProxyTakeover === true ||
@@ -249,7 +253,7 @@ export function useProviderActions(
           }
         }
 
-        // 若已弹过 proxyRequired 警告则不再弹 success
+        // If the proxyRequired warning was already shown, don't show success
         if (!proxyRequiredReason) {
           let messageKey = "notifications.switchSuccess";
           let defaultMessage = "切换成功！";
@@ -284,13 +288,13 @@ export function useProviderActions(
           });
         }
       } catch {
-        // 错误提示由 mutation 处理
+        // Error messages are handled by the mutation
       }
     },
     [switchProviderMutation, syncClaudePlugin, activeApp, isProxyTakeover, t],
   );
 
-  // 删除供应商
+  // Delete provider
   const deleteProvider = useCallback(
     async (id: string) => {
       await deleteProviderMutation.mutateAsync(id);
@@ -298,7 +302,7 @@ export function useProviderActions(
     [deleteProviderMutation],
   );
 
-  // 保存用量脚本
+  // Save usage script
   const saveUsageScript = useCallback(
     async (provider: Provider, script: UsageScript) => {
       try {
@@ -318,8 +322,9 @@ export function useProviderActions(
         await queryClient.invalidateQueries({
           queryKey: ["providers", activeApp],
         });
-        // 🔧 保存用量脚本后，也应该失效该 provider 的用量查询缓存
-        // 这样主页列表会使用新配置重新查询，而不是使用测试时的缓存
+        // 🔧 After saving a usage script, the provider's usage query cache
+        // should be invalidated too, so the main list re-queries with the new
+        // config instead of using the cache from testing
         await queryClient.invalidateQueries({
           queryKey: usageKeys.script(provider.id, activeApp),
         });

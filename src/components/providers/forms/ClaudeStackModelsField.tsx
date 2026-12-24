@@ -20,7 +20,7 @@ import {
   stripClaudeOneMMarker,
 } from "./hooks/useModelState";
 
-/** 表单里的一行：多一个只在前端用的行 id，删行时输入框不串位。 */
+/** One row in the form: an extra frontend-only row id, so inputs do not shift when a row is deleted. */
 export type ClaudeStackModelRow = ClaudeStackModel & { rowId: string };
 
 let nextRowId = 0;
@@ -33,8 +33,10 @@ export function createClaudeStackModelRow(
 }
 
 /**
- * 存进 `meta.stackModels` 的样子：去掉空行，模型名里写的 `[1M]` 换成 `oneM`，同名的合并
- * （有一处是 1M 就按 1M，显示名和窗口取第一个填了的）。填了窗口时 `oneM` 由窗口决定。
+ * The shape saved into `meta.stackModels`: remove empty rows, turn `[1M]`
+ * written in model names into `oneM`, merge same names (1M if any is 1M, taking
+ * the first filled display name and window). When a window is filled, `oneM` is
+ * decided by the window.
  */
 export function normalizeClaudeStackModels(
   rows: ClaudeStackModel[],
@@ -74,7 +76,7 @@ export function normalizeClaudeStackModels(
   return result;
 }
 
-/** 模型映射里的字段：`ANTHROPIC_MODEL` 和各档，按后端 `mode::stack::mapped_models` 的顺序。 */
+/** Fields in the model mapping: `ANTHROPIC_MODEL` and each tier, in the order of the backend `mode::stack::mapped_models`. */
 const MAPPED_MODEL_FIELDS: Array<[string, string | null]> = [
   ["ANTHROPIC_MODEL", null],
   ["ANTHROPIC_DEFAULT_OPUS_MODEL", "ANTHROPIC_DEFAULT_OPUS_MODEL_NAME"],
@@ -84,8 +86,10 @@ const MAPPED_MODEL_FIELDS: Array<[string, string | null]> = [
 ];
 
 /**
- * 没配列表时后端发布的模型（和 `mode::stack::mapped_models` 一致）：模型映射里的主模型和
- * 各档，按去掉 1M 标记后的名字去重，有一处带标记就按 1M，显示名取对应档位的。
+ * Models the backend publishes when no list is configured (consistent with
+ * `mode::stack::mapped_models`): the main model and each tier in the model
+ * mapping, deduplicated by name after removing the 1M mark, 1M if any has the
+ * mark, with the display name of the corresponding tier.
  */
 export function claudeStackModelsFromEnv(
   env: Record<string, unknown> | undefined,
@@ -106,17 +110,18 @@ export function claudeStackModelsFromEnv(
 interface ClaudeStackModelsFieldProps {
   rows: ClaudeStackModelRow[];
   onRowsChange: (rows: ClaudeStackModelRow[]) => void;
-  /** 从上游取到的模型：批量勾选和每行的下拉都用它。 */
+  /** Models fetched from upstream: used by batch checking and each row's dropdown. */
   fetchedModels: FetchedModel[];
   onFetchModels: () => void;
   isFetchingModels: boolean;
-  /** 供应商地址：选择弹窗按它查各模型的窗口等参数。 */
+  /** Provider address: the selection popup queries each model's window and other parameters by it. */
   baseUrl?: string;
 }
 
 /**
- * Stack 模式下这家发布到 Claude Code 模型选择器里的模型。第一个是这家的默认模型：这家被
- * 设为默认时，Claude Code 启动、后台任务和子代理别名都用它。
+ * Models this provider publishes to the Claude Code model picker in Stack mode.
+ * The first is this provider's default model: when it is set as default, Claude
+ * Code startup, background tasks and subagent aliases use it.
  */
 export function ClaudeStackModelsField({
   rows,

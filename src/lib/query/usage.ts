@@ -165,7 +165,7 @@ export const usageKeys = {
     [...usageKeys.all, providerId, appType] as const,
 };
 
-/** 把 UI 侧的 "all" 哨兵归一成 undefined（后端语义：不过滤）。 */
+/** Normalize the UI-side "all" sentinel to undefined (backend semantics: no filtering). */
 function normalizeScopeFilters(filters?: UsageScopeFilters): UsageScopeFilters {
   return {
     appType: filters?.appType === "all" ? undefined : filters?.appType,
@@ -174,9 +174,10 @@ function normalizeScopeFilters(filters?: UsageScopeFilters): UsageScopeFilters {
   };
 }
 
-// Hooks
-// 统计类查询都带 keepPreviousData：换筛选、时间范围、翻页时先留着上一份数据，
-// 新数据到了再换，不让指标闪成「…」、请求日志表塌成骨架。
+// Hooks. All statistics queries carry keepPreviousData: when changing filters,
+// time range or page, keep the previous data first and swap when new data
+// arrives, so metrics do not flash into "…" and the request log table does not
+// collapse into a skeleton.
 export function useUsageSummary(
   range: UsageRangeSelection,
   filters?: UsageScopeFilters,
@@ -266,7 +267,7 @@ export function useUsageTrends(
   });
 }
 
-/** 最早有用量记录的日期，「全部」的按年热力图据此决定从哪一年画起 */
+/** Date of the earliest usage record; the yearly heatmap of "All" uses it to decide from which year to draw */
 export function useUsageFirstDate(
   filters?: UsageScopeFilters,
   options?: UsageQueryOptions,
@@ -371,7 +372,7 @@ export function useRequestLogs({
       return usageApi.getRequestLogs(effectiveFilters, page, pageSize);
     },
     placeholderData: keepPreviousData,
-    refetchInterval: options?.refetchInterval ?? DEFAULT_REFETCH_INTERVAL_MS, // 每30秒自动刷新
+    refetchInterval: options?.refetchInterval ?? DEFAULT_REFETCH_INTERVAL_MS, // Auto refresh every 30 seconds
     refetchIntervalInBackground: options?.refetchIntervalInBackground ?? false,
   });
 }
@@ -385,8 +386,9 @@ export function useRequestDetail(requestId: string) {
 }
 
 /**
- * 会话日志扫描（后台定时或手动同步）最近一次完成的时间（毫秒）。
- * 默认 30 秒查询一次；用量页由统一刷新流程在扫描结束后失效重取。
+ * Time (milliseconds) of the latest completed session log scan (background
+ * timer or manual sync). Queried every 30 seconds by default; the usage page's
+ * unified refresh flow invalidates and refetches it after a scan ends.
  */
 export function useSessionUsageLastSync(options?: UsageQueryOptions) {
   return useQuery({
@@ -397,7 +399,7 @@ export function useSessionUsageLastSync(options?: UsageQueryOptions) {
   });
 }
 
-/** 单个会话的用量汇总（会话阅读页头部），只数会话日志导入的行。 */
+/** Usage summary of a single session (header of the session reading page), counting only rows imported from session logs. */
 export function useSessionUsageSummary(appType: string, sessionId: string) {
   return useQuery({
     queryKey: usageKeys.session(appType, sessionId),

@@ -76,11 +76,14 @@ impl Database {
             return Ok(0);
         }
 
-        // 剪枝是不可逆的：明细一旦汇总删除，0 成本行就永远失去按 pricing_model
-        // 补价重算的机会（启动序列里 seed 定价先于 rollup、但启动回填在 rollup
-        // 之后；周期任务同理）。所以剪枝前先尽力回填一次。失败仅告警不阻断——
-        // 否则一行损坏的定价数据会永久卡死日志清理。
-        // 注意必须在 SAVEPOINT 之外调用：回填内部自己开顶层事务。
+        // Pruning is irreversible: once detail rows are rolled up and deleted, rows with 0 cost
+        // permanently lose the chance to be recalculated with pricing filled in by pricing_model
+        // (in the startup sequence, seeding the prices comes before the rollup, but the startup
+        // backfill comes after the rollup; the same applies to periodic tasks). So try a backfill
+        // once before pruning. A failure only warns and does not block, otherwise a single
+        // corrupted pricing record would jam log cleanup forever.
+        // Note that it must be called outside the SAVEPOINT: the backfill opens its own top-level
+        // transaction internally.
         if let Err(e) = Self::backfill_missing_usage_costs_on_conn(&conn, None) {
             log::warn!("Pre-prune cost backfill failed, pruning anyway: {e}");
         }
@@ -99,8 +102,9 @@ impl Database {
                     log::info!(
                         "Rolled up and pruned {deleted} proxy_request_logs (retain={retain_days}d)"
                     );
-                    // 归档触发了表结构变化，前端 30 天前的统计可能跟着变，
-                    // 通知一次让 UsageDashboard 重拉数据
+                    // Archiving changes the table structure, and the frontend's statistics from
+                    // 30 days ago may change with it, so notify once to make UsageDashboard fetch
+                    // the data again
                     crate::usage_events::notify_log_recorded();
                 }
                 Ok(deleted)
@@ -118,9 +122,10 @@ impl Database {
         let effective_filter = effective_usage_log_filter("l");
         let fresh_detail_input = fresh_input_sql("l");
         let fresh_old_input = fresh_input_sql("old");
-        // request_model 维度保留路由接管的「客户端别名 → 真实模型」映射，
-        // pricing_model 维度保留写入时的计价基准（request 计价模式下与 model 分叉）；
-        // 明细行的这两列可能为 NULL（历史/手工数据），归一为 ''。
+        // The request_model dimension preserves the "client alias -> real model" mapping of
+        // routing takeover, and the pricing_model dimension preserves the pricing basis at write
+        // time (it diverges from model in request pricing mode); these two columns may be NULL in
+        // detail rows (historical/manual data), which is normalized to ''.
         let aggregation_sql = format!(
             "INSERT OR REPLACE INTO usage_daily_rollups
                 (date, app_type, provider_id, model, request_model, pricing_model,
@@ -386,8 +391,9 @@ mod tests {
 
         {
             let conn = crate::database::lock_conn!(db.conn);
-            // 路由接管行：model 是真实上游模型，request_model 是客户端别名。
-            // 同 model 下两个不同别名必须各自成行，prune 后映射关系仍可审计。
+            // Routing takeover rows: model is the real upstream model and request_model is the
+            // client alias. Two different aliases under the same model must each form their own
+            // row, so the mapping can still be audited after prune.
             for (i, request_model) in [
                 ("a", "claude-sonnet-4-6"),
                 ("b", "claude-sonnet-4-6"),
@@ -436,7 +442,8 @@ mod tests {
 
         {
             let conn = crate::database::lock_conn!(db.conn);
-            // request 计价模式下 pricing_model 与 model 分叉，必须各自成行
+            // In request pricing mode pricing_model diverges from model, so they must each form
+            // their own row
             conn.execute(
                 "INSERT INTO proxy_request_logs (
                     request_id, provider_id, app_type, model, request_model, pricing_model,
@@ -485,8 +492,9 @@ mod tests {
 
         {
             let conn = crate::database::lock_conn!(db.conn);
-            // >30 天的 0 成本行：pricing_model（gpt-5.5）在 seed 定价表中有价。
-            // 剪枝是不可逆的，rollup 必须先回填再汇总，否则按 0 永久入账。
+            // 0-cost row older than 30 days: pricing_model (gpt-5.5) has a price in the seeded
+            // pricing table. Pruning is irreversible, so the rollup must backfill before
+            // aggregating, otherwise it is recorded as 0 permanently.
             conn.execute(
                 "INSERT INTO proxy_request_logs (
                     request_id, provider_id, app_type, model, request_model, pricing_model,
@@ -508,7 +516,7 @@ mod tests {
             [],
             |row| row.get(0),
         )?;
-        // gpt-5.5 input $5/M × 1M tokens，回填后再汇总
+        // gpt-5.5 input $5/M × 1M tokens, aggregated after the backfill
         assert!(
             (total_cost - 5.0).abs() < 1e-6,
             "expected backfilled cost 5.0, got {total_cost}"

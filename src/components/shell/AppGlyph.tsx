@@ -4,7 +4,7 @@ import type { AppId } from "@/lib/api";
 import { ProviderIcon } from "@/components/ProviderIcon";
 import { cn } from "@/lib/utils";
 
-/** 应用名：品牌名不翻译，四种语言都写原文。 */
+/** App name: brand names aren't translated; all four languages write the original. */
 export const APP_DISPLAY_NAME: Record<AppId, string> = {
   claude: "Claude Code",
   "claude-desktop": "Claude Desktop",
@@ -38,7 +38,7 @@ type BadgeIcon = ComponentType<{
   strokeWidth?: number | string;
 }>;
 
-/** DNA（dna-line-duotone），Claude Science 的角标，接口和 lucide 图标一致。 */
+/** DNA (dna-line-duotone), the badge of Claude Science, with an interface consistent with lucide icons. */
 function DnaIcon({
   className,
   strokeWidth = 1.5,
@@ -66,7 +66,8 @@ function DnaIcon({
   );
 }
 
-// Claude Code、Desktop、Science 用同一个图标，靠右下角的小角标区分终端、桌面与科研
+// Claude Code, Desktop and Science use the same icon, distinguished by a small
+// badge in the bottom right corner for terminal, desktop and research
 const APP_BADGE_ICON: Partial<Record<AppId, BadgeIcon>> = {
   claude: Terminal,
   "claude-desktop": Monitor,
@@ -75,14 +76,14 @@ const APP_BADGE_ICON: Partial<Record<AppId, BadgeIcon>> = {
 
 interface AppGlyphProps {
   app: AppId;
-  /** 图标边长：侧栏 16，页头 20 */
+  /** Icon side length: 16 in the sidebar, 20 in the header */
   size?: number;
-  /** 角标底色要和所在的行一致，否则看起来像缺了一块 */
+  /** The badge background must match the row it is in, otherwise it looks like a piece is missing */
   badgeClassName?: string;
   className?: string;
 }
 
-/** 应用图标 + 角标（装饰性，名称由旁边的文字或按钮的 aria-label 提供）。 */
+/** App icon + badge (decorative; the name is provided by the adjacent text or the button's aria-label). */
 export function AppGlyph({
   app,
   size = 16,

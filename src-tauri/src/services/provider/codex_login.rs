@@ -1,18 +1,23 @@
-//! 切换时 Codex 的 `auth.json` 怎么办。
+//! What to do with Codex's `auth.json` when switching.
 //!
-//! `auth.json` 只留给官方登录：第三方的 Key 写在 `config.toml` 的路由表里。切换时它有
-//! 四种去向（不动、整份写、删掉、换成托管账号的登录），由 [`plan`] 按目标供应商、live
-//! 里现在的登录和保留登录开关算出来，是个纯函数。
+//! `auth.json` is kept only for the official login: third-party Keys are written in the route
+//! table of `config.toml`. When switching there are four outcomes (leave it, write it whole,
+//! delete it, replace with a managed account's login), computed by [`plan`] from the target
+//! provider, the current login in live and the keep-login switch; it is a pure function.
 //!
-//! **登录暂存。**保留登录开关关闭时，切到第三方要删掉 `auth.json`（兼容期维持 v3.20.1
-//! 的行为），切回官方卡时再还回去。以前靠切走时把 live 回填进官方卡的行，现在不回填：
-//! 回填会让 token 随云同步走，而且行里的快照不会跟着 Codex CLI 轮换，过几天就作废。
-//! 改为把 MultiClaude 删掉或覆盖掉的那份原生登录存在这台设备上
-//! （`~/.cc-switch/codex-login-stash.json`，0600，不同步），切回官方卡时原样还回去。
-//! 托管账号的登录在账号管理器里，不进暂存。
+//! **Login stash.** When the keep-login switch is off, switching to a third party must delete
+//!  `auth.json` (during the compatibility period, keep the v3.20.1 behavior) and give it back when
+//!  switching back to the official card. This used to be done by backfilling live into the
+//!  official card's row on switching away; now there is no backfill: backfill would make the token
+//!  travel with cloud sync, and the snapshot in the row does not follow Codex CLI rotation and
+//!  becomes invalid after a few days. Instead, the native login that MultiClaude deletes or
+//!  overwrites is stored on this device (`~/.cc-switch/codex-login-stash.json`, 0600, not synced)
+//!  and given back as is when switching back to the official card. The managed account's login is
+//!  in the account manager and does not go into the stash.
 //!
-//! 官方卡的行里存着的 OAuth 登录（旧版回填进去的）只在暂存文件第一次建立时读一次，
-//! 作为暂存的初始内容；之后以暂存为准，行里的快照不再使用。
+//! The OAuth login stored in the official card's row (backfilled by old versions) is read only
+//! once, when the stash file is first created, as the initial content of the stash; after that the
+//! stash takes precedence and the snapshot in the row is no longer used.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -27,26 +32,30 @@ use crate::codex_config::{
 
 pub(crate) const STASH_FILENAME: &str = "codex-login-stash.json";
 
-/// 暂存文件的格式版本。1：按用户加 workspace 认人（4.0.7）；没有这个字段的是更早写的。
+/// Format version of the stash file. 1: identifies by user plus workspace (4.0.7); files without
+/// this field were written earlier.
 const STASH_VERSION: u32 = 1;
 
-/// 这台设备上暂存的原生登录，按身份存。
+/// Native logins stashed on this device, stored by identity.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub(crate) struct LoginStash {
     #[serde(default)]
     pub logins: BTreeMap<String, Value>,
-    /// 最近一次暂存的是谁：切回没有自己登录的官方卡（行里 `auth` 为空）时还它。
+    /// Who was stashed most recently: given back when switching back to an official card with no
+    /// login of its own (row `auth` empty).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub last: Option<String>,
     #[serde(default)]
     pub version: u32,
-    /// 暂存文件已经存在。为 `false` 时内容是刚从官方行里的快照初始化出来的，要写一次。
+    /// The stash file already exists. When `false` the content was just initialized from the
+    /// snapshot in the official row and must be written once.
     #[serde(skip)]
     pub initialized: bool,
 }
 
 impl LoginStash {
-    /// 暂存文件还不存在：用官方卡行里存着的 OAuth 登录初始化（旧版回填进去的）。
+    /// The stash file does not exist yet: initialize it with the OAuth login stored in the
+    /// official card's row (backfilled by old versions).
     pub fn seeded_from_rows<'a>(row_auths: impl IntoIterator<Item = &'a Value>) -> Self {
         let mut stash = Self {
             version: STASH_VERSION,
@@ -60,7 +69,8 @@ impl LoginStash {
         stash
     }
 
-    /// 读到的暂存文件：更早的版本先升级（见 [`Self::upgraded`]），升级过的要写一次。
+    /// The stash file that was read: older versions are upgraded first (see [`Self::upgraded`]),
+    /// and an upgraded one must be written once.
     pub fn loaded<'a>(
         self,
         row_auths: impl IntoIterator<Item = &'a Value>,
@@ -75,10 +85,12 @@ impl LoginStash {
         self.upgraded(row_auths, live)
     }
 
-    /// 4.0.7 以前只按用户认人：key 没有 workspace，同一个人的几个 workspace 只留下一份，
-    /// 其余的只剩官方卡行里的快照。按现在的 [`identity`] 重算 key，再从行里补回这些
-    /// workspace——只补暂存里或 live 里还有这个人的（他别的 workspace 还在用）。两处都没有
-    /// 说明是在 Codex 里登出了，不补：登出不复活。
+    /// Before 4.0.7 identification was by user only: the key had no workspace, so only one of
+    /// several workspaces of the same person was kept, the others surviving only as snapshots in
+    /// official card rows. Recompute the keys with the current [`identity`], then restore these
+    /// workspaces from the rows: only those whose person is still in the stash or in live (another
+    /// of his workspaces is still in use). If neither has him, it means he logged out in Codex, so
+    /// do not restore: logout does not come back to life.
     fn upgraded<'a>(
         self,
         row_auths: impl IntoIterator<Item = &'a Value>,
@@ -134,8 +146,9 @@ impl LoginStash {
     }
 }
 
-/// 登录的身份：id_token 里的用户加 ChatGPT workspace，缺一个就用另一个；API Key 登录共用
-/// 一个位置。同一个人的 Plus 和 Team 是两个登录（codex-rs `same_owner` 也按用户加 workspace 认）。
+/// Identity of a login: the user in id_token plus the ChatGPT workspace, using the other if one is
+/// missing; API Key logins share one slot. The Plus and Team of the same person are two logins
+/// (codex-rs `same_owner` also identifies by user plus workspace).
 fn identity(auth: &Value) -> String {
     let user = extract_codex_auth_user_identity(auth);
     let account = auth
@@ -152,14 +165,15 @@ fn identity(auth: &Value) -> String {
     }
 }
 
-/// 行里存的是 OAuth 登录（不是 API Key）时，它的身份。
+/// The identity when the row stores an OAuth login (not an API Key).
 fn oauth_identity(auth: &Value) -> Option<String> {
     codex_auth_has_credential_login_material(auth).then(|| identity(auth))
 }
 
-/// 官方卡要 `auth.json` 里是谁：行里 OAuth 登录的身份，或 API Key 的摘要；行里没存登录
-/// （跟随 Codex 当前的登录）时为空。算进代理契约：两张官方卡要的账号不同，契约就不同，
-/// 代理模式下换路由才会像直连一样换登录。
+/// Who the official card wants in `auth.json`: the identity of the OAuth login in the row, or the
+/// digest of the API Key; empty when the row stores no login (follows Codex's current login). It
+/// is part of the proxy contract: two official cards wanting different accounts have different
+/// contracts, so changing route in proxy mode switches the login just as direct mode does.
 pub(crate) fn official_login_requirement(row_auth: &Value) -> Option<String> {
     if is_api_key_credential(row_auth) {
         return extract_codex_auth_api_key(row_auth)
@@ -169,41 +183,46 @@ pub(crate) fn official_login_requirement(row_auth: &Value) -> Option<String> {
     oauth_identity(row_auth)
 }
 
-/// 官方卡的行里存的是 API Key（直连 OpenAI API）：静态凭据，不会过期，照写。
+/// The official card's row stores an API Key (direct OpenAI API): a static credential that does
+/// not expire, written as is.
 fn is_api_key_credential(auth: &Value) -> bool {
     extract_codex_auth_api_key(auth).is_some() && !codex_auth_has_credential_login_material(auth)
 }
 
-/// 旧版切到第三方时写进 `auth.json` 的 Key（只有 `OPENAI_API_KEY`，而且就是某个第三方
-/// 供应商的 Key）。能证明是 MultiClaude 写的才算残留；用户自己 `codex login --api-key`
-/// 登录的 Key 不算。
+/// The Key old versions wrote into `auth.json` when switching to a third party (only
+/// `OPENAI_API_KEY`, and it is exactly some third-party provider's Key). It counts as a leftover
+/// only if it can be proven MultiClaude wrote it; a Key the user logged in with through `codex
+/// login --api-key` does not count.
 fn is_residue(auth: &Value, third_party_keys: &[String]) -> bool {
     codex_live_auth_is_stale_third_party_residue(auth)
         && extract_codex_auth_api_key(auth).is_some_and(|key| third_party_keys.contains(&key))
 }
 
-/// 目标供应商对 `auth.json` 的要求。
+/// What the target provider requires of `auth.json`.
 #[derive(Debug, Clone, Copy)]
 pub(crate) enum AuthTarget<'a> {
-    /// 直连的第三方：保留登录开关关闭时删掉 `auth.json`。
+    /// Direct third party: delete `auth.json` when the keep-login switch is off.
     ThirdParty { preserve: bool },
-    /// 代理的第三方路由：不动用户的原生登录（请求凭据由代理注入）。
+    /// Proxy third-party route: do not touch the user's native login (request credentials are
+    /// injected by the proxy).
     ProxyThirdParty,
-    /// 没绑托管账号的官方卡（直连，或代理的官方路由）。
+    /// Official card with no bound managed account (direct, or the proxy's official route).
     Official { row_auth: &'a Value },
-    /// 托管账号：整份写它的登录。
+    /// Managed account: write its login whole.
     Managed { auth: &'a Value },
 }
 
 pub(crate) struct AuthInput<'a> {
-    /// live 的 `auth.json`（文件不存在为 `None`，解析不了的按非对象处理）。
+    /// Live's `auth.json` (`None` if the file does not exist; unparseable is treated as
+    /// non-object).
     pub live: Option<&'a Value>,
-    /// live 里是某个托管账号的登录（切走时要清掉，不进暂存）。
+    /// Live holds some managed account's login (must be cleared on switching away, not stashed).
     pub live_is_managed: bool,
-    /// 第三方供应商行里的 Key，用来认出旧版留下的残留。
+    /// Keys in third-party provider rows, used to recognize leftovers from old versions.
     pub third_party_keys: &'a [String],
-    /// 切走的是没绑托管账号的官方卡（它的行 `auth`）：live 里没有登录，说明用户在
-    /// Codex 里登出了，暂存里对应的登录也作废，免得切回来又登上。
+    /// The card switched away from is an official card with no bound managed account (its row
+    /// `auth`): no login in live means the user logged out in Codex, so the corresponding login in
+    /// the stash is invalidated too, so that switching back does not log in again.
     pub leaving_official: Option<&'a Value>,
     pub target: AuthTarget<'a>,
     pub stash: LoginStash,
@@ -211,12 +230,13 @@ pub(crate) struct AuthInput<'a> {
 
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct AuthPlan {
-    /// `None` 不动；`Some(None)` 删掉；`Some(Some(v))` 整份写 `v`。
+    /// `None` leave it; `Some(None)` delete; `Some(Some(v))` write `v` whole.
     pub auth: Option<Option<Value>>,
-    /// 暂存有变化时的新内容。
+    /// New content when the stash changed.
     pub stash: Option<LoginStash>,
-    /// 写完之后 `auth.json` 里有没有登录（第三方路由表的 `requires_openai_auth` 跟着它；
-    /// 登录存在系统钥匙串里时另算，见 `codex_direct`）。
+    /// Whether `auth.json` has a login after writing (the third-party route table's
+    /// `requires_openai_auth` follows it; computed separately when the login is in the system
+    /// keychain, see `codex_direct`).
     pub login_on_disk: bool,
 }
 
@@ -252,7 +272,8 @@ pub(crate) fn plan(input: AuthInput<'_>) -> AuthPlan {
             if let Some(live) = native.filter(|_| !preserve) {
                 stash.put(live);
             }
-            // 保留登录关闭时第三方路由旁边不留任何 auth.json（写 `{}` 不等于登出）。
+            // With keep-login off, leave no auth.json at all beside a third-party route (writing
+            // `{}` does not equal logging out).
             (managed || residue || (!preserve && input.live.is_some())).then_some(None)
         }
         AuthTarget::ProxyThirdParty => managed.then_some(None),
@@ -267,7 +288,8 @@ pub(crate) fn plan(input: AuthInput<'_>) -> AuthPlan {
         }
     };
 
-    // 只算 Codex 会拿来登录的东西（OAuth token、API Key 等），Bedrock 凭据和元数据不算。
+    // Counts only things Codex would use to log in (OAuth token, API Key, etc.); Bedrock
+    // credentials and metadata do not count.
     let login_on_disk = match &auth {
         None => native.is_some_and(codex_auth_has_openai_account_material),
         Some(None) => false,
@@ -284,8 +306,9 @@ pub(crate) fn plan(input: AuthInput<'_>) -> AuthPlan {
     }
 }
 
-/// 切到没绑托管账号的官方卡。`clearable` 表示 live 里是要清掉的东西（托管账号的登录、
-/// 旧版的第三方 Key 残留）。
+/// Switching to an official card with no bound managed account. `clearable` means what live holds
+/// is something to clear (a managed account's login, or a leftover third-party Key from old
+/// versions).
 fn official(
     row_auth: &Value,
     native: Option<&Value>,
@@ -301,10 +324,13 @@ fn official(
 
     let wanted = oauth_identity(row_auth);
     if let Some(live) = native {
-        // 行里没存登录：跟随 Codex 当前的登录。存的就是当前这个人：不动。
+        // No login stored in the row: follow Codex's current login. The stored one is the current
+        // person: leave it.
         let id = wanted.filter(|id| identity(live) != *id)?;
-        // 行里存的是另一个人：暂存里有他才换，否则不动（行里的快照可能早已作废，也可能是
-        // 在 Codex 里登出了）。旧版漏掉的 workspace 在读暂存时补回（见 `LoginStash::upgraded`）。
+        // The row stores another person: replace only if the stash has him, otherwise leave it
+        // (the snapshot in the row may be long invalid, or he may have logged out in Codex).
+        // Workspaces missed by old versions are restored when reading the stash (see
+        // `LoginStash::upgraded`).
         let saved = stash.take(&id)?;
         stash.put(live);
         return Some(Some(saved));
@@ -325,7 +351,8 @@ mod tests {
     use super::*;
     use serde_json::json;
 
-    /// 一个人一个 workspace 的登录（id_token 是真的 JWT，和 Codex 写出的一样能解出用户）。
+    /// One login per person per workspace (id_token is a real JWT, from which the user can be
+    /// decoded just as in what Codex writes).
     fn login(account: &str) -> Value {
         workspace_login(&format!("user-{account}"), account)
     }
@@ -413,7 +440,8 @@ mod tests {
         let mut stash = ready();
         stash.put(&alice);
 
-        // 在官方卡上登出后切走：暂存里的登录作废。
+        // Switching away after logging out on the official card: the login in the stash is
+        // invalidated.
         let away = plan(AuthInput {
             leaving_official: Some(&empty),
             ..input(None, AuthTarget::ThirdParty { preserve: false }, stash)
@@ -435,7 +463,9 @@ mod tests {
         let stash = LoginStash::seeded_from_rows([&alice]);
         assert!(!stash.initialized);
 
-        // 升级前切到第三方时旧版删了 auth.json、把登录回填进了官方行：第一次切回官方时还回去。
+        // Before the upgrade, when switching to a third party, the old version deleted auth.json
+        // and backfilled the login into the official row: give it back on the first switch back
+        // to official.
         let back = plan(input(
             None,
             AuthTarget::Official { row_auth: &alice },
@@ -445,7 +475,8 @@ mod tests {
         let stash = back.stash.expect("stash file created");
         assert!(stash.initialized && stash.logins.is_empty());
 
-        // 之后在 Codex 里登出，再切回这张卡：行里的旧快照不再使用。
+        // Then logging out in Codex and switching back to this card: the old snapshot in the row
+        // is no longer used.
         let again = plan(input(
             None,
             AuthTarget::Official { row_auth: &alice },
@@ -469,7 +500,8 @@ mod tests {
         let stash = to_bob.stash.unwrap();
         assert!(stash.logins.contains_key(&key("alice")), "alice stashed");
 
-        // bob 的登录在 live 里被 CLI 轮换过：切回 alice 时存下的是轮换后的那份。
+        // bob's login in live was rotated by the CLI: what is stored when switching back to alice
+        // is the rotated one.
         let mut rotated_bob = bob.clone();
         rotated_bob["tokens"]["refresh_token"] = json!("refresh-bob-2");
         let to_alice = plan(input(
@@ -485,7 +517,8 @@ mod tests {
         );
     }
 
-    /// #8054：同一个邮箱登录的 Plus 和 Team 用户相同、workspace 不同，是两个登录。
+    /// #8054: Plus and Team logins with the same email have the same user and different
+    /// workspaces, and are two logins.
     #[test]
     fn workspaces_of_the_same_person_are_separate_logins() {
         let plus = workspace_login("same-person", "ws-plus");
@@ -513,7 +546,8 @@ mod tests {
         assert_eq!(back.auth, Some(Some(plus)));
     }
 
-    /// 在官方卡上登出、切到别人再切回来：行里的旧快照不拿来用，登出不复活。
+    /// Log out on the official card, switch to someone else and back: the old snapshot in the row
+    /// is not used, and logout does not come back to life.
     #[test]
     fn a_logged_out_login_is_not_revived_from_the_row() {
         let alice = login("alice");
@@ -535,7 +569,8 @@ mod tests {
         assert_eq!(back.auth, None, "alice stays logged out");
     }
 
-    /// 4.0.7 以前写的暂存：key 只有用户，同一个人的几个 workspace 只剩一份。
+    /// Stash written before 4.0.7: the key has only the user, so only one of several workspaces of
+    /// the same person remains.
     fn stash_file(logins: Value) -> LoginStash {
         serde_json::from_value(json!({ "logins": logins })).unwrap()
     }
@@ -577,7 +612,8 @@ mod tests {
     fn upgrading_an_older_stash_does_not_revive_logged_out_people() {
         let alice = login("alice");
         let bob = login("bob");
-        // alice 在 Codex 里登出后切到了 bob：暂存里没有她，live 里是 bob。
+        // alice logged out in Codex and then switched to bob: she is not in the stash, live is
+        // bob.
         let stash = stash_file(json!({})).loaded([&alice, &bob], Some(&bob));
         assert!(stash.logins.is_empty());
     }

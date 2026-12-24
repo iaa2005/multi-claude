@@ -50,17 +50,22 @@ interface SidebarProps {
   onSelectPage: (page: GlobalPage | "settings") => void;
   onSelectSettingsSection: (section: SettingsSection) => void;
   onExitSettings: () => void;
-  /** 打开了「启动时检查应用更新」并且查到了新版本 */
+  /** "启动时检查应用更新" (Check for app updates at startup) is on and a new version was found */
   appsUpdateAvailable?: boolean;
 }
 
 type DirectoryProps = SidebarProps & { collapsed: boolean };
 
 /**
- * 主导航（v7）：顶条 44 → 应用列表（唯一滚动的区域）→ 全局 6 项（贴底）→ 底栏「应用 · 设置」。
- * 进入设置后整条侧栏换成设置目录。收起时是 72px 的图标轨；
- * 展开 / 收起时宽度一步到位，边缘的滑动由盖板的 transform 动画画出（见 useSidebarCollapsed），文字不换行、被裁掉而不是挤成两行。
- * 收起时各行只剩图标，名字由 HoverTip 从右侧报；展开时文字可见，不再挂提示。
+ * Main navigation (v7): top bar 44 → app list (the only scrolling area) → 6
+ * global items (stuck to the bottom) → bottom bar "应用 · 设置" (Apps · Settings).
+ * On entering settings the whole sidebar becomes a settings directory.
+ * Collapsed it is a 72px icon rail; the width changes in one step on expand /
+ * collapse, and the sliding edge is drawn by the cover's transform animation
+ * (see useSidebarCollapsed), with text not wrapping but clipped instead of
+ * squeezed into two lines. When collapsed each row keeps only its icon and
+ * HoverTip reports the name from the right; when expanded the text is visible
+ * and no tooltip is attached.
  */
 export function Sidebar(props: SidebarProps) {
   const { t } = useTranslation();
@@ -119,7 +124,9 @@ function SidebarTopBar({
     </HoverTip>
   );
 
-  // macOS 展开：顶条只放红绿灯；下面一行贴近红绿灯放 logo + 名字，收起箭头放在这一行最右边
+  // macOS expanded: the top bar holds only the traffic lights; the next row,
+  // close to the lights, holds the logo + name, with the collapse arrow at the
+  // far right of the row
   if (!collapsed && isMac()) {
     return (
       <>
@@ -128,7 +135,7 @@ function SidebarTopBar({
           {...DRAG_REGION_ATTR}
           style={DRAG_REGION_STYLE as React.CSSProperties}
         />
-        {/* 品牌区与导航之间不画分隔线：靠侧栏底色和留白分开，免得和右侧页头下边框近似平行却差 11px */}
+        {/* No separator between the brand area and navigation: they are separated by the sidebar background and whitespace, to avoid a line nearly parallel to the right header's bottom border yet 11px off */}
         <div
           className="-mt-[18px] mb-2 flex h-9 shrink-0 items-center gap-2 pe-2 ps-4"
           {...DRAG_REGION_ATTR}
@@ -149,7 +156,8 @@ function SidebarTopBar({
     );
   }
 
-  // macOS 的红绿灯占着顶条左边约 70px：图标轨只有 72 宽，按钮挪到顶条下面一行
+  // macOS traffic lights take about 70px on the left of the top bar: the icon
+  // rail is only 72 wide, so the button moves to the row below the top bar
   if (collapsed && isMac()) {
     return (
       <>
@@ -158,7 +166,7 @@ function SidebarTopBar({
           {...DRAG_REGION_ATTR}
           style={DRAG_REGION_STYLE as React.CSSProperties}
         />
-        {/* 往上贴近红绿灯，和展开时品牌行同高（中心 y≈44） */}
+        {/* Move up close to the traffic lights, at the same height as the brand row when expanded (center y≈44) */}
         <div className="-mt-4 flex h-8 shrink-0 items-center justify-center">
           {toggleButton}
         </div>
@@ -176,8 +184,10 @@ function SidebarTopBar({
       style={DRAG_REGION_STYLE as React.CSSProperties}
     >
       {!collapsed && !isMac() && (
-        // 左上角品牌（Windows / Linux）：图标 + 名字。macOS 左上角留给红绿灯，不放。
-        // 图片不接收指针事件，拖它也是在拖窗口
+        // Brand at the top left (Windows / Linux): icon + name. On macOS the
+        // top left is left for the traffic lights, so nothing is placed there.
+        // The image receives no pointer events, so dragging it also drags the
+        // window
         <span className="pointer-events-none me-auto flex min-w-0 items-center gap-2 ps-1.5">
           <img
             src={ccswitchLogo}
@@ -195,7 +205,8 @@ function SidebarTopBar({
   );
 }
 
-// ─── 主目录 ────────────────────────────────────────────────────────────────
+// ─── Main directory
+// ────────────────────────────────────────────────────────────────
 
 function MainDirectory({
   collapsed,
@@ -250,7 +261,7 @@ function MainDirectory({
       <div
         className={cn(
           "flex min-h-0 flex-1 flex-col overflow-y-auto overflow-x-hidden pb-2 pt-0.5",
-          // 图标轨只有 72 宽，放不下滚动条
+          // The icon rail is only 72 wide and can't fit a scrollbar
           collapsed && "no-scrollbar",
         )}
       >
@@ -294,7 +305,7 @@ function MainDirectory({
         ))}
       </div>
 
-      {/* 和上面那条分隔线同样缩进、上下各留 6px，选中的最后一项不会贴着线 */}
+      {/* Same indent as the separator above, with 6px above and below, so the selected last item doesn't stick to the line */}
       <div
         className={cn(
           "my-1.5 h-px shrink-0 bg-border",
@@ -305,7 +316,8 @@ function MainDirectory({
       <div
         className={cn(
           "flex shrink-0 pb-2",
-          // 收起时竖排，和上面全局项一样无间隙
+          // Stacked vertically when collapsed, with no gap, like the global
+          // items above
           collapsed ? "flex-col" : "gap-1 px-2",
         )}
       >
@@ -342,7 +354,9 @@ function modeTag(
   status: AppNavStatus,
   t: (key: string) => string,
 ): { label: string; className: string } | null {
-  // 聚合优先：Desktop 聚合时当前卡片也是模型映射卡，标签得说它在聚合，用聚合的紫色。
+  // Aggregation first: when Desktop aggregates, the current card is also a
+  // model mapping card, so the label must say it is aggregating, using the
+  // aggregation purple.
   if (status.mode === "stack") {
     return {
       label: t("nav.mode.stack"),
@@ -454,7 +468,8 @@ function AppNavItem({
           className="h-1.5 w-1.5 shrink-0 rounded-full bg-danger"
         />
       ) : (
-        // 选中的应用不再显示模式标签：页头下面的模式行已经写明
+        // The selected app no longer shows the mode label: the mode row under
+        // the header already states it
         tag &&
         !selected && (
           <span
@@ -503,22 +518,22 @@ function NavItem({
   onClick,
 }: {
   collapsed: boolean;
-  /** 底栏两格并排：宽度由父级平分 */
+  /** The two bottom bar cells sit side by side: the width is split evenly by the parent */
   compact?: boolean;
   selected: boolean;
   icon: IconComponent;
   label: string;
   title?: string;
   trailing?: string;
-  /** 红点：需要处理，内容是给读屏的说明 */
+  /** Red dot: needs handling; the content is the explanation for screen readers */
   alert?: string;
-  /** 圆点：有更新 */
+  /** Dot: there is an update */
   dot?: boolean;
-  /** 工具更新用中性色（很多人不想追新）；MultiClaude 自己的更新用绿色，和工具更新分开 */
+  /** Tool updates use a neutral color (many people don't want to chase new versions); MultiClaude's own updates use green, separate from tool updates */
   dotTone?: "neutral" | "success";
-  /** 圆点放在行尾（设置目录里的「关于」），而不是图标角上 */
+  /** The dot goes at the end of the row ("关于" (About) in the settings directory), not on the icon corner */
   endDot?: boolean;
-  /** 只显示图标（底栏的「设置」：齿轮就够了），名字放提示里 */
+  /** Show only the icon ("设置" (Settings) in the bottom bar: the gear is enough), with the name in the tooltip */
   iconOnly?: boolean;
   onClick: () => void;
 }) {
@@ -574,7 +589,8 @@ function NavItem({
     );
   }
 
-  // 展开时名字可见；只有 title 比名字多说了点什么（如「有可用更新」）才挂提示
+  // The name is visible when expanded; attach a tooltip only when title says a
+  // bit more than the name (such as "有可用更新" (Update available))
   return (
     <HoverTip
       content={title !== label ? title : undefined}
@@ -617,7 +633,8 @@ function NavItem({
   );
 }
 
-// ─── 设置目录 ──────────────────────────────────────────────────────────────
+// ─── Settings directory
+// ──────────────────────────────────────────────────────────────
 
 const SETTINGS_ITEMS: { section: SettingsSection; icon: IconComponent }[] = [
   { section: "general", icon: SlidersHorizontal },

@@ -13,11 +13,11 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { ProviderIcon } from "./ProviderIcon";
 
-/** 和后端 `MAX_LIBRARY_NAME_CHARS` 一致 */
+/** Same as the backend's `MAX_LIBRARY_NAME_CHARS` */
 export const MAX_CUSTOM_ICON_NAME_CHARS = 64;
 
 interface CustomIconNameDialogProps {
-  /** 有值即打开 */
+  /** Opens when it has a value */
   icon: string | null;
   initialName: string;
   title: string;
@@ -28,7 +28,7 @@ interface CustomIconNameDialogProps {
   onCancel: () => void;
 }
 
-/** 给「我的图标」里的图片起名：上传后、把当前图标存进库、重命名共用 */
+/** Name an image in "我的图标" (My icons): shared by upload, saving the current icon to the library, and renaming */
 export function CustomIconNameDialog({
   icon,
   initialName,
@@ -55,13 +55,15 @@ export function CustomIconNameDialog({
         if (!open && !pending) onCancel();
       }}
     >
-      {/* 选择器本身是 top 层的全屏对话框，这里同层、后打开的叠在上面 */}
+      {/* The picker itself is a full-screen dialog on the top layer; this one is on the same layer and, opened later, stacks above it */}
       <DialogContent className="max-w-sm" zIndex="top">
         <form
           onSubmit={(e) => {
             e.preventDefault();
-            // 选择器渲染在供应商表单里。React 事件沿组件树冒泡、会穿过 Portal，
-            // 不拦住就会顺带提交外层表单，把供应商提前保存掉
+            // The picker is rendered inside the provider form. React events
+            // bubble along the component tree and pass through Portals; without
+            // stopping them, the outer form would be submitted as a side effect
+            // and save the provider prematurely
             e.stopPropagation();
             if (trimmed && !pending) onConfirm(trimmed);
           }}

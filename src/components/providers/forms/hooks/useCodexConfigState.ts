@@ -18,8 +18,9 @@ interface UseCodexConfigStateProps {
   };
 }
 
-// auth.json 缺 OPENAI_API_KEY 时回退到 config.toml 的 experimental_bearer_token
-// (Mobile 兼容形态：保留 ChatGPT 登录态但用第三方 token)
+// When auth.json lacks OPENAI_API_KEY, fall back to experimental_bearer_token
+// in config.toml (Mobile-compatible form: keeps the ChatGPT login state while
+// using a third-party token)
 function pickCodexApiKey(
   authObj: { OPENAI_API_KEY?: unknown } | null | undefined,
   configText: string,
@@ -31,15 +32,18 @@ function pickCodexApiKey(
   return extractCodexExperimentalBearerToken(configText) || "";
 }
 
-// 目录行 load 映射（隐藏字段白名单重建）。抽成可导出的纯函数，与
-// normalizeCodexCatalogModelsForSave 成对做 load→save 回环测试——
-// 任一侧丢字段都会静默清空供应商的逐模型声明（reasoningLevels、
-// baseInstructions 等），且 UI 无可察觉。
+// Catalog row load mapping (rebuilding from a whitelist of hidden fields).
+// Extracted as an exportable pure function, paired with
+// normalizeCodexCatalogModelsForSave for load→save round-trip tests: losing a
+// field on either side silently wipes the provider's per-model declarations
+// (reasoningLevels, baseInstructions etc.), and the UI gives no sign of it.
 export const mapCodexCatalogModelForForm = (item: any): CodexCatalogModel => {
-  // 隐藏字段（原生 Responses profile 用）不在行 UI 暴露，但必须 load→save
-  // 原样保留，否则编辑保存 MiMo/MiniMax 等会丢官方 base_instructions、
-  // 并行工具、图像模态。DB SSOT 为 camelCase、live 反解兜底可能为 snake_case，
-  // 双格式兼容（与 displayName/contextWindow 一致）。
+  // Hidden fields (used by the native Responses profile) aren't exposed in the
+  // row UI but must be preserved as is through load→save, otherwise editing and
+  // saving MiMo/MiniMax etc. would lose the official base_instructions,
+  // parallel tools and image modality. The DB SSOT is camelCase while the
+  // reverse-parse fallback from live may be snake_case, so both formats are
+  // accepted (consistent with displayName/contextWindow).
   const supportsParallelToolCalls =
     typeof item?.supportsParallelToolCalls === "boolean"
       ? item.supportsParallelToolCalls
@@ -97,8 +101,9 @@ export const mapCodexCatalogModelForForm = (item: any): CodexCatalogModel => {
 };
 
 /**
- * 管理 Codex 配置状态
- * Codex 配置包含两部分：auth.json (JSON) 和 config.toml (TOML 字符串)
+ * Manage the Codex config state.
+ * The Codex config has two parts: auth.json (JSON) and config.toml (TOML
+ * string)
  */
 export function useCodexConfigState({ initialData }: UseCodexConfigStateProps) {
   const [codexAuth, setCodexAuthState] = useState("");
@@ -114,20 +119,20 @@ export function useCodexConfigState({ initialData }: UseCodexConfigStateProps) {
   const isUpdatingCodexBaseUrlRef = useRef(false);
   const isUpdatingCodexModelRef = useRef(false);
 
-  // 初始化 Codex 配置（编辑模式）
+  // Initialize the Codex config (edit mode)
   useEffect(() => {
     if (!initialData) return;
 
     const config = initialData.settingsConfig;
     if (typeof config === "object" && config !== null) {
-      // 设置 config.toml
+      // Set config.toml
       const configStr =
         typeof (config as any).config === "string"
           ? (config as any).config
           : "";
       setCodexConfigState(configStr);
 
-      // 设置 auth.json
+      // Set auth.json
       const auth = (config as any).auth || {};
       setCodexAuthState(JSON.stringify(auth, null, 2));
 
@@ -141,7 +146,7 @@ export function useCodexConfigState({ initialData }: UseCodexConfigStateProps) {
           .filter((item: CodexCatalogModel) => item.model.trim()),
       );
 
-      // 提取 Base URL
+      // Extract the Base URL
       const initialBaseUrl = extractCodexBaseUrl(configStr);
       if (initialBaseUrl) {
         setCodexBaseUrl(initialBaseUrl);
@@ -151,7 +156,7 @@ export function useCodexConfigState({ initialData }: UseCodexConfigStateProps) {
     }
   }, [initialData]);
 
-  // 与 TOML 配置保持基础 URL 同步
+  // Keep the base URL in sync with the TOML config
   useEffect(() => {
     if (isUpdatingCodexBaseUrlRef.current) {
       return;
@@ -160,7 +165,8 @@ export function useCodexConfigState({ initialData }: UseCodexConfigStateProps) {
     setCodexBaseUrl((prev) => (prev === extracted ? prev : extracted));
   }, [codexConfig]);
 
-  // 与 TOML 配置保持默认模型同步（顶层 model 键）
+  // Keep the default model in sync with the TOML config (the top-level model
+  // key)
   useEffect(() => {
     if (isUpdatingCodexModelRef.current) {
       return;
@@ -169,7 +175,7 @@ export function useCodexConfigState({ initialData }: UseCodexConfigStateProps) {
     setCodexModel((prev) => (prev === extracted ? prev : extracted));
   }, [codexConfig]);
 
-  // 获取 API Key（从 auth JSON）
+  // Get the API Key (from the auth JSON)
   const getCodexAuthApiKey = useCallback((authString: string): string => {
     try {
       const auth = JSON.parse(authString || "{}");
@@ -179,7 +185,7 @@ export function useCodexConfigState({ initialData }: UseCodexConfigStateProps) {
     }
   }, []);
 
-  // 从 codexAuth 中提取并同步 API Key
+  // Extract and sync the API Key from codexAuth
   useEffect(() => {
     let parsed: { OPENAI_API_KEY?: unknown } | null = null;
     try {
@@ -191,7 +197,7 @@ export function useCodexConfigState({ initialData }: UseCodexConfigStateProps) {
     setCodexApiKey((prev) => (prev === extractedKey ? prev : extractedKey));
   }, [codexAuth, codexConfig]);
 
-  // 验证 Codex Auth JSON
+  // Validate the Codex Auth JSON
   const validateCodexAuth = useCallback((value: string): string => {
     if (!value.trim()) return "";
     try {
@@ -205,7 +211,7 @@ export function useCodexConfigState({ initialData }: UseCodexConfigStateProps) {
     }
   }, []);
 
-  // 设置 auth 并验证
+  // Set auth and validate
   const setCodexAuth = useCallback(
     (value: string) => {
       setCodexAuthState(value);
@@ -214,7 +220,7 @@ export function useCodexConfigState({ initialData }: UseCodexConfigStateProps) {
     [validateCodexAuth],
   );
 
-  // 设置 config (支持函数更新)
+  // Set config (supports functional updates)
   const setCodexConfig = useCallback(
     (value: string | ((prev: string) => string)) => {
       setCodexConfigState((prev) =>
@@ -226,9 +232,10 @@ export function useCodexConfigState({ initialData }: UseCodexConfigStateProps) {
     [],
   );
 
-  // 处理 Codex API Key 输入并写回 auth.json
-  // 同步: 若 config.toml 当前含 experimental_bearer_token (Mobile 兼容形态),
-  // 也一并更新/清除——否则用户清空输入框会被 pickCodexApiKey 的 fallback 又填回去
+  // Handle Codex API Key input and write it back to auth.json.
+  // Sync: if config.toml currently contains experimental_bearer_token
+  // (Mobile-compatible form), update/clear it too; otherwise when the user
+  // clears the input, the fallback of pickCodexApiKey would fill it back in
   const handleCodexApiKeyChange = useCallback(
     (key: string) => {
       const trimmed = key.trim();
@@ -247,7 +254,7 @@ export function useCodexConfigState({ initialData }: UseCodexConfigStateProps) {
     [codexAuth, setCodexAuth, setCodexConfig],
   );
 
-  // 处理 Codex Base URL 变化
+  // Handle Codex Base URL changes
   const handleCodexBaseUrlChange = useCallback(
     (url: string) => {
       const sanitized = url.trim();
@@ -262,8 +269,10 @@ export function useCodexConfigState({ initialData }: UseCodexConfigStateProps) {
     [setCodexConfig],
   );
 
-  // 处理默认模型变化（写回 TOML 顶层 model；清空则删掉该行，交回 Codex 内置默认）
-  // 剥控制字符：值可能来自 /models 下拉（远端数据），换行等会破坏单行 TOML 语义
+  // Handle default model changes (write back to the TOML top-level model; when
+  // cleared, delete the line and hand it back to Codex's built-in default).
+  // Strip control characters: the value may come from the /models dropdown
+  // (remote data), and newlines etc. would break single-line TOML semantics
   const handleCodexModelChange = useCallback(
     (model: string) => {
       const sanitized = model.replace(/[\u0000-\u001f\u007f]/g, "").trim();
@@ -278,7 +287,9 @@ export function useCodexConfigState({ initialData }: UseCodexConfigStateProps) {
     [setCodexConfig],
   );
 
-  // 子代理的默认模型和推理强度（`[agents]` 表）：直接从 TOML 读，改动实时写回，清空则删键
+  // The subagent's default model and reasoning effort (the `[agents]` table):
+  // read directly from TOML, changes written back live, clearing deletes the
+  // key
   const codexSubagentModel = useMemo(
     () => extractCodexAgentsString(codexConfig, "default_subagent_model") || "",
     [codexConfig],
@@ -311,10 +322,10 @@ export function useCodexConfigState({ initialData }: UseCodexConfigStateProps) {
     [setCodexConfig],
   );
 
-  // 处理 config 变化（同步 Base URL）
+  // Handle config changes (sync the Base URL)
   const handleCodexConfigChange = useCallback(
     (value: string) => {
-      // 归一化中文/全角/弯引号，避免 TOML 解析报错
+      // Normalize Chinese/full-width/curly quotes to avoid TOML parse errors
       const normalized = normalizeTomlText(value);
       setCodexConfig(normalized);
 
@@ -328,7 +339,7 @@ export function useCodexConfigState({ initialData }: UseCodexConfigStateProps) {
     [setCodexConfig, codexBaseUrl],
   );
 
-  // 重置配置（用于预设切换）
+  // Reset the config (used for preset switching)
   const resetCodexConfig = useCallback(
     (
       auth: Record<string, unknown>,

@@ -22,29 +22,30 @@ import {
   SessionCodeBlock,
 } from "./SessionCodeBlock";
 
-// 底本：farion1231/cc-switch#6332 的 src/components/sessions/SessionMarkdown.tsx。
-// 迁入阅读页后改为 v7 token、链接走 open_external、本地路径渲染为 PathChip，
-// 并加了超长内容的纯文本退化。
+// Base version: src/components/sessions/SessionMarkdown.tsx from
+// farion1231/cc-switch#6332. After moving into the reader page it was changed
+// to v7 tokens, links go through open_external, local paths render as PathChip,
+// and a plain text fallback for very long content was added.
 
 type MarkdownNode = ReturnType<typeof markdownLanguage.parser.parse>["topNode"];
 
-/** 超过该长度不做 Markdown 解析，退化为「纯文本 + 围栏代码」（§7.1 单块 ≤ 64KB） */
+/** Beyond this length Markdown isn't parsed and it falls back to "plain text + fenced code" (§7.1 single block ≤ 64KB) */
 export const MARKDOWN_PARSE_LIMIT = 65536;
 
 export interface SessionMarkdownProps {
   content: string;
   searchQuery?: string;
-  /** 会话项目目录：本地路径显示为相对路径 */
+  /** Session project directory: local paths are shown as relative paths */
   projectDir?: string;
-  /** body：最终回复正文；note：过程中的说明（小字、次级色） */
+  /** body: the final reply body; note: in-process explanation (small text, secondary color) */
   variant?: "body" | "note";
-  /** 打开外链（http/https/mailto）；不传时调用 `open_external` 命令 */
+  /** Open external links (http/https/mailto); when not passed, the `open_external` command is called */
   onOpenLink?: (url: string) => void;
-  /** 「在 Finder 中显示」；不传时调用 `reveal_session_path` 命令 */
+  /** "Show in Finder"; when not passed, the `reveal_session_path` command is called */
   onRevealPath?: (path: string) => void;
-  /** 远程图片是否直接加载；默认 false，需用户点击后才发请求 */
+  /** Whether remote images load directly; default false, the request is only sent after the user clicks */
   autoLoadRemoteImages?: boolean;
-  /** 本地图片（`![](/abs/path.png)`）的渲染；不传时显示为路径 chip */
+  /** Rendering of local images (`![](/abs/path.png)`); when not passed they show as a path chip */
   renderLocalImage?: (path: string, alt: string) => ReactNode;
   className?: string;
 }
@@ -62,8 +63,9 @@ const MARKER_NODES = new Set([
   "TaskMarker",
 ]);
 
-// 无法解析的链接/图片按 CommonMark 原样输出：这些节点渲染成字面文本，
-// 其余行内标记（如粗体分界）照常隐藏。
+// Links/images that can't be resolved are output verbatim per CommonMark: these
+// nodes render as literal text, while other inline markers (such as bold
+// delimiters) are hidden as usual.
 const LINK_SYNTAX_NODES: ReadonlySet<string> = new Set([
   "LinkMark",
   "LinkLabel",
@@ -77,9 +79,10 @@ const NO_NODES: ReadonlySet<string> = new Set();
 
 interface TraversalOptions {
   skippedNodes?: ReadonlySet<string>;
-  // 按源码原样输出的节点。
+  // Nodes output verbatim from the source.
   literalNodes?: ReadonlySet<string>;
-  // 只遍历该区间内的子节点（用于只取链接的可见文本）。
+  // Only traverse the child nodes within this range (used to take only the
+  // link's visible text).
   from?: number;
   to?: number;
 }
@@ -89,8 +92,9 @@ const LITERAL_LINK_OPTIONS: TraversalOptions = {
   literalNodes: LINK_SYNTAX_NODES,
 };
 
-// 折叠预览、可见匹配检测与渲染会在同一次渲染流程中连续解析同一段内容，
-// 缓存最近一次解析结果即可覆盖这种访问模式。
+// Collapsed preview, visible match detection and rendering parse the same
+// content consecutively in one render pass, so caching the latest parse result
+// covers this access pattern.
 let lastParse: {
   content: string;
   tree: ReturnType<typeof markdownLanguage.parser.parse>;
@@ -103,8 +107,9 @@ const parseMarkdown = (content: string) => {
   return lastParse.tree;
 };
 
-// `[docs](<https://example.com/page>)` 是合法 Markdown，但 lezer 的 URL 节点
-// 文本带着尖括号，需要先剥掉再做协议校验。
+// `[docs](<https://example.com/page>)` is valid Markdown, but lezer's URL node
+// text includes the angle brackets, which must be stripped before the protocol
+// check.
 const stripAngleBrackets = (value: string) => {
   const trimmed = value.trim();
   return trimmed.length > 1 && trimmed.startsWith("<") && trimmed.endsWith(">")
@@ -136,8 +141,9 @@ const safeRemoteImageUrl = (value: string) => {
   }
 };
 
-// 本地路径：`file://` URL，或绝对路径（POSIX、`~/`、Windows 盘符）。
-// 相对路径无法可靠解析，仍按字面输出。
+// Local path: a `file://` URL or an absolute path (POSIX, `~/`, Windows drive
+// letter). Relative paths can't be resolved reliably and are still output
+// literally.
 const localPathTarget = (value: string) => {
   const target = stripAngleBrackets(value);
   if (/^file:\/\//i.test(target)) {
@@ -184,7 +190,8 @@ const childNodes = (node: MarkdownNode) => {
 const childNodesWithin = (node: MarkdownNode, from: number, to: number) =>
   childNodes(node).filter((child) => child.from >= from && child.to <= to);
 
-// 引用定义：label → 原始目标（已确认能解析为链接或图片）。
+// Reference definitions: label → raw target (already confirmed to resolve to a
+// link or image).
 type LinkReferences = ReadonlyMap<string, string>;
 const EMPTY_LINK_REFERENCES: LinkReferences = new Map();
 
@@ -202,8 +209,9 @@ const normalizeReferenceLabel = (value: string) => {
   return label.trim().replace(/\s+/g, " ").toLowerCase();
 };
 
-// 链接可见文本的区间：前两个 LinkMark 之间。URL、title 以及它们之间的
-// 空白都在区间之外，不能混进 label。
+// Range of the link's visible text: between the first two LinkMarks. The URL,
+// title and the whitespace between them are outside the range and must not get
+// into the label.
 const getLinkLabelRange = (node: MarkdownNode) => {
   const marks = childNodes(node).filter((child) => child.name === "LinkMark");
   return marks.length >= 2 ? { from: marks[0].to, to: marks[1].from } : null;
@@ -286,8 +294,10 @@ const resolveImageTarget = (
 
 interface UnclosedFence {
   fence: string;
-  // 围栏起始行的容器前缀。闭合行保留引用标记与等宽缩进；无前缀的
-  // 顶层围栏会先结束容器、再开启一个只含省略号的新代码块。
+  // Container prefix of the fence's opening line. The closing line keeps the
+  // quote markers and equal-width indentation; a top-level fence without a
+  // prefix would otherwise end the container first and then open a new code
+  // block containing only an ellipsis.
   prefix: string;
 }
 
@@ -299,8 +309,9 @@ const findUnclosedFence = (
     const marks = childNodes(node).filter((child) => child.name === "CodeMark");
     if (marks.length === 1) {
       const lineStart = source.lastIndexOf("\n", marks[0].from - 1) + 1;
-      // 列表标记只允许出现在列表项首行，闭合行上换成等宽空格保持缩进，
-      // 否则会另起一个列表项。
+      // A list marker may only appear on the first line of a list item; on the
+      // closing line it is replaced by equal-width spaces to keep the
+      // indentation, otherwise another list item would start.
       const prefix = source
         .slice(lineStart, marks[0].from)
         .replace(/[^>\s]/g, " ");
@@ -316,7 +327,7 @@ const findUnclosedFence = (
   return null;
 };
 
-/** 折叠预览：截到 maxLength，若截断处在未闭合的围栏内则补上闭合围栏 */
+/** Collapsed preview: truncate to maxLength, and if the cut is inside an unclosed fence, add the closing fence */
 export const createCollapsedMarkdownPreview = (
   content: string,
   maxLength: number,
@@ -330,8 +341,9 @@ export const createCollapsedMarkdownPreview = (
     : `${preview}…`;
 };
 
-// 与 renderNode 一样不产生可见文本的节点（TableDelimiter、链接引用定义、
-// 代码块语言标记）。CodeInfo 仅作为 data-language 属性输出。
+// Nodes that, like in renderNode, produce no visible text (TableDelimiter, link
+// reference definitions, code block language tags). CodeInfo is only output as
+// the data-language attribute.
 const HIDDEN_TEXT_NODES = new Set([
   "CodeInfo",
   "LinkReference",
@@ -344,7 +356,8 @@ const decodeEntityText = (raw: string) => {
   return element.value;
 };
 
-// 行内代码渲染前的规范化：换行折成空格，成对的首尾空格去掉。
+// Normalization of inline code before rendering: newlines become spaces, and
+// paired leading/trailing spaces are removed.
 const getInlineCodeText = (node: MarkdownNode, source: string) => {
   const marks = childNodes(node).filter((child) => child.name === "CodeMark");
   const firstMark = marks[0];
@@ -360,9 +373,11 @@ const getInlineCodeText = (node: MarkdownNode, source: string) => {
     : code;
 };
 
-// 收集渲染后真正可见的文本。对渲染时会做变换的节点（实体、转义、行内
-// 代码、路径缩短）必须 push 变换后的结果而不是源码切片，否则命中判定会和
-// 高亮结果脱节：判定说“可高亮”、渲染时却匹配不上，两头落空。
+// Collect the text actually visible after rendering. For nodes transformed at
+// render time (entities, escapes, inline code, path shortening), the
+// transformed result must be pushed rather than the source slice, otherwise
+// match detection goes out of step with the highlight result: detection says
+// "highlightable" but rendering fails to match, losing both ways.
 const collectVisibleTextPieces = (
   node: MarkdownNode,
   source: string,
@@ -375,7 +390,8 @@ const collectVisibleTextPieces = (
     to = node.to,
   }: TraversalOptions = {},
 ) => {
-  // 表格 cell 之间的 `|` 分隔符渲染时不输出，只收 cell 自身。
+  // The `|` delimiter between table cells isn't output when rendering, so only
+  // the cells themselves are collected.
   if (node.name === "TableHeader" || node.name === "TableRow") {
     for (const child of childNodes(node)) {
       if (child.name === "TableCell") {
@@ -448,14 +464,15 @@ const collectVisibleTextPieces = (
 };
 
 // ---------------------------------------------------------------------------
-// 超长内容的退化：只识别围栏代码，其余按纯文本显示
+// Fallback for very long content: only recognize fenced code, show the rest as
+// plain text
 // ---------------------------------------------------------------------------
 
 export type PlainTextBlock =
   | { type: "text"; text: string }
   | { type: "code"; language: string; code: string };
 
-/** 把内容切成纯文本段与围栏代码段；未闭合的围栏一直延续到末尾 */
+/** Split the content into plain text segments and fenced code segments; an unclosed fence extends to the end */
 export const splitFencedCode = (content: string): PlainTextBlock[] => {
   const blocks: PlainTextBlock[] = [];
   const lines = content.replace(/\r\n/g, "\n").split("\n");
@@ -510,8 +527,8 @@ export interface SessionPlainTextProps {
 }
 
 /**
- * 纯文本 + 围栏代码：用户提问（决策 D7）与超长 Markdown 的退化都用它，
- * 不解析任何行内语法。
+ * Plain text + fenced code: used for user questions (decision D7) and for the
+ * very long Markdown fallback; no inline syntax is parsed.
  */
 export const SessionPlainText = memo(function SessionPlainText({
   content,
@@ -548,9 +565,11 @@ export const SessionPlainText = memo(function SessionPlainText({
   );
 });
 
-// 判断搜索词是否会出现在某个连续渲染文本片段中。highlightText 只能高亮
-// 单个文本片段内的匹配；藏在链接 URL 里或跨越行内节点边界（如跨越粗体
-// 分界）的匹配渲染后不可见，需要调用方另行展示原文片段。
+// Decide whether the search term would appear within one continuous rendered
+// text fragment. highlightText can only highlight matches within a single text
+// fragment; matches hidden in link URLs or crossing inline node boundaries
+// (such as a bold boundary) are invisible after rendering, and the caller has
+// to show the source snippet separately.
 export const hasHighlightableMarkdownMatch = (
   content: string,
   query: string,
@@ -577,10 +596,11 @@ export const hasHighlightableMarkdownMatch = (
 };
 
 // ---------------------------------------------------------------------------
-// 交互：链接打开、路径显示、远程图片加载。经 Context 下发，回调变化不触发重新渲染整棵树。
+// Interaction: link opening, path display, remote image loading. Passed down
+// via Context so callback changes don't rerender the whole tree.
 // ---------------------------------------------------------------------------
 
-/** 默认的外链打开：后端 `open_external` 只放行 http/https/mailto */
+/** Default external link opening: the backend `open_external` only allows http/https/mailto */
 export const openSessionLink = async (url: string) => {
   await invoke("open_external", { url });
 };
@@ -614,8 +634,9 @@ interface ExternalLinkProps {
 }
 
 /**
- * 外链：保留 href 供辅助技术识别为链接，但拦截默认导航，统一交给
- * `open_external`（系统浏览器）打开。
+ * External link: keep href so assistive technology recognizes it as a link, but
+ * intercept the default navigation and always hand it to `open_external`
+ * (system browser) to open.
  */
 const ExternalLink = ({ url, children }: ExternalLinkProps) => {
   const { openLink } = useContext(MarkdownActionsContext);
@@ -656,7 +677,7 @@ const MarkdownPathChip = (props: {
   return <PathChip {...props} onReveal={revealPath} />;
 };
 
-/** 本地图片：调用方提供渲染器（阅读页用 SessionImage）时显示图片，否则退回路径 chip */
+/** Local image: show the image when the caller provides a renderer (the reader page uses SessionImage), otherwise fall back to a path chip */
 const MarkdownLocalImage = (props: {
   path: string;
   alt: string;
@@ -692,7 +713,7 @@ const RemoteImage = ({ src, alt, searchQuery }: RemoteImageProps) => {
       defaultValue: "远程图片",
     });
 
-  // 加载失败退化为链接
+  // Degrade to a link when loading fails
   if (failedSrc === src) {
     return (
       <ExternalLink url={src}>{renderText(label, searchQuery)}</ExternalLink>
@@ -734,7 +755,7 @@ const RemoteImage = ({ src, alt, searchQuery }: RemoteImageProps) => {
 };
 
 // ---------------------------------------------------------------------------
-// 渲染
+// Rendering
 // ---------------------------------------------------------------------------
 
 const renderChildren = (
@@ -823,9 +844,11 @@ const renderLink = (node: MarkdownNode, source: string, ctx: RenderContext) => {
   const target = resolveLinkTarget(node, source, ctx.linkReferences);
   const range = getLinkLabelRange(node);
 
-  // 解析不出目标（引用未定义、相对路径、非白名单协议）时按 CommonMark
-  // 原样输出，方括号和目标一起保留；lezer 对任何 `[...]` 都会产出 Link 节点，
-  // 不这样处理的话 `[0]`、`[Tool: shell]` 这类普通文本会丢掉方括号。
+  // When a target can't be resolved (undefined reference, relative path,
+  // protocol not allowlisted), output verbatim per CommonMark, keeping the
+  // brackets together with the target; lezer produces a Link node for any
+  // `[...]`, and without this, ordinary text like `[0]` or `[Tool: shell]`
+  // would lose its brackets.
   if (!target || !range) {
     return <>{renderChildren(node, source, ctx, LITERAL_LINK_OPTIONS)}</>;
   }
@@ -922,7 +945,8 @@ const renderTableRow = (
   </tr>
 );
 
-// 标题层级映射到阅读页字号：h1 → title、h2 → section、h3 及以下 → body
+// Heading levels map to the reader page font sizes: h1 → title, h2 → section,
+// h3 and below → body
 const HEADING_CLASS: Record<number, string> = {
   1: "mt-4 text-title",
   2: "mt-3 text-section",
@@ -1075,7 +1099,7 @@ const VARIANT_CLASS = {
   note: "text-caption text-fg-2",
 } as const;
 
-/** 完整 Markdown 渲染（超过 MARKDOWN_PARSE_LIMIT 时退化为 SessionPlainText） */
+/** Full Markdown rendering (falls back to SessionPlainText beyond MARKDOWN_PARSE_LIMIT) */
 const MarkdownTree = memo(function MarkdownTree({
   content,
   searchQuery,

@@ -1,9 +1,11 @@
 import { describe, it, expect } from "vitest";
 import { isValidUserAgentHeader } from "@/lib/userAgent";
 
-// 与后端 parse_custom_user_agent / http::HeaderValue::from_str 的字节级规则对齐：
-// 合法 = b>=32 && b!=127 || b=='\t'。即仅控制字符（除 \t 外的 0x00–0x1F 与 0x7F）非法，
-// 可见 ASCII 与非 ASCII 都合法。控制字符用 String.fromCharCode 构造，避免源码内嵌生字节。
+// Aligned with the byte-level rules of the backend parse_custom_user_agent /
+// http::HeaderValue::from_str: valid = b>=32 && b!=127 || b=='\t'. That is,
+// only control characters (0x00–0x1F except \t, and 0x7F) are invalid; visible
+// ASCII and non-ASCII are both valid. Control characters are built with
+// String.fromCharCode, to avoid embedding raw bytes in the source.
 const NUL = String.fromCharCode(0);
 const DEL = String.fromCharCode(0x7f);
 

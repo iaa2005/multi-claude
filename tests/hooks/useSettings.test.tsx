@@ -197,7 +197,8 @@ describe("useSettings hook", () => {
     syncCurrentProvidersLiveMock.mockResolvedValue({ ok: true });
     getCurrentMock.mockResolvedValue(null);
     getAllMock.mockResolvedValue({});
-    // 默认将 queryClient 缓存对齐到 serverSettings，既有断言的 "prev === data" 语义保持不变
+    // By default align the queryClient cache to serverSettings, keeping the
+    // "prev === data" semantics of existing assertions unchanged
     getQueryDataMock.mockImplementation(() => serverSettings);
   });
 
@@ -280,7 +281,7 @@ describe("useSettings hook", () => {
         codexConfigDir: "   ",
         openclawConfigDir: "  /custom/openclaw  ",
         language: "en",
-        enableClaudePluginIntegration: true, // 状态从 false 变为 true
+        enableClaudePluginIntegration: true, // The state changes from false to true
       },
       initialLanguage: "en",
     });
@@ -298,7 +299,8 @@ describe("useSettings hook", () => {
     });
 
     expect(saveResult).toEqual({ requiresRestart: true });
-    // 存完把基准值换成刚存的，保存按钮和下一次「需要重启」只跟新改动走
+    // After saving, replace the baseline with what was just saved; the save
+    // button and the next "需要重启" (restart required) only follow new changes
     expect(directorySettingsMock.commitAppConfigDir).toHaveBeenCalledWith(
       "/override/app",
     );
@@ -309,19 +311,21 @@ describe("useSettings hook", () => {
     expect(payload.openclawConfigDir).toBe("/custom/openclaw");
     expect(payload.language).toBe("en");
     expect(setAppConfigDirOverrideMock).toHaveBeenCalledWith("/override/app");
-    // 状态改变，应该调用 API
+    // State changed, the API should be called
     expect(applyClaudePluginConfigMock).toHaveBeenCalledWith({
       official: false,
     });
     expect(metadataMock.setRequiresRestart).toHaveBeenCalledWith(true);
     expect(window.localStorage.getItem("language")).toBe("en");
     expect(toastErrorMock).not.toHaveBeenCalled();
-    // 插件同步已包含 syncCurrentProvidersLiveSafe，目录变更不再重复调用
+    // Plugin sync already includes syncCurrentProvidersLiveSafe, so a directory
+    // change no longer calls it again
     expect(syncCurrentProvidersLiveMock).toHaveBeenCalledTimes(1);
   });
 
   it("saves settings without restart when directory unchanged", async () => {
-    // 确保服务器和本地状态一致，不触发 API 调用
+    // Ensure server and local state are consistent, without triggering an API
+    // call
     serverSettings = {
       ...serverSettings,
       enableClaudePluginIntegration: false,
@@ -335,8 +339,8 @@ describe("useSettings hook", () => {
     settingsFormMock = createSettingsFormMock({
       settings: {
         ...serverSettings,
-        enableClaudePluginIntegration: false, // 状态未变
-        launchOnStartup: false, // 状态未变
+        enableClaudePluginIntegration: false, // State unchanged
+        launchOnStartup: false, // State unchanged
         language: "zh",
       },
       initialLanguage: "zh",
@@ -356,10 +360,10 @@ describe("useSettings hook", () => {
 
     expect(saveResult).toEqual({ requiresRestart: false });
     expect(setAppConfigDirOverrideMock).toHaveBeenCalledWith(null);
-    // 状态未改变，不应调用 API
+    // State didn't change, the API shouldn't be called
     expect(applyClaudePluginConfigMock).not.toHaveBeenCalled();
     expect(metadataMock.setRequiresRestart).toHaveBeenCalledWith(false);
-    // 目录未变化，不应触发同步
+    // Directory unchanged, sync shouldn't be triggered
     expect(syncCurrentProvidersLiveMock).not.toHaveBeenCalled();
   });
 
@@ -384,7 +388,8 @@ describe("useSettings hook", () => {
   });
 
   it("shows toast when Claude plugin sync fails but continues flow", async () => {
-    // 设置服务器状态为 false,本地状态为 true,触发状态变化
+    // Set the server state to false and the local state to true, triggering a
+    // state change
     serverSettings = {
       ...serverSettings,
       enableClaudePluginIntegration: false,
@@ -397,7 +402,7 @@ describe("useSettings hook", () => {
     settingsFormMock = createSettingsFormMock({
       settings: {
         ...serverSettings,
-        enableClaudePluginIntegration: true, // 状态改变
+        enableClaudePluginIntegration: true, // State changed
         language: "zh",
       },
     });
@@ -421,9 +426,12 @@ describe("useSettings hook", () => {
   });
 
   it("detects plugin toggle via live cache even when closure data is stale", async () => {
-    // 模拟快速连切后的 race：useSettingsQueryMock 的 data 滞后停留在 false（closure 未更新），
-    // 但 queryClient 缓存（getQueryData）实时值已为 true（上次持久化到 enabled），
-    // form 里用户想切回 false。旧实现会因 data === form 而跳过副作用；新实现应读 prev=true 并执行。
+    // Simulate the race after rapid consecutive toggles: useSettingsQueryMock's
+    // data lags, stuck at false (closure not updated), but the live value of
+    // the queryClient cache (getQueryData) is already true (the last persist
+    // was to enabled), and in the form the user wants to switch back to false.
+    // The old implementation would skip the side effect because data === form;
+    // the new one should read prev=true and execute.
     serverSettings = {
       ...serverSettings,
       enableClaudePluginIntegration: false,
@@ -442,7 +450,8 @@ describe("useSettings hook", () => {
     });
     directorySettingsMock = createDirectorySettingsMock();
 
-    // 缓存里的"真实上次值"是 true（enabled），与 closure data(false) 有时序差
+    // The "真实上次值" (true last value) in the cache is true (enabled), out of
+    // timing with the closure data(false)
     getQueryDataMock.mockImplementation(() => ({
       ...serverSettings,
       enableClaudePluginIntegration: true,
@@ -454,7 +463,8 @@ describe("useSettings hook", () => {
       await result.current.saveSettings(undefined, { silent: true });
     });
 
-    // 修复生效：读的是缓存实时值 true，payload=false，差异触发 clear_claude_config
+    // Fix in effect: the live cache value true is read, payload=false, and the
+    // difference triggers clear_claude_config
     expect(applyClaudePluginConfigMock).toHaveBeenCalledWith({
       official: true,
     });

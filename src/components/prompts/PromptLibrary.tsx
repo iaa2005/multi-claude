@@ -24,7 +24,7 @@ interface PromptLibraryProps {
   onDelete: (id: string) => void;
   onCopyToApps?: (id: string) => void;
   onCopyContent?: (id: string) => void;
-  /** 删除不能用时的原因；默认启用中的不能删 */
+  /** Reason delete is unavailable; by default an enabled one cannot be deleted */
   getDeleteBlockedReason?: (id: string, prompt: Prompt) => string | undefined;
 }
 
@@ -41,7 +41,7 @@ export function filterPromptEntries(
   );
 }
 
-/** 提示库列表（Prompts.dc.html 第 165–190 行）。空库由页面自己画空状态，这里只管有条目时。 */
+/** Prompt library list (Prompts.dc.html lines 165–190). The page draws the empty state itself for an empty library; this only handles when there are entries. */
 export function PromptLibrary({
   prompts,
   searchQuery,
@@ -119,7 +119,7 @@ export function PromptLibrary({
 interface PromptEmptyStateProps {
   app: AppId;
   displayPath: string;
-  /** 目标文件现在的内容；null = 文件不存在 */
+  /** Current content of the target file; null = the file does not exist */
   fileText: string | null;
   disabled?: boolean;
   onImport: () => void;
@@ -127,8 +127,10 @@ interface PromptEmptyStateProps {
 }
 
 /**
- * 提示库还是空的（PromptsImport.dc.html）：只说启用的那条写到哪里；
- * 文件里已有内容时给「导入现有内容」（导入只存进库、不改文件，后果写在导入后的 toast 里）。
+ * The prompt library is still empty (PromptsImport.dc.html): only say where the
+ * enabled one is written; when the file already has content, offer "导入现有内容"
+ * (Import existing content) (import only saves to the library without changing
+ * the file; the consequence is written in the toast after import).
  */
 export function PromptEmptyState({
   app,

@@ -45,9 +45,9 @@ interface DragHandleProps {
 interface ProviderCardProps {
   provider: Provider;
   appId: AppId;
-  /** 卡片怎么画：模式色、状态 / 按钮、徽标（由列表按模式算好） */
+  /** How the card is drawn: mode color, status / buttons, badges (computed by the list according to mode) */
   presentation: CardPresentation;
-  /** 用来决定额度是否自动查询（共存式应用看 isInConfig） */
+  /** Used to decide whether quota is queried automatically (coexisting apps look at isInConfig) */
   isCurrent: boolean;
   isInConfig?: boolean;
   onEdit: (provider: Provider) => void;
@@ -61,7 +61,7 @@ interface ProviderCardProps {
   dragHandleProps?: DragHandleProps;
 }
 
-/** 当前那张：模式色边框 + 淡底；共存式「已添加」是中性的。 */
+/** The current one: mode color border + faint background; "已添加" (Added) of coexisting ones is neutral. */
 const TONE_CLASS: Record<CardTone, string> = {
   direct: "border-direct-border bg-direct-soft",
   route: "border-route-border bg-route-soft",
@@ -111,7 +111,7 @@ function HealthChip({
   return <CardChipBadge chip={chip} />;
 }
 
-/** 判断是否为官方供应商（无自定义 base URL / API key，直连官方 API） */
+/** Determine whether it is an official provider (no custom base URL / API key, connects directly to the official API) */
 function isOfficialProvider(provider: Provider, appId: AppId): boolean {
   if (provider.category === "official") {
     return true;
@@ -123,7 +123,7 @@ function isOfficialProvider(provider: Provider, appId: AppId): boolean {
     return !baseUrl || (typeof baseUrl === "string" && baseUrl.trim() === "");
   }
   if (appId === "codex") {
-    // 无 OPENAI_API_KEY → 使用 Codex CLI 内置 OAuth（官方）
+    // No OPENAI_API_KEY → use the Codex CLI built-in OAuth (official)
     const apiKey = config?.auth?.OPENAI_API_KEY;
     const bearerToken =
       typeof config?.config === "string"
@@ -135,7 +135,8 @@ function isOfficialProvider(provider: Provider, appId: AppId): boolean {
     );
   }
   if (appId === "gemini") {
-    // 无 GEMINI_API_KEY 且无 GOOGLE_GEMINI_BASE_URL → Google OAuth 官方模式
+    // No GEMINI_API_KEY and no GOOGLE_GEMINI_BASE_URL → Google OAuth official
+    // mode
     const apiKey = config?.env?.GEMINI_API_KEY;
     const baseUrl = config?.env?.GOOGLE_GEMINI_BASE_URL;
     return (
@@ -246,17 +247,20 @@ export function ProviderCard({
     appId === "codex"
       ? isBoundCodexOfficial
       : provider.meta?.providerType === PROVIDER_TYPES.CODEX_OAUTH;
-  // xAI OAuth (SuperGrok 反代)：额度经自管 OAuth token 自动显示，与 codex_oauth 同构
+  // xAI OAuth (SuperGrok reverse proxy): quota is shown automatically via the
+  // self-managed OAuth token, same structure as codex_oauth
   const isXaiOauth = provider.meta?.providerType === PROVIDER_TYPES.XAI_OAUTH;
-  // 获取用量数据以判断是否有多套餐
-  // 累加模式应用：使用 isInConfig 代替 isCurrent
+  // Fetch usage data to determine whether there are multiple plans.
+  // Additive-mode apps: use isInConfig instead of isCurrent
   const shouldAutoQuery = isAdditiveAppId(appId) ? isInConfig : isCurrent;
   const autoQueryInterval = shouldAutoQuery
     ? provider.meta?.usage_script?.autoQueryInterval || 0
     : 0;
 
-  // 脚本用量只在「已启用 + 非官方 + 非官方订阅模板」时才查询；展开判定必须复用同一谓词，
-  // 因为禁用的 React Query observer 仍会返回同 key 的旧缓存。
+  // Script usage is queried only when "enabled + not official + not an official
+  // subscription template"; the expand decision must reuse the same predicate,
+  // because a disabled React Query observer still returns the old cache of the
+  // same key.
   const scriptUsageActive =
     usageEnabled && !isOfficial && !isOfficialSubscriptionUsage;
   const { data: usage } = useUsageQuery(provider.id, appId, {
@@ -266,7 +270,9 @@ export function ProviderCard({
 
   const isTokenPlan =
     provider.meta?.usage_script?.templateType === "token_plan";
-  // 官方订阅的额度窗口不能按普通多套餐展开；缓存残留的旧脚本结果同样不认。
+  // Quota windows of official subscriptions cannot be expanded like ordinary
+  // multiple plans; leftover old script results in the cache are not accepted
+  // either.
   const hasMultiplePlans =
     scriptUsageActive &&
     !isTokenPlan &&
@@ -324,8 +330,9 @@ export function ProviderCard({
           name={provider.name}
           color={provider.iconColor}
           className={cn(
-            // 底色固定为白，图标颜色也要固定：单色（currentColor）图标和首字母
-            // fallback 不能继承深色模式下的浅色文字
+            // The background is fixed white and the icon color must also be
+            // fixed: monochrome (currentColor) icons and the initial letter
+            // fallback must not inherit the light text of dark mode
             "bg-white text-neutral-900",
             presentation.dim && "opacity-60",
           )}
@@ -439,7 +446,7 @@ export function ProviderCard({
         </div>
 
         <div className="flex shrink-0 items-center gap-3">
-          {/* 额度列 136 宽，带重置倒计时时 194 宽（见 QuotaLines） */}
+          {/* Quota column 136 wide, 194 wide with a reset countdown (see QuotaLines) */}
           <div className="max-w-[208px] text-end">
             <div className="flex items-center justify-end gap-1">
               {isCopilot ? (
@@ -524,8 +531,11 @@ export function ProviderCard({
             onDelete={() => onDelete(provider)}
             onDuplicate={onDuplicate ? () => onDuplicate(provider) : undefined}
             onTest={
-              // 连通检测对第三方/自定义/Copilot/Codex-OAuth 供应商开放。官方供应商一律不给：
-              // 它们 base_url 故意留空、走客户端默认/OAuth 端点，没有可靠的探测目标。
+              // Connectivity check is open to
+              // third-party/custom/Copilot/Codex-OAuth providers. Official
+              // providers never get it: their base_url is deliberately left
+              // empty and they use the client's default/OAuth endpoint, with no
+              // reliable probe target.
               onTest && appId !== "mcode" && provider.category !== "official"
                 ? () => onTest(provider)
                 : undefined

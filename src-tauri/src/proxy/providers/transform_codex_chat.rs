@@ -70,7 +70,8 @@ pub(crate) struct CodexToolContext {
     seen_chat_names: HashSet<String>,
     chat_name_to_spec: HashMap<String, CodexToolSpec>,
     namespace_name_to_chat_name: HashMap<(String, String), String>,
-    /// 这个请求是 Codex 远程压缩（input 里有 `compaction_trigger`），见 `codex_compaction`。
+    /// This request is Codex remote compaction (the input contains `compaction_trigger`), see
+    /// `codex_compaction`.
     compaction_request: bool,
 }
 
@@ -321,7 +322,8 @@ pub fn responses_to_chat_completions_with_reasoning(
 
     apply_reasoning_options(&mut result, &body, model, reasoning_config);
 
-    // 压缩回合只要一段摘要：不带工具和结构化输出，与 Codex 本地压缩请求同形。
+    // A compaction turn only needs a summary: no tools and no structured output, the same shape
+    // as a Codex local compaction request.
     let compaction = tool_context.is_compaction_request();
     let tools = tool_context.chat_tools();
     if !tools.is_empty() && !compaction {
@@ -354,11 +356,12 @@ pub fn responses_to_chat_completions_with_reasoning(
             obj.remove("parallel_tool_calls");
         }
     }
-    // OpenAI 兼容上游在流式下默认不在 SSE 里返回 usage，必须显式声明
-    // include_usage 才会在末尾吐 usage chunk。Codex CLI 用 Responses 协议、
-    // 自身不带 stream_options，缺这一注入会导致 kimi/MiniMax 等第三方流式请求的
-    // token/成本/缓存命中率全部漏记（input/output/cache 全为 0）。
-    // 与 Claude→openai_chat 路径共用同一 helper，保证两个客户端方向一致。
+    // OpenAI-compatible upstreams by default do not return usage in SSE when streaming;
+    // include_usage must be declared explicitly for the usage chunk to be emitted at the end.
+    // Codex CLI uses the Responses protocol and does not send stream_options itself; without this
+    // injection, token/cost/cache hit rate of streaming requests to third parties such as
+    // kimi/MiniMax would all be missed (input/output/cache all 0). Shares the same helper with
+    // the Claude→openai_chat path, keeping both client directions consistent.
     super::transform::inject_openai_stream_include_usage(&mut result);
 
     Ok(result)
@@ -409,7 +412,8 @@ fn apply_reasoning_options(
         }
     }
 
-    // effort_param 在 early return 之前算出：reasoning.effort 形态的「显式关闭」分支要用到。
+    // effort_param is computed before the early return: the "explicitly off" branch of the
+    // reasoning.effort shape needs it.
     let effort_param = config
         .effort_param
         .as_deref()
@@ -418,13 +422,16 @@ fn apply_reasoning_options(
         .to_ascii_lowercase();
 
     if !reasoning_enabled {
-        // OpenRouter 原生 reasoning.effort 支持显式 "none"（语义：彻底关闭推理）。
-        // 上游显式发 effort=none/off/disabled（或 reasoning=null）时 reasoning_enabled 为 false，
-        // 直接 return 会丢失关闭意图——OpenRouter 部分模型默认开思考，不带字段无法关闭，
-        // 造成行为与成本偏差；故对该形态忠实转发 {"reasoning":{"effort":"none"}}。
-        // 顶层 reasoning_effort 平台的枚举不含 none，仍走上方 thinking 关闭路径、不发 effort。
-        // 注意：完全不带 reasoning 字段时 reasoning_requested 返回 None 已提前 return，
-        // 不会走到这里，故只有上游「显式」表达关闭才透传 none。
+        // OpenRouter's native reasoning.effort supports an explicit "none" (meaning: turn
+        // reasoning off completely). When upstream explicitly sends effort=none/off/disabled (or
+        // reasoning=null), reasoning_enabled is false, and returning right away would lose the
+        // intent to turn it off. Some OpenRouter models think by default and cannot be turned off
+        // without the field, causing behavior and cost deviations; so for this shape, faithfully
+        // forward {"reasoning":{"effort":"none"}}. Platforms with a top-level reasoning_effort do
+        // not have none in their enum, so they still take the thinking-off path above and send no
+        // effort. Note: when there is no reasoning field at all, reasoning_requested returns None
+        // and has already returned early, so it never gets here; therefore none is passed through
+        // only when upstream "explicitly" expresses off.
         if effort_param == "reasoning.effort" {
             result["reasoning"] = json!({ "effort": "none" });
         }
@@ -447,14 +454,16 @@ fn apply_reasoning_options(
     };
 
     match effort_param.as_str() {
-        // OpenAI 风格顶层字段（DeepSeek 官方、OpenAI o-series 等）。
+        // OpenAI-style top-level field (official DeepSeek, OpenAI o-series etc.).
         "reasoning_effort" => {
             result["reasoning_effort"] = json!(mapped);
         }
-        // OpenRouter 原生归一化对象：reasoning.effort 会被 OpenRouter 翻译成各底层模型
-        // （OpenAI/Grok/Gemini/Anthropic）的正确推理参数，覆盖面比顶层 OpenAI 别名更全。
-        // 本转换从空对象构造、不残留原始 reasoning 对象，故不会出现 reasoning 与
-        // reasoning_effort 并存触发 400 的情况（参见 openclaw#24119）。
+        // OpenRouter's native normalized object: reasoning.effort is translated by OpenRouter
+        // into the correct reasoning parameters for each underlying model
+        // (OpenAI/Grok/Gemini/Anthropic), with broader coverage than the top-level OpenAI alias.
+        // This conversion builds from an empty object and keeps no leftover original reasoning
+        // object, so reasoning and reasoning_effort never coexist and trigger a 400 (see
+        // openclaw#24119).
         "reasoning.effort" => {
             result["reasoning"] = json!({ "effort": mapped });
         }
@@ -483,10 +492,12 @@ fn map_reasoning_effort<'a>(
         return None;
     }
 
-    // ultra 是 Codex 扩展档位：已知枚举的专用模式（deepseek/openrouter/low_high）
-    // 钳到自身最高合法档而非丢弃——丢弃会让"选最深思考"静默退化成"不带 effort"；
-    // passthrough 面向枚举未知的通用上游，档位由用户/预设的 reasoningLevels 声明
-    // 背书，与 max/xhigh 一样原值透传。
+    // ultra is a Codex extension level: the dedicated modes with a known enum
+    // (deepseek/openrouter/low_high) clamp it to their highest legal level instead of dropping
+    // it, because dropping would silently degrade "pick the deepest thinking" into "no effort
+    // sent". passthrough targets generic upstreams whose enum is unknown, where the level is
+    // backed by the user's / preset's reasoningLevels declaration, so it is passed through
+    // unchanged like max/xhigh.
     match mode.unwrap_or("passthrough") {
         "deepseek" => match effort.as_str() {
             "max" | "xhigh" | "ultra" => Some("max"),
@@ -496,10 +507,11 @@ fn map_reasoning_effort<'a>(
             "minimal" | "low" => Some("low"),
             _ => Some("high"),
         },
-        // OpenRouter effort 枚举为 xhigh|high|medium|low|minimal（无 max）。max 是
-        // Codex / 部分模型的扩展档位，对 OpenRouter 非法，会触发
-        // `400 reasoning_effort: Invalid option`（见 openclaw#77350）；钳到最高合法档
-        // xhigh，其余合法值透传，未知值丢弃以免被上游拒绝。
+        // OpenRouter's effort enum is xhigh|high|medium|low|minimal (no max). max is an extension
+        // level of Codex / some models and is illegal for OpenRouter, triggering `400
+        // reasoning_effort: Invalid option` (see openclaw#77350); clamp it to the highest legal
+        // level xhigh, pass other legal values through, and drop unknown values so upstream does
+        // not reject them.
         "openrouter" => match effort.as_str() {
             "max" | "xhigh" | "ultra" => Some("xhigh"),
             "high" => Some("high"),
@@ -508,13 +520,15 @@ fn map_reasoning_effort<'a>(
             "minimal" => Some("minimal"),
             _ => None,
         },
-        // OpenCode Zen：合法档位逐模型（表数据 = 供应商 modelCatalog 各条目的
-        // reasoningLevels，镜像 models.dev——glm-5.2 仅 high|max、deepseek-v4-flash
-        // 为 low|high|max、kimi-k3 仅 max），opencode 客户端也严格按模型声明发值，
-        // 故不能用统一并集映射。无表（模型未收录目录、或为 toggle/budget 型未声明
-        // effort）→ None，完全不发 reasoning_effort；有表 → 钳到「不小于请求的
-        // 最近合法档」，请求超出最高档则取最高合法档；请求值本身无法识别 → None
-        // （同其他模式的未知值丢弃策略）。
+        // OpenCode Zen: legal levels are per model (table data = the reasoningLevels of each
+        // entry in the provider's modelCatalog, mirroring models.dev: glm-5.2 only high|max,
+        // deepseek-v4-flash is low|high|max, kimi-k3 only max), and the opencode client also
+        // sends values strictly by model declaration, so a unified union mapping cannot be used.
+        // No table (model not in the catalog, or a toggle/budget type without declared effort) →
+        // None, send no reasoning_effort at all; with a table → clamp to the "nearest legal level
+        // not lower than the requested one", taking the highest legal level when the request
+        // exceeds it; a requested value that is itself unrecognized → None (same drop policy for
+        // unknown values as other modes).
         "zen" => {
             let levels = effort_levels?;
             let requested = zen_effort_rank(&effort)?;
@@ -546,8 +560,9 @@ fn map_reasoning_effort<'a>(
     }
 }
 
-/// Codex 规范档位序（minimal < low < medium < high < xhigh < max < ultra），供 zen
-/// 逐模型钳制做大小比较；目录里的非法/扩展值（如 "none"）返回 None，查表时被滤掉。
+/// Canonical Codex level order (minimal < low < medium < high < xhigh < max < ultra), used by zen
+/// per-model clamping for comparisons; illegal/extension values in the catalog (such as "none")
+/// return None and are filtered out during lookup.
 fn zen_effort_rank(effort: &str) -> Option<u8> {
     match effort.trim().to_ascii_lowercase().as_str() {
         "minimal" => Some(0),
@@ -561,10 +576,11 @@ fn zen_effort_rank(effort: &str) -> Option<u8> {
     }
 }
 
-/// MiniMax 严格要求 messages 中只能首条出现 `role=system`，
-/// 否则返回 `invalid params, chat content has invalid message role: system (2013)`。
-/// 把所有 system 消息合并到首位，避免中间 system（如 Codex 的 `developer` 指令）触发该约束；
-/// 该重排对 OpenAI / DeepSeek 等宽松兼容层也是无损的。
+/// MiniMax strictly requires that `role=system` appear only as the first message in messages,
+/// otherwise it returns `invalid params, chat content has invalid message role: system (2013)`.
+/// Merge all system messages into the first position, so that a system message in the middle (such
+/// as Codex's `developer` instructions) does not trigger this constraint; the reordering is also
+/// lossless for lenient compatibility layers such as OpenAI / DeepSeek.
 fn collapse_system_messages_to_head(messages: Vec<Value>) -> Vec<Value> {
     let mut system_chunks: Vec<String> = Vec::new();
     let mut rest: Vec<Value> = Vec::with_capacity(messages.len());
@@ -619,15 +635,15 @@ fn append_responses_input_as_chat_messages(
     let mut pending_media = Vec::new();
     let mut pending_reasoning: Option<String> = None;
     let mut last_assistant_index: Option<usize> = None;
-    // 已登记的 tool_call id：用于识别「孤儿工具结果」。Codex 历史（例如新建
-    // 桌面端会话时注入的 create_thread 回执）可能携带一个没有配对
-    // function_call、call_id 为空的 function_call_output。若把它原样序列化成
-    // Chat 的 role=tool 消息，严格上游（DeepSeek/OpenCode 等）会判定
-    // 「tool message must be a response to a preceding message with tool_calls」
-    // 而直接 400。
+    // Registered tool_call ids: used to identify "orphan tool results". Codex history (for
+    // example the create_thread receipt injected when creating a new desktop session) may carry a
+    // function_call_output with no paired function_call and an empty call_id. If serialized as is
+    // into a Chat role=tool message, strict upstreams (DeepSeek/OpenCode etc.) judge "tool
+    // message must be a response to a preceding message with tool_calls" and return 400 outright.
     let mut known_tool_call_ids: HashSet<String> = HashSet::new();
-    // 落在并行工具结果中间的孤儿结果先暂存，等回合边界再降级输出，
-    // 避免出现 `tool, user, tool` 这种仍会被严格上游拒绝的序列。
+    // Orphan results falling in the middle of parallel tool results are stashed first and emitted
+    // downgraded at the turn boundary, to avoid sequences like `tool, user, tool`, which strict
+    // upstreams still reject.
     let mut pending_orphan_results: Vec<Value> = Vec::new();
 
     match input {
@@ -639,9 +655,9 @@ fn append_responses_input_as_chat_messages(
         }
         Value::Array(items) => {
             for item in items {
-                // 非工具结果条目即回合边界：先输出暂存的孤儿结果，让 Chat 序列
-                // 里 role=tool 消息保持连续；夹在并行工具结果中间直接输出会形成
-                // `tool, user, tool`。
+                // A non tool result item is a turn boundary: emit the stashed orphan results
+                // first, so the role=tool messages in the Chat sequence stay contiguous; emitting
+                // directly in the middle of parallel tool results would form `tool, user, tool`.
                 if !is_tool_result_item(item) {
                     flush_pending_orphan_results(messages, &mut pending_orphan_results);
                 }
@@ -674,7 +690,8 @@ fn append_responses_input_as_chat_messages(
         _ => {}
     }
 
-    // 尾部孤儿结果（输入结束时还没等到回合边界）在这里统一降级输出。
+    // Trailing orphan results (input ended before reaching a turn boundary) are downgraded and
+    // emitted here.
     flush_pending_orphan_results(messages, &mut pending_orphan_results);
     // If a later assistant tool-call batch was accumulated after an earlier
     // media-bearing result, the synthetic user media belongs before that next
@@ -687,10 +704,10 @@ fn append_responses_input_as_chat_messages(
         &mut pending_reasoning,
         &mut last_assistant_index,
     );
-    // 整个 input 处理完毕后仍剩余的 pending reasoning 属于「真正的尾部」思考
-    // （其后已没有任何可前向附挂的 message / function_call），回溯附挂到最后一条
-    // assistant；目标已有 reasoning_content 时追加，以保留同一 turn 的 embedded
-    // reasoning 与 trailing reasoning。
+    // Pending reasoning still left after the whole input has been processed is "truly trailing"
+    // thinking (there is no further message / function_call to attach it forward to); attach it
+    // backward to the last assistant message. If the target already has reasoning_content,
+    // append, to keep both the embedded reasoning and the trailing reasoning of the same turn.
     attach_pending_reasoning_to_previous_assistant(
         messages,
         last_assistant_index,
@@ -735,12 +752,12 @@ fn append_responses_item_as_chat_message(
         Some("function_call_output") => {
             let call_id = item.get("call_id").and_then(|v| v.as_str()).unwrap_or("");
             if call_id.is_empty() || !known_tool_call_ids.contains(call_id) {
-                // 没有配对 tool_calls 的孤儿结果：先暂存，等回合边界
-                // （下一个非工具结果条目 / 输入结束）再降级成 user 消息。
-                // 立刻输出会夹在并行工具结果中间形成 `tool, user, tool`，
-                // 后一条 tool 前面隔着 user，严格上游会以「tool message
-                // must be a response to a preceding message with tool_calls」
-                // 直接 400。
+                // Orphan results without paired tool_calls: stash first and downgrade to a user
+                // message at the turn boundary (next non tool result item / end of input).
+                // Emitting immediately would land in the middle of parallel tool results and form
+                // `tool, user, tool`, where the latter tool is separated by a user message, and
+                // strict upstreams return 400 with "tool message must be a response to a
+                // preceding message with tool_calls".
                 pending_orphan_results.push(item.clone());
                 return Ok(());
             }
@@ -776,12 +793,12 @@ fn append_responses_item_as_chat_message(
         Some("custom_tool_call_output") | Some("tool_search_output") => {
             let call_id = item.get("call_id").and_then(|v| v.as_str()).unwrap_or("");
             if call_id.is_empty() || !known_tool_call_ids.contains(call_id) {
-                // 没有配对 tool_calls 的孤儿结果：先暂存，等回合边界
-                // （下一个非工具结果条目 / 输入结束）再降级成 user 消息。
-                // 立刻输出会夹在并行工具结果中间形成 `tool, user, tool`，
-                // 后一条 tool 前面隔着 user，严格上游会以「tool message
-                // must be a response to a preceding message with tool_calls」
-                // 直接 400。
+                // Orphan results without paired tool_calls: stash first and downgrade to a user
+                // message at the turn boundary (next non tool result item / end of input).
+                // Emitting immediately would land in the middle of parallel tool results and form
+                // `tool, user, tool`, where the latter tool is separated by a user message, and
+                // strict upstreams return 400 with "tool message must be a response to a
+                // preceding message with tool_calls".
                 pending_orphan_results.push(item.clone());
                 return Ok(());
             }
@@ -824,17 +841,20 @@ fn append_responses_item_as_chat_message(
             }));
         }
         Some("reasoning") => {
-            // reasoning 一律先进入 pending_reasoning，前向附挂到其后的
-            // message / function_call（后者经 flush_pending_tool_calls 消费）。
-            // 此前这里在 pending_tool_calls 为空时直接回溯附挂到上一条 assistant，
-            // 会把新一轮的思考错拼进旧消息，导致紧跟的纯文本 assistant 丢失
-            // reasoning_content，思考型模型（kimi 等）多轮对话因此中途"断片"。
-            // 真正的尾部剩余由 input 结束时的收尾逻辑、或回合边界消息（user 等）
-            // 到达时回溯附挂，见 attach_pending_reasoning_to_previous_assistant。
+            // reasoning always goes into pending_reasoning first and is attached forward to the
+            // following message / function_call (the latter consumed via
+            // flush_pending_tool_calls). Previously, when pending_tool_calls was empty, it was
+            // attached backward directly to the previous assistant here, which wrongly spliced a
+            // new turn's thinking into the old message, so the immediately following plain-text
+            // assistant lost reasoning_content, and thinking models (kimi etc.) "broke off"
+            // midway in multi-turn conversations. A truly trailing remainder is attached backward
+            // by the wrap-up logic at the end of input, or when a turn boundary message (user
+            // etc.) arrives, see attach_pending_reasoning_to_previous_assistant.
             append_pending_reasoning(pending_reasoning, responses_reasoning_item_text(item));
         }
-        // Codex 远程压缩：触发条目换成压缩提示词，历史里的压缩条目换成摘要正文，
-        // 都按一条普通用户消息处理（回合边界、pending reasoning 的附挂规则照旧）。
+        // Codex remote compaction: replace the trigger item with the compaction prompt and
+        // replace compaction items in the history with the summary body, both handled as an
+        // ordinary user message (turn boundary and pending reasoning attachment rules unchanged).
         Some("compaction_trigger") => {
             append_responses_item_as_chat_message(
                 &codex_compaction::compaction_prompt_item(),
@@ -898,10 +918,12 @@ fn append_responses_item_as_chat_message(
                 messages.push(message);
                 return Ok(());
             } else {
-                // 非 assistant 的回合边界消息（user 等）：pending reasoning 不再直接
-                // 丢弃，优先回溯附挂到上一条 assistant；其已有 reasoning_content 时
-                // 追加尾部 reasoning。reasoning 不允许跨 user 回合泄漏到之后的
-                // assistant 消息；无上一条 assistant 可附挂时自然丢弃（等同原行为）。
+                // Non-assistant turn boundary messages (user etc.): pending reasoning is no
+                // longer dropped directly; it is preferably attached backward to the previous
+                // assistant; if that already has reasoning_content, append the trailing
+                // reasoning. reasoning must not leak across a user turn into later assistant
+                // messages; when there is no previous assistant to attach to, it is naturally
+                // dropped (same as the original behavior).
                 attach_pending_reasoning_to_previous_assistant(
                     messages,
                     *last_assistant_index,
@@ -976,8 +998,8 @@ fn append_responses_item_as_chat_message(
     Ok(())
 }
 
-/// 登记一个即将进入 Chat 历史的 tool_call id。统一的取值顺序与
-/// `responses_*_to_chat_tool_call` 保持一致（call_id 优先，回退 id）。
+/// Register a tool_call id that is about to enter the Chat history. The lookup order matches that
+/// of `responses_*_to_chat_tool_call` (call_id first, falling back to id).
 fn register_known_tool_call_id(known_tool_call_ids: &mut HashSet<String>, tool_call: &Value) {
     if let Some(id) = tool_call.get("id").and_then(Value::as_str) {
         if !id.is_empty() {
@@ -986,9 +1008,10 @@ fn register_known_tool_call_id(known_tool_call_ids: &mut HashSet<String>, tool_c
     }
 }
 
-/// 判断条目是否为工具结果（function_call_output / custom_tool_call_output /
-/// tool_search_output）。孤儿暂存逻辑用它识别回合边界：只有连续的工具结果
-/// 能保持 role=tool 相邻，其他条目出现即意味着结果段结束。
+/// Whether the item is a tool result (function_call_output / custom_tool_call_output /
+/// tool_search_output). The orphan stash logic uses it to identify turn boundaries: only
+/// consecutive tool results keep role=tool adjacent, and any other item means the result section
+/// has ended.
 fn is_tool_result_item(item: &Value) -> bool {
     matches!(
         item.get("type").and_then(Value::as_str),
@@ -996,16 +1019,18 @@ fn is_tool_result_item(item: &Value) -> bool {
     )
 }
 
-/// 输出暂存的孤儿工具结果。孤儿可能夹在并行工具结果中间
-/// （`tool, 孤儿, tool`）；立即降级成 user 消息会打断 tool 序列，后一条
-/// tool 前面隔着 user，仍会被严格上游 400，因此统一等到回合边界
-/// （下一个非工具结果条目 / 输入结束）再在这里输出。
+/// Emit the stashed orphan tool results. An orphan may sit in the middle of parallel tool results
+/// (`tool, orphan, tool`); downgrading to a user message immediately would break the tool
+/// sequence, the latter tool would be separated by a user message and strict upstreams would still
+/// return 400, so wait for the turn boundary (next non tool result item / end of input) and emit
+/// here.
 ///
-/// 这里刻意不消费 pending reasoning、也不改写 `last_assistant_index`：
-/// 合成 user 消息只是降级输出，不是真实用户回合，不应改变 reasoning 的
-/// 归属。紧随其后的边界条目会像没有孤儿一样正常附挂 pending reasoning，
-/// 输入结束时也有尾部兜底；若在此处回溯附挂并清空索引，会把本应前向
-/// 附挂给后继 function_call 批次的 reasoning 提前消费掉。
+/// This deliberately does not consume pending reasoning or rewrite `last_assistant_index`: the
+/// synthesized user message is only a downgraded output, not a real user turn, and should not
+/// change which message reasoning belongs to. The boundary item that follows attaches pending
+/// reasoning as if there were no orphan, and there is also a trailing fallback at the end of
+/// input; attaching backward and clearing the index here would prematurely consume reasoning that
+/// should be attached forward to the following function_call batch.
 fn flush_pending_orphan_results(
     messages: &mut Vec<Value>,
     pending_orphan_results: &mut Vec<Value>,
@@ -1015,14 +1040,14 @@ fn flush_pending_orphan_results(
     }
 }
 
-/// 孤儿工具结果降级为 user 消息。这类条目没有可配对的 `tool_calls`
-/// （典型来源：call_id 为空的 function_call_output），保留内容以避免丢失
-/// 上下文，但不能以 role=tool 的形式发给严格上游。
+/// Downgrade an orphan tool result to a user message. Such items have no pairable `tool_calls`
+/// (typical source: a function_call_output with an empty call_id); keep the content to avoid
+/// losing context, but it cannot be sent to strict upstreams as role=tool.
 ///
-/// 输出里的图片/文件媒体块复用配对路径的提取逻辑：文本 body 内联
-/// `TOOL_RESULT_MEDIA_MOVED_MARKER`，媒体本体作为同一条 user 消息的
-/// content parts 跟随，避免图片被 base64 序列化成纯文本——模型既看不到
-/// 图，token 还会被瞬间撑爆。
+/// Image/file media blocks in the output reuse the extraction logic of the paired path: the text
+/// body inlines `TOOL_RESULT_MEDIA_MOVED_MARKER`, and the media itself follows as content parts of
+/// the same user message, so that images are not base64-serialized into plain text, where the
+/// model cannot see the image and the token count would blow up instantly.
 fn append_orphan_tool_output_as_user_message(messages: &mut Vec<Value>, item: &Value) {
     let call_id = item.get("call_id").and_then(|v| v.as_str()).unwrap_or("");
     let (body, media_parts) = plan_orphan_tool_output_body(item.get("output"));
@@ -1045,9 +1070,9 @@ fn append_orphan_tool_output_as_user_message(messages: &mut Vec<Value>, item: &V
     }));
 }
 
-/// 计算孤儿工具结果的文本 body 与媒体 parts。媒体识别复用配对路径的
-/// `plan_chat_tool_output_media`；没有媒体时保持旧版逐字段的纯文本序列化，
-/// 不给无媒体输出多加一层 JSON 包装。
+/// Compute the text body and media parts of an orphan tool result. Media detection reuses
+/// `plan_chat_tool_output_media` of the paired path; without media, keep the old field-by-field
+/// plain text serialization, without adding another JSON wrapper to outputs that have no media.
 fn plan_orphan_tool_output_body(output: Option<&Value>) -> (String, Vec<Value>) {
     if let Some(plan) = output.cloned().and_then(plan_chat_tool_output_media) {
         return (plan.tool_content, plan.media_parts);
@@ -1198,9 +1223,10 @@ fn responses_message_item_to_chat_message(
         append_pending_reasoning(pending_reasoning, responses_message_reasoning_text(item));
         attach_pending_reasoning_to_assistant(&mut message, pending_reasoning);
     } else {
-        // 非 assistant 的回合边界消息（user 等）：pending reasoning 不再直接丢弃，
-        // 回溯附挂到上一条 assistant；其已有 reasoning_content 时追加尾部
-        // reasoning，同时防止 reasoning 跨 user 回合泄漏到之后的 assistant 消息。
+        // Non-assistant turn boundary messages (user etc.): pending reasoning is no longer
+        // dropped directly but attached backward to the previous assistant; if that already has
+        // reasoning_content, append the trailing reasoning, while preventing reasoning from
+        // leaking across a user turn into later assistant messages.
         attach_pending_reasoning_to_previous_assistant(
             messages,
             last_assistant_index,
@@ -1297,10 +1323,11 @@ fn attach_pending_reasoning_to_assistant(
     }
 }
 
-/// 在所有 input 处理完毕后，对仍缺 `reasoning_content` 的 assistant tool-call 消息补占位。
-/// 必须作为管线末端的最终兜底执行：真实 reasoning 可能以尾随 `reasoning` item 的形式经
-/// `attach_pending_reasoning_to_previous_assistant` 回填，过早注入占位会被
-/// `append_reasoning_content` 追加而污染真实思考。
+/// After all input has been processed, fill placeholders into assistant tool-call messages still
+/// missing `reasoning_content`. It must run as the final fallback at the end of the pipeline: real
+/// reasoning may be backfilled as a trailing `reasoning` item via
+/// `attach_pending_reasoning_to_previous_assistant`, and injecting a placeholder too early would
+/// have it appended to by `append_reasoning_content`, contaminating the real thinking.
 fn backfill_tool_call_reasoning_placeholders(messages: &mut [Value]) {
     for message in messages.iter_mut() {
         let is_assistant_tool_call = message.get("role").and_then(|value| value.as_str())
@@ -1315,11 +1342,12 @@ fn backfill_tool_call_reasoning_placeholders(messages: &mut [Value]) {
     }
 }
 
-/// kimi/Moonshot、DeepSeek 等 thinking 模型要求每条带 `tool_calls` 的 assistant
-/// 消息都必须携带非空 `reasoning_content`。跨轮历史恢复 miss（如代理重启丢失内存缓存、
-/// call_id 歧义无法恢复、上游某轮未产出思考）时，这里补一个占位，避免上游返回
-/// `reasoning_content is missing in assistant tool call message`。
-/// 与 `transform::anthropic_to_openai_with_reasoning_content` 的占位行为保持对称。
+/// Thinking models such as kimi/Moonshot and DeepSeek require every assistant message with
+/// `tool_calls` to carry a non-empty `reasoning_content`. When cross-turn history recovery misses
+/// (for example a proxy restart lost the in-memory cache, call_id ambiguity prevents recovery, or
+/// upstream produced no thinking in some turn), fill in a placeholder here to avoid upstream
+/// returning `reasoning_content is missing in assistant tool call message`. Kept symmetric with
+/// the placeholder behavior of `transform::anthropic_to_openai_with_reasoning_content`.
 fn ensure_tool_call_reasoning_content(message: &mut Value) {
     let Some(obj) = message.as_object_mut() else {
         return;
@@ -1336,18 +1364,19 @@ fn ensure_tool_call_reasoning_content(message: &mut Value) {
     }
 }
 
-/// 将仍未消费的 pending reasoning 回溯附挂到上一条 assistant 消息。
+/// Attach the still unconsumed pending reasoning backward to the previous assistant message.
 ///
-/// 只允许两种「真正的尾部」场景调用：
-/// 1. 整个 input 处理完毕后 pending_reasoning 仍有剩余——其后已没有任何可
-///    前向附挂的 message / function_call；
-/// 2. user 等回合边界消息到达时 pending_reasoning 非空——reasoning 不允许
-///    跨 user 回合泄漏到之后的 assistant 消息，也不能直接丢弃可归属的思考。
+/// Only two "truly trailing" scenarios may call this:
+/// 1. pending_reasoning is still left after the whole input has been processed, with no further
+///    message / function_call to attach it forward to;
+/// 2. pending_reasoning is non-empty when a turn boundary message such as user arrives: reasoning
+///    must not leak across a user turn into later assistant messages, and attributable thinking
+///    must not be dropped outright either.
 ///
-/// 这里已经处于尾部/边界收尾点，不是普通 reasoning 的前向归属路径；
-/// 若目标已有 reasoning_content，追加尾部 reasoning 以保留同一 assistant turn
-/// 中同时出现的 embedded reasoning 与尾随 reasoning。无论是否附挂成功，
-/// pending 都会被消费（拿走），绝不留到下一条 assistant。
+/// This is already a trailing/boundary wrap-up point, not the forward attribution path of ordinary
+/// reasoning; if the target already has reasoning_content, append the trailing reasoning to keep
+/// both the embedded and trailing reasoning of the same assistant turn. Whether or not attaching
+/// succeeds, pending is consumed (taken), never left for the next assistant.
 fn attach_pending_reasoning_to_previous_assistant(
     messages: &mut [Value],
     last_assistant_index: Option<usize>,
@@ -1758,14 +1787,16 @@ pub(crate) fn chat_completion_to_response_with_context(
     let tool_calls =
         chat_tool_calls_to_response_output_items(message, reasoning.as_deref(), tool_context);
 
-    // 丢弃过工具调用、且最终一个工具调用都没剩下时，Codex 会收到一个
-    // "status=completed 但 output 里没有任何工具调用" 的回合，agent loop 必然静默
-    // 收尾（#4341）。此时如实报错，而不是谎报成功。只要还剩下任何一个合法工具
-    // 调用，Codex 本来就会继续，判据不成立，行为保持不变。
+    // When tool calls were dropped and not a single tool call remains in the end, Codex receives
+    // a turn with "status=completed but no tool call in output", and the agent loop inevitably
+    // ends silently (#4341). Report the error truthfully at this point instead of falsely
+    // reporting success. As long as any legal tool call remains, Codex continues anyway, the
+    // criterion does not hold, and behavior is unchanged.
     //
-    // 🔴 与流式分支一致，只对本应 `completed` 的回合生效：`finish_reason=length`
-    // 是截断，工具调用缺 name 是截断的后果而非上游发了畸形数据，报成
-    // tool_call_dropped 会给出错误的归因。
+    // 🔴 Consistent with the streaming branch, only applies to turns that would otherwise be
+    // `completed`: `finish_reason=length` is truncation, and a tool call missing its name is a
+    // consequence of the truncation rather than upstream sending malformed data; reporting it as
+    // tool_call_dropped would give a wrong attribution.
     if response_status_from_finish_reason(finish_reason) == "completed"
         && tool_calls.dropped > 0
         && tool_calls.items.is_empty()
@@ -1896,8 +1927,9 @@ fn chat_message_to_response_output_item(message: &Value, response_id: &str) -> O
     }))
 }
 
-/// 非流式工具调用转换结果。`dropped` 记录因缺少合法函数名而被丢弃的条数，
-/// 供调用方判断本回合是否已经不可能让 Codex 继续（见 #4341）。
+/// Result of non-streaming tool call conversion. `dropped` records the number of entries dropped
+/// for lacking a legal function name, so the caller can judge whether this turn can no longer let
+/// Codex continue (see #4341).
 struct ChatToolCallItems {
     items: Vec<Value>,
     dropped: usize,
@@ -1917,10 +1949,12 @@ fn chat_tool_calls_to_response_output_items(
             // may generate tool calls without providing a valid name)
             let function = tool_call.get("function").unwrap_or(&Value::Null);
             let name = function.get("name").and_then(|v| v.as_str()).unwrap_or("");
-            // 纯空白名同样对应不到任何已发布工具，与空名同等对待。
+            // A whitespace-only name likewise matches no published tool and is treated the same
+            // as an empty name.
             if name.trim().is_empty() {
                 dropped += 1;
-                // 只记结构信息，不记 arguments 内容（可能包含用户代码）。
+                // Log only structural information, not the arguments content (may contain user
+                // code).
                 let call_id_empty = tool_call
                     .get("id")
                     .and_then(|v| v.as_str())
@@ -2000,11 +2034,11 @@ fn chat_legacy_function_call_to_response_item(
         .and_then(|v| v.as_str())
         .unwrap_or("");
 
-    // Skip legacy function calls with missing names (defensive: some models
-    // may generate function_call without providing a valid name)。
-    // 纯空白名同样对应不到任何已发布工具，与空名同等对待。
+    // Skip legacy function calls with missing names (defensive: some models may generate
+    // function_call without providing a valid name). A whitespace-only name likewise matches no
+    // published tool and is treated the same as an empty name.
     if name.trim().is_empty() {
-        // 只记结构信息，不记 arguments 内容（可能包含用户代码）。
+        // Log only structural information, not the arguments content (may contain user code).
         let args_bytes = function_call
             .get("arguments")
             .and_then(|v| v.as_str())
@@ -2168,9 +2202,10 @@ pub(crate) fn chat_usage_to_responses_usage(usage: Option<&Value>) -> Value {
         "total_tokens": total_tokens
     });
 
-    // 每环要求「存在且非 0」：显式 0 按未上报处理继续向后找（#8041：部分中转把
-    // 靠前字段硬编码为桩 0，真值只在低顺位字段）。官方端点同值非 0 不受影响；
-    // 真 0 命中时各候选同为 0/缺失，结果不变。
+    // Each link requires "present and non-zero": an explicit 0 is treated as not reported and the
+    // search continues (#8041: some relays hardcode the earlier fields to a stub 0, and the real
+    // value is only in a lower-priority field). Official endpoints with the same non-zero value
+    // are unaffected; on a real 0 all candidates are 0/missing, so the result is unchanged.
     fn provided_nonzero(value: Option<&Value>) -> Option<u64> {
         value.and_then(Value::as_u64).filter(|tokens| *tokens > 0)
     }
@@ -2178,10 +2213,13 @@ pub(crate) fn chat_usage_to_responses_usage(usage: Option<&Value>) -> Value {
     let cached = direct_cache_read
         .or_else(|| provided_nonzero(usage.pointer("/prompt_tokens_details/cached_tokens")))
         .or_else(|| provided_nonzero(usage.pointer("/input_tokens_details/cached_tokens")))
-        // DeepSeek Chat 的文档化缓存命中字段（与 usage/parser.rs 的处理对应），末位兜底。
-        // 官方端点目前把同值镜像进未文档化的 prompt_tokens_details.cached_tokens（上面的
-        // 标准字段已命中），故仅当上游只发文档字段、不发镜像时此兜底生效（如部分中转），
-        // 并防御未文档化镜像将来消失；上游发任一标准字段时行为零变化。
+        // DeepSeek Chat's documented cache hit field (corresponding to the handling in
+        // usage/parser.rs), the last fallback. The official endpoint currently mirrors the same
+        // value into the undocumented prompt_tokens_details.cached_tokens (the standard field
+        // above already matches), so this fallback only takes effect when upstream sends only the
+        // documented field without the mirror (as some relays do), and it also guards against the
+        // undocumented mirror disappearing in the future; when upstream sends any standard field,
+        // behavior is completely unchanged.
         .or_else(|| provided_nonzero(usage.get("prompt_cache_hit_tokens")))
         .unwrap_or(0);
     let cache_write = usage
@@ -2242,15 +2280,18 @@ pub(crate) fn response_status_from_finish_reason(finish_reason: Option<&str>) ->
     }
 }
 
-/// 把 Chat Completions 上游的错误体规整成 OpenAI Responses API 风格的错误对象。
+/// Normalize the error body of a Chat Completions upstream into an OpenAI Responses API style
+/// error object.
 ///
-/// 兼容三类输入：
-/// 1. 标准 OpenAI 形式 `{"error": {"message": "...", "type": "...", "code": ...}}`
-/// 2. MiniMax 等非标形式（如 `{"base_resp": {"status_code": 2013, "status_msg": "..."}}`）
-/// 3. 顶层只有 `message` / `detail` / 裸字符串的最小错误
+/// Handles three kinds of input:
+/// 1. Standard OpenAI form `{"error": {"message": "...", "type": "...", "code": ...}}`
+/// 2. Non-standard forms such as MiniMax (e.g. `{"base_resp": {"status_code": 2013, "status_msg":
+///    "..."}}`)
+/// 3. Minimal errors with only `message` / `detail` / a bare string at the top level
 ///
-/// 输出统一为 `{"error": {"message", "type", "code", "param"}}`，与 OpenAI Responses
-/// API 错误响应一致；Codex 客户端的错误处理只识别这个形状。
+/// The output is unified as `{"error": {"message", "type", "code", "param"}}`, consistent with
+/// OpenAI Responses API error responses; the Codex client's error handling only recognizes this
+/// shape.
 pub fn chat_error_to_response_error(body: Option<&Value>) -> Value {
     let Some(value) = body else {
         return json!({
@@ -2285,7 +2326,8 @@ pub fn chat_error_to_response_error(body: Option<&Value>) -> Value {
         .map(ToString::to_string)
         .or_else(|| source.as_str().map(ToString::to_string))
         .unwrap_or_else(|| {
-            // 没法从字段提取出文本，就把整个 JSON 序列化回去，方便用户排查。
+            // If no text can be extracted from the fields, serialize the whole JSON back, to help
+            // the user troubleshoot.
             serde_json::to_string(source).unwrap_or_else(|_| "Upstream error".to_string())
         });
 
@@ -2364,10 +2406,11 @@ mod tests {
         result["messages"].as_array().unwrap()
     }
 
-    /// 回归：没有配对 function_call、call_id 为空的工具结果（Codex 桌面端
-    /// 新建会话时注入的 create_thread 回执就是这个形态）不能序列化成 role=tool，
-    /// 否则严格上游会以「Messages with role 'tool' must be a response to a
-    /// preceding message with 'tool_calls'」400 拒掉整个请求。
+    /// Regression: a tool result with no paired function_call and an empty call_id (this is the
+    /// shape of the create_thread receipt injected when Codex desktop creates a new session) must
+    /// not be serialized as role=tool, otherwise strict upstreams reject the whole request with
+    /// 400 "Messages with role 'tool' must be a response to a preceding message with
+    /// 'tool_calls'".
     #[test]
     fn responses_request_to_chat_rewrites_orphan_tool_output_without_call_id() {
         let result = convert_test_input(vec![
@@ -2390,7 +2433,8 @@ mod tests {
         );
     }
 
-    /// 回归：call_id 非空但没有对应 tool_call 的孤儿结果同样要降级为 user 消息。
+    /// Regression: an orphan result with a non-empty call_id but no corresponding tool_call must
+    /// also be downgraded to a user message.
     #[test]
     fn responses_request_to_chat_rewrites_orphan_tool_output_with_unknown_call_id() {
         let result = convert_test_input(vec![
@@ -2413,7 +2457,7 @@ mod tests {
             .contains("call_missing"));
     }
 
-    /// 正常配对不受影响：function_call -> function_call_output 必须保持 role=tool。
+    /// Normal pairing is unaffected: function_call -> function_call_output must stay role=tool.
     #[test]
     fn responses_request_to_chat_keeps_paired_tool_output() {
         let result = convert_test_input(vec![
@@ -2431,8 +2475,9 @@ mod tests {
         assert_eq!(tool_message["content"], "tool-result");
     }
 
-    /// 并行工具调用只回灌部分结果：已配对的那条保持 role=tool，
-    /// 没有配对记录的多余结果降级为 user，整体仍然是合法序列。
+    /// Parallel tool calls feed back only some results: the paired one stays role=tool, extra
+    /// results with no pairing record are downgraded to user, and the whole is still a legal
+    /// sequence.
     #[test]
     fn responses_request_to_chat_rewrites_extra_tool_output_without_call() {
         let result = convert_test_input(vec![
@@ -2462,8 +2507,8 @@ mod tests {
         }));
     }
 
-    /// 复刻 Codex 桌面端新建会话的首轮历史：孤立的 create_thread 回执
-    /// 出现在 user 环境消息之后、且没有任何 function_call。
+    /// Reproduce the first-turn history of a new Codex desktop session: the isolated create_thread
+    /// receipt appears after the user environment message, with no function_call at all.
     #[test]
     fn responses_request_to_chat_rewrites_desktop_delegation_receipt() {
         let result = convert_test_input(vec![
@@ -2492,9 +2537,10 @@ mod tests {
         }));
     }
 
-    /// P2 回归：孤儿工具结果里的媒体不能退化成 base64 纯文本。
-    /// 图片要复用配对路径的提取逻辑，作为同一条 user 消息的 content parts
-    /// 输出；否则模型看不到图，base64 还会瞬间撑爆上下文与费用。
+    /// P2 regression: media in orphan tool results must not degrade into base64 plain text. Images
+    /// must reuse the extraction logic of the paired path and be output as content parts of the
+    /// same user message; otherwise the model cannot see the image, and base64 would instantly
+    /// blow up the context and cost.
     #[test]
     fn responses_request_to_chat_orphan_tool_output_keeps_media_parts() {
         let data_url = large_test_image_data_url();
@@ -2525,9 +2571,10 @@ mod tests {
         assert_eq!(parts[1]["image_url"]["url"], data_url);
     }
 
-    /// P3 回归：孤儿结果夹在并行工具结果中间时必须先暂存、等回合边界再
-    /// 降级输出。立即输出会形成 `tool, user, tool`，后一条 tool 前面隔着
-    /// user，仍会被严格上游以「tool must follow tool_calls」拒掉。
+    /// P3 regression: an orphan result in the middle of parallel tool results must be stashed
+    /// first and downgraded at the turn boundary. Emitting immediately would form `tool, user,
+    /// tool`, where the latter tool is separated by a user message, and strict upstreams would
+    /// still reject it with "tool must follow tool_calls".
     #[test]
     fn responses_request_to_chat_defers_orphan_between_parallel_tool_outputs() {
         let result = convert_test_input(vec![
@@ -2552,10 +2599,10 @@ mod tests {
             .contains("orphan-in-middle"));
     }
 
-    /// P3 回归：孤儿结果前尾随的 reasoning 不能丢。`assistant 消息,
-    /// reasoning, 孤儿, user` 序列里 reasoning 要照常回溯附挂到上一条
-    /// assistant——降级输出孤儿时清掉 assistant 索引会让紧随其后的 user
-    /// 边界再也找不到附挂目标。
+    /// P3 regression: reasoning trailing before an orphan result must not be lost. In the sequence
+    /// `assistant message, reasoning, orphan, user`, reasoning must still be attached backward to
+    /// the previous assistant; clearing the assistant index while emitting the downgraded orphan
+    /// would leave the following user boundary with no attachment target.
     #[test]
     fn responses_request_to_chat_keeps_reasoning_before_boundary_orphan() {
         let result = convert_test_input(vec![
@@ -2586,9 +2633,10 @@ mod tests {
         assert_eq!(messages[3]["content"], "next");
     }
 
-    /// 孤儿降级输出不应改变 reasoning 的归属：`assistant 消息, reasoning,
-    /// 孤儿, function_call` 里 reasoning 仍要前向附挂到新的 tool-call 批次，
-    /// 而不是被提前回溯到旧 assistant 或被吞掉。
+    /// Emitting the downgraded orphan should not change which message reasoning belongs to: in
+    /// `assistant message, reasoning, orphan, function_call`, reasoning must still be attached
+    /// forward to the new tool-call batch, rather than attached backward early to the old
+    /// assistant or swallowed.
     #[test]
     fn responses_request_to_chat_orphan_does_not_divert_forward_reasoning() {
         let result = convert_test_input(vec![
@@ -2619,10 +2667,12 @@ mod tests {
 
     #[test]
     fn map_reasoning_effort_handles_ultra_per_mode() {
-        // passthrough 面向枚举未知的通用上游：ultra 与 max/xhigh 一样原值透传，
-        // 让声明了该档位的上游能收到用户选择。
+        // passthrough targets generic upstreams whose enum is unknown: ultra is passed through
+        // unchanged like max/xhigh, so an upstream that declares this level receives the user's
+        // choice.
         assert_eq!(map_reasoning_effort("ultra", None, None), Some("ultra"));
-        // 已知枚举的专用模式钳到自身最高合法档，而不是走 None 被静默丢弃。
+        // Dedicated modes with a known enum clamp to their highest legal level instead of going
+        // to None and being silently dropped.
         assert_eq!(
             map_reasoning_effort("ultra", Some("deepseek"), None),
             Some("max")
@@ -2635,7 +2685,7 @@ mod tests {
             map_reasoning_effort("ultra", Some("openrouter"), None),
             Some("xhigh")
         );
-        // 真正的未知值仍然丢弃，防上游 400。
+        // Truly unknown values are still dropped, to prevent upstream 400.
         assert_eq!(map_reasoning_effort("turbo", None, None), None);
     }
 
@@ -2676,7 +2726,7 @@ mod tests {
 
         let result = responses_to_chat_completions(input).unwrap();
 
-        // 既补上 include_usage，又保留客户端原有的 stream_options 字段。
+        // Add include_usage while keeping the client's original stream_options fields.
         assert_eq!(result["stream_options"]["include_usage"], true);
         assert_eq!(result["stream_options"]["continuous_usage_stats"], true);
     }
@@ -3164,11 +3214,11 @@ mod tests {
 
     #[test]
     fn chat_usage_to_responses_usage_maps_deepseek_cache_hit_tokens() {
-        // DeepSeek Chat 的文档化缓存命中字段也要进 Responses 的
-        // input_tokens_details（issue #6073 关联）：当上游只发该字段、不镜像
-        // prompt_tokens_details.cached_tokens 时（如部分中转），少了这个兜底，
-        // 路由模式下合成的 response.completed 里 cached_tokens 为 0，
-        // Codex 侧会话记录与本地日志都拿不到缓存命中。
+        // DeepSeek Chat's documented cache hit field must also go into the Responses
+        // input_tokens_details (related to issue #6073): when upstream sends only this field and
+        // does not mirror prompt_tokens_details.cached_tokens (as some relays do), without this
+        // fallback cached_tokens in the response.completed synthesized in route mode is 0, and
+        // neither the Codex session records nor the local logs get the cache hit.
         let usage = json!({
             "prompt_tokens": 1000,
             "completion_tokens": 100,
@@ -3186,10 +3236,11 @@ mod tests {
 
     #[test]
     fn chat_usage_to_responses_usage_stub_zero_cache_read_falls_through_to_deepseek_hit_tokens() {
-        // #8041 报告者 payload：桩 0 不能短路候选链——合成 response.completed 后
-        // from_codex_response_auto 只能看到这个重建对象，真值必须经
-        // input_tokens_details.cached_tokens 存活到落库/计费（Responses 形态的
-        // input_tokens 保持含缓存的总量，缓存命中进 details）。
+        // Payload from the #8041 reporter: a stub 0 must not short-circuit the candidate chain.
+        // After response.completed is synthesized, from_codex_response_auto can only see this
+        // rebuilt object, so the real value must survive to the database / billing via
+        // input_tokens_details.cached_tokens (in the Responses shape input_tokens stays the total
+        // including cache, and cache hits go into details).
         let usage = json!({
             "prompt_tokens": 6650,
             "completion_tokens": 16,
@@ -3205,8 +3256,8 @@ mod tests {
 
     #[test]
     fn responses_request_to_chat_maps_openrouter_to_native_reasoning_object() {
-        // OpenRouter 平台形态：原生 reasoning:{effort} 对象 + "openrouter" 值映射
-        // （与 infer_aggregator_platform_config 推断出的配置保持一致）。
+        // OpenRouter platform shape: native reasoning:{effort} object + "openrouter" value
+        // mapping (consistent with the config inferred by infer_aggregator_platform_config).
         let config = CodexChatReasoningConfig {
             supports_thinking: Some(false),
             supports_effort: Some(true),
@@ -3217,8 +3268,8 @@ mod tests {
             effort_levels: None,
         };
 
-        // max 不在 OpenRouter 枚举内（见 openclaw#77350），必须钳成 xhigh，
-        // 且写进原生 reasoning 对象，而非顶层 reasoning_effort 别名。
+        // max is not in the OpenRouter enum (see openclaw#77350); it must be clamped to xhigh,
+        // and written into the native reasoning object, not the top-level reasoning_effort alias.
         let input = json!({
             "model": "deepseek/deepseek-chat-v3.1",
             "input": "hello",
@@ -3228,11 +3279,11 @@ mod tests {
 
         assert_eq!(result["reasoning"]["effort"], "xhigh");
         assert!(result.get("reasoning_effort").is_none());
-        // thinking_param=none：即使 supports_effort 把 supports_thinking 带成 true，
-        // 也不写任何 thinking 字段（OpenRouter 不认 thinking:{type}）。
+        // thinking_param=none: even if supports_effort makes supports_thinking true, write no
+        // thinking field (OpenRouter does not recognize thinking:{type}).
         assert!(result.get("thinking").is_none());
 
-        // 合法档位原样透传。
+        // Legal levels are passed through unchanged.
         let input_high = json!({
             "model": "deepseek/deepseek-chat-v3.1",
             "input": "hello",
@@ -3246,9 +3297,10 @@ mod tests {
 
     #[test]
     fn responses_request_to_chat_passes_explicit_none_through_for_openrouter() {
-        // OpenRouter 原生 reasoning 对象支持显式关闭：effort=none 应忠实转发为
-        // {"reasoning":{"effort":"none"}}，而非被吞掉——否则默认开思考的模型无法关闭，
-        // 带来行为与成本偏差。
+        // OpenRouter's native reasoning object supports explicit off: effort=none should be
+        // faithfully forwarded as {"reasoning":{"effort":"none"}} rather than swallowed;
+        // otherwise models that think by default cannot be turned off, causing behavior and cost
+        // deviations.
         let config = CodexChatReasoningConfig {
             supports_thinking: Some(false),
             supports_effort: Some(true),
@@ -3267,16 +3319,19 @@ mod tests {
         let result = responses_to_chat_completions_with_reasoning(input, Some(&config)).unwrap();
 
         assert_eq!(result["reasoning"]["effort"], "none");
-        // none 不是 OpenAI 顶层 reasoning_effort 的合法枚举，不写顶层别名；也不写 thinking。
+        // none is not a legal enum value of OpenAI's top-level reasoning_effort, so write no
+        // top-level alias; write no thinking either.
         assert!(result.get("reasoning_effort").is_none());
         assert!(result.get("thinking").is_none());
     }
 
     #[test]
     fn responses_request_to_chat_drops_explicit_none_for_top_level_effort_provider() {
-        // 对照：顶层 reasoning_effort 平台（DeepSeek/OpenAI 风格）的 effort 枚举不含 none，
-        // 显式 none 不应透传成 reasoning_effort:"none"（会被上游拒），仅走 thinking 关闭路径。
-        // 锁定「none 透传仅限 reasoning.effort 形态」的边界，防止回归。
+        // Contrast: platforms with a top-level reasoning_effort (DeepSeek/OpenAI style) do not
+        // have none in their effort enum, so an explicit none must not be passed through as
+        // reasoning_effort:"none" (upstream would reject it); only the thinking-off path is
+        // taken. Pins the boundary "none passthrough is limited to the reasoning.effort shape" to
+        // prevent regression.
         let config = CodexChatReasoningConfig {
             supports_thinking: Some(true),
             supports_effort: Some(true),
@@ -3294,7 +3349,8 @@ mod tests {
         });
         let result = responses_to_chat_completions_with_reasoning(input, Some(&config)).unwrap();
 
-        // thinking 关闭信号照发；但不写 reasoning_effort，也不写原生 reasoning 对象。
+        // The thinking-off signal is still sent; but write no reasoning_effort and no native
+        // reasoning object.
         assert_eq!(result["thinking"]["type"], "disabled");
         assert!(result.get("reasoning_effort").is_none());
         assert!(result.get("reasoning").is_none());
@@ -3302,10 +3358,12 @@ mod tests {
 
     #[test]
     fn responses_request_to_chat_clamps_zen_effort_to_model_declared_levels() {
-        // OpenCode Zen 平台形态 + 逐模型档位钳制（表数据镜像 models.dev：glm-5.2
-        // 仅声明 high|max）。锁定：统一并集映射会把 Codex 默认的 medium 发给只声明
-        // high|max 的 glm-5.2（恰好是预设默认模型），严格校验的网关会报错；
-        // 低档一律上钳到最近合法档，超出最高档（含 Codex 扩展档 ultra）取最高合法档。
+        // OpenCode Zen platform shape + per-model level clamping (table data mirrors models.dev:
+        // glm-5.2 declares only high|max). Pins: a unified union mapping would send Codex's
+        // default medium to glm-5.2, which declares only high|max (and happens to be the preset
+        // default model), and gateways with strict validation would error; lower levels are
+        // always clamped up to the nearest legal level, and anything above the highest level
+        // (including the Codex extension level ultra) takes the highest legal level.
         let config = CodexChatReasoningConfig {
             supports_thinking: Some(true),
             supports_effort: Some(true),
@@ -3336,17 +3394,18 @@ mod tests {
                 result["reasoning_effort"], expected,
                 "effort={input_effort}"
             );
-            // 写成顶层 reasoning_effort；不发任何 thinking 字段
-            // （网关只认平台归一参数，不认厂商 thinking 形状）。
+            // Written as top-level reasoning_effort; no thinking field is sent (the gateway only
+            // recognizes the platform's normalized parameter, not the vendor thinking shape).
             assert!(result.get("thinking").is_none());
         }
     }
 
     #[test]
     fn responses_request_to_chat_zen_preserves_low_when_model_declares_it() {
-        // deepseek-v4-flash 声明 low|high|max：low 合法原样透传，medium 上钳 high，
-        // xhigh 上钳 max——回归锁：旧 deepseek 厂商分支把非 max 一律归 high，
-        // 逐模型钳制不得比那更差，也不得发出声明外的值。
+        // deepseek-v4-flash declares low|high|max: low is legal and passed through unchanged,
+        // medium is clamped up to high, xhigh clamped up to max. Regression lock: the old
+        // deepseek vendor branch mapped everything other than max to high; per-model clamping
+        // must not be worse than that, nor send values outside the declaration.
         let config = CodexChatReasoningConfig {
             supports_thinking: Some(true),
             supports_effort: Some(true),
@@ -3383,8 +3442,9 @@ mod tests {
 
     #[test]
     fn responses_request_to_chat_zen_single_level_model_clamps_everything_to_max() {
-        // kimi-k3 仅声明 max（全模型交集不存在，统一映射覆盖不了它——必须逐模型）：
-        // 任何请求档都钳到 max。
+        // kimi-k3 declares only max (there is no intersection across all models, and a unified
+        // mapping cannot cover it, so it must be per model): any requested level is clamped to
+        // max.
         let config = CodexChatReasoningConfig {
             supports_thinking: Some(true),
             supports_effort: Some(true),
@@ -3409,8 +3469,9 @@ mod tests {
 
     #[test]
     fn responses_request_to_chat_omits_zen_effort_without_model_levels() {
-        // 模型未在目录声明 effort（toggle/budget 型如 glm-5.1、qwen 系，或目录未收录）
-        // → 完全不发 reasoning_effort，避免给严格校验的网关送无法核实的值。
+        // The model declares no effort in the catalog (toggle/budget types such as glm-5.1 and
+        // the qwen family, or not in the catalog) → send no reasoning_effort at all, to avoid
+        // sending unverifiable values to gateways with strict validation.
         let config = CodexChatReasoningConfig {
             supports_thinking: Some(true),
             supports_effort: Some(true),
@@ -3921,8 +3982,9 @@ mod tests {
 
     #[test]
     fn responses_request_to_chat_injects_placeholder_reasoning_for_bare_tool_call() {
-        // 历史恢复 miss 时，带 tool_calls 的 assistant 消息没有任何可用 reasoning，
-        // 必须补占位，否则 kimi/Moonshot thinking 模型会拒绝整个请求。
+        // When history recovery misses, an assistant message with tool_calls has no reasoning
+        // available and must get a placeholder, otherwise kimi/Moonshot thinking models reject
+        // the whole request.
         let input = json!({
             "model": "kimi-k2-thinking",
             "input": [
@@ -3983,9 +4045,10 @@ mod tests {
 
     #[test]
     fn responses_request_to_chat_attaches_reasoning_forward_to_following_assistant() {
-        // 回归：reasoning 必须前向附挂到其后的 assistant 消息，不得回溯拼进
-        // 上一条 assistant。此前多轮序列 [r1, m1, r2, m2] 中 r2 会被拼到 m1
-        // 尾部、 m2 丢失 reasoning_content，思考型模型（kimi 等）因此中途"断片"。
+        // Regression: reasoning must be attached forward to the following assistant message and
+        // must not be spliced backward into the previous assistant. Previously in the multi-turn
+        // sequence [r1, m1, r2, m2], r2 was spliced onto the end of m1 and m2 lost
+        // reasoning_content, so thinking models (kimi etc.) "broke off" midway.
         let input = json!({
             "model": "kimi-k2-thinking",
             "input": [
@@ -4029,10 +4092,11 @@ mod tests {
 
     #[test]
     fn responses_request_to_chat_keeps_reasoning_on_final_answer_after_tool_call() {
-        // 回归（Kimi 契约）：[reasoning, function_call, output, reasoning, message]
-        // 最后一个纯文本 assistant 必须保留自己的 reasoning_content，且该 reasoning
-        // 不得被回溯拼进前面的 tool-call 消息（否则上游历史里 tool-call 消息的思考
-        // 被污染、最终答复消息反而没有 reasoning_content）。
+        // Regression (Kimi contract): [reasoning, function_call, output, reasoning, message]. The
+        // last plain-text assistant must keep its own reasoning_content, and that reasoning must
+        // not be spliced backward into the earlier tool-call message (otherwise the thinking of
+        // the tool-call message in upstream history is contaminated and the final answer message
+        // has no reasoning_content).
         let input = json!({
             "model": "kimi-k2-thinking",
             "input": [
@@ -4661,7 +4725,8 @@ mod tests {
             assert_eq!(result["messages"][1]["content"], expected);
         }
 
-        // 输出必须与前面的 call 配对，否则会被降级成 user 消息（孤儿清洗）。
+        // The output must be paired with a preceding call, otherwise it is downgraded to a user
+        // message (orphan cleanup).
         for (call, item) in [
             (
                 json!({
@@ -5121,9 +5186,10 @@ mod tests {
         assert_eq!(converted["input_tokens_details"]["cached_tokens"], 40);
         assert_eq!(converted["cache_read_input_tokens"], 40);
 
-        // #8041 行为反转：显式 0 按「未上报」处理让位给嵌套标准字段（与
-        // usage/parser.rs、流式 extract_cache_read_tokens 同规则）；重建对象
-        // 只镜像非 0 直传字段，桩 0 不再上抛。
+        // #8041 behavior reversal: an explicit 0 is treated as "not reported" and yields to the
+        // nested standard field (same rule as usage/parser.rs and the streaming
+        // extract_cache_read_tokens); the rebuilt object only mirrors non-zero direct fields, and
+        // a stub 0 is no longer propagated.
         let direct_zero = json!({
             "prompt_tokens_details": { "cached_tokens": 12 },
             "cache_read_input_tokens": 0
@@ -5351,8 +5417,9 @@ mod tests {
         );
     }
 
-    /// #4341（非流式路径）：丢弃后一个工具调用都不剩时，必须如实报错，
-    /// 而不是返回一个 Codex 会当成正常完成的空壳回合。
+    /// #4341 (non-streaming path): when no tool call remains after dropping, the error must be
+    /// reported truthfully, instead of returning an empty turn that Codex would treat as normal
+    /// completion.
     #[test]
     fn chat_response_with_only_unnamed_tool_call_is_an_error() {
         let chat = json!({
@@ -5380,7 +5447,7 @@ mod tests {
         assert!(err.to_string().contains("without a function name"));
     }
 
-    /// 只要还剩下一个合法工具调用，Codex 本来就会继续，行为保持不变。
+    /// As long as one legal tool call remains, Codex continues anyway, and behavior is unchanged.
     #[test]
     fn chat_response_keeps_valid_tool_call_beside_unnamed_one() {
         let chat = json!({
@@ -5414,7 +5481,7 @@ mod tests {
         assert_eq!(result["status"], "completed");
     }
 
-    /// legacy `function_call` 形态同样受判据保护。
+    /// The legacy `function_call` shape is protected by the same criterion.
     #[test]
     fn chat_response_with_unnamed_legacy_function_call_is_an_error() {
         let chat = json!({
@@ -5436,8 +5503,8 @@ mod tests {
         assert!(matches!(err, ProxyError::TransformError(_)));
     }
 
-    /// `finish_reason=length` 是截断，不是"上游发了畸形数据"——归因必须保持
-    /// incomplete，不能报成 tool_call_dropped。
+    /// `finish_reason=length` is truncation, not "upstream sent malformed data": the attribution
+    /// must remain incomplete and must not be reported as tool_call_dropped.
     #[test]
     fn chat_response_truncated_stays_incomplete_instead_of_error() {
         let chat = json!({
@@ -5465,7 +5532,8 @@ mod tests {
         assert_eq!(result["incomplete_details"]["reason"], "max_output_tokens");
     }
 
-    /// 纯空白函数名必须与空名同等对待，否则会伪装成"本回合还有工具调用"。
+    /// A whitespace-only function name must be treated the same as an empty name, otherwise it
+    /// would pose as "this turn still has tool calls".
     #[test]
     fn chat_response_whitespace_only_tool_name_is_an_error() {
         let chat = json!({
@@ -5491,7 +5559,7 @@ mod tests {
         assert!(matches!(err, ProxyError::TransformError(_)));
     }
 
-    /// 纯文本回合（从未出现工具调用）不受判据影响。
+    /// A plain-text turn (no tool call ever appeared) is not affected by the criterion.
     #[test]
     fn chat_response_text_only_still_completes() {
         let chat = json!({
@@ -5614,7 +5682,7 @@ mod tests {
 
     #[test]
     fn chat_error_to_response_error_normalizes_minimax_base_resp() {
-        // MiniMax 把错误塞在 base_resp 里，code 是数字而不是字符串
+        // MiniMax puts the error inside base_resp, and code is a number rather than a string
         let input = json!({
             "base_resp": {
                 "status_code": 2013,
@@ -5629,7 +5697,7 @@ mod tests {
             "invalid params, chat content has invalid message role: system"
         );
         assert_eq!(result["error"]["code"], 2013);
-        // type 没有显式给出，应该回落到 upstream_error
+        // type is not given explicitly, so it should fall back to upstream_error
         assert_eq!(result["error"]["type"], "upstream_error");
     }
 
@@ -5658,7 +5726,8 @@ mod tests {
 
     #[test]
     fn chat_error_to_response_error_falls_back_to_detail_field() {
-        // 部分中转把错误塞在顶层 detail 字段（OpenAI 兼容层常见）
+        // Some relays put the error in a top-level detail field (common in OpenAI compatibility
+        // layers)
         let input = json!({
             "detail": "rate limit exceeded"
         });
@@ -5934,7 +6003,8 @@ mod tests {
         assert!(serde_json::to_string(&last["content"])
             .unwrap()
             .contains("CONTEXT CHECKPOINT COMPACTION"));
-        // 工具调用历史照常保留（与 Codex 本地压缩请求同形）。
+        // The tool call history is kept as usual (same shape as a Codex local compaction
+        // request).
         assert!(messages.iter().any(|message| message["role"] == "tool"));
     }
 

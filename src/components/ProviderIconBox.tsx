@@ -3,23 +3,27 @@ import { isTileIcon } from "@/icons/extracted";
 import { cn } from "@/lib/utils";
 import { isCustomIcon } from "@/utils/customIcon";
 
-// 透明 logo 在 32px 框里的尺寸：和铺满整框的 tile 图标放在一起时视觉分量相当，
-// 再大实心 logo 就顶到边框了
+// Size of a transparent logo in the 32px box: comparable visual weight to tile
+// icons filling the whole box; any larger and a solid logo would touch the
+// border
 const GLYPH_SIZE = 22;
 
 interface ProviderIconBoxProps {
   icon?: string;
   name: string;
   color?: string;
-  /** 框的底色、透明度等 */
+  /** Box background color, transparency etc. */
   className?: string;
   iconClassName?: string;
   fallbackClassName?: string;
 }
 
 /**
- * 供应商图标的 32px 圆角框。透明 logo 缩小居中、框带边框；自带实心底的图标
- * （metadata 里 shape: "tile"）和用户上传的图标铺满整框并裁成框的圆角，否则会变成「框里套一块小方块」。
+ * 32px rounded box for the provider icon. A transparent logo is shrunk and
+ * centered in a bordered box; icons with their own solid background (shape:
+ * "tile" in metadata) and user-uploaded icons fill the whole box and are
+ * clipped to its rounded corners, otherwise it would look like "a small square
+ * inside a box".
  */
 export function ProviderIconBox({
   icon,
@@ -29,7 +33,8 @@ export function ProviderIconBox({
   iconClassName,
   fallbackClassName,
 }: ProviderIconBoxProps) {
-  // 用户上传的图标在编码时已经按 tile / 透明 logo 留好了白，统一铺满整框
+  // User-uploaded icons already had padding added for tile / transparent logo
+  // at encoding time, so they uniformly fill the whole box
   const tile = isCustomIcon(icon) || isTileIcon(icon);
   return (
     <span
@@ -37,7 +42,7 @@ export function ProviderIconBox({
       className={cn(
         "relative flex h-8 w-8 shrink-0 items-center justify-center overflow-hidden rounded-[8px]",
         tile
-          ? // 描边画在图片上层：白底图标放在白色卡片上也有轮廓
+          ? // The stroke is drawn above the image: an icon with a white background on a white card still has an outline
             "after:pointer-events-none after:absolute after:inset-0 after:rounded-[inherit] after:ring-1 after:ring-inset after:ring-black/10 dark:after:ring-white/10"
           : "border border-border",
         className,

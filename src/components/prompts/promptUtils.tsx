@@ -4,10 +4,10 @@ import { toast } from "@/lib/toast";
 import type { AppId } from "@/lib/api";
 import { extractErrorMessage } from "@/utils/errorUtils";
 
-/** MiniMax Code 的全局说明上限（后端 validate_prompt_content，按 UTF-8 字节算）。 */
+/** Global instructions limit of MiniMax Code (backend validate_prompt_content, counted in UTF-8 bytes). */
 export const MCODE_PROMPT_LIMIT = 32 * 1024;
 
-/** 带「撤销」的 toast 停 10 秒（悬停时 sonner 自动暂停计时），不带的用默认时长。 */
+/** A toast with "撤销" (Undo) stays 10 seconds (sonner pauses the timer on hover); those without use the default duration. */
 const UNDO_TOAST_DURATION = 10_000;
 
 const PROMPT_FILE_NAME: Partial<Record<AppId, string>> = {
@@ -39,7 +39,7 @@ export function charCount(text: string): number {
   return Array.from(text).length;
 }
 
-/** 正文里第一行有字的内容（去掉 Markdown 标题符号），给没有说明的条目当第二行。 */
+/** The first non-blank line of the body (Markdown heading marks removed), used as the second line for entries without a description. */
 export function firstLine(text: string): string | null {
   for (const line of text.split("\n")) {
     const trimmed = line.replace(/^#+\s*/, "").trim();
@@ -48,7 +48,7 @@ export function firstLine(text: string): string | null {
   return null;
 }
 
-/** 「9 月 28 日更新」/「今天 18:40 更新」；没有时间戳时返回 null。 */
+/** "9 月 28 日更新" (Updated Sep 28) / "今天 18:40 更新" (Updated today 18:40); returns null when there is no timestamp. */
 export function formatUpdated(
   t: TFunction,
   language: string,
@@ -80,8 +80,9 @@ export function formatUpdated(
 }
 
 /**
- * 说明里的标识符（路径、文件名、斜杠命令）用等宽字；「名字」整体不断行。
- * 和画板 Prompts.dc.html 的 segs() 同一条规则。
+ * Identifiers in the description (paths, file names, slash commands) use a
+ * monospace font; "names" do not break as a whole. Same rule as segs() of
+ * artboard Prompts.dc.html.
  */
 const SEG_RE =
   /(~[/\\][\w./\\-]*[\w/\\]|[A-Z_]+\.md|\/[a-z0-9][a-z0-9._-]*|「[^」]{1,24}」)/;
@@ -120,15 +121,17 @@ export async function copyText(text: string): Promise<boolean> {
 interface UndoToastOptions {
   title: string;
   description?: string;
-  /** 不传就是普通的成功 toast */
+  /** If not passed, it is a plain success toast */
   onUndo?: () => Promise<void>;
-  /** 撤销成功后换上的确认 */
+  /** Confirmation that replaces it after a successful undo */
   undoneTitle?: string;
 }
 
 /**
- * 提示词页的结果 toast：第一行写做了什么，第二行写后果；能原样还原的带「撤销」。
- * toast 只有一个槽位的语义由 sonner 的 id 保证：新的顶掉旧的，旧的撤销随之失效。
+ * Result toast of the prompt page: the first line says what was done, the
+ * second the consequence; those that can be restored exactly carry "撤销" (Undo).
+ * The single-slot toast semantics are guaranteed by sonner's id: a new one
+ * replaces the old, and the old undo becomes void with it.
  */
 export function showPromptToast(t: TFunction, options: UndoToastOptions) {
   const { title, description, onUndo, undoneTitle } = options;

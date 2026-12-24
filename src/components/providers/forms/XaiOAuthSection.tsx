@@ -41,13 +41,15 @@ import { signedInDate } from "@/components/settings/auth/accountDetails";
 interface XaiOAuthSectionProps {
   className?: string;
   /**
-   * select：供应商表单里（选账号 + 登录）；manage：授权中心里的 xAI 账号区。
-   * 不传时按有没有 onAccountSelect 判断（表单都会传）。
+   * select: in the provider form (pick account + login); manage: the xAI
+   * account area in the auth center.
+   * When not passed, judged by whether there is onAccountSelect (the forms
+   * always pass it).
    */
   mode?: "manage" | "select";
   selectedAccountId?: string | null;
   onAccountSelect?: (accountId: string | null) => void;
-  /** 授权中心里最后一组的「?」向上弹 */
+  /** The "?" of the last group in the auth center pops upward */
   helpSide?: "top" | "bottom";
 }
 
@@ -95,7 +97,7 @@ export const XaiOAuthSection: React.FC<XaiOAuthSectionProps> = ({
     setTimeout(() => setCopied(false), 2_000);
   };
 
-  // 删账号先确认：确认框里列出在用它的供应商
+  // Confirm before deleting an account: the dialog lists the providers using it
   const remove = (
     accountId: string,
     login: string,
@@ -191,7 +193,9 @@ export const XaiOAuthSection: React.FC<XaiOAuthSectionProps> = ({
         loginLabel={t("xaiOauth.login", "使用 xAI 登录")}
         onAdd={addAccount}
         canReauth
-        // 后端不支持指定账号重新登录：发起一次普通登录，用同一个 xAI 账号登录会替换掉旧凭据
+        // The backend doesn't support re-login for a specific account: start an
+        // ordinary login, and logging in with the same xAI account replaces the
+        // old credentials
         onReauth={() => addAccount()}
         onSetDefault={setDefaultAccount}
         settingDefault={isSettingDefaultAccount}

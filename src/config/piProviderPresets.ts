@@ -139,7 +139,8 @@ const piProviderPresetDefinitions: PiProviderPreset[] = [
     icon: "kimi",
     iconColor: "#6366F1",
   },
-  // API 开放平台海外/Global 变体：platform.kimi.ai + api.moonshot.ai 端点
+  // Overseas / Global variant of the API open platform: platform.kimi.ai +
+  // api.moonshot.ai endpoints
   {
     name: "Kimi Global",
     family: "kimi",
@@ -204,7 +205,8 @@ const piProviderPresetDefinitions: PiProviderPreset[] = [
     icon: "kimi",
     iconColor: "#6366F1",
   },
-  // 海外/Global 变体：kimi.ai/code + api.kimi.ai 端点，其余与国内版一致
+  // Overseas / Global variant: kimi.ai/code + api.kimi.ai endpoints, the rest
+  // identical to the domestic edition
   {
     name: "Kimi For Coding Global",
     family: "kimi",
@@ -544,16 +546,22 @@ const piProviderPresetDefinitions: PiProviderPreset[] = [
     partnerPromotionKey: "subrouter",
     icon: "subrouter",
   },
-  // FluxA AgentMarket 以合作价转售的百度智能云 TokenPlan：产品页写明
-  // "purchase it through AgentMarket, then use Baidu AI Cloud's endpoint and
-  // API key directly"，端点取其所链的百度国际站 Token Plan Enterprise 文档
-  // （2026-09-16 版）team 专属基址 —— 与国内个人版 qianfan.baidubce.com/
-  // .../personal 是两套部署，勿合并。阵容与 claude/codex/opencode/openclaw/
-  // hermes 五 app 的 FluxA 预设同源：七款取 FluxA 产品页模型表（排除标
-  // Coming soon 的 deepseek-v4-pro-0813 / glm-5.3），kimi-k2.6 是定稿赞助
-  // 文案点名补的。deepseek-v4-flash-0731 无独立目录键，按 v4-flash 同款
-  // 能力取用、id 写真实 wire 名。思考档位（thinkingProfile）不填：国内版
-  // 有、国际 team 部署未实测，与 Codex 侧不声明 codexChatReasoning 同理
+  // Baidu AI Cloud TokenPlan resold by FluxA AgentMarket at a partner price:
+  // the product page states "purchase it through AgentMarket, then use Baidu AI
+  // Cloud's endpoint and API key directly", and the endpoint is the
+  // team-specific base address from the Baidu international site's Token Plan
+  // Enterprise docs it links to (2026-09-16 version). This is a different
+  // deployment from the domestic personal edition
+  // qianfan.baidubce.com/.../personal; do not merge them. The lineup comes from
+  // the same source as the FluxA presets of the five apps
+  // claude/codex/opencode/openclaw/hermes: seven are taken from the model table
+  // on the FluxA product page (excluding deepseek-v4-pro-0813 / glm-5.3, marked
+  // Coming soon), and kimi-k2.6 was added because the final sponsorship copy
+  // names it. deepseek-v4-flash-0731 has no directory key of its own, so it
+  // takes the same capabilities as v4-flash, with the real wire name as id. The
+  // thinking profile (thinkingProfile) is not filled in: the domestic edition
+  // has one, but the international team deployment hasn't been tested, for the
+  // same reason the Codex side doesn't declare codexChatReasoning
   {
     name: "FluxA Token Plan",
     providerKey: "cc-switch-fluxa-token-plan",
@@ -1321,9 +1329,11 @@ const piProviderPresetDefinitions: PiProviderPreset[] = [
     icon: "qianwenai",
     iconColor: "#624AFF",
   },
-  // ===== QwenCloud（DashScope 国际站）=====
-  // 与上面国内条目是两套独立站点：域名、控制台、密钥互不通用。
-  // 按量付费与 Token Plan 都走 OpenAI 兼容层（/compatible-mode/v1）。
+  // ===== QwenCloud (DashScope international site) =====
+  // This and the domestic entry above are two independent sites: domains,
+  // consoles and keys are not interchangeable.
+  // Both pay-as-you-go and Token Plan go through the OpenAI compatibility layer
+  // (/compatible-mode/v1).
   {
     name: "QwenCloud",
     family: "qwencloud",
@@ -1887,17 +1897,20 @@ const piProviderPresetDefinitions: PiProviderPreset[] = [
   },
   {
     name: "Baseten",
-    // Pi 运行时内置了 baseten，用 cc-switch- 前缀避免同名遮蔽内置定义
+    // The Pi runtime has a built-in baseten, so use the cc-switch- prefix to
+    // avoid shadowing the built-in definition with the same name
     providerKey: "cc-switch-baseten",
     websiteUrl: "https://www.baseten.co",
     apiKeyUrl: "https://app.baseten.co/settings/api_keys",
     settingsConfig: {
       name: "Baseten",
-      // 官方编程工具接入文档 Pi 直连 /v1 Chat（docs.baseten.co/inference/
-      // model-apis/coding-agents，2026-10-14 核对）。窗口、最大输出与输入模态取
-      // docs.baseten.co/development/model-apis/overview 同日模型表：目录里
-      // glm-5.3 记为纯文本、131072，DeepSeek Flash 记为 1000000 / 384000，
-      // 与平台声明不同，故覆盖
+      // Official coding tool integration doc: Pi connects directly to /v1 Chat
+      // (docs.baseten.co/inference/model-apis/coding-agents, checked
+      // 2026-10-14). Window, maximum output and input modalities are taken from
+      // the model table of docs.baseten.co/development/model-apis/overview on
+      // the same day: the directory records glm-5.3 as text only with 131072,
+      // and DeepSeek Flash as 1000000 / 384000, which differs from what the
+      // platform declares, hence the overrides
       baseUrl: "https://inference.baseten.co/v1",
       api: "openai-completions",
       apiKey: "",
@@ -1970,16 +1983,17 @@ const piProviderPresetDefinitions: PiProviderPreset[] = [
     iconColor: "#000000",
   },
   {
-    // Pi 运行时没有内置 Ollama provider（pi-mono models.generated.ts 搜不到），
-    // 不违反「勿写内置节点」契约
+    // The Pi runtime has no built-in Ollama provider (not found in pi-mono
+    // models.generated.ts), so this doesn't violate the "don't write built-in
+    // nodes" contract
     name: "Ollama Cloud",
     providerKey: "cc-switch-ollama-cloud",
     websiteUrl: "https://ollama.com",
     apiKeyUrl: "https://ollama.com/settings/keys",
     settingsConfig: {
       name: "Ollama Cloud",
-      // 云端 OpenAI 兼容 base（docs.ollama.com/api/openai-compatibility，
-      // 2026-10-14 核对）；窗口取 https://ollama.com/api/show
+      // Cloud OpenAI-compatible base (docs.ollama.com/api/openai-compatibility,
+      // checked 2026-10-14); windows are taken from https://ollama.com/api/show
       baseUrl: "https://ollama.com/v1",
       api: "openai-completions",
       apiKey: "",
@@ -1991,7 +2005,8 @@ const piProviderPresetDefinitions: PiProviderPreset[] = [
           id: "deepseek-v4-pro:0813",
           contextWindow: 1_048_576,
         }),
-        // 目录默认 1M，Ollama 云端只开 512K，必须覆盖
+        // The directory defaults to 1M, but Ollama cloud only offers 512K, so
+        // it must be overridden
         piModel("minimax/minimax-m3", {
           id: "minimax-m3",
           contextWindow: 512_000,
@@ -2008,10 +2023,12 @@ const piProviderPresetDefinitions: PiProviderPreset[] = [
     apiKeyUrl: "https://dev.meta.ai",
     settingsConfig: {
       name: "Meta Model API",
-      // OpenAI Chat 端点 /v1/chat/completions（dev.meta.ai/docs/coding-agents.md，
-      // 2026-10-14 核对），Bearer 鉴权。两款常开思考（none 返回 400），关闭档
-      // 隐藏；xhigh/max 原样发（dev.meta.ai/docs/reasoning.md）。Chat 参数表只
-      // 列到 xhigh，max 是否被 Chat 接受未实测
+      // OpenAI Chat endpoint /v1/chat/completions
+      // (dev.meta.ai/docs/coding-agents.md, checked 2026-10-14), Bearer
+      // authentication. Both models always think (none returns 400), so the off
+      // level is hidden; xhigh/max are sent as is
+      // (dev.meta.ai/docs/reasoning.md). The Chat parameter table only lists up
+      // to xhigh; whether Chat accepts max is untested
       baseUrl: "https://api.meta.ai/v1",
       api: "openai-completions",
       apiKey: "",
@@ -2036,12 +2053,15 @@ const piProviderPresetDefinitions: PiProviderPreset[] = [
     apiKeyUrl: "https://deepinfra.com/dash/api_keys",
     settingsConfig: {
       name: "DeepInfra",
-      // 官方 Pi 接入文档（docs.deepinfra.com/integrations/pi.md，2026-10-14
-      // 核对）：Pi 未内置 DeepInfra，base 为 /v1/openai Chat。DeepSeek 两款须带
-      // supportsDeveloperRole: false（否则 developer 角色报 422）与
-      // thinkingFormat: "deepseek"，其余模型不加。目录里没有带日期的 DeepSeek
-      // key，用不带日期的条目覆盖 id；窗口取 https://api.deepinfra.com/models/<id>
-      // 同日元数据，GLM-5.2 最大输出按平台 163840 覆盖
+      // Official Pi integration doc (docs.deepinfra.com/integrations/pi.md,
+      // checked 2026-10-14): Pi has no built-in DeepInfra, and the base is
+      // /v1/openai Chat. The two DeepSeek models need supportsDeveloperRole:
+      // false (otherwise the developer role gets a 422) and thinkingFormat:
+      // "deepseek"; the other models don't get them. The directory has no dated
+      // DeepSeek key, so override the id over the undated entry; windows are
+      // taken from the https://api.deepinfra.com/models/<id> metadata of the
+      // same day, and the maximum output of GLM-5.2 is overridden with the
+      // platform's 163840
       baseUrl: "https://api.deepinfra.com/v1/openai",
       api: "openai-completions",
       apiKey: "",
@@ -2064,7 +2084,8 @@ const piProviderPresetDefinitions: PiProviderPreset[] = [
           }),
           compat: { supportsDeveloperRole: false, thinkingFormat: "deepseek" },
         },
-        // KIMI_K3_COMPAT 是 Moonshot 官方端点的口径，DeepInfra 未证实，不抄
+        // KIMI_K3_COMPAT describes the official Moonshot endpoint; DeepInfra
+        // hasn't been confirmed to match, so don't copy it
         piModel("moonshotai/kimi-k3", {
           id: "moonshotai/Kimi-K3",
           thinkingProfile: "kimi3",
@@ -2081,17 +2102,21 @@ const piProviderPresetDefinitions: PiProviderPreset[] = [
   },
   {
     name: "Vercel AI Gateway",
-    // vercel-ai-gateway 是 Pi 内置供应商 ID，同名节点会遮蔽内置定义，故加前缀
+    // vercel-ai-gateway is a Pi built-in provider ID; a node with the same name
+    // would shadow the built-in definition, hence the prefix
     providerKey: "cc-switch-vercel-ai-gateway",
     websiteUrl: "https://vercel.com/ai-gateway",
     apiKeyUrl:
       "https://vercel.com/d?to=%2F%5Bteam%5D%2F%7E%2Fai-gateway%2Fapi-keys",
     settingsConfig: {
       name: "Vercel AI Gateway",
-      // 走 /coding-agent/v1 Chat（vercel.com/docs/ai-gateway/coding-agents/pi 与
-      // vercel.com/docs/cli/ai-gateway，2026-10-14 核对）。Gemini 3.8 Flash 按
-      // GET https://ai-gateway.vercel.sh/v1/models 同日元数据覆盖窗口与最大输出；
-      // Haiku 5.5、GPT-6.1 Sol 目录里还没有条目，暂不收
+      // Goes through /coding-agent/v1 Chat
+      // (vercel.com/docs/ai-gateway/coding-agents/pi and
+      // vercel.com/docs/cli/ai-gateway, checked 2026-10-14). Gemini 3.8 Flash
+      // overrides window and maximum output according to the metadata of GET
+      // https://ai-gateway.vercel.sh/v1/models on the same day; Haiku 5.5 and
+      // GPT-6.1 Sol have no entry in the directory yet, so they are not
+      // included for now
       baseUrl: "https://ai-gateway.vercel.sh/coding-agent/v1",
       api: "openai-completions",
       apiKey: "",
@@ -2115,16 +2140,19 @@ const piProviderPresetDefinitions: PiProviderPreset[] = [
   },
   {
     name: "Nebius Token Factory",
-    // models.dev 已有 nebius 供应商，加前缀以免撞上可能的内置同名 ID
+    // models.dev already has a nebius provider; add a prefix so as not to
+    // collide with a possible built-in ID of the same name
     providerKey: "cc-switch-nebius-token-factory",
     websiteUrl: "https://nebius.com/token-factory",
     apiKeyUrl: "https://tokenfactory.nebius.com/project/api-keys",
     settingsConfig: {
       name: "Nebius Token Factory",
-      // OpenAI Chat 端点 base 为 /v1（docs.tokenfactory.nebius.com/switch.md，
-      // 2026-10-14 核对）。窗口与模态按官方公开目录
-      // tokenfactory.nebius.com/api/public/models_info 同日快照覆盖；同 Novita /
-      // Nvidia，聚合平台不假定厂商私有参数，不写 thinkingProfile / compat
+      // The OpenAI Chat endpoint base is /v1
+      // (docs.tokenfactory.nebius.com/switch.md, checked 2026-10-14). Windows
+      // and modalities are overridden according to the same-day snapshot of the
+      // official public catalog tokenfactory.nebius.com/api/public/models_info;
+      // as with Novita / Nvidia, no vendor-private parameters are assumed for
+      // an aggregation platform, and thinkingProfile / compat are not written
       baseUrl: "https://api.tokenfactory.nebius.com/v1",
       api: "openai-completions",
       apiKey: "",
@@ -2156,16 +2184,19 @@ const piProviderPresetDefinitions: PiProviderPreset[] = [
   },
   {
     name: "Groq",
-    // Pi 是否内置 groq provider 未证实，加前缀两种情况都不会遮蔽内置定义
+    // Whether Pi has a built-in groq provider is unconfirmed; with the prefix,
+    // the built-in definition is not shadowed in either case
     providerKey: "cc-switch-groq",
     websiteUrl: "https://groq.com",
     apiKeyUrl: "https://console.groq.com/keys",
     settingsConfig: {
       name: "Groq",
-      // OpenAI Chat 端点 base 为 /openai/v1（console.groq.com/docs/openai，
-      // 2026-10-14 核对），只收自助可用的 Production 模型 gpt-oss 两款。Groq
-      // 是否接受 developer role / store 未证实，compat 按保守的通用 OpenAI
-      // Completions 写；同 Novita / Nvidia，不写 thinkingProfile
+      // The OpenAI Chat endpoint base is /openai/v1
+      // (console.groq.com/docs/openai, checked 2026-10-14); only the two
+      // self-serve Production gpt-oss models are included. Whether Groq accepts
+      // the developer role / store is unconfirmed, so compat is written as
+      // conservative generic OpenAI Completions; as with Novita / Nvidia,
+      // thinkingProfile is not written
       baseUrl: "https://api.groq.com/openai/v1",
       api: "openai-completions",
       apiKey: "",
@@ -2189,12 +2220,15 @@ const piProviderPresetDefinitions: PiProviderPreset[] = [
     apiKeyUrl: "https://cloud.sambanova.ai/apis",
     settingsConfig: {
       name: "SambaNova",
-      // OpenAI Chat 端点 base 为 /v1（docs.sambanova.ai/docs/en/integrations/
-      // opencode，2026-10-14 核对）。OpenAPI 的 Chat 请求没有 developer 角色与
-      // store 字段，compat 按通用 OpenAI Completions 写。MiniMax-M3 在 SambaCloud
-      // 上只收文字，须覆盖 catalog 的 text+image；窗口取公开 /v1/models 同日值，
-      // maxTokens 同 MiniMax en 预设写 131072，不写 thinkingProfile。gpt-oss-120b
-      // 的 reasoning_effort 枚举为 low/medium/high（OpenAPI 声明）
+      // The OpenAI Chat endpoint base is /v1
+      // (docs.sambanova.ai/docs/en/integrations/opencode, checked 2026-10-14).
+      // The Chat request in the OpenAPI has no developer role or store field,
+      // so compat is written as generic OpenAI Completions. MiniMax-M3 accepts
+      // only text on SambaCloud, so the catalog's text+image must be
+      // overridden; the window is the same-day value of the public /v1/models,
+      // maxTokens is written as 131072 like the MiniMax en preset, and
+      // thinkingProfile is not written. The reasoning_effort enum of
+      // gpt-oss-120b is low/medium/high (declared in the OpenAPI)
       baseUrl: "https://api.sambanova.ai/v1",
       api: "openai-completions",
       apiKey: "",
@@ -2226,11 +2260,14 @@ const piProviderPresetDefinitions: PiProviderPreset[] = [
     apiKeyUrl: "https://cloud.digitalocean.com/model-studio/manage-keys",
     settingsConfig: {
       name: "DigitalOcean",
-      // OpenAI Chat 端点 base 为 /v1（docs.digitalocean.com/products/inference/
-      // how-to/use-with-coding-agents，2026-10-14 核对），Bearer 鉴权，不加
-      // compat（同 Novita 等聚合平台）。Pi 内置供应商里没有 DigitalOcean。
-      // catalog 没有 V4 Pro 0813，借 V4 Pro 的能力值。Sonnet 5.5 须 Tier 3+
-      // 账号，首行用所有等级可用的 GLM-5.3
+      // The OpenAI Chat endpoint base is /v1
+      // (docs.digitalocean.com/products/inference/how-to/use-with-coding-agents,
+      // checked 2026-10-14), Bearer authentication, no compat (same as
+      // aggregation platforms such as Novita). DigitalOcean is not among Pi's
+      // built-in providers.
+      // The catalog has no V4 Pro 0813, so borrow the capability values of V4
+      // Pro. Sonnet 5.5 requires a Tier 3+ account, so the first row uses
+      // GLM-5.3, which all tiers can use
       baseUrl: "https://inference.do-ai.run/v1",
       api: "openai-completions",
       apiKey: "",
@@ -2247,19 +2284,22 @@ const piProviderPresetDefinitions: PiProviderPreset[] = [
   },
   {
     name: "Hugging Face",
-    // Pi 运行时内置了 huggingface，用 cc-switch- 前缀避免同名遮蔽内置定义
+    // The Pi runtime has a built-in huggingface, so use the cc-switch- prefix
+    // to avoid shadowing the built-in definition with the same name
     providerKey: "cc-switch-hugging-face",
     websiteUrl: "https://huggingface.co/inference/models",
     apiKeyUrl:
       "https://huggingface.co/settings/tokens/new?ownUserPermissions=inference.serverless.write&tokenType=fineGrained",
     settingsConfig: {
       name: "Hugging Face",
-      // OpenAI Chat 端点 base 为 https://router.huggingface.co/v1
-      //（huggingface.co/docs/inference-providers/integrations/pi，2026-10-14
-      // 核对），Bearer 鉴权，不加 compat（同 Novita 等聚合平台）。上游钉
-      // :baseten（同 Claude Code 预设）；公开 /v1/models 对 Baseten 的同日声明
-      // 窗口均为 1048576，目录里 V4 Pro 记为 1000000，故覆盖。catalog 没有
-      // V4 Pro 0813，借 V4 Pro 的能力值
+      // The OpenAI Chat endpoint base is https://router.huggingface.co/v1
+      // (huggingface.co/docs/inference-providers/integrations/pi, checked
+      // 2026-10-14), Bearer authentication, no compat (same as aggregation
+      // platforms such as Novita). The upstream is pinned to :baseten (same as
+      // the Claude Code preset); the windows the public /v1/models declared for
+      // Baseten on the same day are all 1048576, while the directory records V4
+      // Pro as 1000000, hence the override. The catalog has no V4 Pro 0813, so
+      // borrow the capability values of V4 Pro
       baseUrl: "https://router.huggingface.co/v1",
       api: "openai-completions",
       apiKey: "",
@@ -2283,14 +2323,20 @@ const piProviderPresetDefinitions: PiProviderPreset[] = [
     apiKeyUrl: "https://ai.azure.com/",
     settingsConfig: {
       name: "Microsoft Foundry",
-      // 同 Claude Code 预设：Anthropic 端点 base 为 https://<资源名>.services.ai.azure.com/
-      // anthropic、不带 /v1，API Key 发 x-api-key（learn.microsoft.com/en-us/azure/
-      // foundry/foundry-models/how-to/use-foundry-models-claude，2026-10-14 核对）；
-      // pi-ai 对普通 Key 走 Anthropic SDK 的 apiKey，发的正是 x-api-key。Pi 内置的
-      // azure-openai-responses 只管 GPT，Claude 须自定义节点。资源名用字面占位符；
-      // 模型 ID 填默认部署名，自定义了须同步改。Haiku 5.5 为 1M / 128K、支持思考
-      //（learn.microsoft.com/en-us/azure/foundry/foundry-models/concepts/
-      // claude-models 同日），目录里原先没有，已补
+      // Same as the Claude Code preset: the Anthropic endpoint base is
+      // `https://<资源名>.services.ai.azure.com/anthropic` (`资源名` = resource
+      // name), without /v1, and the API Key is sent as x-api-key
+      // (learn.microsoft.com/en-us/azure/foundry/foundry-models/how-to/use-foundry-models-claude,
+      // checked 2026-10-14);
+      // pi-ai passes an ordinary key as the Anthropic SDK's apiKey, which sends
+      // exactly x-api-key. Pi's built-in azure-openai-responses only handles
+      // GPT, so Claude needs a custom node. The resource name is a literal
+      // placeholder;
+      // the model ID is filled with the default deployment name, and if you
+      // customized it you must change it to match. Haiku 5.5 is 1M / 128K with
+      // thinking support
+      // (learn.microsoft.com/en-us/azure/foundry/foundry-models/concepts/claude-models,
+      // same day); the directory didn't have it, so it was added
       baseUrl: "https://YOUR_RESOURCE_NAME.services.ai.azure.com/anthropic",
       api: "anthropic-messages",
       apiKey: "",
@@ -2418,12 +2464,17 @@ const piProviderPresetDefinitions: PiProviderPreset[] = [
     icon: "aws",
     iconColor: "#FF9900",
   },
-  // ===== 腾讯云 Token Plan（订阅套餐，产品线 1823/1300）=====
-  // 与 claude/codex/opencode/hermes/openclaw 六 app 的腾讯预设同源：
-  // 个人版国内走 api.lkeap.cloud.tencent.com/plan，其余走 tencentmaas.com/plan
-  // 域族；两站 Key 不互通，双地域候选（国内→新加坡、国际→广州）仅在企业
-  // 套餐存在。Pi 预设只携带默认地域 baseUrl（PiProviderPreset 无
-  // endpointCandidates 字段），需要第二地域的用户在 UI 中手动改 baseUrl。
+  // ===== Tencent Cloud Token Plan (subscription plans, product lines
+  // 1823/1300) =====
+  // Same source as the Tencent presets of the six apps
+  // claude/codex/opencode/hermes/openclaw:
+  // the domestic personal edition uses api.lkeap.cloud.tencent.com/plan, the
+  // rest use the tencentmaas.com/plan domain family; keys of the two sites are
+  // not interchangeable, and the two-region candidates (domestic→Singapore,
+  // international→Guangzhou) exist only for enterprise plans. The Pi preset
+  // carries only the default region baseUrl (PiProviderPreset has no
+  // endpointCandidates field); users who need the second region change the
+  // baseUrl manually in the UI.
   {
     name: "Tencent Token Plan",
     family: "tencent",
@@ -2706,11 +2757,16 @@ const piProviderPresetDefinitions: PiProviderPreset[] = [
     icon: "tencent",
     iconColor: "#00A4FF",
   },
-  // ===== 腾讯云 TokenHub（按量付费 API 市场，产品线 1823/1300，/v1 端点）=====
-  // 与 Token Plan 订阅线（/plan 端点）是两条独立产品线：Key 不互通、端点不同。
-  // 模型清单取自官方「语言模型」列表（国内 130051 / 国际 78934），只收录支持
-  // Function Calling 的通用语言模型；翻译（hy-mt2）、角色扮演（hy-role）等
-  // 专用模型不收录（无法用于编码 agent）。
+  // ===== Tencent Cloud TokenHub (pay-as-you-go API marketplace, product lines
+  // 1823/1300, /v1 endpoint) =====
+  // This and the Token Plan subscription line (/plan endpoints) are two
+  // independent product lines: keys are not interchangeable and endpoints
+  // differ.
+  // The model list is taken from the official "language models" list (domestic
+  // 130051 / international 78934), including only general-purpose language
+  // models that support Function Calling; specialized models such as
+  // translation (hy-mt2) and role-play (hy-role) are not included (unusable for
+  // a coding agent).
   {
     name: "Tencent TokenHub",
     family: "tencent",
@@ -2946,7 +3002,8 @@ const piProviderPresetDefinitions: PiProviderPreset[] = [
       baseUrl: "https://api.moark.com/v1",
       api: "openai-completions",
       apiKey: "",
-      // 聚合网关，上游思考档位语义未逐一核对，交给 Pi 原生默认行为（{}）
+      // Aggregation gateway; the upstream thinking level semantics haven't been
+      // checked one by one, so leave it to Pi's native default behavior ({})
       models: [
         piModel("deepseek/deepseek-v4-flash", {
           id: "deepseek-v4-flash-0731",

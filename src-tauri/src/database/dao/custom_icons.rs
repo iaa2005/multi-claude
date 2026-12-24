@@ -1,15 +1,17 @@
-//! 「我的图标」：用户上传过的自定义图标库
+//! "My icons": the library of custom icons the user has uploaded
 //!
-//! 存在 settings 表 `custom_icons` 键下，是一个 JSON 数组，随云同步。图标库只是挑选用的
-//! 素材：供应商选中某个图标时，`providers.icon` 存的是图片本身（data URI），不是这里的 id，
-//! 所以删掉或改名图标库里的条目，不影响已经在用它的供应商。
+//! Stored as a JSON array under the `custom_icons` key of the settings table, and synced to the
+//! cloud with it. The icon library is only material to pick from: when a provider selects an icon,
+//! `providers.icon` stores the image itself (a data URI), not the id here, so deleting or renaming
+//! an entry in the library does not affect providers that already use it.
 
 use serde::{Deserialize, Serialize};
 
 use crate::database::{lock_conn, to_json_string, Database};
 use crate::error::AppError;
 
-/// 图标库的 settings 键，导入清理（`services/provider/icon.rs`）也按这个键找
+/// The settings key of the icon library; the import cleanup (`services/provider/icon.rs`) also
+/// looks it up by this key
 pub const CUSTOM_ICONS_KEY: &str = "custom_icons";
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -17,19 +19,20 @@ pub const CUSTOM_ICONS_KEY: &str = "custom_icons";
 pub struct CustomIconEntry {
     pub id: String,
     pub name: String,
-    /// `data:image/png;base64,…`，和 `providers.icon` 里的自定义图标同一种格式
+    /// `data:image/png;base64,…`, the same format as custom icons in `providers.icon`
     pub data: String,
     #[serde(default)]
     pub created_at: i64,
-    /// 较新版本写进来的字段，读进来再原样写回去
+    /// Fields written by a newer version are read in and written back unchanged
     #[serde(flatten)]
     pub extra: serde_json::Map<String, serde_json::Value>,
 }
 
 impl Database {
-    /// 读出图标库，按数组顺序（新上传的在前）。
+    /// Read the icon library in array order (newest uploads first).
     ///
-    /// 解析不了的条目跳过，不让一条坏数据挡住整个图标库；数组本身解析不了时当作空库。
+    /// Entries that cannot be parsed are skipped, so that one bad record does not block the whole
+    /// library; if the array itself cannot be parsed, it is treated as an empty library.
     pub fn get_custom_icons(&self) -> Result<Vec<CustomIconEntry>, AppError> {
         let Some(raw) = self.get_setting(CUSTOM_ICONS_KEY)? else {
             return Ok(Vec::new());

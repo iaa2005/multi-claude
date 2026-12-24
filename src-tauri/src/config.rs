@@ -6,19 +6,20 @@ use std::path::{Component, Path, PathBuf};
 
 use crate::error::AppError;
 
-/// 获取用户主目录，带回退和日志
+/// Get the user's home directory, with fallback and logging
 ///
-/// ## Windows 注意事项
+/// ## Windows notes
 ///
-/// - `dirs::home_dir()` 在 Windows 上使用 `SHGetKnownFolderPath(FOLDERID_Profile)`，
-///   返回的是真实用户目录（类似 `C:\\Users\\Alice`），与 v3.10.2 行为一致。
-/// - 不要直接使用 `HOME` 环境变量：它可能由 Git/Cygwin/MSYS 等第三方工具注入，
-///   且不一定等于用户目录，可能导致 `.cc-switch/cc-switch.db` 路径变化，从而“看起来像数据丢失”。
+/// - `dirs::home_dir()` uses `SHGetKnownFolderPath(FOLDERID_Profile)` on Windows and returns the
+///   real user directory (like `C:\\Users\\Alice`), consistent with v3.10.2 behavior.
+/// - Don't use the `HOME` environment variable directly: it may be injected by third-party tools
+///   such as Git/Cygwin/MSYS and isn't necessarily the user directory, which can change the
+///   `.cc-switch/cc-switch.db` path and thus "look like data loss".
 ///
-/// ## 测试隔离
+/// ## Test isolation
 ///
-/// 为了让 Windows CI/本地测试能稳定隔离真实用户数据，可通过 `CC_SWITCH_TEST_HOME`
-/// 显式覆盖 home dir（仅用于测试/调试场景）。
+/// So that Windows CI / local tests can reliably isolate real user data, the home dir can be
+/// explicitly overridden with `CC_SWITCH_TEST_HOME` (only for testing/debugging).
 pub fn get_home_dir() -> PathBuf {
     if let Some(home) = test_home_override() {
         return home;
@@ -30,8 +31,10 @@ pub fn get_home_dir() -> PathBuf {
     })
 }
 
-/// 检测路径是否为 WSL 网络路径（如 \\wsl$\Ubuntu\... 或 \\wsl.localhost\Ubuntu\...）
-/// 注意：仅检测直接 UNC 路径，映射磁盘符（如 Z: -> \\wsl$\...）无法检测
+/// Check whether a path is a WSL network path (such as \\wsl$\Ubuntu\... or
+/// \\wsl.localhost\Ubuntu\...)
+/// Note: only direct UNC paths are detected; mapped drive letters (such as Z: -> \\wsl$\...)
+/// cannot be detected
 #[cfg(windows)]
 pub(crate) fn is_wsl_path(path: &Path) -> bool {
     use std::path::Prefix;
@@ -53,8 +56,8 @@ pub(crate) fn is_wsl_path(_path: &Path) -> bool {
     false
 }
 
-/// 临时目录在 WSL 共享路径上时（WSL2 夜间测试），SQLite 拿不到文件锁，
-/// 在磁盘上建 SQLite 夹具的测试只能跳过。
+/// When the temp directory is on a WSL share (WSL2 nightly tests), SQLite can't get a file lock,
+/// so tests that build SQLite fixtures on disk can only be skipped.
 #[cfg(test)]
 pub(crate) fn sqlite_unsupported_in_temp_dir() -> bool {
     let temp = std::env::temp_dir();
@@ -68,16 +71,18 @@ pub(crate) fn sqlite_unsupported_in_temp_dir() -> bool {
     unsupported
 }
 
-/// `CC_SWITCH_TEST_HOME` 的覆盖值（测试/调试用的 home 覆盖）。
+/// The override value of `CC_SWITCH_TEST_HOME` (home override for testing/debugging).
 ///
-/// 返回 `Some` 即表示显式覆盖生效——此时任何基于“库里有没有 db”的启发式回退
-/// 都不该再介入，否则测试会被引导到真实用户数据上。
+/// Returning `Some` means the explicit override is in effect. In that case no heuristic fallback
+/// based on "is there a db in the store" should step in again, otherwise tests get steered onto
+/// real user data.
 ///
-/// 用 `var_os` 而非 `var`：非 Unicode 的取值只应让路径变 lossy，而不该让
-/// “覆盖是否存在”的判断失效、进而退回真实用户目录。
+/// Uses `var_os` rather than `var`: a non-Unicode value should only make the path lossy, not make
+/// the "does the override exist" check fail and fall back to the real user directory.
 fn test_home_override() -> Option<PathBuf> {
     let raw = std::env::var_os("CC_SWITCH_TEST_HOME")?;
-    // to_string_lossy 的结果必须先绑住，否则 trim 借的是一个已释放的临时值。
+    // The result of to_string_lossy must be bound first, otherwise trim borrows a temporary that
+    // has already been dropped.
     let lossy = raw.to_string_lossy();
     let trimmed = lossy.trim();
     if trimmed.is_empty() {
@@ -87,7 +92,7 @@ fn test_home_override() -> Option<PathBuf> {
     }
 }
 
-/// 获取 Claude Code 配置目录路径
+/// Get the Claude Code config directory path
 pub fn get_claude_config_dir() -> PathBuf {
     if let Some(custom) = crate::settings::get_claude_override_dir() {
         return custom;
@@ -96,7 +101,7 @@ pub fn get_claude_config_dir() -> PathBuf {
     get_home_dir().join(".claude")
 }
 
-/// 默认 Claude MCP 配置文件路径 (~/.claude.json)
+/// Default Claude MCP config file path (~/.claude.json)
 pub fn get_default_claude_mcp_path() -> PathBuf {
     get_home_dir().join(".claude.json")
 }
@@ -282,7 +287,7 @@ fn derive_mcp_path_from_override(dir: &Path) -> PathBuf {
     dir.join(".claude.json")
 }
 
-/// 获取 Claude MCP 配置文件路径
+/// Get the Claude MCP config file path
 pub fn get_claude_mcp_path() -> PathBuf {
     if let Some(custom_dir) = crate::settings::get_claude_override_dir() {
         if let Some(path) = default_mcp_path_for_config_dir(&custom_dir) {
@@ -293,27 +298,29 @@ pub fn get_claude_mcp_path() -> PathBuf {
     get_default_claude_mcp_path()
 }
 
-/// 获取 Claude Code 主配置文件路径
+/// Get the Claude Code main config file path
 pub fn get_claude_settings_path() -> PathBuf {
     let dir = get_claude_config_dir();
     let settings = dir.join("settings.json");
     if settings.exists() {
         return settings;
     }
-    // 兼容旧版命名：若存在旧文件则继续使用
+    // Compatibility with old naming: keep using the old file if it exists
     let legacy = dir.join("claude.json");
     if legacy.exists() {
         return legacy;
     }
-    // 默认新建：回落到标准文件名 settings.json（不再生成 claude.json）
+    // Default for new ones: fall back to the standard file name settings.json (claude.json is no
+    // longer generated)
     settings
 }
 
-/// 配置目录名。MultiClaude 不用上游的 `.cc-switch`：那是官方 CC Switch 的，两者共用会让
-/// 数据库、live-state.json 和备份互相覆盖。
+/// Config directory name. MultiClaude doesn't use upstream's `.cc-switch`: that belongs to the
+/// official CC Switch, and sharing it would make the database, live-state.json and backups
+/// overwrite each other.
 pub const APP_CONFIG_DIR_NAME: &str = ".multiclaude";
 
-/// 获取应用配置目录路径 (~/.multiclaude)
+/// Get the app config directory path (~/.multiclaude)
 pub fn get_app_config_dir() -> PathBuf {
     // Test builds run beside the installed app: a second process must not
     // share the database, live-state or logs with the one in use. An absolute
@@ -330,21 +337,22 @@ pub fn get_app_config_dir() -> PathBuf {
         return custom;
     }
 
-    // MultiClaude 用独立目录，不和官方 CC Switch 共用 `~/.cc-switch/`：两者的数据库、
-    // live-state.json 和备份互相覆盖，同时跑会互相写坏状态。
+    // MultiClaude uses its own directory and doesn't share `~/.cc-switch/` with the official CC
+    // Switch: the database, live-state.json and backups of the two would overwrite each other,
+    // and running both at once would corrupt each other's state.
     //
-    // 上游那套 v3.10.3 的 `HOME/.cc-switch` 回退在这里去掉了。它是给旧布局迁移用的，
-    // 而 MultiClaude 从来没有过那种布局——留着反而会在 `HOME` 被设置时把本应用指到
-    // 官方 CC Switch 的数据库上。
+    // Upstream's v3.10.3 `HOME/.cc-switch` fallback is removed here. It was for migrating old
+    // layouts, and MultiClaude never had that layout: keeping it would instead point this app at
+    // the official CC Switch's database when `HOME` is set.
     get_home_dir().join(APP_CONFIG_DIR_NAME)
 }
 
-/// 获取应用配置文件路径
+/// Get the app config file path
 pub fn get_app_config_path() -> PathBuf {
     get_app_config_dir().join("config.json")
 }
 
-/// 清理供应商名称，确保文件名安全
+/// Sanitize the provider name to make it safe as a file name
 #[allow(dead_code)]
 pub fn sanitize_provider_name(name: &str) -> String {
     name.chars()
@@ -356,7 +364,7 @@ pub fn sanitize_provider_name(name: &str) -> String {
         .to_lowercase()
 }
 
-/// 获取供应商配置文件路径
+/// Get the provider config file path
 #[allow(dead_code)]
 pub fn get_provider_config_path(provider_id: &str, provider_name: Option<&str>) -> PathBuf {
     let base_name = provider_name
@@ -366,7 +374,7 @@ pub fn get_provider_config_path(provider_id: &str, provider_name: Option<&str>) 
     get_claude_config_dir().join(format!("settings-{base_name}.json"))
 }
 
-/// 读取 JSON 配置文件
+/// Read a JSON config file
 pub fn read_json_file<T: for<'a> Deserialize<'a>>(path: &Path) -> Result<T, AppError> {
     if !path.exists() {
         return Err(AppError::Config(format!("文件不存在: {}", path.display())));
@@ -377,7 +385,8 @@ pub fn read_json_file<T: for<'a> Deserialize<'a>>(path: &Path) -> Result<T, AppE
     serde_json::from_str(&content).map_err(|e| AppError::json(path, e))
 }
 
-/// 递归排序 JSON 对象的键（按字母顺序），确保序列化输出是确定性的
+/// Recursively sort the keys of a JSON object (alphabetically) so the serialized output is
+/// deterministic
 fn sort_json_keys(value: &Value) -> Value {
     match value {
         Value::Object(map) => {
@@ -394,12 +403,12 @@ fn sort_json_keys(value: &Value) -> Value {
     }
 }
 
-/// 写入 JSON 配置文件并返回实际写入的字节。
+/// Write a JSON config file and return the bytes actually written.
 pub fn write_json_file_with_contents<T: Serialize>(
     path: &Path,
     data: &T,
 ) -> Result<Vec<u8>, AppError> {
-    // 确保目录存在
+    // Ensure the directory exists
     if let Some(parent) = path.parent() {
         fs::create_dir_all(parent).map_err(|e| AppError::io(parent, e))?;
     }
@@ -417,19 +426,20 @@ pub(crate) fn sorted_json_bytes<T: Serialize>(data: &T) -> Result<Vec<u8>, AppEr
     Ok(json.into_bytes())
 }
 
-/// 写入 JSON 配置文件（键按字母排序，确保确定性输出）
+/// Write a JSON config file (keys sorted alphabetically to ensure deterministic output)
 pub fn write_json_file<T: Serialize>(path: &Path, data: &T) -> Result<(), AppError> {
     write_json_file_with_contents(path, data).map(|_| ())
 }
 
-/// 同 [`write_json_file`]，用于含凭据的 live 文件（Codex `auth.json`、Claude Code
-/// `settings.json`）：Unix 下新文件和替换文件都是 0600。普通写入新建文件时按 umask
-/// 落成 0644，Key 就对同机其他用户可读。
+/// Same as [`write_json_file`], for live files containing credentials (Codex `auth.json`, Claude
+/// Code `settings.json`): on Unix both new and replaced files are 0600. A normal write creates new
+/// files per umask, ending up 0644, which makes the Key readable to other users on the same
+/// machine.
 pub fn write_json_file_private<T: Serialize>(path: &Path, data: &T) -> Result<(), AppError> {
     atomic_write_private(path, &sorted_json_bytes(data)?)
 }
 
-/// 原子写入文本文件（用于 TOML/纯文本）
+/// Atomically write a text file (for TOML/plain text)
 pub fn write_text_file(path: &Path, data: &str) -> Result<(), AppError> {
     if let Some(parent) = path.parent() {
         fs::create_dir_all(parent).map_err(|e| AppError::io(parent, e))?;
@@ -437,18 +447,19 @@ pub fn write_text_file(path: &Path, data: &str) -> Result<(), AppError> {
     atomic_write(path, data.as_bytes())
 }
 
-/// 同 [`write_text_file`]，用于含凭据的 live 文件（Codex / Grok Build 的
-/// `config.toml`，第三方 Key 就写在里面）：Unix 下 0600。
+/// Same as [`write_text_file`], for live files containing credentials (the `config.toml` of Codex
+/// / Grok Build, where third-party Keys are written): 0600 on Unix.
 pub fn write_text_file_private(path: &Path, data: &str) -> Result<(), AppError> {
     atomic_write_private(path, data.as_bytes())
 }
 
-/// 原子写入：写入临时文件后 rename 替换，避免半写状态
+/// Atomic write: write a temp file then rename to replace, avoiding a half-written state
 pub fn atomic_write(path: &Path, data: &[u8]) -> Result<(), AppError> {
     atomic_write_with_unix_mode(path, data, None)
 }
 
-/// 原子写入包含凭据的文件。Unix 上新文件和替换文件始终使用 0600。
+/// Atomically write a file containing credentials. On Unix both new and replaced files always use
+/// 0600.
 pub fn atomic_write_private(path: &Path, data: &[u8]) -> Result<(), AppError> {
     atomic_write_with_unix_mode(path, data, Some(0o600))
 }
@@ -461,8 +472,9 @@ fn atomic_write_with_unix_mode(
     stage_write(path, data, unix_mode, false)?.commit()
 }
 
-/// 已写好、还没替换目标的临时文件。原子写的前半步：写入引擎先把一次操作涉及的
-/// 所有文件都备好临时文件、记下写前意图，再逐个 [`StagedWrite::commit`]。
+/// A temp file that is written but hasn't replaced the target yet. The first half of an atomic
+/// write: the write engine first prepares temp files for all files involved in one operation and
+/// records the pre-write intent, then calls [`StagedWrite::commit`] on each.
 #[derive(Debug)]
 pub struct StagedWrite {
     tmp: PathBuf,
@@ -474,7 +486,7 @@ impl StagedWrite {
         &self.tmp
     }
 
-    /// 用临时文件替换目标（失败时删掉临时文件）。
+    /// Replace the target with the temp file (delete the temp file on failure).
     pub fn commit(self) -> Result<(), AppError> {
         commit_staged(&self.tmp, &self.path).inspect_err(|_| {
             let _ = fs::remove_file(&self.tmp);
@@ -482,8 +494,9 @@ impl StagedWrite {
     }
 }
 
-/// 写入临时文件：Unix 下 `unix_mode` 为 `None` 时沿用目标文件现有的权限位。
-/// `durable` 为真时写完先 fsync，崩溃恢复要靠这份临时文件前滚。
+/// Write the temp file: on Unix, when `unix_mode` is `None`, keep the target file's existing
+/// permission bits. When `durable` is true, fsync after writing, since crash recovery relies on
+/// this temp file to roll forward.
 pub(crate) fn stage_write(
     path: &Path,
     data: &[u8],
@@ -569,10 +582,13 @@ pub(crate) fn stage_write(
     })
 }
 
-/// 原子写的后半步：用 `tmp` 替换 `path`。崩溃恢复也用它提交上次留下的临时文件。
+/// The second half of an atomic write: replace `path` with `tmp`. Crash recovery also uses it to
+/// commit temp files left over from last time.
 ///
-/// 失败时临时文件留在原处：写入引擎的 pending 指着它，下次恢复要靠它前滚（目标文件被
-/// 占用、只读这类失败，过后多半能补完）。只做一次性原子写的调用方自己删。
+/// On failure the temp file is left in place: the write engine's pending points to it, and the
+/// next recovery relies on it to roll forward (failures such as the target being in use or
+/// read-only can mostly be completed later). Callers doing only a one-off atomic write delete it
+/// themselves.
 pub(crate) fn commit_staged(tmp: &Path, path: &Path) -> Result<(), AppError> {
     #[cfg(windows)]
     {
@@ -677,13 +693,14 @@ pub(crate) fn commit_staged(tmp: &Path, path: &Path) -> Result<(), AppError> {
 mod tests {
     use super::*;
 
-    /// 共享的环境变量互斥锁：改 `HOME` / `CC_SWITCH_TEST_HOME` 这类进程级
-    /// 状态的测试都必须经它（配合 `#[serial_test::serial]`）。锁必须放在
-    /// 函数里经 `OnceLock` 取用——写成某个测试函数体内的 `static` 只对那一个
-    /// 测试可见，等于没有互斥。
+    /// Shared mutex for environment variables: tests that modify process-level state such as
+    /// `HOME` / `CC_SWITCH_TEST_HOME` must all go through it (together with
+    /// `#[serial_test::serial]`). The lock must be obtained in a function through `OnceLock`:
+    /// written as a `static` inside one test function's body it is visible only to that test,
+    /// which amounts to no mutual exclusion.
     ///
-    /// 目前唯一使用者是下面的 Windows 回归测试，故同样 cfg 掉，避免在
-    /// Linux/macOS 的 `clippy -D warnings` 里变成 never-used。
+    /// The only user at present is the Windows regression test below, so it is cfg'd out as well,
+    /// to avoid it becoming never-used under `clippy -D warnings` on Linux/macOS.
     #[cfg(windows)]
     fn env_lock() -> &'static std::sync::Mutex<()> {
         use std::sync::OnceLock;
@@ -721,7 +738,7 @@ mod tests {
     #[test]
     fn a_failed_replace_keeps_the_staged_file_for_recovery() {
         let dir = tempfile::tempdir().unwrap();
-        // 目标是个非空目录：替换一定失败。
+        // The target is a non-empty directory: the replacement is bound to fail.
         let path = dir.path().join("target");
         std::fs::create_dir(&path).unwrap();
         std::fs::write(path.join("occupied"), b"x").unwrap();
@@ -731,7 +748,7 @@ mod tests {
         assert!(commit_staged(&tmp, &path).is_err());
         assert_eq!(std::fs::read(&tmp).unwrap(), b"new contents");
 
-        // 一次性的原子写不留临时文件。
+        // A one-off atomic write leaves no temp file.
         assert!(staged.commit().is_err());
         assert!(!tmp.exists());
     }
@@ -971,7 +988,8 @@ mod tests {
 
     #[test]
     fn sort_json_keys_produces_identical_output_for_different_insertion_orders() {
-        // 核心保证：同一逻辑配置无论键的插入顺序如何，写出的字节序列必须一致。
+        // Core guarantee: for the same logical config, the written byte sequence must be
+        // identical regardless of key insertion order.
         let mut a = Map::new();
         a.insert("env".to_string(), serde_json::json!({"PATH": "/usr/bin"}));
         a.insert("model".to_string(), serde_json::json!("claude-sonnet-4-5"));
@@ -991,23 +1009,27 @@ mod tests {
         );
     }
 
-    /// 回归：`CC_SWITCH_TEST_HOME` 必须盖过 v3.10.3 的 `HOME` 兼容回退。
+    /// Regression: `CC_SWITCH_TEST_HOME` must override the v3.10.3 `HOME` compatibility fallback.
     ///
-    /// Windows 上 `HOME` 指向别处且那里有一份旧库时，配置目录不得被带跑。
+    /// On Windows, when `HOME` points elsewhere and there is an old database there, the config
+    /// directory must not be led astray.
     ///
-    /// 上游有条 v3.10.3 的 `HOME/.cc-switch` 回退，MultiClaude 把它去掉了——留着会把本应用
-    /// 指到官方 CC Switch 的数据库上。这条断言是防止那条回退被人重新加回来：测试临时目录里
-    /// 没有 db，正好是回退会触发的形状。
+    /// Upstream has a v3.10.3 `HOME/.cc-switch` fallback that MultiClaude removed: keeping it
+    /// would point this app at the official CC Switch's database. This assertion prevents anyone
+    /// from adding that fallback back: there is no db in the test temp directory, which is exactly
+    /// the shape that would trigger the fallback.
     #[cfg(windows)]
     #[test]
     #[serial_test::serial]
     fn test_home_short_circuits_the_home_legacy_fallback() {
-        // 进程级环境变量的读写必须与同样改它们的测试互斥。锁是模块级共享的
-        // （写成测试函数体内的 static 只能锁住自己，等于没锁），见
-        // `proxy::http_client` 里同一套 env_lock() 用法。
+        // Reads and writes of process-level environment variables must be mutually exclusive with
+        // tests that also change them. The lock is shared at module level (written as a static
+        // inside a test function body it only locks itself, which is no lock at all); see the
+        // same env_lock() usage in `proxy::http_client`.
         let _guard = env_lock().lock().unwrap_or_else(|e| e.into_inner());
 
-        // 假装 HOME 指向另一处，并且那里有一份 db——正是会触发回退的形状
+        // Pretend HOME points elsewhere and that there is a db there: exactly the shape that
+        // triggers the fallback
         let legacy_home = tempfile::tempdir().expect("tempdir");
         let legacy_dir = legacy_home.path().join(".cc-switch");
         std::fs::create_dir_all(&legacy_dir).expect("create legacy dir");
@@ -1039,7 +1061,7 @@ mod tests {
     }
 }
 
-/// 复制文件
+/// Copy file
 pub fn copy_file(from: &Path, to: &Path) -> Result<(), AppError> {
     fs::copy(from, to).map_err(|e| AppError::IoContext {
         context: format!("复制文件失败 ({} -> {})", from.display(), to.display()),
@@ -1048,7 +1070,7 @@ pub fn copy_file(from: &Path, to: &Path) -> Result<(), AppError> {
     Ok(())
 }
 
-/// 删除文件
+/// Delete file
 pub fn delete_file(path: &Path) -> Result<(), AppError> {
     if path.exists() {
         fs::remove_file(path).map_err(|e| AppError::io(path, e))?;
@@ -1056,14 +1078,14 @@ pub fn delete_file(path: &Path) -> Result<(), AppError> {
     Ok(())
 }
 
-/// 检查 Claude Code 配置状态
+/// Check the Claude Code config status
 #[derive(Serialize, Deserialize)]
 pub struct ConfigStatus {
     pub exists: bool,
     pub path: String,
 }
 
-/// 获取 Claude Code 配置状态
+/// Get the Claude Code config status
 pub fn get_claude_config_status() -> ConfigStatus {
     let path = get_claude_settings_path();
     ConfigStatus {

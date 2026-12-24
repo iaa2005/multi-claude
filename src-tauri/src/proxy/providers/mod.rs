@@ -1,15 +1,16 @@
 //! Provider Adapters Module
 //!
-//! 供应商适配器模块，提供统一的接口抽象不同上游供应商的处理逻辑。
+//! The provider adapter module, which offers a unified interface abstracting the handling logic of
+//! different upstream providers.
 //!
-//! ## 模块结构
-//! - `adapter`: 定义 `ProviderAdapter` trait
-//! - `auth`: 认证类型和策略
-//! - `claude`: Claude (Anthropic) 适配器
-//! - `codex`: Codex (OpenAI) 适配器
-//! - `gemini`: Gemini (Google) 适配器
-//! - `models`: API 数据模型
-//! - `transform`: 格式转换
+//! ## Module structure
+//! - `adapter`: defines the `ProviderAdapter` trait
+//! - `auth`: authentication types and strategies
+//! - `claude`: Claude (Anthropic) adapter
+//! - `codex`: Codex (OpenAI) adapter
+//! - `gemini`: Gemini (Google) adapter
+//! - `models`: API data models
+//! - `transform`: format conversion
 
 mod adapter;
 pub mod anthropic_oauth;
@@ -52,7 +53,7 @@ use serde::{Deserialize, Serialize};
 pub const CHATGPT_CODEX_BASE_URL: &str = "https://chatgpt.com/backend-api/codex";
 pub const XAI_API_BASE_URL: &str = "https://api.x.ai/v1";
 
-// 公开导出
+// Public exports
 pub use adapter::ProviderAdapter;
 pub use auth::{AuthInfo, AuthStrategy};
 pub use claude::{
@@ -72,16 +73,17 @@ pub use codex::{
 };
 pub use gemini::GeminiAdapter;
 
-/// 供应商类型枚举
+/// Provider type enum
 ///
-/// 区分不同供应商的具体实现方式，决定认证和请求处理逻辑。
-/// 比 AppType 更细粒度，支持同一 AppType 下的多种变体。
+/// Distinguishes the concrete implementations of different providers and determines authentication
+/// and request handling logic.
+/// Finer-grained than AppType, supporting multiple variants under the same AppType.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ProviderType {
-    /// Anthropic 官方 API (x-api-key + anthropic-version)
+    /// Official Anthropic API (x-api-key + anthropic-version)
     Claude,
-    /// Claude 中转服务 (仅 Bearer 认证，无 x-api-key)
+    /// Claude relay service (Bearer authentication only, no x-api-key)
     ClaudeAuth,
     /// OpenAI Codex Response API
     Codex,
@@ -89,24 +91,26 @@ pub enum ProviderType {
     Gemini,
     /// Google Gemini CLI (OAuth Bearer)
     GeminiCli,
-    /// OpenRouter（已支持 Claude Code 兼容接口，默认透传；保留旧转换逻辑备用）
+    /// OpenRouter (already supports the Claude Code compatible API, passed through by default; the
+    /// old conversion logic is kept as a backup)
     OpenRouter,
-    /// GitHub Copilot (OAuth + Copilot Token，需要 Anthropic ↔ OpenAI 转换)
+    /// GitHub Copilot (OAuth + Copilot Token, needs Anthropic ↔ OpenAI conversion)
     GitHubCopilot,
-    /// OpenAI Codex (ChatGPT Plus/Pro OAuth，需要 Anthropic ↔ Responses API 转换)
+    /// OpenAI Codex (ChatGPT Plus/Pro OAuth, needs Anthropic ↔ Responses API conversion)
     CodexOAuth,
-    /// xAI Grok OAuth（需要 Anthropic ↔ Responses API 转换）
+    /// xAI Grok OAuth (needs Anthropic ↔ Responses API conversion)
     XaiOAuth,
-    /// Anthropic claude.ai 账号 OAuth（1P 连接，Bearer + oauth beta，无需 API key）
+    /// Anthropic claude.ai account OAuth (1P connection, Bearer + oauth beta, no API key needed)
     AnthropicOAuth,
 }
 
 impl ProviderType {
-    /// 是否需要格式转换
+    /// Whether format conversion is needed
     ///
-    /// 过去 OpenRouter 需要将 Anthropic 格式转换为 OpenAI 格式；
-    /// 现在默认关闭转换（因为 OpenRouter 已支持 Claude Code 兼容接口）。
-    /// GitHub Copilot 需要转换（Anthropic → OpenAI 格式）。
+    /// In the past OpenRouter required converting the Anthropic format to the OpenAI format;
+    /// conversion is now off by default (because OpenRouter already supports the Claude Code
+    /// compatible API).
+    /// GitHub Copilot needs conversion (Anthropic → OpenAI format).
     #[allow(dead_code)]
     pub fn needs_transform(&self) -> bool {
         match self {
@@ -118,7 +122,7 @@ impl ProviderType {
         }
     }
 
-    /// 获取默认端点
+    /// Get the default endpoint
     #[allow(dead_code)]
     pub fn default_endpoint(&self) -> &'static str {
         match self {
@@ -135,9 +139,10 @@ impl ProviderType {
         }
     }
 
-    /// 从 AppType 和 Provider 配置推断供应商类型
+    /// Infer the provider type from AppType and the Provider config
     ///
-    /// 根据配置中的 base_url、auth_mode、api_key 格式等信息推断具体的供应商类型
+    /// Infers the concrete provider type from information in the config such as base_url,
+    /// auth_mode and api_key format
     #[allow(dead_code)]
     pub fn from_app_type_and_config(app_type: &AppType, provider: &Provider) -> Option<Self> {
         let provider_type = match app_type {
@@ -152,7 +157,7 @@ impl ProviderType {
                     );
                 }
 
-                // 检测是否为 GitHub Copilot
+                // Detect whether it is GitHub Copilot
                 if let Some(meta) = provider.meta.as_ref() {
                     if meta.provider_type.as_deref() == Some("github_copilot") {
                         return Some(ProviderType::GitHubCopilot);
@@ -165,21 +170,21 @@ impl ProviderType {
                     }
                 }
 
-                // 检测 base_url 是否为 GitHub Copilot
+                // Detect whether base_url is GitHub Copilot
                 let adapter = ClaudeAdapter::new();
                 if let Ok(base_url) = adapter.extract_base_url(provider) {
                     if base_url.contains("githubcopilot.com") {
                         return Some(ProviderType::GitHubCopilot);
                     }
-                    // 检测是否为 OpenRouter
+                    // Detect whether it is OpenRouter
                     if base_url.contains("openrouter.ai") {
                         return Some(ProviderType::OpenRouter);
                     }
                 }
-                // 检测是否为中转服务（仅 Bearer 认证）
-                // 注意：ProviderMeta 没有直接的 auth_mode 字段，
-                // 我们通过检查 settings_config 中的配置来判断
-                // 检查 settings_config 中的 auth_mode
+                // Detect whether it is a relay service (Bearer authentication only)
+                // Note: ProviderMeta has no direct auth_mode field, so we judge by checking the
+                // config in settings_config
+                // Check auth_mode in settings_config
                 if let Some(auth_mode) = provider
                     .settings_config
                     .get("auth_mode")
@@ -189,7 +194,7 @@ impl ProviderType {
                         return Some(ProviderType::ClaudeAuth);
                     }
                 }
-                // 检查 env 中的 auth_mode
+                // Check auth_mode in env
                 if let Some(env) = provider.settings_config.get("env") {
                     if let Some(auth_mode) = env.get("AUTH_MODE").and_then(|v| v.as_str()) {
                         if auth_mode == "bearer_only" {
@@ -201,15 +206,15 @@ impl ProviderType {
             }
             AppType::Codex => ProviderType::Codex,
             AppType::Gemini => {
-                // 检测是否为 CLI 模式（OAuth）
+                // Detect whether it is CLI mode (OAuth)
                 let adapter = GeminiAdapter::new();
                 if let Some(auth) = adapter.extract_auth(provider) {
                     let key = &auth.api_key;
-                    // OAuth access_token 以 ya29. 开头
+                    // OAuth access_token starts with ya29.
                     if key.starts_with("ya29.") {
                         return Some(ProviderType::GeminiCli);
                     }
-                    // JSON 格式的 OAuth 凭证
+                    // OAuth credentials in JSON format
                     if key.starts_with('{') {
                         return Some(ProviderType::GeminiCli);
                     }
@@ -223,7 +228,7 @@ impl ProviderType {
         Some(provider_type)
     }
 
-    /// 转换为字符串表示
+    /// Convert to the string representation
     pub fn as_str(&self) -> &'static str {
         match self {
             ProviderType::Claude => "claude",
@@ -269,7 +274,7 @@ impl std::str::FromStr for ProviderType {
     }
 }
 
-/// 根据 AppType 获取对应的适配器
+/// Get the corresponding adapter by AppType
 pub fn get_adapter(app_type: &AppType) -> Option<Box<dyn ProviderAdapter>> {
     Some(match app_type {
         AppType::Claude | AppType::ClaudeDesktop | AppType::ClaudeScience => Box::new(ClaudeAdapter::new()),
@@ -281,7 +286,7 @@ pub fn get_adapter(app_type: &AppType) -> Option<Box<dyn ProviderAdapter>> {
     })
 }
 
-/// 根据 ProviderType 获取对应的适配器
+/// Get the corresponding adapter by ProviderType
 #[allow(dead_code)]
 pub fn get_adapter_for_provider_type(provider_type: &ProviderType) -> Box<dyn ProviderAdapter> {
     match provider_type {

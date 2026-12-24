@@ -1,6 +1,7 @@
-//! 项目 Profile 快照/应用的端到端集成测试
+//! End-to-end integration tests for project Profile snapshot / apply
 //!
-//! 全链路 apply 会写 live 配置文件——support.rs 已把 HOME 指向临时目录，安全。
+//! The full apply path writes live config files; support.rs has pointed HOME at a temporary
+//! directory, so it is safe.
 
 use std::fs;
 
@@ -29,7 +30,8 @@ fn claude_provider(id: &str, token: &str) -> Provider {
     )
 }
 
-/// Claude Desktop 供应商：无 meta 时默认 Direct 模式，只要求 env 里有 token + base_url
+/// Claude Desktop provider: without meta it defaults to Direct mode and only requires token +
+/// base_url in env
 fn desktop_provider(id: &str, token: &str) -> Provider {
     Provider::with_id(
         id.to_string(),
@@ -106,7 +108,7 @@ fn profile_snapshot_apply_roundtrip_restores_configuration() {
 
     let state = create_test_state().expect("create test state");
 
-    // ---- 种子数据：2 个 Claude 供应商（p1 为当前）+ 2 个 MCP + 1 个 Skill + 2 个 Prompt ----
+    // ---- Seed data: 2 Claude providers (p1 current) + 2 MCP + 1 Skill + 2 Prompts ----
     state
         .db
         .save_provider(AppType::Claude.as_str(), &claude_provider("p1", "key-1"))
@@ -120,7 +122,8 @@ fn profile_snapshot_apply_roundtrip_restores_configuration() {
         .set_current_provider(AppType::Claude.as_str(), "p1")
         .expect("set current provider p1");
 
-    // Claude Desktop 只有供应商一个活跃维度（MCP/Skills/Prompt 对它不适用）
+    // Claude Desktop has only one active dimension, the provider (MCP/Skills/Prompt don't apply
+    // to it)
     state
         .db
         .save_provider(
@@ -140,7 +143,7 @@ fn profile_snapshot_apply_roundtrip_restores_configuration() {
         .set_current_provider(AppType::ClaudeDesktop.as_str(), "d1")
         .expect("set current desktop provider d1");
 
-    // 让 live settings.json 与 p1 一致（switch_normal 回填需要）
+    // Make live settings.json match p1 (needed by the switch_normal backfill)
     let claude_dir = home.join(".claude");
     fs::create_dir_all(&claude_dir).expect("create .claude dir");
     fs::write(
@@ -174,7 +177,7 @@ fn profile_snapshot_apply_roundtrip_restores_configuration() {
         .save_prompt(AppType::Claude.as_str(), &prompt("pr2", false))
         .expect("save prompt pr2");
 
-    // ---- 保存项目 A（在 Claude 页新建：只拍 Claude 当前状态）----
+    // ---- Save project A (created on the Claude page: captures only Claude's current state) ----
     let profile_a = ProfileService::create(&state, "Project A", ProfileScope::Claude)
         .expect("create profile A");
     let payload: ProfilePayload =
@@ -196,9 +199,10 @@ fn profile_snapshot_apply_roundtrip_restores_configuration() {
         "claude desktop has its own profile scope"
     );
 
-    // ---- 改动全部四类配置（走真实切换路径）----
+    // ---- Change all four kinds of config (through the real switching paths) ----
     ProviderService::switch(&state, AppType::Claude, "p2").expect("switch to p2");
-    // Desktop 现在有自己的项目分组；Claude 分组 apply 不应再影响 Desktop
+    // Desktop now has its own project group; applying the Claude group should no longer affect
+    // Desktop
     #[cfg(any(target_os = "macos", windows))]
     ProviderService::switch(&state, AppType::ClaudeDesktop, "d2").expect("switch desktop to d2");
     McpService::toggle_app(&state, "m1", AppType::Claude, false).expect("disable m1");
@@ -207,7 +211,7 @@ fn profile_snapshot_apply_roundtrip_restores_configuration() {
         .expect("disable skill");
     PromptService::enable_prompt(&state, AppType::Claude, "pr2").expect("enable pr2");
 
-    // ---- 应用项目 A（Claude 组）：只复原 Claude 侧 ----
+    // ---- Apply project A (Claude group): restore only the Claude side ----
     let warnings = ProfileService::apply(&state, &profile_a.id, ProfileScope::Claude)
         .expect("apply profile A");
     assert!(warnings.is_empty(), "unexpected warnings: {warnings:?}");
@@ -218,9 +222,11 @@ fn profile_snapshot_apply_roundtrip_restores_configuration() {
         .expect("get current provider");
     assert_eq!(current.as_deref(), Some("p1"), "provider restored to p1");
 
-    // Claude 分组不再管理 Desktop：apply 后 Desktop 保持切换前的状态不变。
-    // macOS/Windows 上上面已切到 d2；Linux（CI）不支持 Desktop 切换、那行被 cfg 门控
-    // 编译剔除，Desktop 仍是种子值 d1。两种情况都验证 claude-scope apply 不会动 Desktop。
+    // The Claude group no longer manages Desktop: after apply, Desktop keeps the state from
+    // before the switch.
+    // On macOS/Windows it was switched to d2 above; Linux (CI) doesn't support Desktop switching,
+    // that line is compiled out by the cfg gate, and Desktop is still the seed value d1. Both
+    // cases verify that a claude-scope apply doesn't touch Desktop.
     let current_desktop = state
         .db
         .get_current_provider(AppType::ClaudeDesktop.as_str())
@@ -286,7 +292,7 @@ fn shared_profile_sides_are_isolated_and_mergeable() {
 
     let state = create_test_state().expect("create test state");
 
-    // 种子：Claude 侧有当前供应商 + 启用的 MCP
+    // Seed: the Claude side has a current provider + an enabled MCP
     state
         .db
         .save_provider(AppType::Claude.as_str(), &claude_provider("p1", "key-1"))
@@ -308,7 +314,7 @@ fn shared_profile_sides_are_isolated_and_mergeable() {
         .save_mcp_server(&mcp_server("m1", true))
         .expect("save mcp m1");
 
-    // 在 Codex 页新建项目：快照不应捕获 Claude 侧的任何状态
+    // Create a project on the Codex page: the snapshot should capture no state of the Claude side
     let project = ProfileService::create(&state, "Shared Project", ProfileScope::Codex)
         .expect("create project from codex tab");
     let payload: ProfilePayload =
@@ -321,7 +327,8 @@ fn shared_profile_sides_are_isolated_and_mergeable() {
     assert_eq!(payload.providers.claude_desktop, None);
     assert_eq!(payload.mcp.codex, Some(vec![]), "codex side captured");
 
-    // 按 Codex 组应用：只动 codex 组的 current 标记，Claude 侧原样不动
+    // Apply by the Codex group: only the codex group's current marker moves, the Claude side
+    // stays as is
     let warnings = ProfileService::apply(&state, &project.id, ProfileScope::Codex)
         .expect("apply project on codex side");
     assert!(warnings.is_empty(), "unexpected warnings: {warnings:?}");
@@ -357,7 +364,8 @@ fn shared_profile_sides_are_isolated_and_mergeable() {
         "claude scope marker untouched by codex-side apply"
     );
 
-    // 同一共享项目在 Claude 页应用：该侧未拍过快照 → 不动配置、标记 current、返回提示
+    // Apply the same shared project on the Claude page: that side was never snapshotted → don't
+    // change config, mark current, return a message
     let warnings = ProfileService::apply(&state, &project.id, ProfileScope::Claude)
         .expect("apply project on claude side");
     assert_eq!(warnings.len(), 1, "uncaptured side yields one hint");
@@ -377,7 +385,8 @@ fn shared_profile_sides_are_isolated_and_mergeable() {
         "claude side now bound to the shared project"
     );
 
-    // 在 Claude 页"以当前状态更新"：补拍 claude 侧，codex 侧快照原样保留
+    // "Update with the current state" on the Claude page: capture the claude side, keeping the
+    // codex side snapshot as is
     let updated =
         ProfileService::update(&state, &project.id, None, true, Some(ProfileScope::Claude))
             .expect("resnapshot claude side");
@@ -405,7 +414,7 @@ fn profile_apply_reports_dangling_references_and_continues() {
         .save_mcp_server(&mcp_server("m1", false))
         .expect("save mcp m1");
 
-    // 手工构造引用了不存在资源的 payload
+    // Hand-build a payload referencing nonexistent resources
     let payload = json!({
         "providers": { "claude": "ghost-provider" },
         "mcp": { "claude": ["m1", "ghost-mcp"] },
@@ -430,14 +439,14 @@ fn profile_apply_reports_dangling_references_and_continues() {
         "each dangling reference yields one warning: {warnings:?}"
     );
 
-    // 有效条目照常生效：m1 被启用
+    // Valid entries still take effect: m1 is enabled
     let servers = state.db.get_all_mcp_servers().expect("get mcp servers");
     assert!(
         servers.get("m1").expect("m1").apps.claude,
         "m1 enabled despite warnings"
     );
 
-    // best-effort 完成后仍标记为所属分组的当前项目
+    // After best-effort completion it is still marked as the current project of its group
     assert_eq!(
         state
             .db
@@ -465,7 +474,7 @@ fn clear_current_profile_only_clears_scoped_marker() {
         .set_current_profile_id("codex", Some("codex-profile"))
         .expect("set codex current profile");
 
-    // 清除 claude 组不影响 codex 组
+    // Clearing the claude group doesn't affect the codex group
     state
         .db
         .set_current_profile_id("claude", None)
@@ -495,7 +504,7 @@ fn switching_profile_autosaves_previous_profile_state() {
 
     let state = create_test_state().expect("create test state");
 
-    // ---- 种子：Claude 侧两套供应商 / MCP / Prompt ----
+    // ---- Seed: two sets of provider / MCP / Prompt on the Claude side ----
     state
         .db
         .save_provider(AppType::Claude.as_str(), &claude_provider("p1", "key-1"))
@@ -536,14 +545,14 @@ fn switching_profile_autosaves_previous_profile_state() {
         .save_prompt(AppType::Claude.as_str(), &prompt("pr2", false))
         .expect("save prompt pr2");
 
-    // ---- Project A：状态 X（p1 / m1 / pr1）----
+    // ---- Project A: state X (p1 / m1 / pr1) ----
     let project_a = ProfileService::create(&state, "Project A", ProfileScope::Claude)
         .expect("create project A");
     let warnings = ProfileService::apply(&state, &project_a.id, ProfileScope::Claude)
         .expect("apply project A");
     assert!(warnings.is_empty(), "unexpected warnings: {warnings:?}");
 
-    // ---- 在 A 下改到状态 Y（p2 / m2 / pr2），然后据此创建 Project B ----
+    // ---- Change to state Y under A (p2 / m2 / pr2), then create Project B from it ----
     ProviderService::switch(&state, AppType::Claude, "p2").expect("switch to p2");
     McpService::toggle_app(&state, "m1", AppType::Claude, false).expect("disable m1");
     McpService::toggle_app(&state, "m2", AppType::Claude, true).expect("enable m2");
@@ -552,7 +561,8 @@ fn switching_profile_autosaves_previous_profile_state() {
     let project_b = ProfileService::create(&state, "Project B", ProfileScope::Claude)
         .expect("create project B");
 
-    // ---- 从 A 切换到 B：自动把当前状态 Y 保存到 A，再加载 B 的 Y ----
+    // ---- Switch from A to B: automatically save the current state Y into A, then load B's Y
+    //  ----
     let warnings = ProfileService::apply(&state, &project_b.id, ProfileScope::Claude)
         .expect("switch to project B");
     assert!(warnings.is_empty(), "unexpected warnings: {warnings:?}");
@@ -576,7 +586,7 @@ fn switching_profile_autosaves_previous_profile_state() {
     assert!(!prompts.get("pr1").expect("pr1").enabled, "pr1 disabled");
     assert!(prompts.get("pr2").expect("pr2").enabled, "pr2 enabled");
 
-    // Project A 被自动保存为离开时的状态 Y
+    // Project A was auto-saved with state Y as it was on leaving
     let saved_a = state
         .db
         .get_profile(&project_a.id)
@@ -588,7 +598,7 @@ fn switching_profile_autosaves_previous_profile_state() {
     assert_eq!(payload_a.mcp.claude, Some(vec!["m2".to_string()]));
     assert_eq!(payload_a.prompts.claude.as_deref(), Some("pr2"));
 
-    // ---- 在 B 下改回状态 X，再切换回 A ----
+    // ---- Change back to state X under B, then switch back to A ----
     ProviderService::switch(&state, AppType::Claude, "p1").expect("switch to p1");
     McpService::toggle_app(&state, "m1", AppType::Claude, true).expect("enable m1");
     McpService::toggle_app(&state, "m2", AppType::Claude, false).expect("disable m2");
@@ -598,7 +608,7 @@ fn switching_profile_autosaves_previous_profile_state() {
         .expect("switch back to project A");
     assert!(warnings.is_empty(), "unexpected warnings: {warnings:?}");
 
-    // 切回 A 时：先自动保存 B 为状态 X，再加载 A 的上次离开状态 Y
+    // When switching back to A: first auto-save B as state X, then load A's last left state Y
     assert_eq!(
         state
             .db
@@ -630,7 +640,7 @@ fn switching_profile_autosaves_previous_profile_state() {
         "pr2 stays enabled"
     );
 
-    // Project B 被自动保存为离开时的状态 X
+    // Project B was auto-saved with state X as it was on leaving
     let saved_b = state
         .db
         .get_profile(&project_b.id)
@@ -651,7 +661,7 @@ fn profile_switch_in_routing_mode_changes_the_route_only() {
 
     let state = create_test_state().expect("create test state");
 
-    // 使用临时端口，避免测试机器端口冲突
+    // Use an ephemeral port to avoid port conflicts on the test machine
     futures::executor::block_on(async {
         let mut proxy_config = state.db.get_proxy_config().await.expect("get proxy config");
         proxy_config.listen_port = 0;
@@ -662,7 +672,7 @@ fn profile_switch_in_routing_mode_changes_the_route_only() {
             .expect("set ephemeral proxy port");
     });
 
-    // ---- 两个 Claude 供应商：custom1 与 custom2 ----
+    // ---- Two Claude providers: custom1 and custom2 ----
     let mut custom1 = claude_provider("custom1", "custom-key-1");
     custom1.category = Some("custom".to_string());
     state
@@ -677,7 +687,7 @@ fn profile_switch_in_routing_mode_changes_the_route_only() {
         .save_provider(AppType::Claude.as_str(), &custom2)
         .expect("save custom2 provider");
 
-    // 初始状态：custom1 + 路由模式
+    // Initial state: custom1 + routing mode
     ProviderService::switch(&state, AppType::Claude, "custom1").expect("switch to custom1");
     let rt = tokio::runtime::Runtime::new().expect("create tokio runtime");
     rt.block_on(cc_switch_lib::mode::controller::enter(
@@ -687,7 +697,7 @@ fn profile_switch_in_routing_mode_changes_the_route_only() {
     ))
     .expect("enter routing mode");
 
-    // ---- 构造一个目标为 custom2 的项目快照 ----
+    // ---- Build a project snapshot targeting custom2 ----
     let project = ProfileService::create(&state, "Custom2 Project", ProfileScope::Claude)
         .expect("create project");
     let mut project = state
@@ -704,7 +714,8 @@ fn profile_switch_in_routing_mode_changes_the_route_only() {
         .save_profile(&project)
         .expect("save updated project");
 
-    // ---- 应用项目：只把代理路由切到 custom2，不退出路由模式 ----
+    // ---- Apply the project: only switch the proxy route to custom2, without exiting routing
+    //  mode ----
     let warnings = ProfileService::apply(&state, &project.id, ProfileScope::Claude)
         .expect("apply custom2 project");
     assert!(
@@ -741,7 +752,8 @@ fn profile_switch_in_routing_mode_changes_the_route_only() {
         "the direct pointer is independent of the route"
     );
 
-    // 应用快照里记的是 custom1 的项目：比的是正在用的那家（路由），不是直连指针。
+    // Apply a project whose snapshot records custom1: what is compared is the provider in use
+    // (the route), not the direct pointer.
     let mut back = state
         .db
         .get_profile(&project.id)
@@ -770,7 +782,8 @@ fn profile_switch_in_routing_mode_changes_the_route_only() {
         "the route follows the project even though the direct pointer already matched"
     );
 
-    // live 仍指向本地代理；退出路由后写回直连的 custom1
+    // live still points at the local proxy; after exiting routing, the direct custom1 is written
+    // back
     let settings_path = home.join(".claude/settings.json");
     let base_url = |path: &std::path::Path| {
         let settings: serde_json::Value =
@@ -825,7 +838,7 @@ fn claude_desktop_profile_scope_is_independent() {
         .set_current_provider(AppType::ClaudeDesktop.as_str(), "d1")
         .expect("set current desktop provider d1");
 
-    // 在 Desktop 页新建项目：只拍 Desktop 供应商
+    // Create a project on the Desktop page: captures only the Desktop provider
     let project = ProfileService::create(&state, "Desktop Project", ProfileScope::ClaudeDesktop)
         .expect("create desktop profile");
     let payload: ProfilePayload =
@@ -834,10 +847,10 @@ fn claude_desktop_profile_scope_is_independent() {
     assert_eq!(payload.providers.claude, None, "claude slot untouched");
     assert_eq!(payload.providers.codex, None, "codex slot untouched");
 
-    // 切到 d2
+    // Switch to d2
     ProviderService::switch(&state, AppType::ClaudeDesktop, "d2").expect("switch desktop to d2");
 
-    // 应用 Desktop 项目：恢复 d1
+    // Apply the Desktop project: restores d1
     let warnings = ProfileService::apply(&state, &project.id, ProfileScope::ClaudeDesktop)
         .expect("apply desktop profile");
     assert!(warnings.is_empty(), "unexpected warnings: {warnings:?}");

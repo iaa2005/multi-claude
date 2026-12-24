@@ -1,20 +1,24 @@
-//! 供应商连通性检查服务（reachability）
+//! Provider connectivity check service (reachability)
 //!
-//! 仅探测供应商 `base_url` 是否可达，**不发送真实大模型请求**：
-//! - 收到任意 HTTP 响应（200/4xx/5xx）即判定"可达"（端口通、网关存活）；
-//! - 仅 DNS / 连接被拒 / TLS / 超时等网络级错误判定"不可达"；
-//! - 延迟 = 收到响应头的耗时（TTFB，真实往返）。
+//! Only probes whether the provider's `base_url` is reachable and **sends no real model request**:
+//! - Receiving any HTTP response (200/4xx/5xx) counts as "reachable" (port open, gateway alive);
+//! - Only network-level errors such as DNS / connection refused / TLS / timeout count as
+//!   "unreachable";
+//! - Latency = the time until the response headers are received (TTFB, a real round trip).
 //!
-//! ## 设计取舍：可达 ≠ 配置正确
+//! ## Design trade-off: reachable ≠ configured correctly
 //!
-//! 本检查刻意不验证鉴权或模型，因此不会被第三方供应商的鉴权拦截 / 模型校验
-//! 误判为"不可用"。代价是它无法告诉你鉴权对不对、模型存不存在。
+//! This check deliberately does not verify authentication or models, so it is not misjudged as
+//! "unavailable" by the authentication blocking / model validation of third-party providers. The
+//! cost is that it cannot tell you whether authentication is right or whether the model exists.
 //!
-//! ## 与故障转移的关系（重要不变量）
+//! ## Relationship with failover (important invariant)
 //!
-//! 连通性检查 **绝不** 触碰故障转移熔断器：一个返回 403/401 的供应商在本检查里
-//! 算"可达"，但它对真实流量是坏的。熔断器只由 `proxy/forwarder.rs` 转发真实流量
-//! 的成败驱动（被动）。两者职责分离——可达性回答"能不能到"，真实流量回答"能不能用"。
+//! The connectivity check **never** touches the failover circuit breaker: a provider that returns
+//! 403/401 counts as "reachable" in this check, but it is broken for real traffic. The circuit
+//! breaker is driven (passively) only by the success or failure of real traffic forwarded by
+//! `proxy/forwarder.rs`. The two have separate duties -- reachability answers "can it be reached",
+//! real traffic answers "can it be used".
 
 use reqwest::header::HeaderValue;
 use reqwest::Client;
@@ -26,7 +30,7 @@ use crate::error::AppError;
 use crate::provider::Provider;
 use crate::proxy::providers::{get_adapter, ClaudeAdapter, ProviderAdapter};
 
-/// 健康状态枚举
+/// Health status enum
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "lowercase")]
 pub enum HealthStatus {
@@ -35,22 +39,26 @@ pub enum HealthStatus {
     Failed,
 }
 
-/// 连通性检查参数（固定默认值，不对用户开放）
+/// Connectivity check parameters (fixed defaults, not exposed to users)
 #[derive(Debug, Clone)]
 pub struct StreamCheckConfig {
-    /// 单次探测超时（秒）
+    /// Timeout of a single probe (seconds)
     pub timeout_secs: u64,
-    /// 超时类失败的最大重试次数
+    /// Maximum number of retries for timeout-type failures
     pub max_retries: u32,
-    /// 降级阈值（毫秒）：可达但 TTFB 超过该值判定为"较慢"
+    /// Degraded threshold (milliseconds): reachable but with a TTFB above this value is judged
+    /// "slow"
     pub degraded_threshold_ms: u64,
 }
 
 impl Default for StreamCheckConfig {
     fn default() -> Self {
-        // 可达性探测打的是 base_url 的小请求（仅读响应头），不等待模型生成，故超时远小于
-        // 旧的真实请求检查（45s → 8s）；降级阈值沿用旧尺度 6000ms——探测 TTFB 一般远低于
-        // 此，仅在确实很慢时才标"较慢"，避免把 1 秒多的正常延迟误判为降级。
+        // The reachability probe sends a small request to base_url (reading only the response
+        // headers) and does not wait for model generation, so the timeout is far smaller than
+        // that of the old real-request check (45s → 8s). The degraded threshold keeps the old
+        // scale of 6000ms -- a probe TTFB is generally far below it, so "slow" is only marked
+        // when it really is very slow, avoiding judging a normal latency of a second or so as
+        // degraded.
         Self {
             timeout_secs: 8,
             max_retries: 1,
@@ -59,7 +67,7 @@ impl Default for StreamCheckConfig {
     }
 }
 
-/// 连通性检查结果
+/// Connectivity check result
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct StreamCheckResult {
@@ -72,14 +80,15 @@ pub struct StreamCheckResult {
     pub retry_count: u32,
 }
 
-/// 连通性检查服务
+/// Connectivity check service
 pub struct StreamCheckService;
 
 impl StreamCheckService {
-    /// 执行连通性检查（仅对超时类失败重试）。
+    /// Run the connectivity check (retrying only on timeout-type failures).
     ///
-    /// `base_url_override`：用于 Copilot 等需要从 OAuth 管理器动态解析端点的供应商，
-    /// 由命令层预先解析后传入；其余供应商传 `None`，由本服务从 `settings_config` 提取。
+    /// `base_url_override`: for providers such as Copilot whose endpoint has to be resolved
+    /// dynamically from the OAuth manager; the command layer resolves it in advance and passes it
+    /// in. Other providers pass `None`, and this service extracts it from `settings_config`.
     pub async fn check_with_retry(
         app_type: &AppType,
         provider: &Provider,
@@ -100,7 +109,8 @@ impl StreamCheckService {
                 });
             }
 
-            // 仅超时 / abort 类网络抖动值得重试；连接被拒、DNS 失败等立即返回。
+            // Only network jitter of the timeout / abort kind is worth retrying; connection
+            // refused, DNS failure and the like return immediately.
             if Self::should_retry(&result.message) && attempt < config.max_retries {
                 last_result = Some(result);
                 continue;
@@ -122,7 +132,7 @@ impl StreamCheckService {
         }))
     }
 
-    /// 单次连通性探测。
+    /// A single connectivity probe.
     async fn check_once(
         app_type: &AppType,
         provider: &Provider,
@@ -148,15 +158,18 @@ impl StreamCheckService {
         ))
     }
 
-    /// 解析供应商 `base_url`。
+    /// Resolve the provider's `base_url`.
     ///
-    /// 连通性探测只需打到 base（origin 或用户配置的 base 路径）即可——任何 HTTP
-    /// 响应都证明端口可达，因此无需像旧的真实请求检查那样解析具体 API 路径
-    /// （`/v1/messages` vs `/chat/completions` vs `:streamGenerateContent`）。
+    /// The connectivity probe only needs to hit the base (the origin or the base path configured
+    /// by the user) -- any HTTP response proves the port is reachable, so there is no need to
+    /// resolve the specific API path as the old real-request check did (`/v1/messages` vs
+    /// `/chat/completions` vs `:streamGenerateContent`).
     ///
-    /// 官方供应商（`category == "official"`）base_url 故意留空（走客户端默认/OAuth 端点），
-    /// 没有 cc-switch 能可靠探测的目标——这类供应商的连通检测按钮在前端已隐藏
-    /// （见 `ProviderCard.tsx`），故此处对其提取失败直接报错即可，不做官方端点回退。
+    /// For official providers (`category == "official"`) base_url is deliberately left empty (the
+    /// client's default/OAuth endpoint is used), and there is no target cc-switch could probe
+    /// reliably -- the connectivity test button for such providers is already hidden in the
+    /// frontend (see `ProviderCard.tsx`), so here an extraction failure simply reports an error,
+    /// with no fallback to the official endpoint.
     fn resolve_base_url(app_type: &AppType, provider: &Provider) -> Result<String, AppError> {
         if provider.category.as_deref() == Some("official") {
             return Err(AppError::Message(
@@ -165,8 +178,9 @@ impl StreamCheckService {
         }
 
         match app_type {
-            // 累加模式应用的 settings_config 结构与 Claude/Codex/Gemini 不同，
-            // 不走 adapter，直接按各自约定提取 base_url。
+            // The settings_config structure of additive-mode apps differs from
+            // Claude/Codex/Gemini; they do not go through the adapter, and base_url is extracted
+            // directly by each app's own convention.
             AppType::OpenCode => {
                 let npm = Self::extract_opencode_npm(provider);
                 Self::resolve_opencode_base_url(provider, npm.as_deref())
@@ -189,11 +203,14 @@ impl StreamCheckService {
         }
     }
 
-    /// 轻量可达性探测：GET `base_url`，收到任意 HTTP 响应即可达。
+    /// Lightweight reachability probe: GET `base_url`; receiving any HTTP response means
+    /// reachable.
     ///
-    /// - `send()` 在收到响应头时即返回，故计时天然是 TTFB；不读 body。
-    /// - reqwest 对任何 HTTP 状态码都返回 `Ok`，只有网络级错误进 `Err`——
-    ///   这正是"任何响应都算可达、只有连不上才算失败"的语义。
+    /// - `send()` returns as soon as the response headers are received, so the timing is naturally
+    ///   TTFB; the body is not read.
+    /// - reqwest returns `Ok` for any HTTP status code, and only network-level errors go into
+    ///   `Err` -- exactly the semantics of "any response counts as reachable, only failing to
+    ///   connect counts as failure".
     async fn probe_reachability(
         client: &Client,
         base_url: &str,
@@ -210,7 +227,8 @@ impl StreamCheckService {
             .timeout(timeout)
             .header("accept", "*/*")
             .header("accept-encoding", "identity");
-        // 复用供应商自定义 UA（部分网关按 UA 白名单放行），与转发路径口径一致。
+        // Reuse the provider's custom UA (some gateways allow requests by a UA allowlist),
+        // following the same rule as the forwarding path.
         if let Some(ua) = custom_ua {
             req = req.header("user-agent", ua);
         }
@@ -221,7 +239,7 @@ impl StreamCheckService {
         }
     }
 
-    /// 将探测原始结果包装成 `StreamCheckResult`。
+    /// Wrap the raw probe result into a `StreamCheckResult`.
     fn build_result(
         result: Result<u16, AppError>,
         response_time: u64,
@@ -273,8 +291,9 @@ impl StreamCheckService {
         }
     }
 
-    /// Provider 级自定义 User-Agent（`meta.customUserAgent`），与转发路径共用单一口径：
-    /// trim、空串视为未设置、非法值静默忽略（返回 `None`）。
+    /// Provider-level custom User-Agent (`meta.customUserAgent`), sharing a single rule with the
+    /// forwarding path: trimmed, an empty string is treated as unset, and an invalid value is
+    /// silently ignored (returns `None`).
     fn custom_user_agent(provider: &Provider) -> Option<HeaderValue> {
         provider
             .meta
@@ -282,7 +301,7 @@ impl StreamCheckService {
             .and_then(|meta| meta.custom_user_agent_header().ok().flatten())
     }
 
-    // ===== 各应用 base_url 提取（settings_config 结构互不相同）=====
+    // ===== base_url extraction per app (the settings_config structures all differ) =====
 
     /// OpenClaw: `{ baseUrl, apiKey, api, ... }`（camelCase）
     fn extract_openclaw_base_url(provider: &Provider) -> Result<String, AppError> {
@@ -320,8 +339,9 @@ impl StreamCheckService {
 
     /// OpenCode: `{ npm, options: { baseURL, apiKey }, ... }`
     ///
-    /// 用户未显式填 `options.baseURL` 时，按 `npm`（AI SDK 包）回退到包自带默认端点。
-    /// `@ai-sdk/openai-compatible` 无默认端点，必须显式填。
+    /// When the user has not explicitly filled in `options.baseURL`, fall back by `npm` (the AI
+    /// SDK package) to the package's built-in default endpoint.
+    /// `@ai-sdk/openai-compatible` has no default endpoint and must be filled in explicitly.
     fn resolve_opencode_base_url(
         provider: &Provider,
         npm: Option<&str>,
@@ -384,7 +404,8 @@ mod tests {
         let config = StreamCheckConfig::default();
         assert_eq!(config.timeout_secs, 8);
         assert_eq!(config.max_retries, 1);
-        // 降级阈值沿用旧尺度，避免把 1 秒多的正常延迟误判为"较慢"
+        // The degraded threshold keeps the old scale, to avoid judging a normal latency of a
+        // second or so as "slow"
         assert_eq!(config.degraded_threshold_ms, 6000);
     }
 
@@ -409,7 +430,7 @@ mod tests {
         assert!(StreamCheckService::should_retry("Request timeout"));
         assert!(StreamCheckService::should_retry("request timed out"));
         assert!(StreamCheckService::should_retry("connection abort"));
-        // 连接被拒 / DNS 失败不重试
+        // No retry on connection refused / DNS failure
         assert!(!StreamCheckService::should_retry(
             "Connection failed: dns error"
         ));
@@ -418,7 +439,7 @@ mod tests {
 
     #[test]
     fn test_build_result_any_http_status_is_reachable() {
-        // 任何 HTTP 状态码都算可达（success=true）
+        // Any HTTP status code counts as reachable (success=true)
         for status in [200u16, 401, 403, 404, 429, 500, 503] {
             let r = StreamCheckService::build_result(Ok(status), 100, 1500);
             assert!(r.success, "status {status} should be reachable");
@@ -496,7 +517,7 @@ mod tests {
 
     #[test]
     fn test_resolve_base_url_uses_explicit_url_or_errors_when_missing() {
-        // 有显式 base_url → 直接用
+        // An explicit base_url exists → use it directly
         let p = make_provider(
             serde_json::json!({ "env": { "ANTHROPIC_BASE_URL": "https://relay.example/v1" } }),
         );
@@ -505,8 +526,10 @@ mod tests {
             "https://relay.example/v1"
         );
 
-        // 缺 base_url（官方留空 / 用户忘填）→ 报错。官方供应商的检测按钮在前端已隐藏，
-        // 不会走到这里；不做官方端点回退（避免给忘填地址的第三方误显绿灯）。
+        // Missing base_url (left empty for official / forgotten by the user) → report an error.
+        // The test button of official providers is hidden in the frontend, so it never gets here;
+        // no fallback to the official endpoint (to avoid wrongly showing a green light for a
+        // third party whose address was forgotten).
         let empty = make_provider(serde_json::json!({ "env": {} }));
         assert!(StreamCheckService::resolve_base_url(&AppType::Claude, &empty).is_err());
 

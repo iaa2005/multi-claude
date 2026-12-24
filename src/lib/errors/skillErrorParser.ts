@@ -1,7 +1,7 @@
 import { TFunction } from "i18next";
 
 /**
- * 结构化错误对象
+ * Structured error object
  */
 export interface SkillError {
   code: string;
@@ -10,8 +10,8 @@ export interface SkillError {
 }
 
 /**
- * 尝试解析后端返回的错误字符串
- * 如果是 JSON 格式，返回结构化错误；否则返回 null
+ * Try to parse the error string returned by the backend. If it is JSON, return
+ * the structured error; otherwise return null
  */
 export function parseSkillError(errorString: string): SkillError | null {
   try {
@@ -20,13 +20,13 @@ export function parseSkillError(errorString: string): SkillError | null {
       return parsed as SkillError;
     }
   } catch {
-    // 不是 JSON 格式，返回 null
+    // Not JSON; return null
   }
   return null;
 }
 
 /**
- * 将错误码映射到 i18n key
+ * Map the error code to an i18n key
  */
 function getErrorI18nKey(code: string): string {
   const mapping: Record<string, string> = {
@@ -48,7 +48,7 @@ function getErrorI18nKey(code: string): string {
 }
 
 /**
- * 将建议码映射到 i18n key
+ * Map the suggestion code to an i18n key
  */
 function getSuggestionI18nKey(suggestion: string): string {
   const mapping: Record<string, string> = {
@@ -68,11 +68,12 @@ function getSuggestionI18nKey(suggestion: string): string {
 }
 
 /**
- * 格式化技能错误为用户友好的消息
- * @param errorString 后端返回的错误字符串
- * @param t i18next 翻译函数
- * @param defaultTitle 默认标题的 i18n key（如 "skills.installFailed"）
- * @returns 包含标题和描述的对象
+ * Format a skill error into a user-friendly message
+ * @param errorString error string returned by the backend
+ * @param t i18next translation function
+ * @param defaultTitle i18n key of the default title (e.g.
+ * "skills.installFailed")
+ * @returns object containing the title and description
  */
 export function formatSkillError(
   errorString: string,
@@ -82,7 +83,7 @@ export function formatSkillError(
   const parsedError = parseSkillError(errorString);
 
   if (!parsedError) {
-    // 如果不是结构化错误，返回原始错误字符串
+    // If it is not a structured error, return the original error string
     return {
       title: t(defaultTitle),
       description: errorString || t("common.error"),
@@ -91,13 +92,13 @@ export function formatSkillError(
 
   const { code, context, suggestion } = parsedError;
 
-  // 获取错误消息的 i18n key
+  // Get the i18n key of the error message
   const errorKey = getErrorI18nKey(code);
 
-  // 构建描述（错误消息 + 建议）
+  // Build the description (error message + suggestion)
   let description = t(errorKey, context);
 
-  // 如果有建议，追加到描述中
+  // If there is a suggestion, append it to the description
   if (suggestion) {
     const suggestionKey = getSuggestionI18nKey(suggestion);
     const suggestionText = t(suggestionKey);
@@ -111,9 +112,12 @@ export function formatSkillError(
 }
 
 /**
- * 一句话的失败原因，放进「N 个仓库没有读到：owner/name（原因）」这类横幅。
- * HTTP 403 / 404 / 429 用对应的说明（如「GitHub 访问受限，可能是请求频率过高」），
- * 其余结构化错误用错误码的文案，非结构化错误取原文第一行。
+ * One-sentence failure reason, placed in banners such as "N
+ * 个仓库没有读到：owner/name（原因）" (N repositories could not be read: owner/name
+ * (reason)). HTTP 403 / 404 / 429 use the corresponding explanation (e.g.
+ * "GitHub access restricted, possibly because of too frequent requests"), other
+ * structured errors use the text of the error code, and unstructured errors
+ * take the first line of the original.
  */
 export function skillErrorReason(errorString: string, t: TFunction): string {
   const parsedError = parseSkillError(errorString);

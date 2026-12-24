@@ -146,7 +146,8 @@ describe("mcpDraft form ⇄ JSON", () => {
 
   it("refuses a placeholder whose key has no original value instead of saving an empty secret", () => {
     const conn = connectionOf(spec);
-    // 改了键名、占位符还在：原值按键名找不到，不能悄悄存成 ""
+    // The key name was changed and the placeholder is still there: the original
+    // value can't be found by key name, and must not be silently saved as ""
     const renamed = jsonTextOf(conn, false).replace('"TOKEN"', '"API_TOKEN"');
     const parsed = parseJsonText(renamed, conn);
     expect(!parsed.ok && parsed.error).toEqual({
@@ -154,7 +155,7 @@ describe("mcpDraft form ⇄ JSON", () => {
       field: "env",
       key: "API_TOKEN",
     });
-    // 填了真实值就正常通过
+    // Filling in a real value passes normally
     const filled = renamed.replace(`"${SECRET_MASK}"`, '"new-secret"');
     const ok = parseJsonText(filled, conn);
     expect(ok.ok && ok.spec.env).toEqual({ API_TOKEN: "new-secret" });

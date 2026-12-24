@@ -9,7 +9,7 @@ const DEFAULT_TIMEOUT_SECS: u64 = 8;
 const MAX_TIMEOUT_SECS: u64 = 30;
 const MIN_TIMEOUT_SECS: u64 = 2;
 
-/// 端点测速结果
+/// Endpoint speed test result
 #[derive(Debug, Clone, Serialize)]
 pub struct EndpointLatency {
     pub url: String,
@@ -18,11 +18,11 @@ pub struct EndpointLatency {
     pub error: Option<String>,
 }
 
-/// 网络测速相关业务
+/// Network speed test logic
 pub struct SpeedtestService;
 
 impl SpeedtestService {
-    /// 测试一组端点的响应延迟。
+    /// Test the response latency of a set of endpoints.
     pub async fn test_endpoints(
         urls: Vec<String>,
         timeout_secs: Option<u64>,
@@ -70,14 +70,15 @@ impl SpeedtestService {
         let tasks = valid_targets.into_iter().map(|(idx, trimmed, parsed_url)| {
             let client = client.clone();
             async move {
-                // 先进行一次热身请求，忽略结果，仅用于复用连接/绕过首包惩罚。
+                // Make a warm-up request first and ignore the result, only to reuse the
+                // connection/avoid the first-packet penalty.
                 let _ = client
                     .get(parsed_url.clone())
                     .timeout(request_timeout)
                     .send()
                     .await;
 
-                // 第二次请求开始计时，并将其作为结果返回。
+                // Start timing at the second request and return it as the result.
                 let start = Instant::now();
                 let latency = match client.get(parsed_url).timeout(request_timeout).send().await {
                     Ok(resp) => EndpointLatency {
@@ -117,8 +118,8 @@ impl SpeedtestService {
     }
 
     fn build_client(timeout_secs: u64) -> Result<(Client, std::time::Duration), AppError> {
-        // 使用全局 HTTP 客户端（已包含代理配置）
-        // 返回 timeout Duration 供请求级别使用
+        // Use the global HTTP client (which already includes the proxy configuration)
+        // Returns the timeout Duration for request-level use
         let timeout = std::time::Duration::from_secs(timeout_secs);
         Ok((crate::proxy::http_client::get(), timeout))
     }

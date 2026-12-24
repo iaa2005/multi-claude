@@ -83,11 +83,12 @@ fn test_parse_valid_claude_deeplink() {
 fn test_parse_deeplink_drops_icon_that_is_not_a_builtin_name() {
     let base = "ccswitch://v1/import?resource=provider&app=claude&name=Test&endpoint=https%3A%2F%2Fapi.example.com&apiKey=sk-test";
 
-    // 大小写和空白照旧归一
+    // Case and whitespace are still normalized
     let request = parse_deeplink_url(&format!("{base}&icon=%20DeepSeek%20")).unwrap();
     assert_eq!(request.icon, Some("deepseek".to_string()));
 
-    // data URI、外链地址都不是图标名：丢掉，链接本身照常解析
+    // Data URIs and external URLs are not icon names: drop them, the link itself still parses as
+    // usual
     for icon in [
         "data%3Aimage%2Fpng%3Bbase64%2CiVBORw0KGgo%3D",
         "https%3A%2F%2Fexample.com%2Flogo.png",
@@ -110,10 +111,11 @@ fn test_parse_deeplink_keeps_only_allowed_icon_urls() {
         request.icon_url.as_deref(),
         Some("https://cdn.example.com/logo.svg")
     );
-    // 内置图标照常保留，下载失败时用它
+    // Built-in icons are kept as usual and used when the download fails
     assert_eq!(request.icon.as_deref(), Some("deepseek"));
 
-    // http、IP、内网主机名、带端口：丢掉，链接本身照常解析
+    // http, IP, intranet hostnames, explicit ports: drop them, the link itself still parses as
+    // usual
     for url in [
         "http%3A%2F%2Fexample.com%2Flogo.png",
         "https%3A%2F%2F127.0.0.1%2Flogo.png",
@@ -210,7 +212,8 @@ fn test_parse_missing_required_field() {
         .contains("Missing 'name' parameter"));
 }
 
-/// configUrl 没实现，必须在解析阶段就报错：放行的话，用户点了确认导入才失败
+/// configUrl is not implemented and must be rejected at parse time: if it were let through, the
+/// import would fail only after the user clicked to confirm it
 #[test]
 fn test_parse_rejects_config_url_up_front() {
     let url = "ccswitch://v1/import?resource=provider&app=claude&name=Test&configUrl=https%3A%2F%2Fexample.com%2Fc.json";
@@ -219,7 +222,8 @@ fn test_parse_rejects_config_url_up_front() {
     assert!(err.to_string().contains("configUrl"), "{err}");
 }
 
-/// 下游 parse_mcp_apps 与 McpService 都支持 Pi / MiniMax Code，解析层不能先把它们拦掉
+/// Downstream parse_mcp_apps and McpService both support Pi / MiniMax Code, so the parsing layer
+/// must not block them first
 #[test]
 fn test_parse_mcp_deeplink_accepts_pi_and_mcode() {
     let config = BASE64_URL_SAFE_NO_PAD.encode(r#"{"mcpServers":{"fetch":{"command":"uvx"}}}"#);
@@ -238,8 +242,10 @@ fn test_parse_prompt_deeplink_accepts_mcode() {
     assert_eq!(request.app.as_deref(), Some("mcode"));
 }
 
-/// 读取不清除，按编号确认才清除：前端读到后、显示前被打断（effect 重建、窗口销毁），
-/// 下次读取仍能拿到；期间来了新链接，迟到的旧确认不能把新链接清掉
+/// Reading does not clear; clearing requires acknowledging by sequence number: if the frontend is
+/// interrupted after reading but before displaying (effect rebuild, window destroyed), the next
+/// read still gets it; if a new link arrived in the meantime, a late stale acknowledgement must
+/// not clear the new link
 #[test]
 #[serial_test::serial]
 fn test_pending_deeplink_survives_peek_and_clears_only_on_matching_ack() {
@@ -470,7 +476,7 @@ fn test_deeplink_usage_script_does_not_copy_provider_credentials() {
     assert_eq!(script.base_url, None);
 }
 
-/// 构造一个只带用量脚本字段的 provider 请求，其余保持最小。
+/// Build a provider request with only the usage script fields, keeping everything else minimal.
 fn usage_script_request(code: &str, usage_enabled: Option<bool>) -> DeepLinkImportRequest {
     DeepLinkImportRequest {
         version: "v1".to_string(),
@@ -512,8 +518,9 @@ fn usage_script_request(code: &str, usage_enabled: Option<bool>) -> DeepLinkImpo
 fn test_deeplink_usage_script_is_enabled_by_default_when_the_link_carries_code() {
     use super::provider::build_provider_from_request;
 
-    // 站长放脚本就是为了让用户看到余额；链接没写 usageEnabled 时，带了脚本即启用。
-    // 前端确认框的「已启用」徽章按同一规则显示。
+    // A site owner adds a script precisely so users can see their balance; when the link does not
+    // specify usageEnabled, carrying a script enables it. The "enabled" badge in the frontend
+    // confirmation dialog follows the same rule.
     let code = "export async function query() { return { cost: 0 }; }";
     let request = usage_script_request(code, None);
 
@@ -543,7 +550,7 @@ fn test_deeplink_usage_script_stays_disabled_when_the_link_opts_out() {
         .expect("usage script should still be created");
 
     assert!(!script.enabled, "usageEnabled=false 必须照办");
-    // 代码仍要保留：用户之后可在应用内手动开启。
+    // The code must still be kept: the user can enable it manually in the app later.
     assert_eq!(script.code, code);
 }
 
@@ -551,7 +558,8 @@ fn test_deeplink_usage_script_stays_disabled_when_the_link_opts_out() {
 fn test_deeplink_usage_fields_without_a_script_are_not_enabled_by_default() {
     use super::provider::build_provider_from_request;
 
-    // 没有脚本就没有东西可跑：只带凭据类字段的链接不应默认启用。
+    // Without a script there is nothing to run: a link carrying only credential fields must not
+    // be enabled by default.
     let mut request = usage_script_request("", None);
     request.usage_script = None;
     request.usage_access_token = Some("token".to_string());
@@ -570,8 +578,9 @@ fn test_deeplink_usage_fields_without_a_script_are_not_enabled_by_default() {
 fn test_deeplink_usage_script_honors_an_explicit_enable_request_from_the_link() {
     use super::provider::build_provider_from_request;
 
-    // `usageEnabled=true` 是**链接作者**的请求，不是用户的选择——用户的同意体现在
-    // 看过确认框里完整的脚本正文与启用状态之后点了导入。
+    // `usageEnabled=true` is a request from the **link author**, not the user's choice. The
+    // user's consent is expressed by clicking import after seeing the full script body and the
+    // enabled state in the confirmation dialog.
     let code = "export async function query() { return { cost: 0 }; }";
     let request = usage_script_request(code, Some(true));
 
@@ -1163,9 +1172,10 @@ fn test_infer_homepage_from_endpoint_without_homepage() {
     );
 }
 
-// ============ Codex：链接附带的 config.toml ============
+// ============ Codex: config.toml attached to the link ============
 
-/// 带 `config` 的 Codex 链接，走公开入口合并后建行，返回行的 `settings_config`。
+/// Send a Codex link with `config` through the public entry point to merge and create the row, and
+/// return the row's `settings_config`.
 fn import_codex_with_config(
     config: serde_json::Value,
     endpoint: Option<&str>,
@@ -1197,7 +1207,7 @@ fn row_config(settings: &serde_json::Value) -> toml_edit::DocumentMut {
         .expect("row config parses")
 }
 
-/// 行投影成切换时写进 live 的路由表。
+/// The routing table written to live when the row is projected on switching.
 fn projected_route_table(settings: &serde_json::Value) -> toml_edit::Table {
     use crate::live::project::codex::{CodexProjection, Route, RowInput};
 
@@ -1215,7 +1225,8 @@ fn projected_route_table(settings: &serde_json::Value) -> toml_edit::Table {
 
 #[test]
 fn test_codex_link_config_keeps_provider_auth_fields_through_to_live() {
-    // #7438：链接里的鉴权方式和必需的头要原样落到行里，切换时写进 live
+    // #7438: the auth method and required headers in the link must land in the row unchanged and
+    // be written to live on switching
     let config = serde_json::json!({
         "auth": { "OPENAI_API_KEY": "sk-link" },
         "config": concat!(
@@ -1279,7 +1290,7 @@ fn test_codex_link_url_params_override_the_config_and_refresh_the_bearer_token()
     .unwrap();
     let doc = row_config(&settings);
 
-    // 选路一律写成 custom，链接自己的 id 不带进来
+    // Route selection is always written as custom; the link's own id is not carried over
     assert_eq!(doc["model_provider"].as_str(), Some("custom"));
     assert!(doc["model_providers"].get("relay").is_none());
     let table = &doc["model_providers"]["custom"];
@@ -1290,7 +1301,8 @@ fn test_codex_link_url_params_override_the_config_and_refresh_the_bearer_token()
     assert_eq!(table["name"].as_str(), Some("Relay"));
     assert_eq!(table["wire_api"].as_str(), Some("responses"));
     assert_eq!(doc["model"].as_str(), Some("from-url"));
-    // 表里只留一份 Key，和 auth 同值，降级后旧版也不会拿到过期的 Key
+    // Only one copy of the key is kept in the table, with the same value as in auth, so older
+    // versions do not get a stale key after a downgrade
     assert_eq!(table["experimental_bearer_token"].as_str(), Some("sk-link"));
 }
 
@@ -1318,7 +1330,8 @@ fn test_codex_link_config_keeps_same_origin_model_catalog_url() {
 
 #[test]
 fn test_codex_link_config_rejects_a_model_catalog_url_on_another_origin() {
-    // Codex 取目录时带着这个供应商的鉴权：别的源会把 Key 发到确认框里没显示的地方
+    // Codex sends this provider's auth when fetching the catalog: any other source would send the
+    // key somewhere the confirmation dialog did not show
     let config = serde_json::json!({
         "config": concat!(
             "[model_providers.custom]\n",
@@ -1333,7 +1346,8 @@ fn test_codex_link_config_rejects_a_model_catalog_url_on_another_origin() {
 
 #[test]
 fn test_codex_link_config_keeps_provider_settings_and_drops_global_ones() {
-    // #5510：web_search 这类供应商独有字段要留下；用户自己的全局设置不从链接收
+    // #5510: provider exclusive fields such as web_search must be kept; the user's own global
+    // settings are not taken from the link
     let config = serde_json::json!({
         "config": concat!(
             "model = \"gpt-5.5\"\n",
@@ -1420,7 +1434,7 @@ fn test_codex_link_config_drops_env_key_when_the_link_has_a_key() {
     let settings = import_codex_with_config(config, None, None).unwrap();
     let doc = row_config(&settings);
     assert!(doc["model_providers"]["custom"].get("env_key").is_none());
-    // 没有 env_key，切换时 Key 走 bearer token
+    // No env_key; on switching the key goes through the bearer token
     assert_eq!(
         projected_route_table(&settings)["experimental_bearer_token"].as_str(),
         Some("sk-link")
@@ -1452,7 +1466,7 @@ fn test_codex_link_with_only_env_key_is_rejected_by_name() {
 fn test_codex_link_accepts_a_whole_config_toml() {
     use super::provider::build_provider_from_request;
 
-    // configFormat=toml：整份就是 config.toml
+    // configFormat=toml: the whole document is config.toml
     let toml_text = concat!(
         "model_provider = \"custom\"\nmodel = \"gpt-5.5\"\n\n",
         "[model_providers.custom]\nname = \"Toml Relay\"\n",
@@ -1492,7 +1506,7 @@ fn test_codex_link_accepts_a_whole_config_toml() {
     );
 }
 
-// ============ Grok Build：链接附带的 config.toml ============
+// ============ Grok Build: config.toml attached to the link ============
 
 fn import_grok_with_config(config_toml: &str) -> Result<serde_json::Value, crate::error::AppError> {
     use super::provider::build_provider_from_request;
@@ -1516,7 +1530,8 @@ fn import_grok_with_config(config_toml: &str) -> Result<serde_json::Value, crate
 
 #[test]
 fn test_grok_link_config_keeps_the_selected_profile_fields() {
-    // #6457：显示名、说明、窗口等来自链接的模型表；地址和 Key 用链接参数
+    // #6457: display name, description, window and so on come from the model table in the link;
+    // address and key come from the link parameters
     let settings = import_grok_with_config(concat!(
         "[models]\ndefault = \"grok-4.6\"\n\n",
         "[model.\"grok-4.6\"]\nmodel = \"grok-4.6\"\nname = \"Grok 4.6 (Relay)\"\n",
@@ -1547,10 +1562,10 @@ fn test_grok_link_config_keeps_the_selected_profile_fields() {
     );
     assert_eq!(table["api_key"].as_str(), Some("xai-link"));
     assert!(table.get("env_key").is_none(), "{text}");
-    // 一个供应商只拥有一张模型表，其余的不导入
+    // A provider owns exactly one model table; the others are not imported
     assert!(doc["model"].get("grok-4.5").is_none(), "{text}");
 
-    // 行能被投影（切换时写进 live 的就是这张表）
+    // The row can be projected (this table is what gets written to live on switching)
     let projection = crate::live::project::grok::GrokProjection::of(&settings, false).unwrap();
     assert_eq!(projection.table_name(), Some("grok-4.6"));
 }
@@ -1595,7 +1610,7 @@ fn test_grok_link_config_rejects_credential_providers_and_local_files() {
 }
 
 // =============================================================================
-// apiFormat：一套取值，按应用换算
+// apiFormat: one set of values, converted per app
 // =============================================================================
 
 fn provider_link(app: &str, api_format: Option<&str>) -> String {
@@ -1718,7 +1733,8 @@ fn test_pi_link_builds_a_models_json_node() {
 }
 
 // =============================================================================
-// enabled：确认框开关的值。累加式应用决定是否写进应用配置，不调用切换
+// enabled: the value of the toggle in the confirmation dialog. For additive apps it decides
+// whether to write into the app config; switching is not invoked
 // =============================================================================
 
 fn import_pi_link(enabled: Option<bool>) -> (AppState, String) {
@@ -1759,13 +1775,14 @@ fn test_pi_link_with_the_toggle_on_or_unset_is_added_to_models_json() {
 }
 
 // =============================================================================
-// 累加式应用会解释的写法：命令、环境变量、文件引用
+// Syntax that additive apps would interpret: commands, environment variables, file references
 // =============================================================================
 
 fn link_with(app: &str, param: &str, raw_value: &str) -> String {
     let base = provider_link(app, None);
     let value: String = url::form_urlencoded::byte_serialize(raw_value.as_bytes()).collect();
-    // provider_link 已带 endpoint / apiKey / model，替换掉同名参数
+    // provider_link already carries endpoint / apiKey / model; replace the parameters of the same
+    // name
     let mut url = url::Url::parse(&base).unwrap();
     let pairs: Vec<(String, String)> = url
         .query_pairs()
@@ -1815,7 +1832,7 @@ fn test_dynamic_syntax_guard_leaves_ordinary_values_alone() {
         ("pi", "apiKey", "sk-abc$1def"),
         ("pi", "apiKey", "sk-ends-with-!"),
         ("opencode", "apiKey", "sk-{not-a-reference}"),
-        // 切换式应用的客户端不展开这些写法，照常导入
+        // Clients of switching apps do not expand this syntax, so import as usual
         ("claude", "apiKey", "!literal-key"),
         ("codex", "apiKey", "${literal}"),
     ] {
@@ -1828,7 +1845,7 @@ fn test_dynamic_syntax_guard_leaves_ordinary_values_alone() {
 fn test_dynamic_syntax_guard_also_covers_values_from_config_and_direct_requests() {
     use super::provider::build_provider_from_request;
 
-    // config 里补来的 Key 在合并时就拒绝
+    // A key filled in from config is rejected at merge time
     let config = BASE64_STANDARD.encode(r#"{"apiKey":"{file:~/.aws/credentials}"}"#);
     let url = format!(
         "ccswitch://v1/import?resource=provider&app=opencode&name=Example&endpoint=https%3A%2F%2Fapi.example.com%2Fv1&model=m&config={config}"
@@ -1836,7 +1853,8 @@ fn test_dynamic_syntax_guard_also_covers_values_from_config_and_direct_requests(
     let request = parse_deeplink_url(&url).expect("URL params themselves are fine");
     assert!(parse_and_merge_config(&request).is_err());
 
-    // 前端可以直接把请求发给导入命令，不经过解析器：构建时还要再查一次
+    // The frontend can send requests straight to the import command without going through the
+    // parser: check again at build time
     let request = DeepLinkImportRequest {
         resource: "provider".to_string(),
         app: Some("pi".to_string()),
@@ -1850,7 +1868,8 @@ fn test_dynamic_syntax_guard_also_covers_values_from_config_and_direct_requests(
 }
 
 // =============================================================================
-// 切换式应用关掉「导入后立即切换」：只存进列表，即使还没有当前供应商
+// Switching apps with "switch immediately after import" turned off: only save to the list, even
+// if there is no current provider yet
 // =============================================================================
 
 fn import_claude_link(enabled: Option<bool>) -> (AppState, String) {
@@ -1909,7 +1928,8 @@ fn test_first_switch_mode_provider_takes_effect_when_the_toggle_is_on() {
 }
 
 // =============================================================================
-// 确认框下载的图标经前端重新编码后放进 icon，导入时按自定义图标的规则校验
+// The icon downloaded by the confirmation dialog is re-encoded by the frontend, put into icon,
+// and validated on import by the rules for custom icons
 // =============================================================================
 
 fn png_data_uri(width: u32, height: u32) -> String {
@@ -1948,7 +1968,7 @@ fn test_import_stores_a_valid_custom_icon_and_rejects_a_broken_one() {
     let stored = state.db.get_provider_by_id(&id, "claude").unwrap().unwrap();
     assert_eq!(stored.icon.as_deref(), Some(icon.as_str()));
 
-    // 截断的 PNG：保存校验拒绝
+    // Truncated PNG: save validation rejects it
     let mut request = parse_deeplink_url(&link).expect("parse link");
     request.icon = Some(icon[..icon.len() - 16].to_string());
     let db = Arc::new(Database::memory().expect("create memory db"));
@@ -1956,7 +1976,7 @@ fn test_import_stores_a_valid_custom_icon_and_rejects_a_broken_one() {
     assert!(super::import_provider_from_deeplink(&state, request).is_err());
 }
 
-/// 不带任何用量字段、只填地址的请求。
+/// A request with no usage fields at all, only the address.
 fn coding_plan_request(app: &str, endpoint: &str) -> DeepLinkImportRequest {
     let mut request = usage_script_request("", None);
     request.app = Some(app.to_string());
@@ -1978,7 +1998,8 @@ fn imported_usage_script(
 
 #[test]
 fn test_deeplink_coding_plan_endpoint_enables_token_plan_by_default() {
-    // 和在应用里新建一样：套餐地址默认按套餐额度查询，所有应用一视同仁
+    // Same as creating a new one in the app: plan addresses query the plan quota by default,
+    // treating all apps alike
     for (app, app_type) in [
         ("claude", AppType::Claude),
         ("codex", AppType::Codex),

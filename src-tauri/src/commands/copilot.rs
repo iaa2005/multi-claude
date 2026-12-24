@@ -1,6 +1,7 @@
 //! GitHub Copilot Tauri Commands
 //!
-//! 提供 Copilot OAuth 认证相关的 Tauri 命令，支持多账号管理。
+//! Provides the Tauri commands related to Copilot OAuth authentication, with multi-account
+//! management.
 
 use crate::proxy::providers::copilot_auth::{
     CopilotAuthManager, CopilotAuthStatus, CopilotModel, CopilotUsageResponse, GitHubAccount,
@@ -10,14 +11,14 @@ use std::sync::Arc;
 use tauri::State;
 use tokio::sync::RwLock;
 
-/// Copilot 认证状态
+/// Copilot authentication state
 pub struct CopilotAuthState(pub Arc<RwLock<CopilotAuthManager>>);
 
-// ==================== 设备码流程 ====================
+// ==================== Device code flow ====================
 
-/// 启动设备码流程
+/// Starts the device code flow
 ///
-/// 返回设备码和用户码，用于 OAuth 认证
+/// Returns the device code and user code used for OAuth authentication
 #[tauri::command]
 pub async fn copilot_start_device_flow(
     github_domain: Option<String>,
@@ -30,10 +31,10 @@ pub async fn copilot_start_device_flow(
         .map_err(|e| e.to_string())
 }
 
-/// 轮询 OAuth Token（向后兼容）
+/// Polls for the OAuth Token (backward compatible)
 ///
-/// 使用设备码轮询 GitHub，等待用户完成授权
-/// 返回 true 表示授权成功，false 表示等待中
+/// Polls GitHub with the device code, waiting for the user to complete authorization. Returns true
+/// when authorization succeeded, false while pending
 #[tauri::command(rename_all = "camelCase")]
 pub async fn copilot_poll_for_auth(
     device_code: String,
@@ -60,9 +61,9 @@ pub async fn copilot_poll_for_auth(
     }
 }
 
-/// 轮询 OAuth Token（多账号版本）
+/// Polls for the OAuth Token (multi-account version)
 ///
-/// 返回新添加的账号信息，如果授权成功
+/// Returns the newly added account info, if authorization succeeded
 #[tauri::command(rename_all = "camelCase")]
 pub async fn copilot_poll_for_account(
     device_code: String,
@@ -85,9 +86,9 @@ pub async fn copilot_poll_for_account(
     }
 }
 
-// ==================== 多账号管理 ====================
+// ==================== Multi-account management ====================
 
-/// 列出所有已认证的账号
+/// Lists all authenticated accounts
 #[tauri::command]
 pub async fn copilot_list_accounts(
     state: State<'_, CopilotAuthState>,
@@ -96,7 +97,7 @@ pub async fn copilot_list_accounts(
     Ok(auth_manager.list_accounts().await)
 }
 
-/// 移除指定账号
+/// Removes the given account
 #[tauri::command(rename_all = "camelCase")]
 pub async fn copilot_remove_account(
     account_id: String,
@@ -109,7 +110,7 @@ pub async fn copilot_remove_account(
         .map_err(|e| e.to_string())
 }
 
-/// 设置默认账号
+/// Sets the default account
 #[tauri::command(rename_all = "camelCase")]
 pub async fn copilot_set_default_account(
     account_id: String,
@@ -122,9 +123,9 @@ pub async fn copilot_set_default_account(
         .map_err(|e| e.to_string())
 }
 
-// ==================== 状态查询 ====================
+// ==================== Status queries ====================
 
-/// 获取认证状态（包含所有账号）
+/// Gets the authentication status (including all accounts)
 #[tauri::command]
 pub async fn copilot_get_auth_status(
     state: State<'_, CopilotAuthState>,
@@ -133,25 +134,25 @@ pub async fn copilot_get_auth_status(
     Ok(auth_manager.get_status().await)
 }
 
-/// 检查是否已认证（有任意账号）
+/// Checks whether authenticated (has any account)
 #[tauri::command]
 pub async fn copilot_is_authenticated(state: State<'_, CopilotAuthState>) -> Result<bool, String> {
     let auth_manager = state.0.read().await;
     Ok(auth_manager.is_authenticated().await)
 }
 
-/// 注销所有 Copilot 认证
+/// Logs out of all Copilot authentication
 #[tauri::command]
 pub async fn copilot_logout(state: State<'_, CopilotAuthState>) -> Result<(), String> {
     let auth_manager = state.0.write().await;
     auth_manager.clear_auth().await.map_err(|e| e.to_string())
 }
 
-// ==================== Token 获取 ====================
+// ==================== Token retrieval ====================
 
-/// 获取有效的 Copilot Token（向后兼容：使用第一个账号）
+/// Gets a valid Copilot Token (backward compatible: uses the first account)
 ///
-/// 内部使用，用于代理请求
+/// Used internally, for proxy requests
 #[tauri::command]
 pub async fn copilot_get_token(state: State<'_, CopilotAuthState>) -> Result<String, String> {
     let auth_manager = state.0.read().await;
@@ -161,7 +162,7 @@ pub async fn copilot_get_token(state: State<'_, CopilotAuthState>) -> Result<Str
         .map_err(|e| e.to_string())
 }
 
-/// 获取指定账号的有效 Copilot Token
+/// Gets a valid Copilot Token for the given account
 #[tauri::command(rename_all = "camelCase")]
 pub async fn copilot_get_token_for_account(
     account_id: String,
@@ -174,9 +175,9 @@ pub async fn copilot_get_token_for_account(
         .map_err(|e| e.to_string())
 }
 
-// ==================== 模型和使用量 ====================
+// ==================== Models and usage ====================
 
-/// 获取 Copilot 可用模型列表（向后兼容：使用第一个账号）
+/// Gets the list of models available to Copilot (backward compatible: uses the first account)
 #[tauri::command]
 pub async fn copilot_get_models(
     state: State<'_, CopilotAuthState>,
@@ -185,7 +186,7 @@ pub async fn copilot_get_models(
     auth_manager.fetch_models().await.map_err(|e| e.to_string())
 }
 
-/// 获取指定账号的 Copilot 可用模型列表
+/// Gets the list of Copilot models available to the given account
 #[tauri::command(rename_all = "camelCase")]
 pub async fn copilot_get_models_for_account(
     account_id: String,
@@ -198,7 +199,7 @@ pub async fn copilot_get_models_for_account(
         .map_err(|e| e.to_string())
 }
 
-/// 获取 Copilot 使用量信息（向后兼容：使用第一个账号）
+/// Gets Copilot usage info (backward compatible: uses the first account)
 #[tauri::command]
 pub async fn copilot_get_usage(
     state: State<'_, CopilotAuthState>,
@@ -207,7 +208,7 @@ pub async fn copilot_get_usage(
     auth_manager.fetch_usage().await.map_err(|e| e.to_string())
 }
 
-/// 获取指定账号的 Copilot 使用量信息
+/// Gets Copilot usage info for the given account
 #[tauri::command(rename_all = "camelCase")]
 pub async fn copilot_get_usage_for_account(
     account_id: String,

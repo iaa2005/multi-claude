@@ -25,7 +25,7 @@ const provider = (id: string, overrides: Partial<Provider> = {}): Provider => ({
 const official = provider("official", { category: "official" });
 const relay = provider("relay");
 const backup = provider("backup");
-/** Claude 下走 OpenAI 格式：需要路由 */
+/** Going through the OpenAI format under Claude: routing required */
 const converted = provider("converted", { meta: { apiFormat: "openai_chat" } });
 
 function actions() {
@@ -77,7 +77,7 @@ const button = (sections: ProviderSection[], id: string, key: string) => {
   return found;
 };
 
-/** 「更多」菜单里的「设为默认」 */
+/** "Set as default" in the "More" menu */
 const setDefaultItem = (sections: ProviderSection[], id: string) => {
   const found = item(sections, id).menuItems?.find(
     (m) => m.key === "setDefault",
@@ -122,7 +122,9 @@ describe("buildSwitchSections — direct", () => {
 });
 
 describe("buildSwitchSections — delete guard", () => {
-  // 后端 is_referenced：直连指针、路由 / 聚合模式下的当前路由都删不掉，哪个视图都要标出来
+  // Backend is_referenced: the direct pointer and the current route under
+  // routing / aggregation mode can't be deleted, and must be marked in every
+  // view
   it("disables delete on the direct provider in every view", () => {
     for (const view of ["direct", "route", "stack"] as AppMode[]) {
       const { sections } = build({ active: "direct", view });
@@ -143,7 +145,7 @@ describe("buildSwitchSections — delete guard", () => {
     expect(item(sections, "backup").deleteDisabledReason).toBeTruthy();
     expect(item(sections, "converted").deleteDisabledReason).toBeUndefined();
 
-    // 直连时 routeId 只是上次的路由，不算在用
+    // When direct, routeId is only the last route and doesn't count as in use
     const direct = build({
       active: "direct",
       view: "route",
@@ -169,7 +171,8 @@ describe("buildSwitchSections — route", () => {
     });
     button(sections, "relay", "routeHere").onClick();
     expect(input.actions.routeTo).toHaveBeenCalledWith(relay);
-    // 路由页上没有跟直连那家有关的操作，不标「直连时使用」
+    // The routing page has no operation related to the direct one, so "used
+    // when direct" isn't marked
     expect(item(sections, "relay").chips).toEqual([]);
     expect(item(sections, "official").dim).toBe(true);
     expect(button(sections, "official", "blocked").disabledReason).toBe(
@@ -205,7 +208,8 @@ describe("buildSwitchSections — route", () => {
     button(sections, "backup", "queueRemove").onClick();
     expect(input.actions.queueRemove).toHaveBeenCalledWith(backup);
 
-    // 直连那家不在队列里时也不标「直连时使用」
+    // "Used when direct" isn't marked either when the direct one isn't in the
+    // queue
     const outside = build({
       active: "route",
       view: "route",
@@ -220,7 +224,8 @@ describe("buildSwitchSections — route", () => {
   });
 
   it("numbers the queue by its full order and marks the recorded route, not the first visible card", () => {
-    // 搜索把 P1 过滤掉了：剩下的卡序号、上下移仍按完整队列算
+    // Search filtered out P1: the numbers and up/down moves of the remaining
+    // cards are still computed on the full queue
     const { sections, input } = build({
       active: "route",
       view: "route",
@@ -238,14 +243,15 @@ describe("buildSwitchSections — route", () => {
     expect(input.actions.queueMove).toHaveBeenCalledWith(backup, -1);
     expect(item(sections, "converted").move?.onDown).toBeUndefined();
 
-    // 转移成功后后端记下的路由是 backup：「路由中」在它身上，不在队首
+    // After a successful failover the route recorded by the backend is backup:
+    // "Routing" is on it, not on the head of the queue
     expect(item(sections, "backup")).toMatchObject({
       tone: "route",
       status: { label: "providerCard.status.routing" },
     });
     expect(item(sections, "converted").status).toBeUndefined();
 
-    // 记下的路由已不在队列里：退回队首
+    // The recorded route is no longer in the queue: fall back to the head
     const fallback = build({
       active: "route",
       view: "route",
@@ -258,7 +264,8 @@ describe("buildSwitchSections — route", () => {
   });
 
   it("keeps Codex official accounts out of the failover queue with a reason", () => {
-    // 后端 require_failover_provider 会拒绝；卡上要先说清楚，而不是点了没反应
+    // The backend require_failover_provider would reject; the card must say so
+    // first, rather than doing nothing on click
     const managed = provider("managed", {
       settingsConfig: { auth: {}, config: "" },
       meta: {
@@ -294,14 +301,16 @@ describe("buildSwitchSections — route", () => {
       routeId: "backup",
     });
 
-    // 进入路由只有通知条一个入口（目标在确认框里选、预选上次那家），行上没有主操作，
-    // 也不标上次路由的那家和直连那家
+    // The only entry into routing is the notice bar (the target is chosen in
+    // the confirmation dialog, preselecting the last one); rows have no primary
+    // action, and neither the last routed one nor the direct one is marked
     for (const id of ["relay", "backup", "converted"]) {
       expect(item(sections, id).buttons).toEqual([]);
       expect(item(sections, id).chips).toEqual([]);
       expect(item(sections, id).menuItems).toBeUndefined();
     }
-    // 不能路由的官方订阅没有按钮可挂原因，原因在「官方」徽标上
+    // Official subscriptions that can't route have no button to hang the reason
+    // on; the reason is on the "Official" badge
     expect(item(sections, "official")).toMatchObject({
       dim: true,
       buttons: [],
@@ -332,12 +341,13 @@ describe("buildSwitchSections — stack", () => {
       tone: "stack",
       status: { label: "providerCard.status.currentDefault" },
     });
-    // 发布了 0 个模型的成员要提醒
+    // Members publishing 0 models must be flagged
     expect(item(sections, "backup").chips[0]).toMatchObject({
       key: "models",
       tone: "warning",
     });
-    // 行上只有名单的移除 / 添加；「设为默认」在「更多」菜单里
+    // Rows only have removing / adding to the member list; "Set as default" is
+    // in the "More" menu
     expect(item(sections, "backup").buttons.map((b) => b.key)).toEqual([
       "remove",
     ]);
@@ -352,12 +362,13 @@ describe("buildSwitchSections — stack", () => {
 
     button(sections, "converted", "add").onClick();
     expect(input.actions.stackAdd).toHaveBeenCalledWith(converted);
-    // 还没添加的也能直接设为默认
+    // Ones not yet added can be set as default directly too
     setDefaultItem(sections, "converted").onSelect();
     expect(input.actions.stackSetDefault).toHaveBeenCalledWith(converted);
-    // 默认那家自己没有这一项
+    // The default one itself doesn't have this item
     expect(item(sections, "relay").menuItems).toBeUndefined();
-    // Claude 官方订阅不能进聚合，也做不了默认
+    // The Claude official subscription can't join aggregation and can't be the
+    // default either
     expect(button(sections, "official", "blocked").disabledReason).toBe(
       "providerCard.reason.noStack",
     );
@@ -372,13 +383,14 @@ describe("buildSwitchSections — stack", () => {
       stackMembers: new Map([["backup", 1]]),
     });
 
-    // 没有路由目标时，默认那家落在直连那家
+    // With no routing target, the default falls on the direct one
     expect(item(sections, "relay")).toMatchObject({
       section: "default",
       tone: undefined,
       status: { label: "providerCard.status.defaultAfterSwitch" },
     });
-    // 行上没有会切模式的按钮，只有名单的添加 / 移除
+    // Rows have no mode-switching button, only adding / removing from the
+    // member list
     expect(item(sections, "backup").buttons.map((b) => b.key)).toEqual([
       "remove",
     ]);
@@ -390,14 +402,16 @@ describe("buildSwitchSections — stack", () => {
     button(sections, "backup", "remove").onClick();
     expect(input.actions.stackRemove).toHaveBeenCalledWith(backup);
     expect(input.actions.stackSetDefault).not.toHaveBeenCalled();
-    // 「设为默认」在「更多」菜单里：直连时能点（只记下选择）
+    // "Set as default" is in the "More" menu: clickable when direct (only
+    // records the choice)
     expect(setDefaultItem(sections, "backup").disabledReason).toBeUndefined();
     setDefaultItem(sections, "converted").onSelect();
     expect(input.actions.stackSetDefault).toHaveBeenCalledWith(converted);
   });
 
   it("does not let the Stack default change from the preview while routing", () => {
-    // 默认和路由目标是同一个指针：路由中改它就是当场换路由
+    // The default and the routing target are the same pointer: changing it
+    // while routing changes the route on the spot
     const { sections } = build({
       active: "route",
       view: "stack",
@@ -432,7 +446,7 @@ describe("buildSwitchSections — stack", () => {
     expect(button(sections, "account", "add").disabledReason).toBe(
       "providerCard.reason.officialStack",
     );
-    // 它能做默认
+    // It can be the default
     expect(setDefaultItem(sections, "account").disabledReason).toBeUndefined();
   });
 
@@ -517,7 +531,8 @@ describe("buildAdditiveSections", () => {
     ]);
     button(sections, "relay", "remove").onClick();
     expect(actions.remove).toHaveBeenCalledWith(relay);
-    // 已添加的卡白底、不再写「● 已添加 / 已启用」：灰底只给默认那一家
+    // Added cards have a white background and no longer write "● Added /
+    // Enabled": gray background only for the default one
     for (const id of ["relay", "omo"]) {
       expect(item(sections, id).tone).toBeUndefined();
       expect(item(sections, id).status).toBeUndefined();

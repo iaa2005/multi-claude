@@ -122,7 +122,7 @@ function card(name: string) {
   );
 }
 
-/** 已是最新：没有升级 / 安装按钮，显示新版本号。 */
+/** Already up to date: no upgrade / install button, the new version number is shown. */
 function isReady(name: string) {
   return (
     card(name).queryByRole("button", {
@@ -147,7 +147,8 @@ function mountApps(AppsPage: () => JSX.Element) {
 }
 
 async function renderApps() {
-  // 安装 / 升级的状态放在模块级 store 里，跨挂载保留。
+  // Install / upgrade state lives in a module-level store and persists across
+  // mounts.
   const { AppsPage } = await import("@/components/apps/AppsPage");
   const view = mountApps(AppsPage);
   await waitFor(() =>
@@ -1427,7 +1428,7 @@ describe("AppsPage concurrent CLI upgrades", () => {
     expect(updateAll).toHaveAttribute("aria-busy", "true");
     await act(async () => runs.get("claude")!.resolve());
     expect(isReady("Claude Code")).toBe(true);
-    // 全部升级完、没有可升级的了：按钮收起
+    // All upgraded and nothing left to upgrade: the button is put away
     expect(
       screen.queryByRole("button", { name: /settings\.updateAllTools/ }),
     ).toBeNull();
@@ -1683,7 +1684,8 @@ describe("AppsPage concurrent CLI upgrades", () => {
           }),
         ).toHaveFocus();
       }
-      // 第二项仍可通过一次新的、明确的操作正常确认。
+      // The second item can still be confirmed normally through a new, explicit
+      // action.
       await user.click(confirm);
       expect(mocks.runToolLifecycleAction.mock.calls).toEqual([
         [["claude"], "update", {}],
@@ -1860,7 +1862,8 @@ describe("AppsPage concurrent CLI upgrades", () => {
       source: "npm",
       is_path_default: isDefault,
     });
-    // 打开页面时只有一处安装；之后外部又装了一份，诊断才发现
+    // Only one install when the page opens; another is installed externally
+    // later, and only the diagnosis finds it
     mocks.probeToolInstallations.mockImplementation(async (tools: string[]) =>
       tools.map((tool) =>
         tool === "claude"
@@ -1884,7 +1887,8 @@ describe("AppsPage concurrent CLI upgrades", () => {
       await screen.findByRole("menuitem", { name: "settings.toolDiagnose" }),
     );
 
-    // 冲突列表直接在行里展开，入口「另有 1 处安装」也刷新出来，并有一条提示
+    // The conflict list expands right in the row, the entry "1 more install"
+    // refreshes too, and there is a notice
     expect(
       await card("Claude Code").findByText("/opt/homebrew/bin/claude"),
     ).toBeInTheDocument();

@@ -5,7 +5,10 @@ import { homeDir, join } from "@tauri-apps/api/path";
 import { settingsApi, type AppId } from "@/lib/api";
 import type { SettingsFormState } from "./useSettingsForm";
 
-export type DirectoryAppId = Exclude<AppId, "claude-desktop" | "claude-science" | "mcode">;
+export type DirectoryAppId = Exclude<
+  AppId,
+  "claude-desktop" | "claude-science" | "mcode"
+>;
 type AppDirectoryKey =
   | "claude"
   | "codex"
@@ -102,7 +105,7 @@ export interface UseDirectorySettingsResult {
   resolvedDirs: ResolvedDirectories;
   isLoading: boolean;
   initialAppConfigDir?: string;
-  /** 保存成功后把已保存的数据目录换成刚存的值 */
+  /** After a successful save, replace the saved data directory with the value just stored */
   commitAppConfigDir: (value: string | undefined) => void;
   updateDirectory: (app: DirectoryAppId, value?: string) => void;
   updateAppConfigDir: (value?: string) => void;
@@ -118,13 +121,13 @@ export type ResolvedAppDirectoryOverrides = Partial<
 >;
 
 /**
- * useDirectorySettings - 目录管理
- * 负责：
- * - appConfigDir 状态
- * - resolvedDirs 状态
- * - 目录选择（browse）
- * - 目录重置
- * - 默认值计算
+ * useDirectorySettings - directory management
+ * Responsible for:
+ * - appConfigDir state
+ * - resolvedDirs state
+ * - directory selection (browse)
+ * - directory reset
+ * - default value computation
  */
 export function useDirectorySettings({
   settings,
@@ -159,8 +162,11 @@ export function useDirectorySettings({
     hermes: "",
     pi: "",
   });
-  // 已保存的数据目录（保存按钮和「需要重启」都和它比）。ref 给回调用，state 让比较它的
-  // 组件在保存后重渲染：保存成功要把它更新成刚存的值，否则保存按钮一直在、改回去存不了
+  // The saved data directory (both the save button and "restart required"
+  // compare against it). The ref is for callbacks, and the state makes
+  // components that compare it re-render after saving: on a successful save it
+  // must be updated to the value just stored, otherwise the save button stays
+  // forever and changing it back can't be saved
   const initialAppConfigDirRef = useRef<string | undefined>(undefined);
   const [initialAppConfigDir, setInitialAppConfigDir] = useState<
     string | undefined
@@ -170,7 +176,7 @@ export function useDirectorySettings({
     setInitialAppConfigDir(value);
   }, []);
 
-  // 加载目录信息
+  // Load directory info
   useEffect(() => {
     let active = true;
     setIsLoading(true);

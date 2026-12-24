@@ -1,6 +1,6 @@
-//! 代理服务相关的 Tauri 命令
+//! Tauri commands related to the proxy service
 //!
-//! 提供前端调用的 API 接口
+//! Provides the API called by the frontend
 
 use crate::error::AppError;
 use crate::proxy::types::*;
@@ -17,7 +17,7 @@ fn require_proxy_app(app_type: &str) -> Result<crate::app_config::AppType, Strin
     Ok(app)
 }
 
-/// 启动代理服务器（仅启动服务，不接管 Live 配置）
+/// Start the proxy server (only starts the service, without taking over the Live config)
 #[tauri::command]
 pub async fn start_proxy_server(
     state: tauri::State<'_, AppState>,
@@ -25,7 +25,8 @@ pub async fn start_proxy_server(
     state.proxy_service.start().await
 }
 
-/// 停止代理服务器（仅停止服务，不恢复/清理 Live 接管状态）
+/// Stop the proxy server (only stops the service, without restoring/cleaning the Live takeover
+/// state)
 #[tauri::command]
 pub async fn stop_proxy_server(state: tauri::State<'_, AppState>) -> Result<(), String> {
     let takeover = state.proxy_service.get_takeover_status().await?;
@@ -44,13 +45,13 @@ pub async fn stop_proxy_server(state: tauri::State<'_, AppState>) -> Result<(), 
     state.proxy_service.stop().await
 }
 
-/// 关闭本地路由：所有应用退回直连，再停止代理服务器
+/// Turn off local routing: all apps go back to direct, then stop the proxy server
 #[tauri::command]
 pub async fn stop_proxy_with_restore(state: tauri::State<'_, AppState>) -> Result<(), String> {
     crate::mode::controller::exit_all(state.inner()).await
 }
 
-/// 获取各应用接管状态
+/// Get the takeover status of each app
 #[tauri::command]
 pub async fn get_proxy_takeover_status(
     state: tauri::State<'_, AppState>,
@@ -58,9 +59,10 @@ pub async fn get_proxy_takeover_status(
     state.proxy_service.get_takeover_status().await
 }
 
-/// 为指定应用进入 / 退出代理模式。`stack` 为真时进入的是 Stack 模式（和路由模式二选一），
-/// `route` 是确认框里选的路由目标（Stack 模式下是默认那家，不传沿用上次的路由）；退出时
-/// 两者都不看。
+/// Enter / exit proxy mode for the given app. When `stack` is true, Stack mode is entered (either
+/// this or routing mode), and `route` is the routing target chosen in the confirmation dialog (in
+/// Stack mode it is the default provider; if omitted, the last route is reused); neither is looked
+/// at when exiting.
 #[tauri::command]
 pub async fn set_proxy_takeover_for_app(
     state: tauri::State<'_, AppState>,
@@ -83,7 +85,8 @@ pub async fn set_proxy_takeover_for_app(
     }
 }
 
-/// 应用页模式行用：生效的模式、路由目标（直连时是上次路由的那家）、直连那家。
+/// For the mode row of the app page: the effective mode, the routing target (when direct, the
+/// provider last routed to), and the direct provider.
 #[tauri::command]
 pub fn get_app_mode(
     state: tauri::State<'_, AppState>,
@@ -93,8 +96,9 @@ pub fn get_app_mode(
     crate::mode::controller::app_mode_view(state.inner(), &app)
 }
 
-/// 指定路由目标（聚合模式下是默认那家）。直连模式下只记下来，下次进入路由 / 聚合模式时用它；
-/// 已经在路由 / 聚合模式时当场生效。
+/// Set the routing target (the default provider in aggregation mode). In direct mode it is only
+/// recorded and used the next time routing / aggregation mode is entered; if already in routing /
+/// aggregation mode it takes effect immediately.
 #[tauri::command]
 pub async fn set_proxy_route(
     app_handle: tauri::AppHandle,
@@ -104,19 +108,22 @@ pub async fn set_proxy_route(
 ) -> Result<(), String> {
     let app = require_proxy_app(&app_type)?;
     let result = crate::mode::controller::set_route(state.inner(), &app, &provider_id).await;
-    // 已经在路由 / 聚合模式时换的是正在用的那家，托盘跟着变
+    // When already in routing / aggregation mode, what changes is the provider in use, and the
+    // tray follows
     crate::tray::refresh_tray_menu(&app_handle);
     result
 }
 
-/// 启动时没能接上代理、已退回直连的应用（取一次就清空）。
+/// Apps that couldn't connect to the proxy at startup and have fallen back to direct (cleared once
+/// fetched).
 #[tauri::command]
 pub fn take_startup_attach_failures() -> Vec<crate::mode::controller::StartupAttachFailure> {
     crate::mode::controller::take_startup_attach_failures()
 }
 
-/// 设置里在路由和 Stack 之间换的时候：处于另一种模式（`stack` 为真是 Stack 模式）的
-/// Claude Code、Codex 先退回直连。返回退回直连的应用。
+/// When switching between routing and Stack in settings: Claude Code and Codex that are in the
+/// other mode (Stack mode when `stack` is true) first go back to direct. Returns the apps that
+/// went back to direct.
 #[tauri::command]
 pub async fn exit_proxy_apps_in_mode(
     state: tauri::State<'_, AppState>,
@@ -125,7 +132,7 @@ pub async fn exit_proxy_apps_in_mode(
     crate::mode::controller::exit_apps_in_mode(state.inner(), stack).await
 }
 
-/// 直连指针：代理模式下退出代理时写回的供应商
+/// Direct pointer: the provider written back when exiting the proxy in proxy mode
 #[tauri::command]
 pub fn get_direct_provider(
     state: tauri::State<'_, AppState>,
@@ -135,7 +142,8 @@ pub fn get_direct_provider(
     crate::mode::controller::direct_provider_id(state.inner(), &app).map_err(|e| e.to_string())
 }
 
-/// Stack 模型：名单里的每一家和它发布的模型 id，以及还在用旧模型列表的 Codex 客户端
+/// Stack models: each provider on the member list and the model ids it publishes, plus the Codex
+/// clients still using the old model list
 #[tauri::command]
 pub async fn get_proxy_stack(
     state: tauri::State<'_, AppState>,
@@ -145,8 +153,8 @@ pub async fn get_proxy_stack(
     crate::mode::controller::stack_view_with_clients(state.inner(), &app).await
 }
 
-/// 重启 Codex 的托管守护进程（`codex` TUI 连的那个），让它重读模型目录。会中断守护进程里
-/// 正在运行的任务，只在用户确认之后调。
+/// Restart Codex's managed daemon (the one the `codex` TUI connects to) so it rereads the model
+/// catalog. This interrupts tasks running in the daemon, so call it only after the user confirms.
 #[tauri::command]
 pub async fn restart_codex_app_server_daemon(
 ) -> Result<crate::services::provider::codex_client_catalog::RestartOutcome, String> {
@@ -157,8 +165,9 @@ pub async fn restart_codex_app_server_daemon(
     .map_err(|error| error.to_string())?
 }
 
-/// 用户关掉「Codex 可能还在用旧的」提示（看不到进程时出的那种）：记下现在的模型目录和文件
-/// 登录，同一份不再提示。
+/// The user dismisses the "Codex may still be using the old one" notice (the one shown when
+/// processes can't be seen): record the current model catalog and file login, and don't notify
+/// again for the same ones.
 #[tauri::command]
 pub async fn acknowledge_codex_stale_clients() -> Result<(), String> {
     crate::services::provider::codex_direct::off_runtime(|| {
@@ -170,8 +179,10 @@ pub async fn acknowledge_codex_stale_clients() -> Result<(), String> {
     .map_err(|error| error.to_string())
 }
 
-/// Stack 模型：把一家加入或移出名单（`enabled` 是目标值）。成功时返回客户端看不到或看不全
-/// Stack 模型的提示；失败时 `partial` 为真表示已部分写入，下次操作或重启 MultiClaude 时补完。
+/// Stack models: add a provider to or remove it from the member list (`enabled` is the target
+/// value). On success returns a notice about Stack models the client can't see or can't see
+/// completely; on failure, `partial` being true means it was partially written, and the next
+/// operation or a MultiClaude restart completes it.
 #[tauri::command]
 pub async fn set_proxy_stack_member(
     app_handle: tauri::AppHandle,
@@ -184,14 +195,16 @@ pub async fn set_proxy_stack_member(
         .map_err(crate::mode::controller::StackWriteError::unchanged)?;
     let result =
         crate::mode::controller::set_stack_member(state.inner(), &app, &provider_id, enabled).await;
-    // 托盘的聚合子菜单只列名单成员；部分写入也已经改了名单，一律重建。
-    // 不重建的话，托盘里还列着刚移出的那家，点一下会把它重新加回并设为默认
+    // The tray's aggregation submenu lists only members; a partial write has already changed the
+    // member list too, so always rebuild. Without rebuilding, the tray would still list the
+    // provider just removed, and clicking it would add it back and make it the default
     crate::tray::refresh_tray_menu(&app_handle);
     result
 }
 
-/// Codex 聚合的模型被别的模型目录挡住时，改用 MultiClaude 生成的目录（去掉指向别的文件的
-/// `model_catalog_json`）。返回之后还剩的提示。
+/// When models aggregated for Codex are blocked by another model catalog, use the catalog
+/// generated by MultiClaude instead (removing the `model_catalog_json` that points to another
+/// file). Returns the notices remaining afterwards.
 #[tauri::command]
 pub async fn adopt_codex_stack_catalog(
     state: tauri::State<'_, AppState>,
@@ -199,26 +212,27 @@ pub async fn adopt_codex_stack_catalog(
     crate::mode::controller::adopt_codex_stack_catalog(state.inner()).await
 }
 
-/// 获取代理服务器状态
+/// Get the proxy server status
 #[tauri::command]
 pub async fn get_proxy_status(state: tauri::State<'_, AppState>) -> Result<ProxyStatus, String> {
     state.proxy_service.get_status().await
 }
 
-/// 获取代理配置
+/// Get the proxy config
 #[tauri::command]
 pub async fn get_proxy_config(state: tauri::State<'_, AppState>) -> Result<ProxyConfig, String> {
     state.proxy_service.get_config().await
 }
 
-/// 更新代理配置
+/// Update the proxy config
 #[tauri::command]
 pub async fn update_proxy_config(
     state: tauri::State<'_, AppState>,
     config: ProxyConfig,
 ) -> Result<(), String> {
     if state.proxy_service.update_config(&config).await? {
-        // 代理换了地址：按新地址重写接上代理的客户端。
+        // The proxy changed address: rewrite the clients connected to the proxy with the new
+        // address.
         crate::mode::controller::resync_routes(state.inner()).await?;
     }
     Ok(())
@@ -226,9 +240,9 @@ pub async fn update_proxy_config(
 
 // ==================== Global & Per-App Config ====================
 
-/// 获取全局代理配置
+/// Get the global proxy config
 ///
-/// 返回统一的全局配置字段（代理开关、监听地址、端口、日志开关）
+/// Returns the unified global config fields (proxy switch, listen address, port, logging switch)
 #[tauri::command]
 pub async fn get_global_proxy_config(
     state: tauri::State<'_, AppState>,
@@ -239,12 +253,14 @@ pub async fn get_global_proxy_config(
         .map_err(|e| e.to_string())
 }
 
-/// 更新全局代理配置
+/// Update the global proxy config
 ///
-/// 更新统一的全局配置字段，四行镜像写，各应用自己的重试和超时不碰。设置页的按钮写着
-/// 「保存并重启服务」：服务在跑时地址或端口变了就重启、再按新地址重写接上路由的客户端
-/// （含 Claude Desktop 的模型映射卡），日志开关实时生效；只写库的话服务还在旧端口上听、
-/// 客户端也还指着旧端口。
+/// Updates the unified global config fields, mirrored into four rows, without touching each app's
+/// own retry and timeout. The button on the settings page says "保存并重启服务" (save and restart
+/// service): if the address or port changed while the service is running, restart it, then rewrite
+/// the routed clients with the new address (including Claude Desktop's model mapping card); the
+/// logging switch takes effect immediately. Only writing to the database would leave the service
+/// listening on the old port and the clients still pointing at the old port.
 #[tauri::command]
 pub async fn update_global_proxy_config(
     state: tauri::State<'_, AppState>,
@@ -257,16 +273,18 @@ pub async fn update_global_proxy_config(
     Ok(())
 }
 
-/// 获取客户端地址：写进客户端配置的代理主机，空表示按监听地址推。
+/// Get the client address: the proxy host written into client configs; empty means derive it from
+/// the listen address.
 #[tauri::command]
 pub async fn get_proxy_client_host() -> Result<String, String> {
     Ok(crate::settings::get_proxy_client_host().unwrap_or_default())
 }
 
-/// 保存客户端地址，再按新地址重写接上路由的客户端，不用重启服务。存在本机的
-/// settings.json 里：这个地址只对这台机器有意义，不能随数据库同步到别的设备。
-/// 每次保存都重写一遍：上次重写失败、改好客户端文件后原样再保存就是重试；
-/// 客户端已经是这个地址时重写不碰文件。
+/// Save the client address, then rewrite the routed clients with the new address, without
+/// restarting the service. It is stored in the local settings.json: this address only makes sense
+/// for this machine and must not be synced to other devices with the database. Rewrite on every
+/// save: if the last rewrite failed, saving again unchanged after fixing the client files is the
+/// retry; when the client already has this address the rewrite doesn't touch the file.
 #[tauri::command]
 pub async fn set_proxy_client_host(
     state: tauri::State<'_, AppState>,
@@ -280,7 +298,8 @@ pub(crate) async fn save_proxy_client_host(state: &AppState, host: &str) -> Resu
     resync_proxy_clients(state).await
 }
 
-/// 按当前的代理地址重写接上路由的客户端，含 Claude Desktop 的模型映射卡。
+/// Rewrite the routed clients with the current proxy address, including Claude Desktop's model
+/// mapping card.
 async fn resync_proxy_clients(state: &AppState) -> Result<(), String> {
     let mut failures = Vec::new();
     if let Err(error) = crate::mode::controller::resync_routes(state).await {
@@ -296,10 +315,12 @@ async fn resync_proxy_clients(state: &AppState) -> Result<(), String> {
     }
 }
 
-/// Claude Desktop 的模型映射卡把本地网关地址写死在 profile 里，不在 `resync_routes` 的
-/// 四个路由应用之内：服务换了地址就按当前那张卡重写一遍。
+/// Claude Desktop's model mapping card hardcodes the local gateway address in the profile and is
+/// not among the four routed apps of `resync_routes`: when the service changes address, rewrite it
+/// according to the current card.
 fn resync_claude_desktop_gateway(db: &crate::database::Database) -> Result<(), String> {
-    // 聚合模式下 profile 不属于哪一家，按聚合重写。
+    // In aggregation mode the profile doesn't belong to any one provider, so rewrite it by
+    // aggregation.
     if crate::mode::stack::stack_mode_now(&crate::app_config::AppType::ClaudeDesktop) {
         return crate::claude_desktop_config::apply_aggregated(db).map_err(|e| e.to_string());
     }
@@ -315,9 +336,9 @@ fn resync_claude_desktop_gateway(db: &crate::database::Database) -> Result<(), S
     crate::claude_desktop_config::apply_provider(db, &provider).map_err(|e| e.to_string())
 }
 
-/// 获取指定应用的代理配置
+/// Get the proxy config of the given app
 ///
-/// 返回应用级配置（enabled、auto_failover、超时、熔断器等）
+/// Returns the app-level config (enabled, auto_failover, timeouts, circuit breaker, etc.)
 #[tauri::command]
 pub async fn get_proxy_config_for_app(
     state: tauri::State<'_, AppState>,
@@ -330,9 +351,9 @@ pub async fn get_proxy_config_for_app(
         .map_err(|e| e.to_string())
 }
 
-/// 更新指定应用的代理配置
+/// Update the proxy config of the given app
 ///
-/// 更新应用级配置（enabled、auto_failover、超时、熔断器等）
+/// Updates the app-level config (enabled, auto_failover, timeouts, circuit breaker, etc.)
 #[tauri::command]
 pub async fn update_proxy_config_for_app(
     state: tauri::State<'_, AppState>,
@@ -342,7 +363,7 @@ pub async fn update_proxy_config_for_app(
     let app_type = config.app_type.clone();
     let app = require_proxy_app(&app_type)?;
     let circuit_config = CircuitBreakerConfig::from(&config);
-    // `enabled` 是模式的镜像，只由进入 / 退出代理改写。
+    // `enabled` is a mirror of the mode and is only rewritten by entering / exiting the proxy.
     let mut config = config;
     config.enabled = crate::mode::current::is_proxy(&app);
 
@@ -372,7 +393,7 @@ pub async fn get_pricing_model_source_test_hook(
     get_pricing_model_source_internal(state, app_type).await
 }
 
-/// 获取计费模式来源
+/// Get the billing model source
 #[tauri::command]
 pub async fn get_pricing_model_source(
     state: tauri::State<'_, AppState>,
@@ -401,7 +422,7 @@ pub async fn set_pricing_model_source_test_hook(
     set_pricing_model_source_internal(state, app_type, value).await
 }
 
-/// 设置计费模式来源
+/// Set the billing model source
 #[tauri::command]
 pub async fn set_pricing_model_source(
     state: tauri::State<'_, AppState>,
@@ -413,19 +434,19 @@ pub async fn set_pricing_model_source(
         .map_err(|e| e.to_string())
 }
 
-/// 检查代理服务器是否正在运行
+/// Check whether the proxy server is running
 #[tauri::command]
 pub async fn is_proxy_running(state: tauri::State<'_, AppState>) -> Result<bool, String> {
     Ok(state.proxy_service.is_running().await)
 }
 
-/// 检查是否处于 Live 接管模式
+/// Check whether Live takeover mode is active
 #[tauri::command]
 pub async fn is_live_takeover_active(state: tauri::State<'_, AppState>) -> Result<bool, String> {
     state.proxy_service.is_takeover_active().await
 }
 
-/// 代理模式下切换供应商（热切换）
+/// Switch provider in proxy mode (hot switch)
 #[tauri::command]
 pub async fn switch_proxy_provider(
     state: tauri::State<'_, AppState>,
@@ -436,9 +457,9 @@ pub async fn switch_proxy_provider(
     crate::mode::controller::switch_route(state.inner(), &app, &provider_id).await
 }
 
-// ==================== 故障转移相关命令 ====================
+// ==================== Failover commands ====================
 
-/// 获取供应商健康状态
+/// Get provider health status
 #[tauri::command]
 pub async fn get_provider_health(
     state: tauri::State<'_, AppState>,
@@ -452,11 +473,12 @@ pub async fn get_provider_health(
         .map_err(|e| e.to_string())
 }
 
-/// 重置熔断器
+/// Reset the circuit breaker
 ///
-/// 重置后会检查是否应该切回队列中优先级更高的供应商：
-/// 1. 检查自动故障转移是否开启
-/// 2. 如果恢复的供应商在队列中优先级更高（queue_order 更小），则自动切换
+/// After the reset, check whether to switch back to a higher-priority provider in the queue:
+/// 1. Check whether automatic failover is enabled
+/// 2. If the recovered provider has a higher priority in the queue (smaller queue_order), switch
+///    automatically
 #[tauri::command]
 pub async fn reset_circuit_breaker(
     app_handle: tauri::AppHandle,
@@ -465,20 +487,20 @@ pub async fn reset_circuit_breaker(
     app_type: String,
 ) -> Result<(), String> {
     let app = require_proxy_app(&app_type)?;
-    // 1. 重置数据库健康状态
+    // 1. Reset the health status in the database
     let db = &state.db;
     db.update_provider_health(&provider_id, &app_type, true, None)
         .await
         .map_err(|e| e.to_string())?;
 
-    // 2. 如果代理正在运行，重置内存中的熔断器状态
+    // 2. If the proxy is running, reset the in-memory circuit breaker state
     state
         .proxy_service
         .reset_provider_circuit_breaker(&provider_id, &app_type)
         .await?;
 
-    // 3. 检查是否应该切回优先级更高的供应商
-    // 只有当该应用处于代理模式且开启了自动故障转移时才执行
+    // 3. Check whether to switch back to a higher-priority provider
+    // Only run when the app is in proxy mode and automatic failover is enabled
     let app_in_proxy = crate::mode::current::is_proxy(&app);
     let auto_failover_enabled = match db.get_proxy_config_for_app(&app_type).await {
         Ok(config) => config.auto_failover_enabled,
@@ -489,18 +511,19 @@ pub async fn reset_circuit_breaker(
     };
 
     if app_in_proxy && auto_failover_enabled && state.proxy_service.is_running().await {
-        // 代理当前路由到的供应商
+        // The provider the proxy is currently routing to
         let current_id =
             crate::mode::current::provider_for(db, &app, crate::mode::current::Purpose::InUse)
                 .map_err(|e| e.to_string())?;
 
         if let Some(current_id) = current_id {
-            // 获取故障转移队列
+            // Get the failover queue
             let queue = db
                 .get_failover_queue(&app_type)
                 .map_err(|e| e.to_string())?;
 
-            // 找到恢复的供应商和当前供应商在队列中的位置（使用 sort_index）
+            // Find the positions of the recovered provider and the current provider in the queue
+            // (using sort_index)
             let restored_order = queue
                 .iter()
                 .find(|item| item.provider_id == provider_id)
@@ -511,21 +534,21 @@ pub async fn reset_circuit_breaker(
                 .find(|item| item.provider_id == current_id)
                 .and_then(|item| item.sort_index);
 
-            // 如果恢复的供应商优先级更高（sort_index 更小），则切换
+            // If the recovered provider has a higher priority (smaller sort_index), switch
             if let (Some(restored), Some(current)) = (restored_order, current_order) {
                 if restored < current {
                     log::info!(
                         "[Recovery] 供应商 {provider_id} 已恢复且优先级更高 (P{restored} vs P{current})，自动切换"
                     );
 
-                    // 获取供应商名称用于日志和事件
+                    // Get the provider name for logs and events
                     let provider_name = db
                         .get_all_providers(&app_type)
                         .ok()
                         .and_then(|providers| providers.get(&provider_id).map(|p| p.name.clone()))
                         .unwrap_or_else(|| provider_id.clone());
 
-                    // 创建故障转移切换管理器并执行切换
+                    // Create the failover switch manager and perform the switch
                     let switch_manager =
                         crate::proxy::failover_switch::FailoverSwitchManager::new();
                     if let Err(e) = switch_manager
@@ -542,7 +565,7 @@ pub async fn reset_circuit_breaker(
     Ok(())
 }
 
-/// 获取熔断器配置
+/// Get the circuit breaker config
 #[tauri::command]
 pub async fn get_circuit_breaker_config(
     state: tauri::State<'_, AppState>,
@@ -553,7 +576,7 @@ pub async fn get_circuit_breaker_config(
         .map_err(|e| e.to_string())
 }
 
-/// 更新熔断器配置
+/// Update the circuit breaker config
 #[tauri::command]
 pub async fn update_circuit_breaker_config(
     state: tauri::State<'_, AppState>,
@@ -561,12 +584,12 @@ pub async fn update_circuit_breaker_config(
 ) -> Result<(), String> {
     let db = &state.db;
 
-    // 1. 更新数据库配置
+    // 1. Update the database config
     db.update_circuit_breaker_config(&config)
         .await
         .map_err(|e| e.to_string())?;
 
-    // 2. 如果代理正在运行，热更新内存中的熔断器配置
+    // 2. If the proxy is running, hot-update the in-memory circuit breaker config
     state
         .proxy_service
         .update_circuit_breaker_configs(config)
@@ -575,7 +598,7 @@ pub async fn update_circuit_breaker_config(
     Ok(())
 }
 
-/// 获取熔断器统计信息（仅当代理服务器运行时）
+/// Get circuit breaker statistics (only while the proxy server is running)
 #[tauri::command]
 pub async fn get_circuit_breaker_stats(
     state: tauri::State<'_, AppState>,
@@ -583,8 +606,9 @@ pub async fn get_circuit_breaker_stats(
     app_type: String,
 ) -> Result<Option<CircuitBreakerStats>, String> {
     require_proxy_app(&app_type)?;
-    // 这个功能需要访问运行中的代理服务器的内存状态
-    // 目前先返回 None，后续可以通过 ProxyService 暴露接口来实现
+    // This feature needs access to the in-memory state of the running proxy server
+    // It returns None for now; it can be implemented later by exposing an interface through
+    // ProxyService
     let _ = (state, provider_id, app_type);
     Ok(None)
 }

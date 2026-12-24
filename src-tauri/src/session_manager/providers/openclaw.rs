@@ -74,7 +74,8 @@ pub fn scan_sessions() -> Vec<SessionMeta> {
     sessions
 }
 
-/// OpenClaw 与 Pi 同构，复用 Pi 的 block 映射；没有树形分支，按文件顺序全取。
+/// OpenClaw has the same structure as Pi and reuses Pi's block mapping; there is no tree
+/// branching, so everything is taken in file order.
 pub fn load_messages(path: &Path) -> Result<Vec<SessionMessage>, String> {
     let mut transcript = PiTranscript::new();
     for_each_jsonl_value(path, |span, value| {

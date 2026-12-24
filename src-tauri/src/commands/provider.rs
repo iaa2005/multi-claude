@@ -13,14 +13,14 @@ use crate::services::{
 use crate::store::AppState;
 use std::str::FromStr;
 
-// 常量定义
+// Constant definitions
 const TEMPLATE_TYPE_GITHUB_COPILOT: &str = "github_copilot";
 const TEMPLATE_TYPE_TOKEN_PLAN: &str = "token_plan";
 const TEMPLATE_TYPE_BALANCE: &str = "balance";
 const TEMPLATE_TYPE_OFFICIAL_SUBSCRIPTION: &str = "official_subscription";
 const COPILOT_UNIT_PREMIUM: &str = "requests";
 
-/// 获取所有供应商
+/// Get all providers
 #[tauri::command]
 pub fn get_providers(
     state: State<'_, AppState>,
@@ -83,9 +83,9 @@ pub async fn update_provider(
     .map_err(|e| format!("供应商更新任务执行失败: {e}"))?
 }
 
-/// 供应商编辑器底部 JSON 的显示内容：切到这个供应商之后配置文件会是什么样。
-/// `settingsConfig` 是供应商的行（新增时传空对象）。
-/// Codex draft metadata wins over the stored provider's metadata when supplied.
+/// Content of the JSON at the bottom of the provider editor: what the config file would look like
+/// after switching to this provider. `settingsConfig` is the provider's row (pass an empty object
+/// when adding). Codex draft metadata wins over the stored provider's metadata when supplied.
 #[tauri::command]
 pub async fn get_provider_editor_view(
     app_handle: tauri::AppHandle,
@@ -197,11 +197,13 @@ pub async fn switch_provider(
 
 fn import_default_config_internal(state: &AppState, app_type: AppType) -> Result<bool, AppError> {
     if matches!(app_type, AppType::GrokBuild) {
-        // 官方登录态（live 语法合法且无自定义模型表）+ 用户手动导入：
-        // 导入的正确结果是让 Grok Official 成为当前供应商，而非报错。
-        // 只挂在命令层 = 只有手动动作可达；启动自动导入走 service 层、
-        // 官方态照旧报错静默跳过，删掉的官方条目不会被重启复活
-        //（全项目惯例：启动自动导入只产出 default，从不产出官方条目）。
+        // Official login state (live syntax is valid and there is no custom model table) + manual
+        // import by the user: the correct result of the import is to make Grok Official the
+        // current provider, not to report an error. Hooked only at the command layer = reachable
+        // only by a manual action; the automatic import at startup goes through the service
+        // layer, where the official state still errors and is silently skipped, so a deleted
+        // official entry is not revived by a restart (project-wide convention: the automatic
+        // startup import only produces default, never official entries).
         if let Ok(settings) = crate::grok_config::read_grok_live_settings() {
             let config = settings
                 .get("config")
@@ -224,10 +226,11 @@ fn import_default_config_internal(state: &AppState, app_type: AppType) -> Result
             }
         }
 
-        // Safety net: 与 claude-desktop 导入同语义 —— 用户主动点导入是"重新
-        // 整理该表"的隐式信号，把官方入口补回来。覆盖导入必然失败的场景
-        //（live 文件缺失 / TOML 语法错误 / 残缺的自定义配置），避免
-        // "报错 + 空列表"死胡同。失败只 warn，不影响导入主流程。
+        // Safety net: same semantics as the claude-desktop import. The user actively clicking
+        // import is an implicit signal to "reorganize this table", so add the official entry
+        // back. Covers cases where the import is bound to fail (missing live file / TOML syntax
+        // error / incomplete custom config), avoiding the dead end of "error + empty list". On
+        // failure only warn, without affecting the main import flow.
         if let Err(e) = state.db.ensure_official_seed_by_id(
             crate::database::GROKBUILD_OFFICIAL_PROVIDER_ID,
             AppType::GrokBuild,
@@ -333,9 +336,10 @@ pub fn import_claude_desktop_providers_from_claude(
         imported += 1;
     }
 
-    // Safety net: 用户可能手动删除过 claude-desktop-official seed。
-    // 用户主动点 import 是"重新整理 ClaudeDesktop 表"的隐式信号，把官方入口补回来。
-    // 失败只 warn，不影响 imported 主流程；imported 计数语义保持纯净。
+    // Safety net: the user may have manually deleted the claude-desktop-official seed. The user
+    // actively clicking import is an implicit signal to "reorganize the ClaudeDesktop table", so
+    // add the official entry back. On failure only warn, without affecting the main imported
+    // flow; the imported count semantics stay clean.
     if let Err(e) = state.db.ensure_official_seed_by_id(
         crate::database::CLAUDE_DESKTOP_OFFICIAL_PROVIDER_ID,
         AppType::ClaudeDesktop,
@@ -430,8 +434,9 @@ pub(crate) fn suggested_claude_desktop_routes(
             return;
         };
 
-        // Claude 端 env 值可能带 [1M] 后缀；Claude Desktop schema 不接受后缀，
-        // 改用 supports1m 字段表达 1M 能力。在 import 边界做单向翻译。
+        // env values on the Claude side may carry a [1M] suffix; the Claude Desktop schema
+        // doesn't accept the suffix and expresses the 1M capability with the supports1m field
+        // instead. Do a one-way translation at the import boundary.
         let marker = crate::claude_desktop_config::ONE_M_CONTEXT_MARKER.as_bytes();
         let raw_bytes = raw_model.as_bytes();
         let has_1m_marker = raw_bytes.len() >= marker.len()
@@ -456,8 +461,9 @@ pub(crate) fn suggested_claude_desktop_routes(
                 .then(|| stripped_model.to_string())
         });
 
-        // 何时覆盖既有 label_override：原本为空 / 这次来的是 explicit _NAME /
-        // 既有值只是 stripped_model 派生的占位（被 explicit 或更具体的值挤掉）。
+        // When to overwrite an existing label_override: it was empty / the incoming one is an
+        // explicit _NAME / the existing value is just a placeholder derived from stripped_model
+        // (displaced by an explicit or more specific value).
         let should_overwrite = |existing: Option<&str>| {
             existing.is_none()
                 || explicit_label_override.is_some()
@@ -501,7 +507,8 @@ pub(crate) fn suggested_claude_desktop_routes(
         );
     }
 
-    // 三个 default env_key 全空时用 ANTHROPIC_MODEL 派生兜底路由。
+    // When all three default env_key values are empty, derive a fallback route from
+    // ANTHROPIC_MODEL.
     if routes.is_empty() {
         let primary_route = crate::claude_desktop_config::DEFAULT_PROXY_ROUTES[0].route_id;
         add_route(
@@ -523,18 +530,19 @@ pub async fn queryProviderUsage(
     state: State<'_, AppState>,
     copilot_state: State<'_, CopilotAuthState>,
     xai_state: State<'_, XaiOAuthState>,
-    #[allow(non_snake_case)] providerId: String, // 使用 camelCase 匹配前端
+    #[allow(non_snake_case)] providerId: String, // Use camelCase to match the frontend
     app: String,
 ) -> Result<crate::provider::UsageResult, String> {
     let app_type = AppType::from_str(&app).map_err(|e| e.to_string())?;
-    // inner 可能以两种形式失败：
-    //   1) 返回 Ok(UsageResult { success: false, .. }) —— 确定性失败（401、脚本
-    //      报错、未知供应商等）。写进 UsageCache 并刷新托盘，让
-    //      format_script_summary 的 success 守卫生效、suffix 自然消失。
-    //   2) 返回 Err(String) —— 瞬时传输失败（网络/超时）及 DB/Copilot fetch 等。
-    //      不写失败快照、不 emit：保留上一份托盘快照，与前端 react-query reject
-    //      保留上次 data 的语义一致；否则失败快照会经 useUsageCacheBridge 盲写
-    //      回 query 缓存，抹掉 reject 本该保留的旧值。
+    // inner can fail in two forms:
+    //   1) Returns Ok(UsageResult { success: false, .. }): a deterministic failure (401, script
+    //   error, unknown provider, etc.). Write it into UsageCache and refresh the tray, so the
+    //   success guard of format_script_summary takes effect and the suffix disappears naturally.
+    //   2) Returns Err(String): a transient transport failure (network/timeout), DB/Copilot
+    //   fetch, etc. Don't write a failure snapshot and don't emit: keep the previous tray
+    //   snapshot, consistent with the frontend react-query keeping the last data on reject;
+    //   otherwise the failure snapshot would be blindly written back into the query cache via
+    //   useUsageCacheBridge, erasing the old value that reject was meant to keep.
     let inner = query_provider_usage_inner(
         &state,
         &copilot_state,
@@ -612,7 +620,7 @@ async fn query_provider_usage_inner(
     app_type: AppType,
     provider_id: &str,
 ) -> Result<crate::provider::UsageResult, String> {
-    // 从数据库读取供应商信息，检查特殊模板类型
+    // Read the provider info from the database and check for special template types
     let providers = state
         .db
         .get_all_providers(app_type.as_str())
@@ -625,7 +633,7 @@ async fn query_provider_usage_inner(
         .and_then(|s| s.template_type.as_deref())
         .unwrap_or("");
 
-    // ── GitHub Copilot 专用路径 ──
+    // ── GitHub Copilot dedicated path ──
     if template_type == TEMPLATE_TYPE_GITHUB_COPILOT {
         let copilot_account_id = provider
             .and_then(|p| p.meta.as_ref())
@@ -661,17 +669,19 @@ async fn query_provider_usage_inner(
         });
     }
 
-    // ── Coding Plan 专用路径 ──
+    // ── Coding Plan dedicated path ──
     if template_type == TEMPLATE_TYPE_TOKEN_PLAN {
         let (base_url, api_key) =
             resolve_coding_plan_credentials(&app_type, provider, usage_script);
 
-        // 火山方舟用账号 AK/SK 签名查询用量（存于 usage_script，与推理 api_key 分离）；
-        // 其他供应商为 None，service 层沿用 api_key。
+        // Volcengine Ark queries usage with account AK/SK signing (stored in usage_script,
+        // separate from the inference api_key); other providers are None, and the service layer
+        // keeps using api_key.
         let access_key_id = usage_script.and_then(|s| s.access_key_id.clone());
         let secret_access_key = usage_script.and_then(|s| s.secret_access_key.clone());
-        // 智谱团队版：显式 provider 标识 + 组织/项目 ID（与个人版智谱 base_url 相同，
-        // 靠 coding_plan_provider == "zhipu_team" 在 service 层路由）。
+        // Zhipu team edition: explicit provider identifier + organization/project ID (same
+        // base_url as personal Zhipu, routed in the service layer by coding_plan_provider ==
+        // "zhipu_team").
         let coding_plan_provider = usage_script.and_then(|s| s.coding_plan_provider.clone());
         let team_organization_id = usage_script.and_then(|s| s.team_organization_id.clone());
         let team_project_id = usage_script.and_then(|s| s.team_project_id.clone());
@@ -688,7 +698,7 @@ async fn query_provider_usage_inner(
         .await
         .map_err(|e| format!("Failed to query coding plan: {e}"))?;
 
-        // 将 SubscriptionQuota 转换为 UsageResult
+        // Convert SubscriptionQuota into UsageResult
         if !quota.success {
             return Ok(crate::provider::UsageResult {
                 success: false,
@@ -697,7 +707,7 @@ async fn query_provider_usage_inner(
             });
         }
 
-        // ZenMux 的 tier 携带 USD 额度信息，需要编码为 JSON extra
+        // ZenMux tiers carry USD quota info, which needs to be encoded as JSON extra
         let has_usd = quota
             .tiers
             .first()
@@ -757,9 +767,9 @@ async fn query_provider_usage_inner(
         });
     }
 
-    // ── 官方余额查询路径 ──
+    // ── Official balance query path ──
     if template_type == TEMPLATE_TYPE_BALANCE {
-        // 按 app 区分的凭据存储格式提取 Base URL 与 API Key
+        // Extract Base URL and API Key according to the per-app credential storage format
         let (base_url, api_key) = resolve_native_credentials(&app_type, provider);
 
         return crate::services::balance::get_balance(&base_url, &api_key)
@@ -767,7 +777,7 @@ async fn query_provider_usage_inner(
             .map_err(|e| format!("Failed to query balance: {e}"));
     }
 
-    // ── 官方订阅额度查询路径 ──
+    // ── Official subscription quota query path ──
     if template_type == TEMPLATE_TYPE_OFFICIAL_SUBSCRIPTION {
         if !usage_script.map(|s| s.enabled).unwrap_or(false) {
             return Ok(crate::provider::UsageResult {
@@ -777,9 +787,10 @@ async fn query_provider_usage_inner(
             });
         }
 
-        // xAI OAuth 托管供应商的额度属绑定的 SuperGrok 账号，而非所在 app 的
-        // CLI 凭据（对 codex/claude 而言 CLI 凭据是 ChatGPT/Claude 订阅，跨了
-        // 订阅体系，查出来的数字张冠李戴）。
+        // The quota of an xAI OAuth managed provider belongs to the bound SuperGrok account, not
+        // to the CLI credentials of the app it lives in (for codex/claude the CLI credentials are
+        // the ChatGPT/Claude subscription, which crosses subscription systems, so the numbers
+        // found would be attributed to the wrong one).
         let quota = if provider.map(Provider::is_xai_oauth).unwrap_or(false) {
             let account_id = provider
                 .and_then(|p| p.meta.as_ref())
@@ -821,7 +832,7 @@ async fn query_provider_usage_inner(
         });
     }
 
-    // ── 通用 JS 脚本路径 ──
+    // ── Generic JS script path ──
     ProviderService::query_usage(state, app_type, provider_id)
         .await
         .map_err(|e| e.to_string())
@@ -922,7 +933,8 @@ pub fn update_endpoint_last_used(
         .map_err(|e| e.to_string())
 }
 
-/// 排序就是故障转移队列的优先级，托盘按它列队列：改完重建托盘。
+/// The sort order is the priority of the failover queue, and the tray lists the queue by it:
+/// rebuild the tray after changing it.
 #[tauri::command]
 pub fn update_providers_sort_order(
     app_handle: tauri::AppHandle,
@@ -1029,7 +1041,7 @@ pub fn get_opencode_live_provider_ids() -> Result<Vec<String>, String> {
 }
 
 // ============================================================================
-// OpenClaw 专属命令 → 已迁移至 commands/openclaw.rs
+// OpenClaw dedicated commands → moved to commands/openclaw.rs
 // ============================================================================
 
 #[cfg(test)]
@@ -1085,7 +1097,7 @@ mod import_claude_desktop_tests {
         let r = routes.get("claude-sonnet-5").expect("sonnet route present");
         assert_eq!(r.model, "kimi-k2");
         assert_eq!(r.label_override.as_deref(), Some("kimi-k2"));
-        // 默认 provider_type 缺省 → supports_1m_default = true
+        // Default when provider_type is omitted → supports_1m_default = true
         assert_eq!(r.supports_1m, Some(true));
     }
 
@@ -1106,7 +1118,8 @@ mod import_claude_desktop_tests {
 
     #[test]
     fn route_1m_suffix_overrides_provider_type_default() {
-        // github_copilot 默认 supports_1m_default = false，但 [1M] 后缀应强制 true
+        // github_copilot defaults to supports_1m_default = false, but the [1M] suffix should
+        // force true
         let p = make_provider(
             json!({
                 "ANTHROPIC_DEFAULT_SONNET_MODEL": "gpt-5-codex[1M]",
@@ -1154,7 +1167,7 @@ mod import_claude_desktop_tests {
 
     #[test]
     fn same_upstream_with_partial_1m_marker_takes_or_aggregation() {
-        // sonnet 带 [1M]，opus/haiku 不带 → 合并后 supports_1m == Some(true)
+        // sonnet has [1M], opus/haiku don't → after merging supports_1m == Some(true)
         let p = make_provider(
             json!({
                 "ANTHROPIC_DEFAULT_SONNET_MODEL": "MiniMax-M2[1M]",
@@ -1196,7 +1209,7 @@ mod import_claude_desktop_tests {
 
     #[test]
     fn anthropic_model_fallback_only_triggers_when_empty() {
-        // 三个 default env_key 都不填，仅 ANTHROPIC_MODEL
+        // None of the three default env_key values are filled, only ANTHROPIC_MODEL
         let p = make_provider(
             json!({
                 "ANTHROPIC_MODEL": "kimi-k2",

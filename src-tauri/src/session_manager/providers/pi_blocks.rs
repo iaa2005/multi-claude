@@ -1,8 +1,9 @@
-//! Pi 与 OpenClaw（同构 JSONL）的记录 → block 映射（§4.5）。
+//! Record → block mapping for Pi and OpenClaw (same JSONL structure) (§4.5).
 //!
-//! 调用方负责逐行读取并决定哪些记录参与（Pi 只取活动分支，OpenClaw 全取），
-//! 每条记录连同它在文件里的字节区间交给 [`PiTranscript::push_entry`]，大内容据此
-//! 生成 [`ContentRef::Jsonl`] 引用。
+//! The caller reads line by line and decides which records take part (Pi takes only the active
+//! branch, OpenClaw takes all), handing each record with its byte range in the file to
+//! [`PiTranscript::push_entry`], from which [`ContentRef::Jsonl`] references are generated for
+//! large content.
 
 use std::collections::HashMap;
 
@@ -20,11 +21,11 @@ use super::blocks::{
 };
 use super::utils::{extract_text, parse_timestamp_to_ms, JsonlSpan};
 
-/// 逐条累积 Pi / OpenClaw 记录，最后统一分配 turn。
+/// Accumulate Pi / OpenClaw records one by one, and assign turns all together at the end.
 #[derive(Default)]
 pub(super) struct PiTranscript {
     messages: Vec<SessionMessage>,
-    /// toolCall.id → (消息下标, block 下标)，toolResult 回填 diff 用
+    /// toolCall.id → (message index, block index), used when toolResult backfills the diff
     calls: HashMap<String, (usize, usize)>,
 }
 
@@ -33,7 +34,8 @@ impl PiTranscript {
         Self::default()
     }
 
-    /// 处理一条记录。`entry_id` 为记录自身的 id（Pi v2+ / OpenClaw 有则传）。
+    /// Process one record. `entry_id` is the record's own id (passed for Pi v2+ / OpenClaw when
+    /// present).
     pub fn push_entry(&mut self, value: &Value, span: JsonlSpan, entry_id: Option<String>) {
         let entry_ts = value.get("timestamp").and_then(parse_timestamp_to_ms);
         let message = match value.get("type").and_then(Value::as_str) {
@@ -110,7 +112,7 @@ impl PiTranscript {
             "branchSummary" | "compactionSummary" => {
                 summary_event(msg, ts, span, "/message/summary")
             }
-            // system（system prompt sections）等非对话内容跳过
+            // Skip non-conversation content such as system (system prompt sections)
             _ => None,
         }
     }
@@ -168,7 +170,7 @@ impl PiTranscript {
             _ => {}
         }
 
-        // 中断 / 截断 / 出错追加事件
+        // Append events for interrupted / truncated / errored
         match msg.get("stopReason").and_then(Value::as_str) {
             Some("aborted") => blocks.push(SessionBlock::event(EventKind::Aborted, None, None)),
             Some("length") => blocks.push(SessionBlock::event(
@@ -237,7 +239,9 @@ impl PiTranscript {
             _ => {}
         }
         let text = texts.iter().map(|(_, t)| *t).collect::<Vec<_>>().join("\n");
-        // 一段文本精确指向它；多段指向整个 content 数组（取回时 `{text}` 项按行拼接，与预览一致）
+        // A single text segment points exactly at it; multiple segments point at the whole
+        // content array (on retrieval the `{text}` items are joined by lines, matching the
+        // preview)
         let pointer = match texts.as_slice() {
             [] => None,
             [(i, _)] if *i != usize::MAX => Some(format!("/message/content/{i}/text")),
@@ -260,7 +264,8 @@ impl PiTranscript {
             ..
         } = &mut block
         {
-            // details.exitCode / durationMs 待核实；bash 失败时 Pi 在输出末尾写 "Command exited with code N"
+            // details.exitCode / durationMs to be verified; when bash fails, Pi writes "Command
+            // exited with code N" at the end of the output
             *exit_code = details
                 .and_then(|d| d.get("exitCode"))
                 .and_then(Value::as_i64)
@@ -276,7 +281,8 @@ impl PiTranscript {
                 .map(str::to_string);
         }
 
-        // edit 的 details.diff 是带行号的 diff，回填到对应 ToolCall
+        // edit's details.diff is a diff with line numbers, backfilled into the corresponding
+        // ToolCall
         if let Some(diff_text) = details.and_then(|d| d.get("diff")).and_then(Value::as_str) {
             self.backfill_diff(
                 call_id,
@@ -313,7 +319,7 @@ impl PiTranscript {
     }
 }
 
-/// user / custom 内容：字符串或 `[{text}|{image}]`。
+/// user / custom content: a string or `[{text}|{image}]`.
 fn content_blocks(content: Option<&Value>, span: JsonlSpan) -> Vec<SessionBlock> {
     let mut blocks = Vec::new();
     match content {
@@ -346,7 +352,7 @@ fn content_blocks(content: Option<&Value>, span: JsonlSpan) -> Vec<SessionBlock>
     blocks
 }
 
-/// `{type: image, data: <base64>, mimeType}` → 内联图片引用。
+/// `{type: image, data: <base64>, mimeType}` → inline image reference.
 fn inline_image(item: &Value, span: JsonlSpan, index: usize) -> Option<ImageRef> {
     let data = item.get("data").and_then(Value::as_str)?;
     let media_type = item
@@ -364,7 +370,7 @@ fn inline_image(item: &Value, span: JsonlSpan, index: usize) -> Option<ImageRef>
     })
 }
 
-/// 用户 `!cmd`：ToolCall（by_user）+ ToolResult，归在 user 消息里。
+/// A user's `!cmd`: ToolCall (by_user) + ToolResult, filed under the user message.
 fn bash_execution_message(
     msg: &Value,
     span: JsonlSpan,
@@ -429,7 +435,8 @@ fn event_message(kind: EventKind, text: String, ts: Option<i64>) -> Option<Sessi
     })
 }
 
-/// compaction / branch_summary：只放摘要预览，全文按 `pointer` 引用取。
+/// compaction / branch_summary: only the summary preview is placed; the full text is fetched via
+/// the `pointer` reference.
 fn summary_event(
     value: &Value,
     ts: Option<i64>,
@@ -448,7 +455,8 @@ fn summary_event(
     })
 }
 
-/// `model / usage{input, output, cacheRead, cacheWrite, cost.total} / stopReason` → meta（0 视为缺省）。
+/// `model / usage{input, output, cacheRead, cacheWrite, cost.total} / stopReason` → meta (0 is
+/// treated as absent).
 fn assistant_meta(msg: &Value) -> Option<MessageMeta> {
     let usage = msg.get("usage");
     let count = |key: &str| {
@@ -480,7 +488,7 @@ fn assistant_meta(msg: &Value) -> Option<MessageMeta> {
     (meta != MessageMeta::default()).then_some(meta)
 }
 
-/// 末行 `Command exited with code N` → N
+/// Last line `Command exited with code N` → N
 fn parse_exit_code(text: &str) -> Option<i32> {
     text.lines()
         .rev()
@@ -609,7 +617,8 @@ mod tests {
                 ("tool", "t1"),
                 ("tool", "t1"),
                 ("tool", "t1"),
-                // bashExecution 是用户自己跑的命令，不开新轮
+                // bashExecution is a command the user ran themselves and does not start a new
+                // turn
                 ("user", "t1"),
                 ("assistant", "t1"),
                 ("system", "t1"),
@@ -623,7 +632,7 @@ mod tests {
             SessionBlock::Event { kind: EventKind::ThinkingLevel, text: Some(t), .. } if t == "high"
         ));
 
-        // user：文本 + 内联图片
+        // user: text + inline image
         match &messages[2].blocks[1] {
             SessionBlock::Image { image } => {
                 assert_eq!(image.size, 6);
@@ -641,7 +650,7 @@ mod tests {
             other => panic!("{other:?}"),
         }
 
-        // assistant：redacted 思考、read 行范围、edit diff 被 toolResult 回填
+        // assistant: redacted thinking, read line range, edit diff backfilled by toolResult
         let a = &messages[3];
         assert!(matches!(
             &a.blocks[0],
@@ -686,7 +695,7 @@ mod tests {
             "[Tool: read] /a/b.tsx\n\n[Tool: edit] /a/b.tsx\n\n[Tool: bash] pnpm test"
         );
 
-        // toolResult：图片、错误、退出码、落盘路径
+        // toolResult: images, errors, exit code, path written to disk
         match &messages[4].blocks[0] {
             SessionBlock::ToolResult {
                 call_id,
@@ -715,7 +724,7 @@ mod tests {
             other => panic!("{other:?}"),
         }
 
-        // bashExecution：用户自己跑的命令，开启新一轮
+        // bashExecution: a command the user ran themselves, starting a new turn
         match &messages[7].blocks[..] {
             [SessionBlock::ToolCall {
                 id, by_user, kind, ..

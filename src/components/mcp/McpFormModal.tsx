@@ -68,12 +68,12 @@ interface BatchItem extends PastedServer {
 }
 
 interface McpFormModalProps {
-  /** 编辑时传：服务器的键名（不能改） */
+  /** Passed when editing: the server's key name (cannot be changed) */
   editingId?: string;
   initialData?: McpServer;
-  /** 现有全部服务器（查重、批量覆盖用） */
+  /** All existing servers (used for duplicate checks and batch overwrite) */
   existingServers?: Record<string, McpServer>;
-  /** 「写入到」里列出的应用（应用页里设为显示的） */
+  /** Apps listed under "写入到" (Write to) (those set to visible on the Apps page) */
   visibleAppIds?: McpAppId[];
   onSave: () => void | Promise<void>;
   onClose: () => void;
@@ -90,7 +90,7 @@ const emptyMeta = (): MetaDraft => ({
 function metaOf(server?: McpServer): MetaDraft {
   if (!server) return emptyMeta();
   return {
-    // 显示名和键名一样时不必重复填
+    // No need to repeat it when the display name equals the key name
     name: server.name && server.name !== server.id ? server.name : "",
     description: server.description ?? "",
     tags: (server.tags ?? []).join(", "),
@@ -111,8 +111,9 @@ function appsOf(
 }
 
 /**
- * MCP 添加 / 编辑抽屉（宽 560）：模板、粘贴识别、表单 ⇄ JSON、写入到、说明与链接。
- * 旧版的「配置向导」并进了表单。
+ * MCP add / edit drawer (width 560): templates, paste recognition, form ⇄ JSON,
+ * write to, description and links. The old "config wizard" was merged into the
+ * form.
  */
 const McpFormModal: React.FC<McpFormModalProps> = ({
   editingId,
@@ -168,7 +169,8 @@ const McpFormModal: React.FC<McpFormModalProps> = ({
       }),
     [conn, existingIds, isEdit, name],
   );
-  // 重名即时提示（R6）；其他错误点了「添加 / 保存」才出现
+  // Duplicate names are flagged immediately (R6); other errors appear only
+  // after clicking "添加 / 保存" (Add / Save)
   const visibleErrors: McpDraftErrors = attempted
     ? errors
     : errors.name === "nameExists"
@@ -183,7 +185,7 @@ const McpFormModal: React.FC<McpFormModalProps> = ({
   const formatLabel = (format: PasteFormat) =>
     t(`mcpPage.drawer.pasteFormats.${format}`);
 
-  // ─── 模板 / 粘贴 ─────────────────────────────────────────────────────
+  // ─── Templates / paste ─────────────────────────────────────────────────────
   const pickTemplate = (id: string) => {
     const preset = mcpPresets.find((item) => item.id === id);
     if (!preset) return;
@@ -217,7 +219,8 @@ const McpFormModal: React.FC<McpFormModalProps> = ({
       setPaste({ ok: false });
       return;
     }
-    // 识别成功就清空输入框：凭据不留在明文框里，内容进表单或批量列表
+    // Clear the input once recognition succeeds: credentials do not stay in a
+    // plaintext box, the content goes into the form or batch list
     setPasteText("");
     setTemplate(null);
     if (result.items.length === 1) {
@@ -254,7 +257,7 @@ const McpFormModal: React.FC<McpFormModalProps> = ({
     });
   };
 
-  // ─── 表单 ⇄ JSON ─────────────────────────────────────────────────────
+  // ─── Form ⇄ JSON ─────────────────────────────────────────────────────
   const switchTab = (next: "form" | "json") => {
     if (next === tab) return;
     if (next === "json") {
@@ -280,7 +283,8 @@ const McpFormModal: React.FC<McpFormModalProps> = ({
   };
 
   const toggleRevealJson = () => {
-    // 先把当前文字里的改动收进草稿，再换显示方式
+    // First collect the changes in the current text into the draft, then switch
+    // the view
     const parsed = parseJsonText(jsonText, conn);
     const base = parsed.ok ? connectionOf(parsed.spec) : conn;
     if (parsed.ok) setConn(base);
@@ -298,7 +302,8 @@ const McpFormModal: React.FC<McpFormModalProps> = ({
           ? t("mcpPage.drawer.jsonSyntaxLine", { line: error.line })
           : t("mcpPage.drawer.jsonSyntax");
 
-  // ─── 连接字段编辑 ───────────────────────────────────────────────────
+  // ─── Connection field editing
+  // ───────────────────────────────────────────────────
   const patchConn = (patch: Partial<McpDraftConnection>) =>
     setConn((prev) => ({ ...prev, ...patch }));
 
@@ -307,7 +312,7 @@ const McpFormModal: React.FC<McpFormModalProps> = ({
     updater: (rows: KeyValueRow[]) => KeyValueRow[],
   ) => setConn((prev) => ({ ...prev, [field]: updater(prev[field]) }));
 
-  // ─── 提交 ───────────────────────────────────────────────────────────
+  // ─── Submit ───────────────────────────────────────────────────────────
   const focusSoon = (id: string) =>
     window.setTimeout(() => document.getElementById(id)?.focus(), 0);
 
@@ -317,9 +322,12 @@ const McpFormModal: React.FC<McpFormModalProps> = ({
     base?: McpServer,
     metaDraft?: MetaDraft,
   ): McpServer => {
-    // 只用「写入到」里能看到的勾选覆盖原值：隐藏只影响界面，覆盖已有服务器时隐藏
-    // 应用的开关原样带回，否则会被当成关掉、从那些应用的配置里删掉；不支持 MCP 的
-    // 应用（OpenClaw 等）沿用原值，新建时为 false
+    // Only override the original values with checkboxes visible under "写入到"
+    // (Write to): hiding only affects the UI, and when overwriting an existing
+    // server the switches of hidden apps are carried back unchanged, otherwise
+    // they would be treated as turned off and removed from those apps' configs;
+    // apps that do not support MCP (OpenClaw, etc.) keep the original values,
+    // false when new
     const visibleApps = Object.fromEntries(
       visibleAppIds.map((app) => [app, apps[app]]),
     );
@@ -460,7 +468,7 @@ const McpFormModal: React.FC<McpFormModalProps> = ({
     void (batch ? submitBatch() : submitSingle());
   };
 
-  // ─── 渲染 ───────────────────────────────────────────────────────────
+  // ─── Rendering ───────────────────────────────────────────────────────────
   const title = isEdit
     ? t("mcpPage.drawer.editTitle")
     : t("mcpPage.drawer.addTitle");

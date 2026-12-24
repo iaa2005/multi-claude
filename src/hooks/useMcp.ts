@@ -5,7 +5,7 @@ import type { AppId } from "@/lib/api/types";
 import { runSequentialBulkAction } from "@/lib/utils/sequentialBulkAction";
 
 /**
- * 查询所有 MCP 服务器（统一管理）
+ * Query all MCP servers (unified management)
  */
 export function useAllMcpServers() {
   return useQuery({
@@ -15,9 +15,9 @@ export function useAllMcpServers() {
 }
 
 /**
- * 添加或更新 MCP 服务器
+ * Add or update an MCP server
  */
-/** 编辑页保存用的 mutation key：页面据此在保存进行中锁住导航 */
+/** Mutation key used by the edit page's save: the page uses it to lock navigation while saving is in progress */
 export const MCP_UPSERT_MUTATION_KEY = ["mcp", "upsert"] as const;
 
 export function useUpsertMcpServer() {
@@ -54,7 +54,7 @@ export function useBulkToggleMcpApp() {
 }
 
 /**
- * 切换 MCP 服务器在特定应用的启用状态
+ * Toggle the enabled state of an MCP server for a specific app
  */
 export function useToggleMcpApp() {
   const queryClient = useQueryClient();
@@ -68,7 +68,8 @@ export function useToggleMcpApp() {
       app: AppId;
       enabled: boolean;
     }) => mcpApi.toggleApp(serverId, app, enabled),
-    // 乐观更新：点了格子立刻翻过来，不等写完再刷新；失败时回滚
+    // Optimistic update: the cell flips as soon as it is clicked, without
+    // waiting for the write and refresh; rolled back on failure
     onMutate: async ({ serverId, app, enabled }) => {
       await queryClient.cancelQueries({ queryKey: ["mcp", "all"] });
       const previous = queryClient.getQueryData<McpServersMap>(["mcp", "all"]);
@@ -94,7 +95,7 @@ export function useToggleMcpApp() {
 }
 
 /**
- * 删除 MCP 服务器
+ * Delete an MCP server
  */
 export function useDeleteMcpServer() {
   const queryClient = useQueryClient();
@@ -108,7 +109,8 @@ export function useDeleteMcpServer() {
 }
 
 /**
- * 按这里的开关把 MCP 重新写进各应用的配置（不传 apps＝全部受管应用），逐应用返回结果
+ * Rewrite MCP into each app's config according to the switches here (no apps =
+ * all managed apps), returning results per app
  */
 export function useResyncMcpToApps() {
   const queryClient = useQueryClient();
@@ -120,14 +122,15 @@ export function useResyncMcpToApps() {
 }
 
 /**
- * 从所有应用导入 MCP 服务器
+ * Import MCP servers from all apps
  */
 export function useImportMcpFromApps() {
   const queryClient = useQueryClient();
   return useMutation({
     mutationFn: () => mcpApi.importFromApps(),
-    // 后端是 best-effort 导入：部分应用失败会返回错误，但其余应用的
-    // 服务器已经入库，失败时也要刷新列表。
+    // The backend import is best-effort: it returns an error if some apps fail,
+    // but the servers of the other apps are already in the database, so the
+    // list must be refreshed on failure too.
     onSettled: () =>
       queryClient.invalidateQueries({ queryKey: ["mcp", "all"] }),
   });

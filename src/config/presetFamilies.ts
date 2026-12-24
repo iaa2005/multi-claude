@@ -1,19 +1,27 @@
 /**
- * 预设的「厂商 / 版本」：同一家的国内站、海外站、各种套餐在添加供应商第 1 步合成一行，
- * 第 2 步的预设条里再选版本。只是显示用的分组，不影响请求和 `category`。
+ * The "vendor / version" of presets: one vendor's domestic site, overseas site
+ * and various plans are merged into one row in step 1 of adding a provider, and
+ * the version is then chosen in the preset bar of step 2. This is only a
+ * grouping for display and affects neither requests nor `category`.
  *
- * 写法：预设上加 `family`（这里的 id），再按版本的实际差别写两个维度：
- * `planKey`（套餐，见 PRESET_PLAN_KEYS）和 `regionKey`（地区，见 PRESET_REGION_KEYS）。
- * 只在一个维度上有差别的只写那一个（例如智谱只有国内 / 海外，火山只有不同套餐）。
- * 只给在同一个应用里真有多个版本的厂商打；某个应用里只剩一个版本时不打，照旧单独一行。
- * 两个都没写的版本用它的域名当标签（例如 SudoCode 的 sudocode.chat / sudocode.us）。
+ * How to write it: add `family` (the id here) to a preset, then write two
+ * dimensions according to how the versions actually differ:
+ * `planKey` (plan, see PRESET_PLAN_KEYS) and `regionKey` (region, see
+ * PRESET_REGION_KEYS).
+ * When they differ in only one dimension, write only that one (for example
+ * Zhipu only has domestic / overseas, and Volcengine only has different plans).
+ * Only mark vendors that really have several versions within the same app; when
+ * an app is left with only one version, don't mark it, and it stays on its own
+ * row as before.
+ * A version with neither written uses its domain as the label (for example
+ * sudocode.chat / sudocode.us of SudoCode).
  */
 export interface PresetFamilyInfo {
-  /** 合成那一行的名称 */
+  /** Name of the merged row */
   name: string;
-  /** 名称需要翻译时用的 i18n key */
+  /** i18n key used when the name needs translating */
   nameKey?: string;
-  /** 套餐的显示顺序（设计稿顺序）；不写或没列到的套餐按预设文件里第一次出现的顺序排在后面 */
+  /** Display order of plans (the order in the design mockup); plans not written or not listed go after, in the order of first appearance in the preset files */
   planOrder?: readonly PresetPlanKey[];
 }
 
@@ -26,7 +34,8 @@ export const PRESET_FAMILIES = {
     planOrder: ["payg", "coding"],
   },
   minimax: { name: "MiniMax" },
-  // Go 是编程订阅、Zen 是按量付费，同一个工作区 Key
+  // Go is a coding subscription and Zen is pay-as-you-go, on the same workspace
+  // key
   opencode: {
     name: "OpenCode",
     planOrder: ["coding", "payg"],
@@ -57,8 +66,9 @@ export const PRESET_FAMILIES = {
 export type PresetFamilyId = keyof typeof PRESET_FAMILIES;
 
 /**
- * 套餐，显示为 `providerPreset.plan.<key>`。AWS Bedrock 的 AKSK / API Key 是认证方式，
- * 也放在这一维（它只有这一维，界面上照旧叫「版本」）。
+ * Plans, displayed as `providerPreset.plan.<key>`. AKSK / API Key of AWS
+ * Bedrock are authentication methods and are put in this dimension too (it has
+ * only this dimension, and the UI still calls it "版本" (version) as before).
  */
 export const PRESET_PLAN_KEYS = [
   "payg",
@@ -75,17 +85,17 @@ export const PRESET_PLAN_KEYS = [
 
 export type PresetPlanKey = (typeof PRESET_PLAN_KEYS)[number];
 
-/** 地区，显示为 `providerPreset.region.<key>`；数组顺序就是显示顺序（先国内后海外） */
+/** Regions, displayed as `providerPreset.region.<key>`; the array order is the display order (domestic first, then overseas) */
 export const PRESET_REGION_KEYS = ["cn", "intl"] as const;
 
 export type PresetRegionKey = (typeof PRESET_REGION_KEYS)[number];
 
-/** 各应用预设接口共用的字段 */
+/** Fields shared by the preset interfaces of all apps */
 export interface PresetFamilyFields {
-  /** 厂商（同一家的多个版本合成一行），见 PRESET_FAMILIES */
+  /** Vendor (several versions of one vendor merged into one row), see PRESET_FAMILIES */
   family?: PresetFamilyId;
-  /** 套餐，见 PRESET_PLAN_KEYS */
+  /** Plan, see PRESET_PLAN_KEYS */
   planKey?: PresetPlanKey;
-  /** 地区，见 PRESET_REGION_KEYS */
+  /** Region, see PRESET_REGION_KEYS */
   regionKey?: PresetRegionKey;
 }

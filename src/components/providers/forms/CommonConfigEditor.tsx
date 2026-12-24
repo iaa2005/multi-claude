@@ -7,7 +7,7 @@ import type { ProviderEditorInactiveField } from "@/lib/api/providers";
 import { CLAUDE_AUTO_MODE_SERVER_ENV } from "@/utils/claudeEditorOverlay";
 import { InactiveFieldsPanel } from "./InactiveFieldsPanel";
 
-/** 编辑框上方的快捷开关，顺序即显示顺序；文案在 `claudeConfig.<key>` 和 `claudeConfig.<key>Help`。 */
+/** Quick toggles above the editor; the order is the display order; text in `claudeConfig.<key>` and `claudeConfig.<key>Help`. */
 const QUICK_TOGGLES = [
   "hideAttribution",
   "enableToolSearch",
@@ -19,11 +19,11 @@ const QUICK_TOGGLES = [
 interface CommonConfigEditorProps {
   value: string;
   onChange: (value: string) => void;
-  /** 行里保存着、但不随切换生效的字段；可以一键加进上方 JSON（保存后成为全局设置）。 */
+  /** Fields stored in the row that do not take effect with switching; can be added into the JSON above with one click (becoming global settings after saving). */
   inactiveFields?: ProviderEditorInactiveField[];
 }
 
-/** 把一个字段写进 JSON 文本；解析不了就原样返回。 */
+/** Writes one field into the JSON text; returns it unchanged if it cannot be parsed. */
 const setFieldInConfig = (
   configText: string,
   field: ProviderEditorInactiveField,
@@ -148,9 +148,10 @@ export function CommonConfigEditor({
             }
             break;
           case "disableArtifact":
-            // 第三方网关（如 DeepSeek）用严格 JSON Schema 校验工具定义，
-            // Artifact 工具灰度中的 \p{..} 正则会让每个请求 400；
-            // 该变量让 Claude Code 压根不把 Artifact 放进 tools 数组。
+            // Third-party gateways (such as DeepSeek) validate tool definitions
+            // with strict JSON Schema, and the \p{..} regex in the Artifact
+            // tool's gradual rollout makes every request 400; this variable
+            // makes Claude Code not put Artifact into the tools array at all.
             if (!config.env) config.env = {};
             if (checked) {
               config.env.CLAUDE_CODE_DISABLE_ARTIFACT = "1";

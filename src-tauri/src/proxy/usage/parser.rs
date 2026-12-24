@@ -1,30 +1,34 @@
-//! Response Parser - 从 API 响应中提取 token 使用量
+//! Response Parser - extracts token usage from API responses
 //!
-//! 支持多种 API 格式：
-//! - Claude API (非流式和流式)
-//! - OpenRouter (OpenAI 格式)
-//! - Codex API (非流式和流式)
-//! - Gemini API (非流式和流式)
+//! Supports multiple API formats:
+//! - Claude API (non-streaming and streaming)
+//! - OpenRouter (OpenAI format)
+//! - Codex API (non-streaming and streaming)
+//! - Gemini API (non-streaming and streaming)
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 fn openai_cache_read_tokens(usage: &Value) -> u32 {
-    // 每环要求「存在且非 0」：显式 0 按未上报处理，链继续向后找（#8041：
-    // 部分中转把靠前字段硬编码为桩 0，真值只在低顺位字段）。官方端点同值
-    // 非 0 不受影响；真 0 命中时各候选同为 0/缺失，结果不变。
+    // Each link requires "present and non-zero": an explicit 0 is treated as not reported, and
+    // the chain keeps looking further down (#8041: some relays hardcode the earlier fields as
+    // stub 0, with the real value only in a lower-priority field). Official endpoints, where the
+    // values are the same and non-zero, are unaffected; when the true value is 0, all candidates
+    // are 0/missing, so the result is unchanged.
     fn provided_nonzero(value: Option<&Value>) -> Option<&Value> {
         value.filter(|value| value.as_u64().is_some_and(|tokens| tokens > 0))
     }
     provided_nonzero(usage.get("cache_read_input_tokens"))
         .or_else(|| provided_nonzero(usage.pointer("/input_tokens_details/cached_tokens")))
         .or_else(|| provided_nonzero(usage.pointer("/prompt_tokens_details/cached_tokens")))
-        // DeepSeek Chat 的文档化缓存命中字段，末位兜底：官方端点目前把同值
-        // 镜像进未文档化的 prompt_tokens_details.cached_tokens（上面标准字段
-        // 非 0 时已命中），仅当上游只发文档字段、不发镜像时本兜底生效（如部分
-        // 中转），并防御未文档化镜像将来消失。prompt_tokens 本身已含命中+未命中
-        // （miss 见 prompt_cache_miss_tokens，仅作参考、无需在此扣减），
-        // 故命中数直接作 cache_read 即可。
+        // DeepSeek Chat's documented cache hit field, the last fallback: the official endpoint
+        // currently mirrors the same value into the undocumented
+        // prompt_tokens_details.cached_tokens (already hit by the standard field above when
+        // non-zero), so this fallback only takes effect when the upstream sends the documented
+        // field without the mirror (e.g. some relays), and it guards against the undocumented
+        // mirror disappearing in the future. prompt_tokens itself already includes hits plus
+        // misses (for misses see prompt_cache_miss_tokens, informational only; no subtraction
+        // needed here), so the hit count can be used directly as cache_read.
         .or_else(|| provided_nonzero(usage.get("prompt_cache_hit_tokens")))
         .and_then(Value::as_u64)
         .unwrap_or(0) as u32
@@ -39,7 +43,8 @@ fn openai_cache_write_tokens(usage: &Value) -> u32 {
         .unwrap_or(0) as u32
 }
 
-/// Claude usage 中按 1 小时 TTL 写入的缓存 token（`cache_creation_input_tokens` 的子集）
+/// Cache tokens in Claude usage written with a 1-hour TTL (a subset of
+/// `cache_creation_input_tokens`)
 pub(crate) fn claude_cache_creation_1h_tokens(usage: &Value) -> u32 {
     usage
         .pointer("/cache_creation/ephemeral_1h_input_tokens")
@@ -47,7 +52,7 @@ pub(crate) fn claude_cache_creation_1h_tokens(usage: &Value) -> u32 {
         .unwrap_or(0) as u32
 }
 
-/// Session 日志 request_id 前缀，与 `session_usage.rs` 中的格式保持一致
+/// Session log request_id prefix, kept consistent with the format in `session_usage.rs`
 pub const SESSION_REQUEST_ID_PREFIX: &str = "session:";
 
 /// Claude Code and Claude Desktop share Claude message ids with the session
@@ -67,28 +72,29 @@ fn response_id(body: &Value, field: &str) -> Option<String> {
         .map(str::to_owned)
 }
 
-/// Token 使用量统计
+/// Token usage statistics
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct TokenUsage {
     pub input_tokens: u32,
     pub output_tokens: u32,
     pub cache_read_tokens: u32,
     pub cache_creation_tokens: u32,
-    /// `cache_creation_tokens` 中按 1 小时 TTL 写入的部分（Claude 单独计价）
+    /// The part of `cache_creation_tokens` written with a 1-hour TTL (priced separately by Claude)
     pub cache_creation_1h_tokens: u32,
-    /// 从响应中提取的实际模型名称（如果可用）
+    /// The actual model name extracted from the response (if available)
     pub model: Option<String>,
-    /// 从响应中提取的消息 ID（用于跨源去重）
+    /// Message ID extracted from the response (for cross-source deduplication)
     ///
-    /// Claude API: `msg_xxx`，与 session JSONL 中的 `message.id` 一致
+    /// Claude API: `msg_xxx`, the same as `message.id` in the session JSONL
     #[serde(skip)]
     pub message_id: Option<String>,
 }
 
 impl TokenUsage {
-    /// 生成稳定 request_id。Claude 不加作用域，以便继续与 session JSONL 的
-    /// `session:{message_id}` 主键收敛；其他协议加入 app/provider 作用域，避免
-    /// 不同上游复用 envelope id 时互相覆盖。
+    /// Generate a stable request_id. Claude is not scoped, so it keeps converging with the
+    /// `session:{message_id}` primary key of the session JSONL; other protocols get an
+    /// app/provider scope, so different upstreams reusing envelope ids do not overwrite each
+    /// other.
     pub fn dedup_request_id(&self, scope: Option<(&str, &str)>) -> String {
         self.message_id
             .as_ref()
@@ -101,11 +107,12 @@ impl TokenUsage {
             .unwrap_or_else(|| uuid::Uuid::new_v4().to_string())
     }
 
-    /// 是否产生了任一计费维度的 token。
+    /// Whether tokens were produced in any billing dimension.
     ///
-    /// 用于在写入前过滤全 0 的空 usage：当 OpenAI 兼容上游在流式下省略 usage 时，
-    /// 转换器会合成一个全 0 的终止事件，若无 message_id 则 `dedup_request_id`
-    /// 退化为随机 UUID，导致每笔请求插入一条无意义的空行、虚增请求数。
+    /// Used to filter out all-zero empty usage before writing: when an OpenAI-compatible upstream
+    /// omits usage while streaming, the converter synthesizes an all-zero terminal event, and
+    /// without a message_id `dedup_request_id` degrades to a random UUID, so every request inserts
+    /// a meaningless empty row and inflates the request count.
     pub fn has_billable_tokens(&self) -> bool {
         self.input_tokens > 0
             || self.output_tokens > 0
@@ -115,10 +122,10 @@ impl TokenUsage {
 }
 
 impl TokenUsage {
-    /// 从 Claude API 非流式响应解析
+    /// Parse from a Claude API non-streaming response
     pub fn from_claude_response(body: &Value) -> Option<Self> {
         let usage = body.get("usage")?;
-        // 提取响应中的模型名称
+        // Extract the model name in the response
         let model = body
             .get("model")
             .and_then(|v| v.as_str())
@@ -142,7 +149,7 @@ impl TokenUsage {
         })
     }
 
-    /// 从 Claude API 流式响应解析
+    /// Parse from a Claude API streaming response
     #[allow(dead_code)]
     pub fn from_claude_stream_events(events: &[Value]) -> Option<Self> {
         let mut usage = Self::default();
@@ -167,7 +174,7 @@ impl TokenUsage {
                             }
                         }
                         if let Some(msg_usage) = event.get("message").and_then(|m| m.get("usage")) {
-                            // 从 message_start 获取 input_tokens（原生 Claude API）
+                            // Get input_tokens from message_start (native Claude API)
                             if let Some(input) =
                                 msg_usage.get("input_tokens").and_then(|v| v.as_u64())
                             {
@@ -189,7 +196,7 @@ impl TokenUsage {
                     }
                     "message_delta" => {
                         if let Some(delta_usage) = event.get("usage") {
-                            // 从 message_delta 获取 output_tokens
+                            // Get output_tokens from message_delta
                             if let Some(output) =
                                 delta_usage.get("output_tokens").and_then(|v| v.as_u64())
                             {
@@ -209,10 +216,13 @@ impl TokenUsage {
                                 .and_then(|v| v.as_u64())
                                 .map(|v| v as u32);
 
-                            // 部分 Anthropic-compatible SSE provider 会在 message_start 上报完整上下文，
-                            // 但在 message_delta 上报修正后的 fresh input。遇到更小的正数 delta input
-                            // 时采用 delta；若同一 usage 块带有缓存计数，也同步采用以避免重复计数。
-                            // 若 delta 缺少缓存字段，则保留 start 中已有的缓存值作为 best-effort fallback。
+                            // Some Anthropic-compatible SSE providers report the full context in
+                            // message_start but report the corrected fresh input in
+                            // message_delta. When a smaller positive delta input is encountered,
+                            // use the delta; if the same usage block carries cache counts, adopt
+                            // those too to avoid double counting. If the delta lacks cache
+                            // fields, keep the cache values already in start as a best-effort
+                            // fallback.
                             if let Some(input) = delta_input {
                                 let should_use_delta_input = input > 0
                                     && (usage.input_tokens == 0
@@ -232,14 +242,16 @@ impl TokenUsage {
                                     }
                                 }
                             }
-                            // 从 message_delta 中处理缓存命中(cache_read_input_tokens)
+                            // Handle cache hits (cache_read_input_tokens) from message_delta
                             if usage.cache_read_tokens == 0 {
                                 if let Some(cache_read) = delta_cache_read {
                                     usage.cache_read_tokens = cache_read;
                                 }
                             }
-                            // 从 message_delta 中处理缓存创建(cache_creation_input_tokens)
-                            // 注: 现在 zhipu 没有返回 cache_creation_input_tokens 字段
+                            // Handle cache creation (cache_creation_input_tokens) from
+                            // message_delta
+                            // Note: zhipu currently does not return a cache_creation_input_tokens
+                            // field
                             if usage.cache_creation_tokens == 0 {
                                 if let Some(cache_creation) = delta_cache_creation {
                                     usage.cache_creation_tokens = cache_creation;
@@ -254,10 +266,11 @@ impl TokenUsage {
             }
         }
 
-        // 用 has_billable_tokens 而非仅看 input/output：完全缓存命中、无输出的流式请求
-        // （input==0 && output==0 但 cache_read>0）是真实的 cache-read 计费，必须保留。
-        // Gemini→Anthropic 路径在 input 改为 fresh(promptTokenCount - cachedContentTokenCount)
-        // 后尤其会出现这种全缓存场景；旧 gate 会把它当成"无 usage"丢弃。
+        // Use has_billable_tokens instead of looking only at input/output: a streaming request
+        // that is fully cache-hit with no output (input==0 && output==0 but cache_read>0) is a
+        // real cache-read charge and must be kept. This all-cache scenario occurs especially
+        // after the Gemini→Anthropic path changed input to fresh(promptTokenCount -
+        // cachedContentTokenCount); the old gate would discard it as "no usage".
         if usage.has_billable_tokens() {
             usage.model = model;
             usage.message_id = message_id;
@@ -267,7 +280,7 @@ impl TokenUsage {
         }
     }
 
-    /// 从 Codex API 非流式响应解析
+    /// Parse from a Codex API non-streaming response
     pub fn from_codex_response(body: &Value) -> Option<Self> {
         let usage = body.get("usage");
         if usage.is_none() {
@@ -287,7 +300,7 @@ impl TokenUsage {
             return None;
         }
 
-        // 提取响应中的模型名称
+        // Extract the model name in the response
         let model = body
             .get("model")
             .and_then(|v| v.as_str())
@@ -307,23 +320,23 @@ impl TokenUsage {
         })
     }
 
-    /// 智能 Codex 响应解析 - 自动检测 OpenAI 或 Codex 格式
+    /// Smart Codex response parsing - auto-detects the OpenAI or Codex format
     ///
-    /// Codex 支持两种 API 格式：
-    /// - `/v1/responses`: 使用 input_tokens/output_tokens
-    /// - `/v1/chat/completions`: 使用 prompt_tokens/completion_tokens (OpenAI 格式)
+    /// Codex supports two API formats:
+    /// - `/v1/responses`: uses input_tokens/output_tokens
+    /// - `/v1/chat/completions`: uses prompt_tokens/completion_tokens (OpenAI format)
     ///
-    /// 注意：记录原始 input_tokens，费用计算时再减去 cached_tokens
+    /// Note: record the raw input_tokens; cached_tokens is subtracted when computing cost
     pub fn from_codex_response_auto(body: &Value) -> Option<Self> {
         let usage = body.get("usage")?;
 
-        // 检测格式：OpenAI 使用 prompt_tokens，Codex 使用 input_tokens
+        // Detect the format: OpenAI uses prompt_tokens, Codex uses input_tokens
         if usage.get("prompt_tokens").is_some() {
             log::debug!("[Codex] 检测到 OpenAI 格式 (prompt_tokens)");
             Self::from_openai_response(body)
         } else if usage.get("input_tokens").is_some() {
             log::debug!("[Codex] 检测到 Codex 格式 (input_tokens)");
-            // 使用非调整版本，记录原始 input_tokens
+            // Use the unadjusted version and record the raw input_tokens
             Self::from_codex_response(body)
         } else {
             log::debug!("[Codex] 无法识别响应格式，usage: {usage:?}");
@@ -331,11 +344,12 @@ impl TokenUsage {
         }
     }
 
-    /// 智能 Codex 流式响应解析 - 自动检测 Codex Responses / Images / OpenAI 格式
+    /// Smart Codex streaming response parsing - auto-detects the Codex Responses / Images / OpenAI
+    /// format
     pub fn from_codex_stream_events_auto(events: &[Value]) -> Option<Self> {
         log::debug!("[Codex] 智能解析流式事件，共 {} 个事件", events.len());
 
-        // 先尝试 Codex Responses API 格式 (response.completed 事件)
+        // First try the Codex Responses API format (response.completed event)
         for event in events {
             if let Some(event_type) = event.get("type").and_then(|v| v.as_str()) {
                 if event_type == "response.completed" {
@@ -347,10 +361,11 @@ impl TokenUsage {
             }
         }
 
-        // Images API 流式格式 (image_generation.completed 事件)：usage 直接挂在
-        // 事件顶层，字段形态与 Codex 非流式响应一致；倒序取最后一个能按该形态
-        // 解析的事件，跳过前面不含 usage 的 partial_image 事件。解析不成立时
-        // 继续走下面的 OpenAI 回退，不改变既有路径
+        // Images API streaming format (image_generation.completed event): usage hangs directly on
+        // the top level of the event, with the same field shape as the Codex non-streaming
+        // response; take the last event, searching backwards, that parses in this shape, skipping
+        // the earlier partial_image events that carry no usage. If parsing fails, continue to the
+        // OpenAI fallback below without changing the existing path
         if let Some(usage) = events
             .iter()
             .rev()
@@ -361,24 +376,24 @@ impl TokenUsage {
             return Some(usage);
         }
 
-        // 回退到 OpenAI Chat Completions 格式 (最后一个 chunk 包含 usage)
+        // Fall back to the OpenAI Chat Completions format (the last chunk contains usage)
         log::debug!("[Codex] 尝试 OpenAI 流式格式");
         Self::from_openai_stream_events(events)
     }
 
-    /// 从 OpenAI Chat Completions API 响应解析 (prompt_tokens, completion_tokens)
+    /// Parse from an OpenAI Chat Completions API response (prompt_tokens, completion_tokens)
     pub fn from_openai_response(body: &Value) -> Option<Self> {
         let usage = body.get("usage")?;
 
-        // OpenAI 使用 prompt_tokens 和 completion_tokens
+        // OpenAI uses prompt_tokens and completion_tokens
         let prompt_tokens = usage.get("prompt_tokens").and_then(|v| v.as_u64())?;
         let completion_tokens = usage.get("completion_tokens").and_then(|v| v.as_u64())?;
 
-        // 获取 cached_tokens (可能在 prompt_tokens_details 中)
+        // Get cached_tokens (may be in prompt_tokens_details)
         let cached_tokens = openai_cache_read_tokens(usage);
         let cache_write_tokens = openai_cache_write_tokens(usage);
 
-        // 提取响应中的模型名称
+        // Extract the model name in the response
         let model = body
             .get("model")
             .and_then(|v| v.as_str())
@@ -395,10 +410,10 @@ impl TokenUsage {
         })
     }
 
-    /// 从 OpenAI Chat Completions API 流式响应解析
+    /// Parse from an OpenAI Chat Completions API streaming response
     pub fn from_openai_stream_events(events: &[Value]) -> Option<Self> {
         log::debug!("[Codex] 解析 OpenAI 流式事件，共 {} 个事件", events.len());
-        // OpenAI 流式响应在最后一个 chunk 中包含 usage
+        // OpenAI streaming responses contain usage in the last chunk
         for event in events.iter().rev() {
             if let Some(usage) = event.get("usage") {
                 if !usage.is_null() {
@@ -416,10 +431,10 @@ impl TokenUsage {
         None
     }
 
-    /// 从 Gemini API 非流式响应解析
+    /// Parse from a Gemini API non-streaming response
     pub fn from_gemini_response(body: &Value) -> Option<Self> {
         let usage = body.get("usageMetadata")?;
-        // 提取实际使用的模型名称（modelVersion 字段）
+        // Extract the model name actually used (modelVersion field)
         let model = body
             .get("modelVersion")
             .and_then(|v| v.as_str())
@@ -428,8 +443,8 @@ impl TokenUsage {
         let prompt_tokens = usage.get("promptTokenCount")?.as_u64()? as u32;
         let total_tokens = usage.get("totalTokenCount")?.as_u64()? as u32;
 
-        // 输出 tokens = 总 tokens - 输入 tokens
-        // 这包含了 candidatesTokenCount + thoughtsTokenCount
+        // Output tokens = total tokens - input tokens
+        // This includes candidatesTokenCount + thoughtsTokenCount
         let output_tokens = total_tokens.saturating_sub(prompt_tokens);
 
         Some(Self {
@@ -446,7 +461,7 @@ impl TokenUsage {
         })
     }
 
-    /// 从 Gemini API 流式响应解析
+    /// Parse from a Gemini API streaming response
     #[allow(dead_code)]
     pub fn from_gemini_stream_chunks(chunks: &[Value]) -> Option<Self> {
         let mut total_input = 0u32;
@@ -457,26 +472,26 @@ impl TokenUsage {
 
         for chunk in chunks {
             if let Some(usage) = chunk.get("usageMetadata") {
-                // 输入 tokens (通常在所有 chunk 中保持不变)
+                // Input tokens (usually unchanged across all chunks)
                 total_input = usage
                     .get("promptTokenCount")
                     .and_then(|v| v.as_u64())
                     .unwrap_or(0) as u32;
 
-                // 总 tokens (包含输入 + 输出 + 思考)
+                // Total tokens (including input + output + thinking)
                 total_tokens = usage
                     .get("totalTokenCount")
                     .and_then(|v| v.as_u64())
                     .unwrap_or(0) as u32;
 
-                // 缓存读取 tokens
+                // Cache read tokens
                 total_cache_read = usage
                     .get("cachedContentTokenCount")
                     .and_then(|v| v.as_u64())
                     .unwrap_or(0) as u32;
             }
 
-            // 提取实际使用的模型名称（modelVersion 字段）
+            // Extract the model name actually used (modelVersion field)
             if model.is_none() {
                 if let Some(model_version) = chunk.get("modelVersion").and_then(|v| v.as_str()) {
                     model = Some(model_version.to_string());
@@ -487,7 +502,7 @@ impl TokenUsage {
             }
         }
 
-        // 输出 tokens = 总 tokens - 输入 tokens
+        // Output tokens = total tokens - input tokens
         let total_output = total_tokens.saturating_sub(total_input);
 
         if total_input > 0 || total_output > 0 {
@@ -607,10 +622,11 @@ mod tests {
 
     #[test]
     fn test_has_billable_tokens_gates_empty_usage() {
-        // 全 0 usage（如上游省略 usage 时合成的全 0 终止事件）不应计费——
-        // 这是 Codex 流式空行多记修复（D）的闸门依据。
+        // All-zero usage (such as the all-zero terminal event synthesized when the upstream omits
+        // usage) should not be billed. This is the basis of the gate in fix (D) for the multiple
+        // empty rows recorded in Codex streaming.
         assert!(!TokenUsage::default().has_billable_tokens());
-        // 仅有 cache_read 也属于真实计费 token，必须计入。
+        // cache_read alone is also a real billable token and must be counted.
         let only_cache = TokenUsage {
             cache_read_tokens: 100,
             ..Default::default()
@@ -626,8 +642,9 @@ mod tests {
 
     #[test]
     fn test_claude_stream_cache_only_request_is_recorded() {
-        // P2 回归：完全缓存命中、无输出的流式请求（input==0 && output==0 但 cache_read>0）
-        // 是真实计费，必须保留——旧 gate `input>0 || output>0` 会把它丢弃。
+        // P2 regression: a streaming request that is fully cache-hit with no output (input==0 &&
+        // output==0 but cache_read>0) is a real charge and must be kept; the old gate `input>0 ||
+        // output>0` would discard it.
         let events = vec![
             json!({
                 "type": "message_start",
@@ -656,9 +673,10 @@ mod tests {
 
     #[test]
     fn test_codex_response_auto_returns_some_for_synthetic_all_zero() {
-        // P3 回归：上游非流式 Chat 省略 usage 时转换器合成的全 0 usage，from_codex_response_auto
-        // 仍返回 Some（字段存在、无 positivity check）——证明 handlers 必须用 has_billable_tokens
-        // 闸门才能挡住空行，单靠 `if let Some` 不够。
+        // P3 regression: for the all-zero usage the converter synthesizes when a non-streaming
+        // Chat upstream omits usage, from_codex_response_auto still returns Some (the fields
+        // exist, with no positivity check), which proves that handlers must use the
+        // has_billable_tokens gate to block empty rows; `if let Some` alone is not enough.
         let synthetic = json!({
             "usage": { "input_tokens": 0, "output_tokens": 0, "total_tokens": 0 }
         });
@@ -772,7 +790,7 @@ mod tests {
 
     #[test]
     fn test_gemini_response_parsing_no_model() {
-        // 测试没有 modelVersion 字段的情况
+        // Test the case without a modelVersion field
         let response = json!({
             "usageMetadata": {
                 "promptTokenCount": 100,
@@ -792,8 +810,8 @@ mod tests {
 
     #[test]
     fn test_gemini_response_with_thoughts() {
-        // 测试包含 thoughtsTokenCount 的实际响应
-        // 这是用户报告的真实场景
+        // Test an actual response containing thoughtsTokenCount
+        // This is a real scenario reported by a user
         let response = json!({
             "candidates": [
                 {
@@ -822,7 +840,7 @@ mod tests {
         let usage = TokenUsage::from_gemini_response(&response).unwrap();
         assert_eq!(usage.input_tokens, 8383);
         // output_tokens = totalTokenCount - promptTokenCount
-        // = 8547 - 8383 = 164 (包含 candidatesTokenCount 50 + thoughtsTokenCount 114)
+        // = 8547 - 8383 = 164 (includes candidatesTokenCount 50 + thoughtsTokenCount 114)
         assert_eq!(usage.output_tokens, 164);
         assert_eq!(usage.cache_read_tokens, 0);
         assert_eq!(usage.cache_creation_tokens, 0);
@@ -842,7 +860,8 @@ mod tests {
         });
 
         let usage = TokenUsage::from_codex_response(&response).unwrap();
-        // 非调整模式：input_tokens 保持原值，但应记录缓存命中
+        // Unadjusted mode: input_tokens keeps its original value, but cache hits should be
+        // recorded
         assert_eq!(usage.input_tokens, 1000);
         assert_eq!(usage.output_tokens, 500);
         assert_eq!(usage.cache_read_tokens, 300);
@@ -869,8 +888,8 @@ mod tests {
 
     #[test]
     fn test_openrouter_stream_parsing() {
-        // 测试 OpenRouter 转换后的流式响应解析
-        // OpenRouter 流式响应经过转换后，input_tokens 在 message_delta 中
+        // Test parsing of streaming responses after OpenRouter conversion
+        // After conversion of an OpenRouter streaming response, input_tokens is in message_delta
         let events = vec![
             json!({
                 "type": "message_start",
@@ -902,8 +921,9 @@ mod tests {
 
     #[test]
     fn test_claude_stream_prefers_smaller_delta_input_and_cache_pair() {
-        // 部分 Anthropic-compatible provider 会在 message_start 给出包含缓存的总上下文，
-        // 再在 message_delta 给出修正后的 fresh input，需要以 delta usage 为准。
+        // Some Anthropic-compatible providers give the total context including cache in
+        // message_start and then the corrected fresh input in message_delta; the delta usage must
+        // prevail.
         let events = vec![
             json!({
                 "type": "message_start",
@@ -937,8 +957,9 @@ mod tests {
 
     #[test]
     fn test_claude_stream_updates_cache_pair_from_later_delta_input() {
-        // 有些 provider 会多次发送带 input 的 message_delta；一旦采用过 delta input，
-        // 后续相同/更小 input 的 delta 应继续更新同一块里的缓存计数。
+        // Some providers send message_delta with input several times; once a delta input has been
+        // adopted, later deltas with the same or smaller input should keep updating the cache
+        // counts in the same block.
         let events = vec![
             json!({
                 "type": "message_start",
@@ -981,8 +1002,8 @@ mod tests {
 
     #[test]
     fn test_claude_stream_keeps_start_when_delta_input_is_larger() {
-        // 正常 Anthropic 语义下，message_start 的 input_tokens 已经可信；
-        // 如果 delta input 变大，不应覆盖 start input/cache。
+        // Under normal Anthropic semantics, input_tokens in message_start is already trustworthy;
+        // if the delta input gets larger, it should not overwrite the start input/cache.
         let events = vec![
             json!({
                 "type": "message_start",
@@ -1011,8 +1032,8 @@ mod tests {
 
     #[test]
     fn test_native_claude_stream_parsing() {
-        // 测试原生 Claude API 流式响应解析
-        // 原生 Claude API 的 input_tokens 在 message_start 中
+        // Test parsing of native Claude API streaming responses
+        // The native Claude API's input_tokens is in message_start
         let events = vec![
             json!({
                 "type": "message_start",
@@ -1040,12 +1061,12 @@ mod tests {
     }
 
     // ============================================================================
-    // 智能 Codex 解析测试
+    // Smart Codex parsing tests
     // ============================================================================
 
     #[test]
     fn test_codex_response_auto_openai_format() {
-        // OpenAI 格式 (prompt_tokens/completion_tokens)
+        // OpenAI format (prompt_tokens/completion_tokens)
         let response = json!({
             "model": "gpt-4o",
             "usage": {
@@ -1066,10 +1087,12 @@ mod tests {
 
     #[test]
     fn test_openai_response_deepseek_cache_hit_fields() {
-        // DeepSeek Chat 格式（issue #6073 关联）：缓存命中/未命中单列在文档化的
-        // prompt_cache_hit_tokens / prompt_cache_miss_tokens，prompt_tokens 含两者。
-        // 当上游只发这套文档字段、不镜像 prompt_tokens_details.cached_tokens 时
-        // （如部分中转），缺了本兜底缓存命中会被记 0、费用相对官网按全价虚高。
+        // DeepSeek Chat format (related to issue #6073): cache hits/misses are listed separately
+        // in the documented prompt_cache_hit_tokens / prompt_cache_miss_tokens, and prompt_tokens
+        // includes both. When the upstream sends only these documented fields without mirroring
+        // prompt_tokens_details.cached_tokens (e.g. some relays), without this fallback cache
+        // hits would be recorded as 0 and the cost would be inflated to full price compared with
+        // the official site.
         let response = json!({
             "model": "deepseek-v4-flash",
             "usage": {
@@ -1091,7 +1114,8 @@ mod tests {
 
     #[test]
     fn openai_cache_read_prefers_nonzero_standard_field_over_deepseek_specific() {
-        // 两套字段同现时非 0 标准字段仍权威：顺位不因 #8041 的「0 让位」改变。
+        // When both sets of fields are present, a non-zero standard field is still authoritative:
+        // the priority does not change because of #8041's "0 yields".
         let response = json!({
             "model": "deepseek-v4-flash",
             "usage": {
@@ -1107,9 +1131,10 @@ mod tests {
 
     #[test]
     fn openai_cache_read_falls_through_explicit_zero_top_field() {
-        // #8041：部分中转把首环 cache_read_input_tokens 硬编码为桩 0、真值
-        // 只放在 prompt_cache_hit_tokens。显式 0 按「未上报」处理继续向后找，
-        // 不能 Some(0) 短路整条 or_else 链。
+        // #8041: some relays hardcode the first link cache_read_input_tokens as stub 0 and put
+        // the real value only in prompt_cache_hit_tokens. An explicit 0 is treated as "not
+        // reported" and the search continues; Some(0) must not short-circuit the whole or_else
+        // chain.
         let response = json!({
             "model": "deepseek-v4-flash",
             "usage": {
@@ -1125,8 +1150,8 @@ mod tests {
 
     #[test]
     fn openai_cache_read_falls_through_explicit_zero_mirror_field() {
-        // #8041 同机理（报告者补充）：桩 0 也可能落在镜像字段上，
-        // prompt_tokens_details.cached_tokens 显式 0 时同样让位。
+        // Same mechanism as #8041 (added by the reporter): the stub 0 may also land in the mirror
+        // field, so an explicit 0 in prompt_tokens_details.cached_tokens yields as well.
         let response = json!({
             "model": "deepseek-v4-flash",
             "usage": {
@@ -1142,7 +1167,8 @@ mod tests {
 
     #[test]
     fn test_openai_stream_deepseek_cache_hit_fields() {
-        // 流式路径：usage 在末尾 chunk 上，DeepSeek 缓存命中同样要被提取。
+        // Streaming path: usage is on the final chunk, and DeepSeek cache hits must be extracted
+        // too.
         let events = vec![
             json!({
                 "id": "chatcmpl-ds",
@@ -1172,7 +1198,7 @@ mod tests {
 
     #[test]
     fn test_codex_response_auto_codex_format() {
-        // Codex 格式 (input_tokens/output_tokens)
+        // Codex format (input_tokens/output_tokens)
         let response = json!({
             "model": "o3",
             "usage": {
@@ -1185,7 +1211,7 @@ mod tests {
         });
 
         let usage = TokenUsage::from_codex_response_auto(&response).unwrap();
-        // 记录原始 input_tokens，不调整
+        // Record the raw input_tokens, without adjustment
         assert_eq!(usage.input_tokens, 1000);
         assert_eq!(usage.output_tokens, 500);
         assert_eq!(usage.cache_read_tokens, 300);
@@ -1194,7 +1220,7 @@ mod tests {
 
     #[test]
     fn test_codex_stream_events_auto_codex_format() {
-        // Codex Responses API 流式格式 (response.completed 事件)
+        // Codex Responses API streaming format (response.completed event)
         let events = vec![
             json!({
                 "type": "response.created",
@@ -1218,7 +1244,7 @@ mod tests {
         ];
 
         let usage = TokenUsage::from_codex_stream_events_auto(&events).unwrap();
-        // 记录原始 input_tokens，不调整
+        // Record the raw input_tokens, without adjustment
         assert_eq!(usage.input_tokens, 1000);
         assert_eq!(usage.output_tokens, 500);
         assert_eq!(usage.cache_read_tokens, 200);
@@ -1227,7 +1253,7 @@ mod tests {
 
     #[test]
     fn test_codex_stream_events_auto_openai_format() {
-        // OpenAI Chat Completions 流式格式 (最后一个 chunk 包含 usage)
+        // OpenAI Chat Completions streaming format (the last chunk contains usage)
         let events = vec![
             json!({
                 "id": "chatcmpl-123",
@@ -1253,8 +1279,9 @@ mod tests {
 
     #[test]
     fn test_codex_stream_events_auto_image_generation_completed() {
-        // Images API 流式格式：usage 挂在 image_generation.completed 事件顶层，
-        // 字段形态与 Codex 非流式响应一致 (input_tokens / output_tokens)
+        // Images API streaming format: usage hangs on the top level of the
+        // image_generation.completed event, with the same field shape as the Codex non-streaming
+        // response (input_tokens / output_tokens)
         let events = vec![
             json!({
                 "type": "image_generation.partial_image",

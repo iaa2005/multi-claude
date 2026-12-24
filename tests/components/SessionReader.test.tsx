@@ -20,7 +20,8 @@ import {
 import type { SessionMessage, SessionMeta } from "@/types";
 import { call, fixtures, msg, result, text } from "./sessions/reader/helpers";
 
-// jsdom 没有布局，虚拟列表一条都不渲染；这里让它把全部行都画出来
+// jsdom has no layout and the virtual list renders nothing; here make it draw
+// all rows
 vi.mock("@tanstack/react-virtual", () => ({
   useVirtualizer: ({ count }: { count: number }) => ({
     getTotalSize: () => count * 40,
@@ -92,10 +93,10 @@ const renderReader = (
   return render(ui);
 };
 
-/** 正文滚动区（右侧对话目录里也有同样的摘要，断言正文时限定在这里） */
+/** Body scroll area (the conversation outline on the right has the same summaries, so limit body assertions to here) */
 const conversation = () => screen.getByRole("region", { name: "对话内容" });
 
-/** 步骤行按钮（accessible name 带完整标题与状态） */
+/** Step row button (the accessible name carries the full title and status) */
 const stepButton = (name: RegExp) => screen.getByRole("button", { name });
 
 describe("SessionReader", () => {
@@ -103,7 +104,8 @@ describe("SessionReader", () => {
     onCopy.mockReset();
     window.localStorage.clear();
     clearSessionImageCache();
-    // jsdom 没有 IntersectionObserver，图片会直接加载；统一给个假图
+    // jsdom has no IntersectionObserver, images load directly; give a fake
+    // image uniformly
     URL.createObjectURL = vi.fn(() => "blob:mock-image");
     URL.revokeObjectURL = vi.fn();
     vi.spyOn(sessionsApi, "getImage").mockResolvedValue(new ArrayBuffer(8));
@@ -120,7 +122,7 @@ describe("SessionReader", () => {
       expect(
         container.querySelector('[data-reader-style="claude"]'),
       ).toHaveStyle({ "--reader-accent": "var(--agent-claude)" });
-      // 标题用会话标题，不是路径
+      // The title uses the session title, not the path
       expect(
         screen.getByRole("heading", { level: 1, name: "claude 会话" }),
       ).toBeInTheDocument();
@@ -129,21 +131,22 @@ describe("SessionReader", () => {
           /cargo build 一直报 tokio_util 找不到/,
         ),
       ).toBeInTheDocument();
-      // 第一轮有最终回复 → 执行过程折叠；失败的 Bash 仍常显并带 exit
+      // The first turn has a final reply → execution process folded; the failed
+      // Bash still shows with exit
       expect(
         screen.getAllByRole("button", { name: /^展开执行过程/ }).length,
       ).toBeGreaterThan(0);
       const failed = stepButton(/Bash\(cargo build 2>&1 \| tail -50\)/);
       expect(failed).toHaveAttribute("aria-expanded", "true");
       expect(within(failed).getByText("exit 101")).toBeInTheDocument();
-      // 成功的 Edit 折在摘要里，Claude 显示为 Update
+      // A successful Edit is folded into the summary; Claude shows it as Update
       expect(
         screen.queryByRole("button", { name: /Update\(Cargo\.toml\)/ }),
       ).not.toBeInTheDocument();
-      // 最终回复：⏺ + Agent 名 + 模型
+      // Final reply: ⏺ + Agent name + model
       expect(screen.getAllByText("Claude Code").length).toBeGreaterThan(0);
       expect(screen.getAllByText(/claude-opus-5-5/).length).toBeGreaterThan(0);
-      // 事件：PR 链接、上下文压缩、Hook 错误
+      // Events: PR link, context compaction, Hook error
       expect(
         screen.getByRole("button", { name: /在浏览器中打开/ }),
       ).toHaveTextContent("已关联 PR #128");
@@ -165,7 +168,7 @@ describe("SessionReader", () => {
         msg("assistant", [call("b1")], { turnId: "t1" }),
         msg("tool", [result("b1", "error")], { turnId: "t1" }),
       ]);
-      // 没有最终回复 → 整轮自动展开
+      // No final reply → the whole turn expands automatically
       expect(stepButton(/Called slack 2 times/)).toBeInTheDocument();
     });
 
@@ -175,10 +178,11 @@ describe("SessionReader", () => {
         "aria-expanded",
         "true",
       );
-      // 第二轮被中断 → 自动展开，能看到中断的命令
+      // The second turn was interrupted → expands automatically, the
+      // interrupted command is visible
       expect(stepButton(/Ran pnpm build/)).toBeInTheDocument();
       expect(screen.getAllByText("已中断").length).toBeGreaterThan(0);
-      // 注入的 AGENTS.md 默认隐藏
+      // The injected AGENTS.md is hidden by default
       expect(screen.queryByText(/上下文 · AGENTS\.md/)).not.toBeInTheDocument();
     });
 
@@ -205,7 +209,8 @@ describe("SessionReader", () => {
 
     it("Gemini：✓ / x 状态符与 ✦ 助手符号", () => {
       renderReader("gemini", fixtures.gemini);
-      // 第一轮失败的 build 用 x，第二轮被中断的用 -
+      // The failed build of the first turn uses x, the interrupted one of the
+      // second uses -
       const [failed, interrupted] = screen.getAllByRole("button", {
         name: /Shell npm run build/,
       });
@@ -455,7 +460,7 @@ describe("SessionReader", () => {
   it("右侧对话目录区分人和 Agent，可开关", () => {
     renderReader("claude", fixtures.claude);
     const outline = screen.getByRole("navigation", { name: "对话目录" });
-    // 每轮一条「你」的提问 + 一条 Agent 的输出
+    // Each turn has one "You" prompt + one Agent output
     const questions = within(outline).getAllByText("你", { exact: false });
     expect(questions.length).toBeGreaterThan(0);
     expect(
@@ -463,10 +468,12 @@ describe("SessionReader", () => {
     ).toBeInTheDocument();
     expect(within(outline).getByText(/构建已经通过/)).toBeInTheDocument();
 
-    // 点 Agent 那条能跳过去（不报错即可，滚动由虚拟列表负责）
+    // Clicking the Agent one can jump there (not erroring is enough, the
+    // virtual list handles scrolling)
     fireEvent.click(within(outline).getByText(/构建已经通过/));
 
-    // 关掉后目录消失，开关记住状态
+    // The outline disappears after turning it off, and the toggle remembers its
+    // state
     fireEvent.click(screen.getByRole("button", { name: "对话目录" }));
     expect(
       screen.queryByRole("navigation", { name: "对话目录" }),

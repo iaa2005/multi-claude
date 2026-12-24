@@ -5,18 +5,18 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>CC Switch 深链接生成器</title>
-    <!-- 图标内联：页面同时挂在仓库和官网（ccswitch.io/deplink.html），不依赖相对路径 -->
+    <!-- Icons are inlined: the page is served both from the repository and from the website (ccswitch.io/deplink.html), so it can't rely on relative paths -->
     <link rel="icon" href="data:image/png;base64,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">
     <script>
-        // 先于样式应用保存的外观，避免深色模式下闪一下白屏
+        // Apply the saved appearance before the styles, so dark mode doesn't flash white
         try {
             var savedTheme = localStorage.getItem('ccswitch-deeplink-theme');
             if (savedTheme === 'light' || savedTheme === 'dark') document.documentElement.setAttribute('data-theme', savedTheme);
         } catch (e) { }
     </script>
     <style>
-        /* 令牌照抄 docs/design-system.html（v7），与 App 的 src/index.css 一致：
-           中性面 + 主题橙只用在操作上，深色模式跟随系统或手动切换 */
+        /* Tokens copied from docs/design-system.html (v7), the same as the app's src/index.css:
+           neutral surfaces, with the theme orange only on actions; dark mode follows the system or is switched manually */
         :root {
             --action-bg: #f97316;
             --action-hover: #ea620a;
@@ -115,7 +115,7 @@
         svg.i { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 1.75; stroke-linecap: round; stroke-linejoin: round; flex-shrink: 0; }
         svg.i.sm { width: 14px; height: 14px; }
 
-        /* ---------- 外壳：照 App 的侧栏 + 内容 ---------- */
+        /* ---------- Shell: the app's sidebar + content ---------- */
         .shell { display: grid; grid-template-columns: 208px minmax(0, 1fr); min-height: 100vh; }
         .rail {
             position: sticky; top: 0; align-self: start; height: 100vh; overflow-y: auto;
@@ -148,7 +148,7 @@
         section { padding: 36px 0; border-bottom: 1px solid var(--border); scroll-margin-top: 8px; }
         section:last-child { border-bottom: 0; }
         section > h2, details.fold > summary h2 { font-size: 20px; line-height: 28px; font-weight: 600; }
-        /* 阅读优先级低的节默认折叠，标题一行可点开 */
+        /* Sections of lower reading priority are collapsed by default; click the title line to open them */
         details.fold > summary { display: flex; align-items: baseline; flex-wrap: wrap; gap: 4px 12px; cursor: pointer; list-style: none; }
         details.fold > summary::-webkit-details-marker { display: none; }
         details.fold > summary::after { content: "展开"; margin-left: auto; font-size: 12px; color: var(--action-text); }
@@ -161,7 +161,7 @@
         h3.sub { font-size: 15px; line-height: 22px; font-weight: 600; margin: 32px 0 12px; }
         h3.sub:first-of-type { margin-top: 24px; }
 
-        /* ---------- 按钮 ---------- */
+        /* ---------- Buttons ---------- */
         .btn {
             display: inline-flex; align-items: center; justify-content: center; gap: 6px; white-space: nowrap;
             height: 32px; padding: 0 14px; border-radius: var(--r-control); border: 1px solid transparent;
@@ -178,7 +178,7 @@
         .btn.copied, .btn.copied:hover { border-color: transparent; background: var(--success-soft); color: var(--success-text); }
         .actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 
-        /* ---------- 分段控件（选中项是浮起的白块） ---------- */
+        /* ---------- Segmented control (the selected item is a raised white block) ---------- */
         .seg { display: inline-flex; align-items: stretch; height: 36px; padding: 3px; gap: 2px; border-radius: 10px; background: var(--bg-subtle); max-width: 100%; overflow-x: auto; }
         .seg button {
             display: inline-flex; align-items: center; justify-content: center; padding: 0 14px; border: 0; border-radius: 7px;
@@ -190,7 +190,7 @@
         .seg.sm { height: 28px; border-radius: 8px; }
         .seg.sm button { padding: 0 10px; border-radius: 5px; font-size: 12px; }
 
-        /* ---------- 通知条 ---------- */
+        /* ---------- Notices ---------- */
         .notice { display: flex; align-items: flex-start; gap: 10px; border-radius: var(--r-panel); padding: 10px 14px; font-size: 13px; line-height: 20px; }
         .notice > svg { margin-top: 2px; }
         .notice .grow { flex: 1; min-width: 0; }
@@ -200,14 +200,14 @@
         .notice.neutral { background: var(--bg-subtle); } .notice.neutral > svg { color: var(--text-2); }
         .notice.warning { background: var(--warning-soft); } .notice.warning > svg { color: var(--warning-text); }
 
-        /* ---------- 卡片 / 徽章 ---------- */
+        /* ---------- Cards / badges ---------- */
         .card { border: 1px solid var(--border); border-radius: var(--r-panel); background: var(--bg-card); padding: 20px; }
         .chip { display: inline-flex; align-items: center; gap: 5px; height: 20px; padding: 0 8px; border-radius: 9999px; font-size: 11px; line-height: 16px; font-weight: 500; white-space: nowrap; }
         .chip.app { border: 1px solid var(--border-strong); color: var(--text-2); }
         .chip.app .d { width: 6px; height: 6px; border-radius: 50%; background: var(--dot, var(--text-3)); }
         .chip.action { background: var(--action-soft); color: var(--action-text); }
 
-        /* ---------- 表单 ---------- */
+        /* ---------- Forms ---------- */
         .fsec { padding: 20px 0; border-top: 1px solid var(--border); }
         .fsec:first-child { padding-top: 0; border-top: 0; }
         .fsec > h4 { font-size: 13px; font-weight: 600; margin-bottom: 4px; }
@@ -240,7 +240,7 @@
         .subpanel > .hint:first-child { margin-bottom: 12px; }
         .form-foot { padding-top: 20px; border-top: 1px solid var(--border); }
 
-        /* 生成结果 */
+        /* Generated result */
         .result { margin-top: 16px; padding: 14px; border-radius: var(--r-panel); background: var(--bg-sidebar); border: 1px solid var(--border); }
         .result > .label { font-size: 12px; font-weight: 500; color: var(--text-2); margin-bottom: 8px; }
         .linkbox {
@@ -249,14 +249,14 @@
             max-height: 180px; overflow-y: auto; white-space: pre-wrap;
         }
 
-        /* ---------- 代码块 ---------- */
+        /* ---------- Code blocks ---------- */
         .code { margin: 14px 0 0; border: 1px solid var(--border); border-radius: 8px; background: var(--bg-sidebar); overflow: hidden; }
         .code figcaption { padding: 6px 12px; font-size: 11px; line-height: 16px; color: var(--text-3); border-bottom: 1px solid var(--border); }
         .code pre { margin: 0; padding: 12px; font: 12px/18px var(--font-mono); color: var(--text-1); white-space: pre-wrap; word-break: break-word; }
         .code pre + figcaption { border-top: 1px solid var(--border); }
         .code .foot { padding: 8px 12px; font-size: 12px; line-height: 18px; color: var(--text-2); border-top: 1px solid var(--border); }
 
-        /* ---------- 示例卡片 ---------- */
+        /* ---------- Example cards ---------- */
         .ex-list { display: flex; flex-direction: column; gap: 12px; }
         .ex { border: 1px solid var(--border); border-radius: var(--r-panel); background: var(--bg-card); padding: 16px 18px 18px; transition: border-color var(--dur), box-shadow var(--dur); }
         .ex:hover { border-color: var(--border-strong); box-shadow: var(--shadow-sm); }
@@ -273,7 +273,7 @@
         .rules li + li { margin-top: 6px; }
         .rules strong { color: var(--text-1); font-weight: 600; }
 
-        /* ---------- 解析结果 ---------- */
+        /* ---------- Parse result ---------- */
         .pgroup { margin-top: 16px; }
         .pgroup > h4 { font-size: 12px; font-weight: 600; color: var(--text-2); margin-bottom: 8px; }
         .kv { display: grid; grid-template-columns: 150px minmax(0, 1fr); margin: 0; border: 1px solid var(--border); border-radius: 8px; overflow: hidden; background: var(--bg-card); }
@@ -301,7 +301,7 @@
         .faq dt { font-weight: 600; }
         .faq dd { margin: 0; color: var(--text-2); line-height: 21px; }
 
-        /* Toast（照 App 的 sonner 样式） */
+        /* Toast (same style as the app's sonner) */
         #toaster { position: fixed; bottom: 18px; left: 50%; translate: -50% 0; z-index: 60; display: flex; flex-direction: column; gap: 8px; width: min(420px, calc(100vw - 32px)); pointer-events: none; }
         .toast { display: flex; align-items: flex-start; gap: 10px; padding: 10px 14px 10px 12px; border: 1px solid var(--border); border-radius: var(--r-panel); background: var(--bg-card); color: var(--text-1); box-shadow: var(--shadow-lg); font-size: 13px; line-height: 20px; animation: tin 200ms cubic-bezier(.4, 0, .2, 1); pointer-events: auto; }
         .toast > svg { margin-top: 2px; color: var(--danger); }
@@ -386,7 +386,7 @@
                 </div>
             </header>
 
-            <!-- 生成器 -->
+            <!-- Generator -->
             <section id="generator">
                 <h2>生成器</h2>
                 <p class="lede">填好表单生成链接。点「在 CC Switch 中打开」可以在本机直接试导入。</p>
@@ -398,7 +398,7 @@
                     <button type="button" data-panel="gen-skill" aria-pressed="false">Skill 仓库</button>
                 </div>
 
-                <!-- 供应商生成器 -->
+                <!-- Provider generator -->
                 <div class="card gen-panel" id="gen-provider" data-generate="generateLink" style="margin-top: 16px;">
                     <div class="fsec">
                         <h4>基本信息</h4>
@@ -443,7 +443,7 @@
 
                     <div class="fsec">
                         <h4>连接</h4>
-                        <!-- URL 参数模式 -->
+                        <!-- URL parameter mode -->
                         <div id="urlModeFields">
                             <div class="fields">
                                 <div class="field full">
@@ -467,7 +467,7 @@
                             </div>
                         </div>
 
-                        <!-- 配置文件模式 -->
+                        <!-- Config file mode -->
                         <div id="configModeFields" style="display: none;">
                             <div id="generalConfigGroup">
                                 <div class="field">
@@ -477,7 +477,7 @@
                                 </div>
                             </div>
 
-                            <!-- Codex / Grok Build 的 TOML 配置 -->
+                            <!-- TOML config for Codex / Grok Build -->
                             <div id="codexConfigGroup" style="display: none;">
                                 <div id="codexAuthGroup" style="margin-bottom: 14px;">
                                     <div class="field">
@@ -632,7 +632,7 @@
                     </div>
                 </div>
 
-                <!-- MCP 生成器 -->
+                <!-- MCP generator -->
                 <div class="card gen-panel" id="gen-mcp" data-generate="generateMcpLink" style="margin-top: 16px; display: none;">
                     <div class="fsec">
                         <div class="fields">
@@ -669,7 +669,7 @@
                     </div>
                 </div>
 
-                <!-- 提示词生成器 -->
+                <!-- Prompt generator -->
                 <div class="card gen-panel" id="gen-prompt" data-generate="generatePromptLink" style="margin-top: 16px; display: none;">
                     <div class="fsec">
                         <div class="fields">
@@ -724,7 +724,7 @@
                     </div>
                 </div>
 
-                <!-- Skill 生成器 -->
+                <!-- Skill generator -->
                 <div class="card gen-panel" id="gen-skill" data-generate="generateSkillLink" style="margin-top: 16px; display: none;">
                     <div class="fsec">
                         <div class="fields">
@@ -754,7 +754,7 @@
                 </div>
             </section>
 
-            <!-- 解析器 -->
+            <!-- Parser -->
             <section id="parser">
                 <h2>解析器</h2>
                 <p class="lede">贴一条 <code>ccswitch://</code> 链接，查看它会导入什么。会被 CC Switch 拒绝或忽略的参数会标出来。</p>
@@ -807,7 +807,7 @@
                 </details>
             </section>
 
-            <!-- 供应商示例 -->
+            <!-- Provider examples -->
             <section id="ex-provider">
                 <h2>供应商示例</h2>
                 <p class="lede">每条都能直接点开试导入。链接都按规则做过 URL 转义，可以照着改。</p>
@@ -969,7 +969,7 @@ model=example-chat</pre>
                 </div>
             </section>
 
-            <!-- 用量查询脚本示例 -->
+            <!-- Usage query script examples -->
             <section id="ex-usage">
                 <h2>用量查询脚本示例</h2>
                 <p class="lede">让用户导入后，直接在供应商卡片上看到余额。</p>
@@ -1103,7 +1103,7 @@ model=example-chat</pre>
                 </div>
             </section>
 
-            <!-- MCP 示例 -->
+            <!-- MCP examples -->
             <section id="ex-mcp">
                 <details class="fold">
                     <summary><h2>MCP 示例</h2><span class="fold-hint">和 API 服务关系不大，顺带分发配套工具时再看</span></summary>
@@ -1142,7 +1142,7 @@ model=example-chat</pre>
                 </details>
             </section>
 
-            <!-- 提示词示例 -->
+            <!-- Prompt examples -->
             <section id="ex-prompt">
                 <details class="fold">
                     <summary><h2>提示词示例</h2><span class="fold-hint">和 API 服务关系不大，顺带分发配套工具时再看</span></summary>
@@ -1169,7 +1169,7 @@ model=example-chat</pre>
                 </details>
             </section>
 
-            <!-- Skill 示例 -->
+            <!-- Skill examples -->
             <section id="ex-skill">
                 <details class="fold">
                     <summary><h2>Skill 仓库示例</h2><span class="fold-hint">和 API 服务关系不大，顺带分发配套工具时再看</span></summary>
@@ -1195,7 +1195,7 @@ model=example-chat</pre>
                 </details>
             </section>
 
-            <!-- 常见问题 -->
+            <!-- FAQ -->
             <section id="faq">
                 <h2>常见问题</h2>
                 <dl class="faq">
@@ -1219,7 +1219,7 @@ model=example-chat</pre>
     <div id="toaster" aria-live="polite"></div>
 
     <script>
-        // UTF-8 字符串转 Base64
+        // UTF-8 string to Base64
         function utf8_to_b64(str) {
             try {
                 const bytes = new TextEncoder().encode(str);
@@ -1231,7 +1231,7 @@ model=example-chat</pre>
             }
         }
 
-        // Base64 转 UTF-8 字符串
+        // Base64 to UTF-8 string
         function b64_to_utf8(str) {
             try {
                 const binString = atob(str);
@@ -1243,7 +1243,7 @@ model=example-chat</pre>
             }
         }
 
-        // 各应用的默认接口格式和可选的 apiFormat（与 src-tauri/src/deeplink/provider.rs 的 ApiFormat 一致）
+        // Each app's default API format and the apiFormat values it accepts (same as ApiFormat in src-tauri/src/deeplink/provider.rs)
         const API_FORMAT_LABELS = {
             anthropic: 'Anthropic Messages',
             openai_chat: 'OpenAI Chat Completions',
@@ -1261,11 +1261,11 @@ model=example-chat</pre>
             hermes: { default: 'openai_chat', allowed: ['openai_chat', 'openai_responses', 'anthropic'] },
             pi: { default: 'openai_chat', allowed: ALL_FORMATS }
         };
-        // 与 src-tauri/src/deeplink/parser.rs 的 icon 白名单一致，其他写法会被丢掉
+        // Same as the icon allowlist in src-tauri/src/deeplink/parser.rs; anything else is dropped
         const ICON_NAME_PATTERN = /^[a-z0-9._-]{1,64}$/;
 
-        // 与 src-tauri/src/deeplink/icon_fetch.rs 的 parse_icon_url 一致：形状不对的地址在解析时就被丢掉。
-        // 返回问题描述，合格时返回空字符串。下载阶段的检查（公网地址、大小、类型）这里做不了
+        // Same as parse_icon_url in src-tauri/src/deeplink/icon_fetch.rs: malformed addresses are dropped while parsing.
+        // Returns a description of the problem, or an empty string if valid. The download-time checks (public address, size, type) can't be done here
         function iconUrlProblem(raw) {
             if (raw.length > 2048) return '超过 2048 个字符';
             let url;
@@ -1283,7 +1283,7 @@ model=example-chat</pre>
             return '';
         }
 
-        // 用量查询脚本模板（与页面上「用量查询脚本示例」一致）
+        // Usage query script templates (same as the usage query script examples on the page)
         const USAGE_TEMPLATES = {
             generic: "({\n  request: {\n    url: \"{{baseUrl}}/user/balance\",\n    method: \"GET\",\n    headers: {\n      \"Authorization\": \"Bearer {{apiKey}}\"\n    }\n  },\n  extractor: function (response) {\n    if (response.error) {\n      return { isValid: false, invalidMessage: String(response.error.message || response.error) };\n    }\n    return {\n      remaining: Number(response.balance),\n      unit: \"USD\"\n    };\n  }\n})",
             newapi: "({\n  request: {\n    url: \"{{baseUrl}}/api/user/self\",\n    method: \"GET\",\n    headers: {\n      \"Authorization\": \"Bearer {{accessToken}}\",\n      \"New-Api-User\": \"{{userId}}\"\n    }\n  },\n  extractor: function (response) {\n    if (response.success && response.data) {\n      return {\n        planName: response.data.group,\n        remaining: response.data.quota / 500000,\n        used: response.data.used_quota / 500000,\n        unit: \"USD\"\n      };\n    }\n    return { isValid: false, invalidMessage: String(response.message || \"查询失败\") };\n  }\n})",
@@ -1302,7 +1302,7 @@ model=example-chat</pre>
         const ADDITIVE_APPS = ['opencode', 'openclaw', 'hermes', 'pi'];
         const ROUTED_APPS = ['claude', 'codex', 'grokbuild'];
 
-        // 累加式应用读配置时会展开的写法：链接里带了会被 CC Switch 拒绝，这里提前提示
+        // Syntax that coexist-mode apps expand when reading their config: CC Switch rejects links containing it, so warn here first
         function findExpansionSyntax(app, values) {
             for (const [field, value] of Object.entries(values)) {
                 if (!value) continue;
@@ -1317,7 +1317,7 @@ model=example-chat</pre>
             return null;
         }
 
-        // 解析器把链接内容插进页面前先转义
+        // The parser escapes link content before inserting it into the page
         function esc(value) {
             return String(value ?? '')
                 .replace(/&/g, '&amp;')
@@ -1327,7 +1327,7 @@ model=example-chat</pre>
                 .replace(/'/g, '&#39;');
         }
 
-        // 切换导入模式
+        // Switch the import mode
         function toggleImportMode() {
             const mode = document.getElementById('importMode').value;
             const urlFields = document.getElementById('urlModeFields');
@@ -1339,12 +1339,12 @@ model=example-chat</pre>
             } else {
                 urlFields.style.display = 'none';
                 configFields.style.display = 'block';
-                // 按当前应用切换 JSON / TOML 输入组，并填入示例配置
+                // Switch the JSON / TOML input group for the current app and fill in a sample config
                 updateModelFields();
             }
         }
 
-        // 根据应用类型填充配置模板
+        // Fill in the config template for the app type
         function populateConfigTemplate() {
             const app = document.getElementById('app').value;
             const configTextarea = document.getElementById('configJson');
@@ -1362,7 +1362,7 @@ model=example-chat</pre>
 }`;
                 configTextarea.value = template;
             } else if (app === 'codex') {
-                // Codex 分开填充
+                // Codex is filled in separately
                 codexAuthTextarea.value = `{
   "auth": {
     "OPENAI_API_KEY": "sk-your-api-key-here"
@@ -1393,7 +1393,7 @@ api_backend = "responses"`;
 }`;
                 configTextarea.value = template;
             } else {
-                // OpenCode / OpenClaw / Hermes / Pi：config 只取地址和 Key
+                // OpenCode / OpenClaw / Hermes / Pi: only the address and key are taken from config
                 template = `{
   "baseUrl": "https://api.example.com/v1",
   "apiKey": "sk-your-api-key-here"
@@ -1402,7 +1402,7 @@ api_backend = "responses"`;
             }
         }
 
-        // 更新模型字段显示
+        // Update which model fields are shown
         function updateModelFields() {
             const app = document.getElementById('app').value;
             const claudeFields = document.getElementById('claudeFields');
@@ -1410,14 +1410,14 @@ api_backend = "responses"`;
             const codexConfigGroup = document.getElementById('codexConfigGroup');
             const mode = document.getElementById('importMode').value;
 
-            // Claude 字段显示控制
+            // Show or hide the Claude fields
             if (app === 'claude') {
                 claudeFields.style.display = 'block';
             } else {
                 claudeFields.style.display = 'none';
             }
 
-            // 接口格式：只列这个应用支持的
+            // API format: list only the ones this app supports
             const formats = APP_FORMATS[app];
             const formatSelect = document.getElementById('apiFormat');
             const previous = formatSelect.value;
@@ -1432,7 +1432,7 @@ api_backend = "responses"`;
             }
             document.getElementById('apiFormatHint').textContent = formatHint;
 
-            // 模型字段说明
+            // Model field hints
             const modelHints = {
                 claude: '原版 Claude 模型留空；非原生模型写上，并填下面的三档',
                 codex: '不写时用 gpt-5-codex',
@@ -1446,7 +1446,7 @@ api_backend = "responses"`;
             document.getElementById('modelLabel').textContent = app === 'pi' ? '默认模型 *' : '默认模型（可选）';
             document.getElementById('modelHint').textContent = modelHints[app];
 
-            // 配置文件输入框控制
+            // Config file input visibility
             if (mode === 'config') {
                 if (app === 'codex' || app === 'grokbuild') {
                     generalConfigGroup.style.display = 'none';
@@ -1470,13 +1470,13 @@ api_backend = "responses"`;
             const app = document.getElementById('app').value;
             const name = document.getElementById('name').value.trim();
 
-            // 验证必填字段（只有名称是必填的）
+            // Validate required fields (only the name is required)
             if (!name) {
                 notify('请填写供应商名称');
                 return;
             }
 
-            // 构建基础参数
+            // Build the base parameters
             const params = new URLSearchParams({
                 resource: 'provider',
                 app: app,
@@ -1484,7 +1484,7 @@ api_backend = "responses"`;
             });
 
             if (mode === 'url') {
-                // URL 参数模式
+                // URL parameter mode
                 const homepage = document.getElementById('homepage').value.trim();
                 const endpoint = document.getElementById('endpoint').value.trim();
                 const apiKey = document.getElementById('apiKey').value.trim();
@@ -1492,18 +1492,18 @@ api_backend = "responses"`;
                 const enabled = document.getElementById('enabled').value;
                 const notes = document.getElementById('notes').value.trim();
 
-                // Claude 专用字段
+                // Claude-only fields
                 const haikuModel = document.getElementById('haikuModel').value.trim();
                 const sonnetModel = document.getElementById('sonnetModel').value.trim();
                 const opusModel = document.getElementById('opusModel').value.trim();
 
-                // URL 模式下，至少需要 endpoint 和 apiKey
+                // URL mode needs at least endpoint and apiKey
                 if (!endpoint || !apiKey) {
                     notify('用 URL 参数填写时，API 地址和 API Key 必填');
                     return;
                 }
 
-                // 验证 URL 格式
+                // Validate the URL format
                 if (homepage) {
                     try {
                         new URL(homepage);
@@ -1520,10 +1520,10 @@ api_backend = "responses"`;
                     return;
                 }
 
-                // 添加参数
+                // Add the parameters
                 if (homepage) params.append('homepage', homepage);
 
-                // 合并主端点和备用端点
+                // Combine the main and extra endpoints
                 const extraEndpoints = document.getElementById('extraEndpoints').value.trim();
                 let fullEndpoint = endpoint;
                 if (extraEndpoints) {
@@ -1539,18 +1539,18 @@ api_backend = "responses"`;
                 if (enabled) params.append('enabled', enabled);
                 if (notes) params.append('notes', notes);
 
-                // 添加 Claude 专用模型字段
+                // Add the Claude-only model fields
                 if (app === 'claude') {
                     if (haikuModel) params.append('haikuModel', haikuModel);
                     if (sonnetModel) params.append('sonnetModel', sonnetModel);
                     if (opusModel) params.append('opusModel', opusModel);
                 }
             } else {
-                // 配置文件模式
+                // Config file mode
                 let configJson = '';
 
                 if (app === 'codex') {
-                    // Codex 特殊处理：合并 Auth JSON 和 Config TOML
+                    // Special case for Codex: combine the auth JSON and the config TOML
                     const authJson = document.getElementById('codexAuthJson').value.trim();
                     const configToml = document.getElementById('codexConfigToml').value.trim();
 
@@ -1565,7 +1565,7 @@ api_backend = "responses"`;
 
                     try {
                         const authObj = JSON.parse(authJson);
-                        // 构造最终对象
+                        // Build the final object
                         const finalObj = {
                             ...authObj,
                             config: configToml
@@ -1576,7 +1576,7 @@ api_backend = "responses"`;
                         return;
                     }
                 } else if (app === 'grokbuild') {
-                    // Grok Build：{"config": "<config.toml 原文>"}
+                    // Grok Build: {"config": "<raw config.toml>"}
                     const configToml = document.getElementById('codexConfigToml').value.trim();
                     if (!configToml) {
                         notify('请填写 Grok Build 配置文件 (TOML)');
@@ -1584,13 +1584,13 @@ api_backend = "responses"`;
                     }
                     configJson = JSON.stringify({ config: configToml });
                 } else {
-                    // 其他应用使用通用 JSON 输入框
+                    // Other apps use the generic JSON input
                     configJson = document.getElementById('configJson').value.trim();
                     if (!configJson) {
                         notify('配置文件模式下，请填写配置文件内容');
                         return;
                     }
-                    // 验证 JSON 格式
+                    // Validate the JSON format
                     try {
                         JSON.parse(configJson);
                     } catch (e) {
@@ -1605,17 +1605,17 @@ api_backend = "responses"`;
                 const enabled = document.getElementById('enabled').value;
                 const notes = document.getElementById('notes').value.trim();
 
-                // Claude 专用字段
+                // Claude-only fields
                 const haikuModel = document.getElementById('haikuModel').value.trim();
                 const sonnetModel = document.getElementById('sonnetModel').value.trim();
                 const opusModel = document.getElementById('opusModel').value.trim();
 
-                // Base64 编码配置文件
+                // Base64-encode the config file
                 const configB64 = utf8_to_b64(configJson);
                 params.append('config', configB64);
                 params.append('configFormat', 'json');
 
-                // 添加覆盖参数
+                // Add the override parameters
                 if (overrideApiKey) params.append('apiKey', overrideApiKey);
                 if (overrideEndpoint) {
                     try {
@@ -1631,7 +1631,7 @@ api_backend = "responses"`;
                 if (enabled) params.append('enabled', enabled);
                 if (notes) params.append('notes', notes);
 
-                // 添加 Claude 专用模型字段
+                // Add the Claude-only model fields
                 if (app === 'claude') {
                     if (haikuModel) params.append('haikuModel', haikuModel);
                     if (sonnetModel) params.append('sonnetModel', sonnetModel);
@@ -1639,7 +1639,7 @@ api_backend = "responses"`;
                 }
             }
 
-            // 图标：两种填写方式共用
+            // Icon: shared by both ways of filling in the form
             const icon = document.getElementById('icon').value.trim();
             const iconUrl = document.getElementById('iconUrl').value.trim();
             if (icon) {
@@ -1658,17 +1658,17 @@ api_backend = "responses"`;
                 params.append('iconUrl', iconUrl);
             }
 
-            // 接口格式
+            // API format
             const apiFormat = document.getElementById('apiFormat').value;
             if (apiFormat) params.append('apiFormat', apiFormat);
 
-            // Pi 的供应商节点必须带模型
+            // A Pi provider node must include a model
             if (app === 'pi' && !params.get('model')) {
                 notify('Pi 供应商必须填写默认模型');
                 return;
             }
 
-            // 累加式应用：拒绝客户端会展开的写法（命令、环境变量、本机文件）
+            // Coexist-mode apps: reject syntax the client would expand (commands, environment variables, local files)
             if (ADDITIVE_APPS.includes(app)) {
                 const values = {
                     '供应商名称': name,
@@ -1681,7 +1681,7 @@ api_backend = "responses"`;
                         const cfg = JSON.parse(document.getElementById('configJson').value);
                         values['配置文件里的地址'] = cfg.baseUrl || cfg.base_url || (cfg.options && cfg.options.baseURL);
                         if (!values['API Key']) values['API Key'] = cfg.apiKey || cfg.api_key;
-                    } catch (e) { /* 上面已校验过 JSON */ }
+                    } catch (e) { /* The JSON was already validated above */ }
                 }
                 const field = findExpansionSyntax(app, values);
                 if (field) {
@@ -1690,7 +1690,7 @@ api_backend = "responses"`;
                 }
             }
 
-            // 添加用量查询参数 (v3.9+)
+            // Add the usage query parameters (v3.9+)
             const usageEnabled = document.getElementById('usageEnabled').value;
             const usageBaseUrl = document.getElementById('usageBaseUrl').value.trim();
             const usageApiKey = document.getElementById('usageApiKey').value.trim();
@@ -1703,7 +1703,7 @@ api_backend = "responses"`;
             if (usageBaseUrl) params.append('usageBaseUrl', usageBaseUrl);
             if (usageApiKey) params.append('usageApiKey', usageApiKey);
             if (usageScript) {
-                // URL-safe Base64 编码
+                // URL-safe Base64 encoding
                 const scriptB64 = utf8_to_b64(usageScript)
                     .replace(/\+/g, '-')
                     .replace(/\//g, '_')
@@ -1716,12 +1716,12 @@ api_backend = "responses"`;
 
             const deepLink = `ccswitch://v1/import?${params.toString()}`;
 
-            // 显示结果
+            // Show the result
             document.getElementById('linkText').textContent = deepLink;
             document.getElementById('testLink').href = deepLink;
             document.getElementById('result').style.display = 'block';
 
-            // 滚动到结果区域
+            // Scroll to the result
             document.getElementById('result').scrollIntoView({
                 behavior: 'smooth',
                 block: 'nearest'
@@ -1732,7 +1732,7 @@ api_backend = "responses"`;
 
 
 
-        // Base64 编码功能
+        // Base64 encoding
         function encodeToBase64() {
             const input = document.getElementById('encodeInput').value;
 
@@ -1746,7 +1746,7 @@ api_backend = "responses"`;
                 document.getElementById('encodeOutput').textContent = encoded;
                 document.getElementById('encodeResult').style.display = 'block';
 
-                // 滚动到结果
+                // Scroll to the result
                 document.getElementById('encodeResult').scrollIntoView({
                     behavior: 'smooth',
                     block: 'nearest'
@@ -1757,7 +1757,7 @@ api_backend = "responses"`;
             }
         }
 
-        // Base64 解码功能
+        // Base64 decoding
         function decodeFromBase64() {
             const input = document.getElementById('decodeInput').value.trim();
 
@@ -1771,7 +1771,7 @@ api_backend = "responses"`;
                 document.getElementById('decodeOutput').textContent = decoded;
                 document.getElementById('decodeResult').style.display = 'block';
 
-                // 检查是否是 JSON，如果是则显示格式化按钮
+                // Show the format button if the text is JSON
                 try {
                     JSON.parse(decoded);
                     document.getElementById('jsonFormat').style.display = 'block';
@@ -1779,7 +1779,7 @@ api_backend = "responses"`;
                     document.getElementById('jsonFormat').style.display = 'none';
                 }
 
-                // 滚动到结果
+                // Scroll to the result
                 document.getElementById('decodeResult').scrollIntoView({
                     behavior: 'smooth',
                     block: 'nearest'
@@ -1790,7 +1790,7 @@ api_backend = "responses"`;
             }
         }
 
-        // 格式化 JSON
+        // Format the JSON
         function formatJson() {
             try {
                 const text = document.getElementById('decodeOutput').textContent;
@@ -1804,9 +1804,9 @@ api_backend = "responses"`;
 
 
 
-        // ==================== 深链接生成器函数 ====================
+        // ==================== Deep link generator functions ====================
 
-        // 生成 MCP 深链接
+        // Generate an MCP deep link
         function generateMcpLink() {
             const apps = document.getElementById('mcpApps').value.trim();
             const config = document.getElementById('mcpConfig').value.trim();
@@ -1822,25 +1822,25 @@ api_backend = "responses"`;
             }
 
             try {
-                // 验证 JSON 格式
+                // Validate the JSON format
                 const jsonObj = JSON.parse(config);
                 if (!jsonObj.mcpServers) {
                     notify('配置必须包含 mcpServers 字段');
                     return;
                 }
 
-                // Base64 编码配置
+                // Base64-encode the config
                 const configB64 = utf8_to_b64(config);
 
-                // 构建深链接
+                // Build the deep link
                 const url = `ccswitch://v1/import?resource=mcp&apps=${encodeURIComponent(apps)}&config=${encodeURIComponent(configB64)}`;
 
-                // 显示结果
+                // Show the result
                 document.getElementById('mcpUrl').textContent = url;
                 document.getElementById('mcpImportBtn').href = url;
                 document.getElementById('mcpResult').style.display = 'block';
 
-                // 滚动到结果
+                // Scroll to the result
                 document.getElementById('mcpResult').scrollIntoView({
                     behavior: 'smooth',
                     block: 'nearest'
@@ -1850,7 +1850,7 @@ api_backend = "responses"`;
             }
         }
 
-        // 生成 Prompt 深链接
+        // Generate a prompt deep link
         function generatePromptLink() {
             const app = document.getElementById('promptApp').value;
             const name = document.getElementById('promptName').value.trim();
@@ -1868,10 +1868,10 @@ api_backend = "responses"`;
                 return;
             }
 
-            // Base64 编码内容
+            // Base64-encode the content
             const contentB64 = utf8_to_b64(content);
 
-            // 构建深链接
+            // Build the deep link
             let url = `ccswitch://v1/import?resource=prompt&app=${app}&name=${encodeURIComponent(name)}&content=${encodeURIComponent(contentB64)}`;
 
             if (description) {
@@ -1882,19 +1882,19 @@ api_backend = "responses"`;
                 url += '&enabled=true';
             }
 
-            // 显示结果
+            // Show the result
             document.getElementById('promptUrl').textContent = url;
             document.getElementById('promptImportBtn').href = url;
             document.getElementById('promptResult').style.display = 'block';
 
-            // 滚动到结果
+            // Scroll to the result
             document.getElementById('promptResult').scrollIntoView({
                 behavior: 'smooth',
                 block: 'nearest'
             });
         }
 
-        // 生成 Skill 深链接
+        // Generate a skill deep link
         function generateSkillLink() {
             const repo = document.getElementById('skillRepo').value.trim();
             const branch = document.getElementById('skillBranch').value.trim() || 'main';
@@ -1904,21 +1904,21 @@ api_backend = "responses"`;
                 return;
             }
 
-            // 验证仓库格式
+            // Validate the repository format
             if (!repo.includes('/')) {
                 notify('仓库格式应为: owner/repo-name');
                 return;
             }
 
-            // 构建深链接
+            // Build the deep link
             const url = `ccswitch://v1/import?resource=skill&repo=${encodeURIComponent(repo)}&branch=${encodeURIComponent(branch)}`;
 
-            // 显示结果
+            // Show the result
             document.getElementById('skillUrl').textContent = url;
             document.getElementById('skillImportBtn').href = url;
             document.getElementById('skillResult').style.display = 'block';
 
-            // 滚动到结果
+            // Scroll to the result
             document.getElementById('skillResult').scrollIntoView({
                 behavior: 'smooth',
                 block: 'nearest'
@@ -1926,7 +1926,7 @@ api_backend = "responses"`;
         }
 
 
-        // 选中文本（点击 URL 时）
+        // Select the text (when the URL is clicked)
         function selectText(element) {
             const range = document.createRange();
             range.selectNodeContents(element);
@@ -1935,7 +1935,7 @@ api_backend = "responses"`;
             selection.addRange(range);
         }
 
-        // ---------- 提示与复制 ----------
+        // ---------- Toasts and copying ----------
         function notify(message, kind = 'error') {
             const toaster = document.getElementById('toaster');
             const toast = document.createElement('div');
@@ -1964,12 +1964,12 @@ api_backend = "responses"`;
             });
         }
 
-        // 示例卡片上的「复制链接」
+        // The copy link button on example cards
         function copyDeepLink(url, button) {
             copyText(url, button);
         }
 
-        // 深链接解析器
+        // Deep link parser
         function parseDeepLink() {
             const urlInput = document.getElementById('parseUrl').value.trim();
 
@@ -1993,7 +1993,7 @@ api_backend = "responses"`;
                     paramsObj[key] = value;
                 });
 
-                // 一行键值；value 已转义成 HTML
+                // One key-value row; value is already escaped as HTML
                 const row = (key, valueHtml, cls = '') =>
                     `<dt class="${cls}">${esc(key)}</dt><dd class="${cls}">${valueHtml}</dd>`;
                 const group = (title, rows) => rows
@@ -2002,7 +2002,7 @@ api_backend = "responses"`;
                 const mask = (value) => esc(String(value).substring(0, 10)) + '****';
                 const flag = (text, cls = '') => `<span class="flag ${cls}">${esc(text)}</span>`;
 
-                // 基本信息
+                // Basic information
                 const basicInfoHtml = group('基本信息',
                     row('协议版本', esc(version)) +
                     row('路径', esc(path)) +
@@ -2010,7 +2010,7 @@ api_backend = "responses"`;
                     row('应用', esc(paramsObj.app || paramsObj.apps || '-')) +
                     row('名称', `<span class="plain">${esc(paramsObj.name || '-')}</span>`));
 
-                // URL 参数
+                // URL parameters
                 let paramRows = '';
                 const regularParams = ['homepage', 'apiKey', 'apiFormat', 'model', 'icon', 'iconUrl', 'notes', 'enabled', 'description', 'repo', 'branch'];
                 regularParams.forEach(key => {
@@ -2057,7 +2057,7 @@ api_backend = "responses"`;
                     }
                 });
 
-                // endpoint 支持逗号分隔的多个地址，第一个是主地址
+                // endpoint accepts several comma-separated addresses; the first is the main one
                 if (paramsObj.endpoint) {
                     const endpoints = paramsObj.endpoint.split(',').map(e => e.trim()).filter(e => e);
                     if (endpoints.length === 1) {
@@ -2075,11 +2075,11 @@ api_backend = "responses"`;
 
                 const urlParamsHtml = group('URL 参数', paramRows);
 
-                // 配置文件
+                // Config file
                 let configHtml = '';
                 if (paramsObj.config) {
                     try {
-                        // 兼容没转义的 + 被当成空格、URL-safe 写法
+                        // Accept an unescaped + that became a space, and URL-safe spelling
                         let configB64 = paramsObj.config.replace(/ /g, '+').replace(/-/g, '+').replace(/_/g, '/');
                         while (configB64.length % 4) configB64 += '=';
                         const decoded = b64_to_utf8(configB64);
@@ -2116,7 +2116,7 @@ api_backend = "responses"`;
                     }
                 }
 
-                // 提示词内容
+                // Prompt content
                 if (paramsObj.resource === 'prompt' && paramsObj.content) {
                     try {
                         const content = b64_to_utf8(paramsObj.content.replace(/ /g, '+'));
@@ -2126,7 +2126,7 @@ api_backend = "responses"`;
                     }
                 }
 
-                // 用量查询
+                // Usage query
                 let usageHtml = '';
                 if (paramsObj.usageEnabled || paramsObj.usageScript || paramsObj.usageBaseUrl) {
                     let usageState;
@@ -2149,7 +2149,7 @@ api_backend = "responses"`;
                     let scriptHtml = '';
                     if (paramsObj.usageScript) {
                         try {
-                            // URL-safe Base64，补齐 padding
+                            // URL-safe Base64, with padding restored
                             let scriptB64 = paramsObj.usageScript.replace(/-/g, '+').replace(/_/g, '/');
                             while (scriptB64.length % 4) scriptB64 += '=';
                             const scriptContent = b64_to_utf8(scriptB64);
@@ -2172,7 +2172,7 @@ api_backend = "responses"`;
             }
         }
 
-        // ---------- 页面交互 ----------
+        // ---------- Page interaction ----------
         function setTheme(value) {
             if (value === 'system') {
                 document.documentElement.removeAttribute('data-theme');
@@ -2182,7 +2182,7 @@ api_backend = "responses"`;
             document.querySelectorAll('#themeSeg button').forEach(b => {
                 b.setAttribute('aria-pressed', String(b.dataset.themeValue === value));
             });
-            try { localStorage.setItem('ccswitch-deeplink-theme', value); } catch (e) { /* 存不了就只对本次生效 */ }
+            try { localStorage.setItem('ccswitch-deeplink-theme', value); } catch (e) { /* If it can't be saved, it applies to this visit only */ }
         }
 
         function showGenerator(panelId) {
@@ -2204,7 +2204,7 @@ api_backend = "responses"`;
 
         document.addEventListener('DOMContentLoaded', function () {
             let savedTheme = 'system';
-            try { savedTheme = localStorage.getItem('ccswitch-deeplink-theme') || 'system'; } catch (e) { /* 忽略 */ }
+            try { savedTheme = localStorage.getItem('ccswitch-deeplink-theme') || 'system'; } catch (e) { /* Ignore */ }
             setTheme(savedTheme);
             document.querySelectorAll('#themeSeg button').forEach(b => {
                 b.addEventListener('click', () => setTheme(b.dataset.themeValue));
@@ -2216,7 +2216,7 @@ api_backend = "responses"`;
                 b.addEventListener('click', () => setImportMode(b.dataset.mode));
             });
 
-            // 单行输入框里按回车：触发所在面板的生成按钮
+            // Enter in a single-line input triggers the generate button of its panel
             document.querySelectorAll('input').forEach(input => {
                 input.addEventListener('keydown', function (e) {
                     if (e.key !== 'Enter' || e.isComposing) return;
@@ -2227,7 +2227,7 @@ api_backend = "responses"`;
                 });
             });
 
-            // 侧栏高亮当前所在的一节
+            // Highlight the current section in the sidebar
             const links = Array.from(document.querySelectorAll('.rail nav a'));
             const sections = links.map(a => document.querySelector(a.getAttribute('href'))).filter(Boolean);
             const markActive = () => {
@@ -2239,7 +2239,7 @@ api_backend = "responses"`;
                     current = sections[sections.length - 1];
                 }
                 links.forEach(a => a.classList.toggle('on', a.getAttribute('href') === '#' + current.id));
-                // 窄屏下侧栏变成横向导航条，把当前项滚进可见范围
+                // On narrow screens the sidebar becomes a horizontal bar; scroll the current item into view
                 const rail = document.querySelector('.rail');
                 const active = rail.querySelector('nav a.on');
                 if (active && rail.scrollWidth > rail.clientWidth) {
@@ -2247,7 +2247,7 @@ api_backend = "responses"`;
                     rail.scrollTo({ left: Math.max(0, left) });
                 }
             };
-            // 折叠的节：从侧栏或带锚点的地址跳过来时自动展开
+            // Collapsed sections: open automatically when reached from the sidebar or an address with an anchor
             const openFold = (hash) => {
                 const fold = hash && hash.length > 1 && document.querySelector(hash + ' > details.fold');
                 if (fold) fold.open = true;

@@ -14,21 +14,22 @@ import {
 export interface SessionTimelineProps {
   turnKey: string;
   summary: TurnSummary;
-  /** 本轮 steps 总数（只有思考 / 说明、没有工具时用它当步数） */
+  /** Total steps in this turn (used as the step count when there is only thinking / explanation and no tool) */
   stepTotal: number;
   expanded: boolean;
-  /** 折叠态下没列出的失败步骤数（超过 5 条时） */
+  /** Number of failed steps not listed in the collapsed state (when more than 5) */
   hiddenFailures: number;
-  /** 这一轮没有最终回复（且没中断） */
+  /** This turn has no final reply (and wasn't interrupted) */
   noFinal: boolean;
   onToggle: (turnKey: string, expanded: boolean) => void;
   onCopyTurn: (turnKey: string) => void;
 }
 
 /**
- * 执行过程的折叠摘要行（规则 1）：
- * `执行过程 · 14 步 · 9 个命令 · 改了 2 个文件 · 1 个失败 · ⏱ 2m14s`，为 0 的项不写。
- * 受控 expanded；失败步骤由行模型在下面逐条常显。
+ * Collapsed summary row of the execution process (rule 1): `执行过程 · 14 步 · 9 个命令
+ * · 改了 2 个文件 · 1 个失败 · ⏱ 2m14s` (execution process · 14 steps · 9 commands ·
+ * changed 2 files · 1 failed), omitting items that are 0. Controlled expanded;
+ * failed steps are always shown one by one below by the row model.
  */
 export const SessionTimeline = memo(function SessionTimeline({
   turnKey,

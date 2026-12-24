@@ -1,20 +1,24 @@
-//! Codex 远程压缩（Responses compaction V2）与第三方模型之间的桥接。
+//! Bridge between Codex remote compaction (Responses compaction V2) and third-party models.
 //!
-//! Codex 按 provider 名称判断能否远程压缩：名为 "OpenAI" 的 provider 走 V2。Stack 模式下
-//! 官方卡的镜像表就叫 "OpenAI"，于是挂在它下面的每个第三方模型也会收到 V2 压缩请求：
-//! 一个普通的 `/responses` 流式请求，input 末尾是 `{"type":"compaction_trigger"}`。
-//! codex-rs 的 `collect_compaction_output` 要求返回里**恰好一个**
-//! `{"type":"compaction","encrypted_content":...}` 条目，否则直接 Fatal。
+//! Codex decides by provider name whether it can compact remotely: a provider named "OpenAI" uses
+//! V2. In Stack mode the mirror table of the official card is named "OpenAI", so every third-party
+//! model hung under it also receives V2 compaction requests: an ordinary `/responses` streaming
+//! request whose input ends with `{"type":"compaction_trigger"}`. `collect_compaction_output` in
+//! codex-rs requires the response to contain **exactly one**
+//! `{"type":"compaction","encrypted_content":...}` item, otherwise it is Fatal right away.
 //!
-//! 第三方模型产不出 OpenAI 的密文，所以这里把它当普通摘要模型用：禁止发起新的工具调用
-//! （工具定义保留，历史里的调用条目还引用着它们）、在末尾追加
-//! Codex 自己的压缩提示词，再把摘要正文包成 `ccswitch-compaction-v1:` + base64 放进
-//! `encrypted_content`。以后 Codex 在历史里回放这个条目时：
-//! - 发往 Chat / Anthropic 转换：解回摘要正文，作为用户消息；解不开的（别家的密文）
-//!   转换后的格式装不下，换成一句说明，不再静默丢弃。
-//! - 发往原生 Responses（官方和第三方）：MultiClaude 包装的摘要转成用户消息；别的密文看不出
-//!   来源（可能正是这家自己签发的），原样发出，上游明确拒绝后再由 `opaque_state_rectifier`
-//!   换掉。
+//! Third-party models cannot produce OpenAI's ciphertext, so here they are used as ordinary
+//! summarization models: new tool calls are forbidden (the tool definitions are kept, as the call
+//! items in the history still reference them), Codex's own compaction prompt is appended at the
+//! end, and the summary text is then wrapped as `ccswitch-compaction-v1:` + base64 and placed in
+//! `encrypted_content`. Later, when Codex replays this item in the history:
+//! - Sent to Chat / Anthropic conversion: decoded back to the summary text and sent as a user
+//!   message; one that cannot be decoded (someone else's ciphertext) does not fit in the converted
+//!   format, so it is replaced with a one-line note instead of being silently dropped.
+//! - Sent to native Responses (official and third-party): summaries wrapped by MultiClaude are
+//!   turned into user messages; the origin of other ciphertext cannot be told (it may well have
+//!   been issued by this very provider), so it is sent as is, and `opaque_state_rectifier`
+//!   replaces it after the upstream explicitly rejects it.
 
 use crate::proxy::sse::{append_utf8_safe, strip_sse_field, take_sse_block};
 use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine as _};
@@ -24,10 +28,12 @@ use serde_json::{json, Value};
 
 pub(crate) const CCSWITCH_COMPACTION_PREFIX: &str = "ccswitch-compaction-v1:";
 
-/// MultiClaude 自己包装进 `encrypted_content` 的内容都以它开头，官方后端一律解不开。
+/// Everything MultiClaude itself wraps into `encrypted_content` starts with this, and the official
+/// backend can never decrypt it.
 const CCSWITCH_ENVELOPE_PREFIX: &str = "ccswitch-";
 
-/// 与 codex-rs `prompts/templates/compact/prompt.md` 一致（Codex 本地压缩用的提示词）。
+/// Matches codex-rs `prompts/templates/compact/prompt.md` (the prompt Codex uses for local
+/// compaction).
 pub(crate) const COMPACT_PROMPT: &str = "You are performing a CONTEXT CHECKPOINT COMPACTION. Create a handoff summary for another LLM that will resume the task.
 
 Include:
@@ -39,15 +45,17 @@ Include:
 Be concise, structured, and focused on helping the next LLM seamlessly continue the work.
 ";
 
-/// 与 codex-rs `prompts/templates/compact/summary_prefix.md` 一致；Codex 本地压缩把摘要
-/// 写成 `{SUMMARY_PREFIX}\n{summary}` 的用户消息，这里保持同一形态。
+/// Matches codex-rs `prompts/templates/compact/summary_prefix.md`; Codex local compaction writes
+/// the summary as a `{SUMMARY_PREFIX}\n{summary}` user message, and the same shape is kept here.
 pub(crate) const SUMMARY_PREFIX: &str = "Another language model started to solve this problem and produced a summary of its thinking process. You also have access to the state of the tools that were used by that language model. Use this to build on the work that has already been done and avoid duplicating work. Here is the summary produced by the other language model, use the information in this summary to assist with your own analysis:";
 
-/// 历史里的压缩条目是别家的密文、当前模型读不了时，用这句话占位。
+/// Placeholder sentence used when a compaction item in the history is someone else's ciphertext
+/// that the current model cannot read.
 pub(crate) const OPAQUE_COMPACTION_NOTE: &str =
     "[earlier conversation was compacted; the summary is stored in a format this model cannot read]";
 
-/// Codex 在历史里回放的压缩条目类型（`compaction_summary` 是 `compaction` 的别名）。
+/// Types of compaction items that Codex replays in the history (`compaction_summary` is an alias
+/// of `compaction`).
 pub(crate) fn is_compaction_item(item: &Value) -> bool {
     matches!(
         item.get("type").and_then(Value::as_str),
@@ -59,7 +67,7 @@ pub(crate) fn is_compaction_trigger(item: &Value) -> bool {
     item.get("type").and_then(Value::as_str) == Some("compaction_trigger")
 }
 
-/// 这个 Responses 请求是不是一次 V2 压缩。
+/// Whether this Responses request is a V2 compaction.
 pub(crate) fn is_compaction_request(body: &Value) -> bool {
     body.get("input")
         .and_then(Value::as_array)
@@ -73,7 +81,8 @@ pub(crate) fn encode_compaction_summary(summary: &str) -> String {
     )
 }
 
-/// 解开 MultiClaude 包装的摘要；别家密文或损坏的内容返回 None。
+/// Decode a summary wrapped by MultiClaude; returns None for someone else's ciphertext or
+/// corrupted content.
 pub(crate) fn decode_compaction_summary(encrypted_content: &str) -> Option<String> {
     let encoded = encrypted_content.strip_prefix(CCSWITCH_COMPACTION_PREFIX)?;
     let bytes = URL_SAFE_NO_PAD.decode(encoded).ok()?;
@@ -90,7 +99,8 @@ fn compaction_encrypted_content(item: &Value) -> Option<&str> {
         .filter(|value| !value.is_empty())
 }
 
-/// MultiClaude 自己包装的压缩条目，解回摘要正文；别的条目返回 None。
+/// For a compaction item wrapped by MultiClaude, decode it back to the summary text; returns None
+/// for other items.
 fn own_compaction_summary(item: &Value) -> Option<String> {
     if !is_compaction_item(item) {
         return None;
@@ -98,7 +108,8 @@ fn own_compaction_summary(item: &Value) -> Option<String> {
     compaction_encrypted_content(item).and_then(decode_compaction_summary)
 }
 
-/// 看不出来源的压缩条目：别家签发的密文，或没有载荷的标记。
+/// A compaction item of unknown origin: ciphertext issued by someone else, or a marker with no
+/// payload.
 pub(crate) fn is_unrecognized_compaction_item(item: &Value) -> bool {
     is_compaction_item(item) && own_compaction_summary(item).is_none()
 }
@@ -107,7 +118,8 @@ fn own_compaction_message(summary: &str) -> Value {
     user_message_item(&format!("{SUMMARY_PREFIX}\n{summary}"))
 }
 
-/// 压缩条目回放给第三方模型时的文字。没有载荷的 `context_compaction` 只是个标记，返回 None。
+/// The text of a compaction item when it is replayed to a third-party model. A
+/// `context_compaction` without payload is only a marker; returns None.
 pub(crate) fn compaction_item_replay_text(item: &Value) -> Option<String> {
     let encrypted_content = compaction_encrypted_content(item)?;
     Some(match decode_compaction_summary(encrypted_content) {
@@ -124,12 +136,12 @@ pub(crate) fn user_message_item(text: &str) -> Value {
     })
 }
 
-/// 压缩请求里 `compaction_trigger` 所在位置换成的那条用户消息。
+/// The user message that takes the place of `compaction_trigger` in a compaction request.
 pub(crate) fn compaction_prompt_item() -> Value {
     user_message_item(COMPACT_PROMPT)
 }
 
-/// 压缩回合要交回 Codex 的唯一一个 compaction 条目。
+/// The single compaction item that a compaction turn must hand back to Codex.
 pub(crate) fn compaction_output_item(summary: &str) -> Value {
     json!({
         "type": "compaction",
@@ -138,7 +150,8 @@ pub(crate) fn compaction_output_item(summary: &str) -> Value {
     })
 }
 
-/// 从本回合的输出条目里取摘要正文：所有 assistant message 的文字按顺序拼起来。
+/// Take the summary text from the output items of this turn: the text of all assistant messages
+/// concatenated in order.
 pub(crate) fn summary_from_output_items<'a>(items: impl IntoIterator<Item = &'a Value>) -> String {
     let mut parts: Vec<&str> = Vec::new();
     for item in items {
@@ -165,12 +178,16 @@ pub(crate) fn summary_from_output_items<'a>(items: impl IntoIterator<Item = &'a 
     parts.join("\n\n")
 }
 
-/// 转换来的压缩回合（Chat 的 `finish_reason`、Anthropic 的 `stop_reason`）能不能交回
-/// 压缩条目：返回 None 表示摘要写完了，否则是 `response.incomplete` 要带的原因。
+/// Whether a converted compaction turn (Chat `finish_reason`, Anthropic `stop_reason`) may hand
+/// back a compaction item: returns None if the summary was written completely, otherwise the
+/// reason that `response.incomplete` should carry.
 ///
-/// 普通回合把内容过滤等非正常结束当作完成，至多少一段回答；压缩回合一旦算完成，Codex
-/// 就拿这段摘要覆盖整段历史，所以只认正常停下的几种写法，其余一律报未完成（Codex 会重试）。
-/// 没有结束原因时按完成处理，和普通回合一致（流提前断开由各自的流处理合成截断）。
+/// Ordinary turns treat abnormal endings such as content filtering as completed, at the cost of at
+/// most a missing part of one answer; once a compaction turn counts as completed, Codex overwrites
+/// the whole history with that summary, so only the few forms of normal stopping are accepted and
+/// everything else is reported as incomplete (Codex will retry). When there is no finish reason it
+/// is treated as completed, consistent with ordinary turns (early stream disconnects are
+/// synthesized as truncation by each stream handler).
 pub(crate) fn compaction_incomplete_reason(finish_reason: Option<&str>) -> Option<String> {
     let reason = finish_reason.map(str::trim).filter(|r| !r.is_empty())?;
     match reason.to_ascii_lowercase().as_str() {
@@ -178,18 +195,22 @@ pub(crate) fn compaction_incomplete_reason(finish_reason: Option<&str>) -> Optio
         "length" | "max_tokens" | "model_context_window_exceeded" => {
             Some("max_output_tokens".to_string())
         }
-        // OpenAI 的 content_filter、智谱的 sensitive、Anthropic 的 refusal。
+        // OpenAI's content_filter, Zhipu's sensitive, Anthropic's refusal.
         "content_filter" | "sensitive" | "refusal" => Some("content_filter".to_string()),
         _ => Some(reason.to_string()),
     }
 }
 
-/// 原生 Responses 格式的第三方上游：压缩触发是 Codex 私有协议，普通 Responses 网关收到
-/// 只会回一条普通消息（Codex 照样 Fatal），这里改成和 Chat / Anthropic 转换一样的摘要回合；
-/// MultiClaude 包装的压缩摘要谁都解不开，转成用户消息。
+/// Third-party upstreams in the native Responses format: the compaction trigger is a Codex private
+/// protocol, and an ordinary Responses gateway receiving it would only reply with an ordinary
+/// message (Codex is Fatal all the same), so here it is turned into the same summarization turn as
+/// in the Chat / Anthropic conversion; compaction summaries wrapped by MultiClaude cannot be
+/// decrypted by anyone and are turned into user messages.
 ///
-/// 别的压缩条目看不出来源，可能正是这家自己签发、能正常解开的，原样发出；上游明确拒绝后
-/// 由 `opaque_state_rectifier` 换成文字重试。请求里没有前两类条目时一个字节都不动。
+/// The origin of other compaction items cannot be told; they may well have been issued by this
+/// very provider and be decryptable normally, so they are sent as is; after the upstream
+/// explicitly rejects them, `opaque_state_rectifier` replaces them with text and retries. When the
+/// request contains neither of the first two kinds of items, not a single byte is changed.
 pub(crate) fn prepare_native_third_party_request(body: &mut Value) -> bool {
     let Some(items) = body.get("input").and_then(Value::as_array) else {
         return false;
@@ -223,10 +244,12 @@ pub(crate) fn prepare_native_third_party_request(body: &mut Value) -> bool {
     true
 }
 
-/// 压缩回合只要一段摘要：强制 `tool_choice: "none"` 不发起新的工具调用，并去掉结构化输出，
-/// 保持和 Codex 本地压缩请求一致的"只要文字"形态（codex-rs `compact.rs` 的 Prompt 不带 tools）。
-/// 工具定义保留：历史里回放的 `web_search_call`、`function_call` 等条目引用这些定义，
-/// 部分上游对"有调用历史、无工具定义"的请求直接拒绝（#7976）。
+/// A compaction turn only wants a summary: force `tool_choice: "none"` so no new tool calls are
+/// made, and remove structured output, keeping the same "text only" shape as Codex's local
+/// compaction request (the Prompt in codex-rs `compact.rs` carries no tools). The tool definitions
+/// are kept: items such as `web_search_call` and `function_call` replayed in the history reference
+/// these definitions, and some upstreams reject outright a request that has "call history but no
+/// tool definitions" (#7976).
 fn shape_summary_turn_request(body: &mut Value) {
     let Some(obj) = body.as_object_mut() else {
         return;
@@ -250,7 +273,8 @@ fn shape_summary_turn_request(body: &mut Value) {
     }
 }
 
-/// codex-rs `ResponseItem::id_prefix` 与 OpenAI 实测校验一致的类型 → id 前缀。
+/// The type → id prefix mapping in codex-rs `ResponseItem::id_prefix` that was verified to match
+/// OpenAI's validation.
 fn expected_item_id_prefix(item_type: &str) -> Option<&'static str> {
     Some(match item_type {
         "message" => "msg_",
@@ -264,8 +288,9 @@ fn expected_item_id_prefix(item_type: &str) -> Option<&'static str> {
     })
 }
 
-/// id 前缀和条目类型对不上（转换器产出的、别家签发的）就去掉 id，返回是否去掉了。
-/// id 在输入里可省略，调用和结果靠 `call_id` 对应。
+/// If the id prefix does not match the item type (produced by a converter, or issued by someone
+/// else), remove the id; returns whether it was removed. The id can be omitted in input, as calls
+/// and results are matched by `call_id`.
 pub(crate) fn strip_mismatched_item_id(item: &mut Value, item_type: &str) -> bool {
     let Some(prefix) = expected_item_id_prefix(item_type) else {
         return false;
@@ -279,15 +304,20 @@ pub(crate) fn strip_mismatched_item_id(item: &mut Value, item_type: &str) -> boo
             .is_some_and(|obj| obj.remove("id").is_some())
 }
 
-/// 发往官方（ChatGPT 登录直通）前，清理同一线程里第三方回合留下、官方一定会拒的东西：
-/// - MultiClaude 包装的压缩摘要：转成用户消息（官方验不了这段"密文"）；
-/// - 推理条目带着 MultiClaude 包装的内容（Anthropic thinking 签名），或根本没有
-///   encrypted_content（Chat 转换产出的）：`store:false` 下官方只能靠密文还原推理，
-///   这类条目要么验签失败、要么按 id 查无此条目（404），整条去掉；
-/// - id 前缀和条目类型对不上（转换器产出的 `resp_…_msg` 等）：去掉 id。
+/// Before sending to official (ChatGPT login passthrough), clean up what third-party turns in the
+/// same thread left behind that official is certain to reject:
+/// - Compaction summaries wrapped by MultiClaude: turned into user messages (official cannot
+///   verify this "ciphertext");
+/// - Reasoning items carrying content wrapped by MultiClaude (Anthropic thinking signatures), or
+///   having no encrypted_content at all (produced by Chat conversion): under `store:false`
+///   official can only restore reasoning from the ciphertext, so such items either fail signature
+///   verification or are not found by id (404); the whole item is removed;
+/// - Id prefixes that do not match the item type (`resp_…_msg` etc. produced by converters):
+///   remove the id.
 ///
-/// 纯官方的线程里这些情况都不会出现，请求一个字节都不变（prompt cache 前缀不受影响）；
-/// 同一段混合历史每轮清理结果相同，缓存前缀也稳定。
+/// None of these occur in a purely official thread, and the request is unchanged to the byte (the
+/// prompt cache prefix is unaffected); the same stretch of mixed history is cleaned up identically
+/// every turn, so the cache prefix is stable as well.
 pub(crate) fn scrub_ccswitch_state_for_official(body: &mut Value) -> bool {
     let stored = body.get("store").and_then(Value::as_bool) == Some(true);
     let Some(items) = body.get_mut("input").and_then(Value::as_array_mut) else {
@@ -328,9 +358,10 @@ pub(crate) fn scrub_ccswitch_state_for_official(body: &mut Value) -> bool {
     changed
 }
 
-/// 原生 Responses 第三方上游的压缩回合：上游只回了普通消息，在 `response.completed`
-/// 之前补上唯一一个 compaction 条目。上游截断（incomplete）时如实报 `response.incomplete`，
-/// Codex 会按可重试错误处理，而不是装上半截摘要。
+/// Compaction turn for a native Responses third-party upstream: the upstream only replied with an
+/// ordinary message, so add the single compaction item before `response.completed`. When the
+/// upstream truncates (incomplete), report `response.incomplete` truthfully; Codex treats it as a
+/// retryable error instead of installing half a summary.
 pub(crate) fn create_native_compaction_sse_stream<E>(
     stream: impl Stream<Item = Result<Bytes, E>> + Send + 'static,
 ) -> impl Stream<Item = Result<Bytes, std::io::Error>> + Send
@@ -542,8 +573,9 @@ mod tests {
 
     #[test]
     fn native_request_keeps_unrecognized_compaction_blobs_byte_identical() {
-        // 同一家原生 Responses 上游自己签发的压缩密文：看不出来源，原样发出，
-        // 被拒后再由 opaque_state_rectifier 处理。
+        // Compaction ciphertext issued by this same native Responses upstream: its origin cannot
+        // be told, so it is sent as is, and opaque_state_rectifier handles it after it is
+        // rejected.
         let mut body = json!({
             "model": "gpt-5.5",
             "input": [
@@ -599,9 +631,11 @@ mod tests {
 
     #[test]
     fn compaction_summary_turn_keeps_tools_referenced_by_search_history() {
-        // #7976：历史里回放的 `web_search_call` 引用 `web_search` 工具定义，摘要回合删掉
-        // 定义会让部分上游直接拒绝整个压缩请求。定义保留，`tool_choice: "none"` 保证摘要
-        // 回合不发起新调用（原请求没有 `tool_choice` 时也要补上）。
+        // #7976: a `web_search_call` replayed in the history references the `web_search` tool
+        // definition, and deleting the definition in the summarization turn makes some upstreams
+        // reject the whole compaction request. The definition is kept, and `tool_choice: "none"`
+        // guarantees that the summarization turn makes no new calls (it must also be added when
+        // the original request had no `tool_choice`).
         let mut body = json!({
             "model": "gpt-6.1-sol",
             "stream": true,
@@ -626,7 +660,8 @@ mod tests {
 
     #[test]
     fn summary_turn_without_tools_drops_stale_tool_fields() {
-        // 没有 tools 的请求保持原行为：不引入 tool_choice，陈旧的调用相关字段清掉。
+        // A request without tools keeps the original behavior: do not introduce tool_choice, and
+        // clear stale call-related fields.
         let mut body = json!({
             "model": "kimi-k3",
             "input": [

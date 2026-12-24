@@ -1,5 +1,5 @@
 /**
- * Codex 预设供应商配置模板
+ * Codex preset provider config templates
  */
 import { ProviderCategory } from "../types";
 import type {
@@ -11,7 +11,7 @@ import type {
 import type { PresetTheme } from "./claudeProviderPresets";
 import type { PresetFamilyFields } from "./presetFamilies";
 
-// MiMo 官方 Codex 目录的系统提示词。
+// System prompt of MiMo's official Codex catalog.
 // https://mimo.mi.com/docs/tokenplan/integration/codex-configuration
 const MIMO_CODEX_BASE_INSTRUCTIONS =
   "You are MiMo, an AI assistant developed by Xiaomi. Today's date: {date} {week}. Your knowledge cutoff date is December 2024.";
@@ -20,41 +20,45 @@ export interface CodexProviderPreset extends PresetFamilyFields {
   name: string;
   nameKey?: string; // i18n key for localized display name
   websiteUrl: string;
-  // 第三方供应商可提供单独的获取 API Key 链接
+  // Third-party providers may supply a separate link for getting an API Key
   apiKeyUrl?: string;
-  auth: Record<string, any>; // 将写入 ~/.codex/auth.json
-  config: string; // 将写入 ~/.codex/config.toml（TOML 字符串）
-  isOfficial?: boolean; // 标识是否为官方预设
-  isPartner?: boolean; // 标识是否为商业合作伙伴
-  primePartner?: boolean; // 旧版的置顶合作伙伴标记；v7 起界面不再读取，新预设不写
-  partnerPromotionKey?: string; // 合作伙伴促销信息的 i18n key
-  category?: ProviderCategory; // 新增：分类
-  isCustomTemplate?: boolean; // 标识是否为自定义模板
-  // 新增：请求地址候选列表（用于地址管理/测速）
+  auth: Record<string, any>; // Will be written to ~/.codex/auth.json
+  config: string; // Will be written to ~/.codex/config.toml (TOML string)
+  isOfficial?: boolean; // Marks whether this is an official preset
+  isPartner?: boolean; // Marks whether this is a commercial partner
+  primePartner?: boolean; // The old version's pinned partner flag; since v7 the UI no longer reads it, and new presets do not set it
+  partnerPromotionKey?: string; // i18n key of the partner promotion message
+  category?: ProviderCategory; // New: category
+  isCustomTemplate?: boolean; // Marks whether this is a custom template
+  // New: list of candidate request addresses (for address management / speed
+  // test)
   endpointCandidates?: string[];
-  // 新增：视觉主题配置
+  // New: visual theme config
   theme?: PresetTheme;
-  // 图标配置
-  icon?: string; // 图标名称
-  iconColor?: string; // 图标颜色
-  // Codex API 格式
+  // Icon config
+  icon?: string; // Icon name
+  iconColor?: string; // Icon color
+  // Codex API format
   apiFormat?: CodexApiFormat;
-  // 仅用于区分托管认证来源；各 OAuth provider 的认证流程彼此独立。
+  // Only used to distinguish managed authentication sources; each OAuth
+  // provider's auth flow is independent of the others.
   providerType?: "codex_oauth" | "xai_oauth" | "github_copilot";
-  // OAuth 预设：隐藏 API Key 输入，保存前要求已登录托管账号
+  // OAuth preset: hides the API Key input and requires a signed-in managed
+  // account before saving
   requiresOAuth?: boolean;
-  // Codex Chat 本地路由模式下的模型目录
+  // Model catalog for Codex Chat local routing mode
   modelCatalog?: CodexCatalogModel[];
   // Codex Responses -> Chat Completions reasoning capability defaults
   codexChatReasoning?: CodexChatReasoning;
   // Session-based prompt-cache routing override for Chat Completions upstreams
   promptCacheRouting?: PromptCacheRoutingMode;
-  // 是否在 UI 中隐藏该预设（预设仍存在，仅不在列表中显示）
+  // Whether to hide this preset in the UI (the preset still exists, it is just
+  // not listed)
   hidden?: boolean;
 }
 
 /**
- * 生成第三方供应商的 auth.json
+ * Generate the auth.json of a third-party provider
  */
 export function generateThirdPartyAuth(apiKey: string): Record<string, any> {
   return {
@@ -63,16 +67,17 @@ export function generateThirdPartyAuth(apiKey: string): Record<string, any> {
 }
 
 /**
- * 生成第三方供应商的 config.toml
+ * Generate the config.toml of a third-party provider
  */
 export function generateThirdPartyConfig(
   providerName: string,
   baseUrl: string,
   modelName = "gpt-5.6-sol",
   options?: {
-    // 托管 OAuth 预设（requiresOAuth 卡）必须传 false：这类卡无静态 key，
-    // requires_openai_auth = true 会被后端 keyless 安全闸拒绝切换
-    // （provider.codex.config.official_auth_fallback）。
+    // Managed OAuth presets (requiresOAuth cards) must pass false: these cards
+    // have no static key, and requires_openai_auth = true would be refused by
+    // the backend keyless safety gate on switching
+    // (provider.codex.config.official_auth_fallback).
     requiresOpenAiAuth?: boolean;
   },
 ): string {
@@ -210,7 +215,9 @@ export const codexProviderPresets: CodexProviderPreset[] = [
     icon: "github",
     iconColor: "#000000",
   },
-  // ===== 赞助商预设：文件顺序与 README 赞助商表对齐（仅维护约定；应用内一律按显示名排序，不置顶）=====
+  // ===== Sponsor presets: file order matches the README sponsor table (a
+  // maintenance convention only; the app always sorts by display name, nothing
+  // is pinned) =====
   {
     name: "Kimi",
     family: "kimi",
@@ -227,35 +234,46 @@ export const codexProviderPresets: CodexProviderPreset[] = [
       "kimi-k3",
     ),
     endpointCandidates: ["https://api.moonshot.cn/v1"],
-    // 原生 Responses 直连（不需要本地路由接管）：官方 Codex 接入文档
-    //（platform.kimi.com/docs/guide/codex-kimi.md，直接以 MultiClaude 为例）
-    // 给出 base_url = https://api.moonshot.cn/v1 + wire_api = "responses"，
-    // 并明写开放平台「原生支持 Codex 使用的 Responses API，无需协议转换或本
-    // 地代理」；接口参考 platform.kimi.com/docs/api/responses.md（POST
-    // /v1/responses、reasoning.effort 枚举 low/high/max、tool_choice 仅
-    // auto、支持 prompt_cache_key，usage 带 cached_tokens）。2026-09-09 真
-    // Key 探针：Codex 0.153.4 的全量请求形态（include
-    // reasoning.encrypted_content + reasoning.summary + text.verbosity）与
-    // 流式事件序列均 200；kimi-k2.7-code 亦 200——文档只列 kimi-k3，属未文
-    // 档化能力，厂商若收回从 catalog 删行即可。存量 openai_chat 卡片的
-    // thinking/reasoning_effort 注入来自卡片自身 meta.codexChatReasoning
-    //（预设已不再携带），那条路径的 Kimi 400 仍首查该注入
+    // Native Responses direct connection (no local routing takeover needed):
+    // the official Codex integration doc
+    // (platform.kimi.com/docs/guide/codex-kimi.md, which uses MultiClaude as
+    // its example) gives base_url = https://api.moonshot.cn/v1 + wire_api =
+    // "responses", and states that the open platform "natively supports the
+    // Responses API used by Codex, with no protocol conversion or local proxy
+    // needed"; API reference platform.kimi.com/docs/api/responses.md (POST
+    // /v1/responses, reasoning.effort enum low/high/max, tool_choice auto only,
+    // prompt_cache_key supported, usage carries cached_tokens). Probe with a
+    // real key on 2026-09-09: the full request shape of Codex 0.153.4 (include
+    // reasoning.encrypted_content + reasoning.summary + text.verbosity) and the
+    // streaming event sequence both returned 200; kimi-k2.7-code also 200. The
+    // doc lists only kimi-k3, so this is an undocumented capability; if the
+    // vendor withdraws it, just delete the row from the catalog. The
+    // thinking/reasoning_effort injection for existing openai_chat cards comes
+    // from the card's own meta.codexChatReasoning (no longer carried by the
+    // preset); for Kimi 400s on that path, still check that injection first
     apiFormat: "openai_responses",
     modelCatalog: modelCatalog([
-      // 首行 = 默认模型（catalog[0] 须与 config.toml 的 model 一致）：
-      // kimi-k3 是官方 Codex 文档与 Responses OpenAPI 唯一列出的模型
-      //（Jason 2026-09-10 拍板，推翻 07-17「k3 排在 k2.7-code 之后」的旧序）。
-      // 档位照抄官方参数文档（2026-08-15 盘点，2026-09-09 复核）：k3 不可关
-      // 思考、reasoning.effort 三档官方默认 max；k2.7-code 始终思考、官方标注
-      // 不支持 reasoning_effort → 单档 high（防模板假差异档，LongCat 先例）。
-      // 两模型都关不掉思考，none 一律不列。k3 不声明 default：native 模板
-      // 默认 high ∈ 子集 → 后端保留 high，与本预设 config.toml 顶层
-      // model_reasoning_effort = "high"（实际下发值）一致；catalog 默认只
-      // 标记 Codex /model 选择器，声明 max 会展示一个实际不下发的默认值。
-      // supportsParallelToolCalls 两行填 true：Kimi Code 官方 catalog 对同一
-      // K3 明写 true，且探针里两端点都把 parallel_tool_calls 回显为 true；
-      // 不填会让 Codex ≤0.148 用户从 ProxyChat 模板的 true 退化成 native
-      // 模板的 false（0.153.4 起该字段已不存在，填了无害）
+      // First row = default model (catalog[0] must match model in config.toml):
+      // kimi-k3 is the only model listed by the official Codex doc and the
+      // Responses OpenAPI (Jason decided on 2026-09-10, overturning the old
+      // 07-17 order "k3 after k2.7-code"). Levels copied from the official
+      // parameter docs (surveyed 2026-08-15, rechecked 2026-09-09): k3 thinking
+      // cannot be turned off, reasoning.effort has three levels with the
+      // official default max; k2.7-code always thinks, and the official docs
+      // mark reasoning_effort as unsupported → a single level high (avoids fake
+      // distinct levels from the template, LongCat precedent). Neither model
+      // can turn thinking off, so none is never listed. k3 declares no default:
+      // the native template default high is in the subset → the backend keeps
+      // high, consistent with the top-level model_reasoning_effort = "high" in
+      // this preset's config.toml (the value actually sent); the catalog
+      // default only marks the Codex /model picker, and declaring max would
+      // show a default that is not actually sent. supportsParallelToolCalls is
+      // true on both rows: the Kimi Code official catalog explicitly says true
+      // for the same K3, and in the probe both endpoints echoed
+      // parallel_tool_calls as true; leaving it unset would degrade Codex
+      // ≤0.148 users from the ProxyChat template's true to the native
+      // template's false (since 0.153.4 the field no longer exists, so setting
+      // it is harmless)
       {
         model: "kimi-k3",
         displayName: "Kimi K3",
@@ -276,8 +294,10 @@ export const codexProviderPresets: CodexProviderPreset[] = [
     icon: "kimi",
     iconColor: "#6366F1",
   },
-  // API 开放平台海外/Global 变体：platform.kimi.ai + api.moonshot.ai 端点；
-  // 接入形态与国内版一致（原生 Responses 直连），依据见上方国内版注释
+  // Overseas/Global variant of the API open platform: platform.kimi.ai +
+  // api.moonshot.ai endpoint; integration shape same as the China version
+  // (native Responses direct), see the China version comment above for the
+  // basis
   {
     name: "Kimi Global",
     family: "kimi",
@@ -330,21 +350,25 @@ export const codexProviderPresets: CodexProviderPreset[] = [
       "kimi-for-coding",
     ),
     endpointCandidates: ["https://api.kimi.com/coding/v1"],
-    // 原生 Responses 直连（不需要本地路由接管）：官方 Codex 接入文档
-    //（kimi.com/code/docs/third-party-tools/codex.html，以 MultiClaude 为例）
-    // 给出 base_url = https://api.kimi.com/coding/v1 且 wire_api「必须填
-    // responses」，并明写「Kimi Code 服务端原生支持 OpenAI Responses API
-    //（流式/非流式、reasoning、function calling 均可用），无需任何本地路由
-    // 或协议转换工具」。2026-09-09 真 Key 探针：四个模型在 Codex 全量请求
-    // 形态下均 200，reasoning item 带真实 encrypted_content；同
-    // prompt_cache_key 的二次请求命中 cached_tokens——直连时
-    // prompt_cache_key 由 Codex 自己发，不再需要转换层的 promptCacheRouting
-    // 重注入
+    // Native Responses direct connection (no local routing takeover needed):
+    // the official Codex integration doc
+    // (kimi.com/code/docs/third-party-tools/codex.html, using MultiClaude as
+    // its example) gives base_url = https://api.kimi.com/coding/v1 with
+    // wire_api "must be set to responses", and states that "the Kimi Code
+    // server natively supports the OpenAI Responses API
+    // (streaming/non-streaming, reasoning and function calling all work), with
+    // no local routing or protocol conversion tool needed". Probe with a real
+    // key on 2026-09-09: all four models returned 200 under the full Codex
+    // request shape, and reasoning items carried real encrypted_content; a
+    // second request with the same prompt_cache_key hit cached_tokens. In
+    // direct mode prompt_cache_key is sent by Codex itself, so the conversion
+    // layer's promptCacheRouting re-injection is no longer needed
     apiFormat: "openai_responses",
     modelCatalog: modelCatalog([
-      // 官方 Codex 指南（2026-09-15）：kimi-for-coding 已升级 K2.8 Preview，
-      // 最高 1M 上下文、low/high/max。高速版仍为 256K，独立保留其档位。
-      // k3 的 1M 权限取决于会员档位，k3-256k 固定 256K。
+      // Official Codex guide (2026-09-15): kimi-for-coding has been upgraded to
+      // K2.8 Preview, up to 1M context, low/high/max. The high-speed version is
+      // still 256K and keeps its own levels. The 1M entitlement of k3 depends
+      // on the membership tier; k3-256k is fixed at 256K.
       {
         model: "kimi-for-coding",
         displayName: "Kimi For Coding (K2.8 Preview)",
@@ -382,8 +406,9 @@ export const codexProviderPresets: CodexProviderPreset[] = [
     icon: "kimi",
     iconColor: "#6366F1",
   },
-  // 海外/Global 变体：kimi.ai/code + api.kimi.ai 端点；接入形态与国内版一致
-  //（原生 Responses 直连，wire_api = "responses"），依据见上方国内版注释
+  // Overseas/Global variant: kimi.ai/code + api.kimi.ai endpoint; integration
+  // shape same as the China version (native Responses direct, wire_api =
+  // "responses"), see the China version comment above for the basis
   {
     name: "Kimi For Coding Global",
     family: "kimi",
@@ -453,8 +478,8 @@ export const codexProviderPresets: CodexProviderPreset[] = [
       "https://slb-v1.api.fan/v1",
       "https://www.packyapi.com/v1",
     ],
-    isPartner: true, // 合作伙伴
-    partnerPromotionKey: "packycode", // 促销信息 i18n key
+    isPartner: true, // Partner
+    partnerPromotionKey: "packycode", // Promotion message i18n key
     icon: "packycode",
   },
   {
@@ -626,8 +651,8 @@ requires_openai_auth = true`,
       "https://api.aigocode.dev",
       "https://api.aigocode.app",
     ],
-    isPartner: true, // 合作伙伴
-    partnerPromotionKey: "aigocode", // 促销信息 i18n key
+    isPartner: true, // Partner
+    partnerPromotionKey: "aigocode", // Promotion message i18n key
     icon: "aigocode",
     iconColor: "#5B7FFF",
   },
@@ -684,20 +709,28 @@ requires_openai_auth = true`,
     icon: "subrouter",
   },
   {
-    // FluxA AgentMarket 以合作价转售的百度智能云 TokenPlan：产品页写明
-    // "purchase it through AgentMarket, then use Baidu AI Cloud's endpoint and
-    // API key directly"，端点取其所链的百度国际站 Token Plan Enterprise 文档
-    // （2026-09-16 版）team 专属基址 —— 与国内个人版 qianfan.baidubce.com/
-    // .../personal 是两套部署，勿合并。OpenAI 兼容基址 /v2/tokenplan/team
-    // （文档给的完整端点 .../chat/completions），故 apiFormat=openai_chat 走
-    // 本地路由转换，与国内 Token Plan 预设同款。阵容与窗口按 FluxA 产品页模型表
-    // （glm-5.2 500k ≠ 国内版千帆平台 1M，国际 team 部署口径，勿按国内预设
-    // "修正"）；标注 Coming soon 的 deepseek-v4-pro-0813 / glm-5.3 不收。
-    // Kimi K2.6 是定稿赞助文案点名的模型，FluxA 产品页模型表与百度国际站
-    // team 文档都没列它：id / 窗口取 FluxA baidu-ai-cloud 模型目录（categories
-    // 只有 text）与国内 Token Plan 预设（262144）双重印证，非臆造。
-    // 思考档位（codexChatReasoning）国内版有、国际 team 部署未实测，先不声明，
-    // 拿到 key 实测后再补
+    // Baidu AI Cloud TokenPlan resold by FluxA AgentMarket at a partnership
+    // price: the product page says "purchase it through AgentMarket, then use
+    // Baidu AI Cloud's endpoint and API key directly". The endpoint is the
+    // team-specific base from the Baidu international site's Token Plan
+    // Enterprise doc it links to (version 2026-09-16); it is a separate
+    // deployment from the China personal edition
+    // qianfan.baidubce.com/.../personal, do not merge them. OpenAI-compatible
+    // base /v2/tokenplan/team (the full endpoint in the doc is
+    // .../chat/completions), so apiFormat=openai_chat goes through local
+    // routing conversion, same as the China Token Plan preset. Lineup and
+    // windows follow the model table on the FluxA product page (glm-5.2 500k ≠
+    // the China Qianfan platform's 1M, a definition of the international team
+    // deployment, do not "correct" it by the China preset);
+    // deepseek-v4-pro-0813 / glm-5.3, marked Coming soon, are not included.
+    // Kimi K2.6 is the model named in the final sponsor copy, but neither the
+    // FluxA product page model table nor the Baidu international team doc lists
+    // it: id / window are double-confirmed by the FluxA baidu-ai-cloud model
+    // catalog (categories has only text) and the China Token Plan preset
+    // (262144), not made up. Thinking levels (codexChatReasoning) exist for the
+    // China version but were not tested on the international team deployment,
+    // so they are not declared for now and will be added after testing with a
+    // key
     name: "FluxA Token Plan",
     websiteUrl: "https://agentmarket.fluxapay.xyz/",
     apiKeyUrl: "https://agentmarket.fluxapay.xyz/marketplace/tokenplans",
@@ -710,8 +743,9 @@ requires_openai_auth = true`,
     ),
     endpointCandidates: ["https://api.baiduqianfan.ai/v2/tokenplan/team"],
     apiFormat: "openai_chat",
-    // 模型表 Capabilities 列只有 Text / Thinking、无视觉项 —— 显式声明纯文本，
-    // 与国内 Token Plan 预设一致（勿依赖全局名单）
+    // The Capabilities column of the model table only has Text / Thinking, no
+    // vision: declare text-only explicitly, consistent with the China Token
+    // Plan preset (do not rely on the global list)
     modelCatalog: modelCatalog([
       {
         model: "deepseek-v4-pro",
@@ -925,22 +959,25 @@ requires_openai_auth = true`,
       "https://ark.cn-beijing.volces.com/api/plan/v3",
       "ark-code-latest",
     ),
-    // ⚠️ 计费红线（官方 warning）：Agent Plan 必须走 /api/plan/v3；
-    // 按量端点 /api/v3 不消耗套餐额度、按量另计费，Coding Plan 的
-    // /api/coding/v3 是另一份订阅——两者都绝不能混入候选
+    // ⚠️ Billing red line (official warning): Agent Plan must use /api/plan/v3;
+    // the pay-as-you-go endpoint /api/v3 does not consume plan quota and is
+    // billed separately by usage, and Coding Plan's /api/coding/v3 is another
+    // subscription. Neither must ever be mixed into the candidates
     endpointCandidates: ["https://ark.cn-beijing.volces.com/api/plan/v3"],
-    // 官方 Codex 文档（docs.volcengine.com/docs/82379/2556054，2026-08-24 更新）：
-    // Agent Plan /api/plan/v3 与 Coding Plan /api/coding/v3 均已支持
-    // Responses API（wire_api=responses），无需路由接管转换
+    // Official Codex doc (docs.volcengine.com/docs/82379/2556054, updated
+    // 2026-08-24): both Agent Plan /api/plan/v3 and Coding Plan /api/coding/v3
+    // support the Responses API (wire_api=responses), no routing takeover
+    // conversion needed
     apiFormat: "openai_responses",
     modelCatalog: modelCatalog([
       {
         model: "ark-code-latest",
         displayName: "Ark Code Latest",
         contextWindow: 256000,
-        // 四份官方 Codex 接入文档（82379/2556054~2556057）一致限定
-        // model_reasoning_effort 只能是 low/medium/high；none/xhigh/max 是
-        // glm-5-2 专属值（82379/1449737），别名可指向任意后端模型故不可填
+        // The four official Codex integration docs (82379/2556054~2556057)
+        // consistently limit model_reasoning_effort to low/medium/high;
+        // none/xhigh/max are glm-5-2-only values (82379/1449737), and the alias
+        // can point to any backend model, so they cannot be set
         reasoningLevels: ["low", "medium", "high"],
       },
     ]),
@@ -964,20 +1001,22 @@ requires_openai_auth = true`,
       "https://ark.cn-beijing.volces.com/api/coding/v3",
       "ark-code-latest",
     ),
-    // ⚠️ 计费红线（官方 warning）：Coding Plan 必须走 /api/coding/v3；
-    // 按量端点 /api/v3 不消耗套餐额度、按量另计费，Agent Plan 的
-    // /api/plan/v3 是另一份订阅——两者都绝不能混入候选
+    // ⚠️ Billing red line (official warning): Coding Plan must use
+    // /api/coding/v3; the pay-as-you-go endpoint /api/v3 does not consume plan
+    // quota and is billed separately by usage, and Agent Plan's /api/plan/v3 is
+    // another subscription. Neither must ever be mixed into the candidates
     endpointCandidates: ["https://ark.cn-beijing.volces.com/api/coding/v3"],
-    // 官方 Codex 文档（volcengine.com/docs/82379/2556056，2026-07 更新）：
-    // Coding Plan /api/coding/v3 已支持 Responses API（wire_api=responses），
-    // 无需路由接管转换
+    // Official Codex doc (volcengine.com/docs/82379/2556056, updated 2026-07):
+    // Coding Plan /api/coding/v3 supports the Responses API
+    // (wire_api=responses), no routing takeover conversion needed
     apiFormat: "openai_responses",
     modelCatalog: modelCatalog([
       {
         model: "ark-code-latest",
         displayName: "Ark Code Latest",
         contextWindow: 256000,
-        // 同 Agent Plan：官方 Codex 文档钉死 low/medium/high 三档
+        // Same as Agent Plan: the official Codex doc pins the three levels
+        // low/medium/high
         reasoningLevels: ["low", "medium", "high"],
       },
     ]),
@@ -1002,19 +1041,23 @@ requires_openai_auth = true`,
     endpointCandidates: [
       "https://ark.ap-southeast.bytepluses.com/api/coding/v3",
     ],
-    // 国际站已核实（2026-08-15 盘点）：BytePlus 官方 Codex 接入文档
-    //（docs.byteplus.com/en/docs/ModelArk/2556056）标准 config.toml 的
-    // base_url 就是本端点且 wire_api="responses"，OpenCode 文档亦明写
-    // Responses 优先——与国内站火山双 Plan 对齐切原生直连
+    // International site verified (surveyed 2026-08-15): the base_url of the
+    // standard config.toml in the BytePlus official Codex integration doc
+    // (docs.byteplus.com/en/docs/ModelArk/2556056) is this endpoint with
+    // wire_api="responses", and the OpenCode doc also states that Responses is
+    // preferred, so switch to native direct, matching both Volcengine Plans of
+    // the China site
     apiFormat: "openai_responses",
     modelCatalog: modelCatalog([
       {
         model: "ark-code-latest",
         displayName: "Ark Code Latest",
         contextWindow: 256000,
-        // 官方 Codex 文档 model_reasoning_effort 限定 low/medium/high，与
-        // 国内站同名模型四份文档交叉印证。⚠️auto 路由别名固有不确定性：
-        // 路由到 glm-5-2-260617 时官方明载 low/medium 按 high 等价处理
+        // The official Codex doc limits model_reasoning_effort to
+        // low/medium/high, cross-confirmed with the four docs for the
+        // same-named models on the China site. ⚠️ Inherent uncertainty of the
+        // auto routing alias: the official docs state that when routed to
+        // glm-5-2-260617, low/medium are treated as equivalent to high
         reasoningLevels: ["low", "medium", "high"],
       },
     ]),
@@ -1040,18 +1083,23 @@ requires_openai_auth = true`,
       "doubao-seed-2-1-pro-260628",
     ),
     endpointCandidates: ["https://ark.cn-beijing.volces.com/api/v3"],
-    // 火山方舟主数据面 /api/v3 原生支持 Responses API（/api/v3/responses），无需路由接管转换
+    // The Volcengine Ark main data plane /api/v3 natively supports the
+    // Responses API (/api/v3/responses), no routing takeover conversion needed
     apiFormat: "openai_responses",
-    // 无官方 catalog：合成 MiMo 式（shell_command 编辑、不发 freeform apply_patch），
-    // 让 Codex 直连显示模型并避免 custom 工具被网关拒绝
+    // No official catalog: synthesize a MiMo-style one (editing via
+    // shell_command, no freeform apply_patch), so that Codex direct shows the
+    // model and the gateway does not reject custom tools
     modelCatalog: modelCatalog([
       {
         model: "doubao-seed-2-1-pro-260628",
         displayName: "Doubao Seed 2.1 Pro",
         contextWindow: 262144,
-        // 方舟深度思考文档（82379/1449737）7 值枚举中本模型无限制的通用四档；
-        // none/xhigh 仅 glm-5-2、max 的 deepseek 名单标注 Responses 待支持。
-        // minimal=方舟的"关闭思考直接回答"档；官方点名本模型服务端默认 high
+        // The four generic levels this model has no restriction on, from the
+        // 7-value enum of the Ark deep thinking doc (82379/1449737); none/xhigh
+        // are glm-5-2 only, and the deepseek list for max is marked as
+        // Responses support pending. minimal = Ark's "turn thinking off and
+        // answer directly" level; the official docs name this model's server
+        // default as high
         reasoningLevels: ["minimal", "low", "medium", "high"],
       },
     ]),
@@ -1076,8 +1124,10 @@ requires_openai_auth = true`,
     endpointCandidates: ["https://api.siliconflow.cn/v1"],
     apiFormat: "openai_chat",
     modelCatalog: modelCatalog([
-      // 国内 M2.5 于 2026-09-11 下线；siliconflow.cn/models 当前可用的
-      // V4 Flash 为 0731 版本。平台 Chat API 只区分 high/max，不能照抄原厂档位：
+      // M2.5 in China went offline on 2026-09-11; the V4 Flash currently
+      // available on siliconflow.cn/models is version 0731. The platform Chat
+      // API only distinguishes high/max, so the original vendor's levels cannot
+      // be copied as is:
       // https://docs.siliconflow.cn/docs/api/chat-completions-post
       {
         model: "deepseek-ai/DeepSeek-V4-Flash",
@@ -1088,7 +1138,8 @@ requires_openai_auth = true`,
         defaultReasoningLevel: "high",
       },
     ]),
-    // 显式覆盖平台旧的 supportsEffort:false 推断，使目录中的两档实际下发。
+    // Explicitly override the platform's old supportsEffort:false inference, so
+    // that the two levels in the catalog are actually sent.
     codexChatReasoning: {
       supportsThinking: true,
       supportsEffort: true,
@@ -1118,9 +1169,11 @@ requires_openai_auth = true`,
     endpointCandidates: ["https://api.siliconflow.com/v1"],
     apiFormat: "openai_chat",
     modelCatalog: modelCatalog([
-      // 2026-08-15 盘点：M2.7 在 SiliconFlow 从未上架，.com 站换 M3（官方页
-      // 1M 窗口=1049K tokens；.cn 站无 M3 勿互套）。SiliconFlow 平台开关是
-      // enable_thinking 布尔（后端按平台推断兜底），M3 可关思考 → 两态
+      // Surveyed 2026-08-15: M2.7 was never listed on SiliconFlow; the .com
+      // site switched to M3 (official page 1M window = 1049K tokens; the .cn
+      // site has no M3, do not mix them). The SiliconFlow platform switch is
+      // the enable_thinking boolean (backend inference by platform as
+      // fallback); M3 can turn thinking off → two states
       {
         model: "MiniMaxAI/MiniMax-M3",
         displayName: "MiniMax M3",
@@ -1166,8 +1219,8 @@ requires_openai_auth = true`,
     ),
     endpointCandidates: ["https://api.modelverse.cn/v1"],
     category: "aggregator",
-    isPartner: true, // 合作伙伴
-    partnerPromotionKey: "ucloud", // 促销信息 i18n key
+    isPartner: true, // Partner
+    partnerPromotionKey: "ucloud", // Promotion message i18n key
     icon: "ucloud",
     iconColor: "#000000",
   },
@@ -1187,8 +1240,8 @@ requires_openai_auth = true`,
     ),
     endpointCandidates: ["https://cp.compshare.cn/v1"],
     category: "aggregator",
-    isPartner: true, // 合作伙伴
-    partnerPromotionKey: "ucloud", // 促销信息 i18n key（复用）
+    isPartner: true, // Partner
+    partnerPromotionKey: "ucloud", // Promotion message i18n key (reused)
     icon: "ucloud",
     iconColor: "#000000",
   },
@@ -1224,8 +1277,8 @@ requires_openai_auth = true`,
       "https://node-cf.sssaicodeapi.com/api/v1",
     ],
     category: "third_party",
-    isPartner: true, // 合作伙伴
-    partnerPromotionKey: "sssaicode", // 促销信息 i18n key
+    isPartner: true, // Partner
+    partnerPromotionKey: "sssaicode", // Promotion message i18n key
     icon: "sssaicode",
     iconColor: "#000000",
   },
@@ -1257,8 +1310,8 @@ requires_openai_auth = true`,
     ),
     endpointCandidates: ["https://www.micuapi.ai/v1"],
     category: "third_party",
-    isPartner: true, // 合作伙伴
-    partnerPromotionKey: "micu", // 促销信息 i18n key
+    isPartner: true, // Partner
+    partnerPromotionKey: "micu", // Promotion message i18n key
     icon: "micu",
     iconColor: "#000000",
   },
@@ -1295,8 +1348,8 @@ requires_openai_auth = true`,
       "https://api-bwg.cubence.com/v1",
     ],
     category: "third_party",
-    isPartner: true, // 合作伙伴
-    partnerPromotionKey: "cubence", // 促销信息 i18n key
+    isPartner: true, // Partner
+    partnerPromotionKey: "cubence", // Promotion message i18n key
     icon: "cubence",
     iconColor: "#000000",
   },
@@ -1327,8 +1380,8 @@ requires_openai_auth = true`,
       "gpt-5.6-sol",
     ),
     endpointCandidates: ["https://www.dmxapi.cn/v1"],
-    isPartner: true, // 合作伙伴
-    partnerPromotionKey: "dmxapi", // 促销信息 i18n key
+    isPartner: true, // Partner
+    partnerPromotionKey: "dmxapi", // Promotion message i18n key
     icon: "dmxapi",
   },
   {
@@ -1402,7 +1455,8 @@ requires_openai_auth = true`,
     partnerPromotionKey: "xycai",
     icon: "xycai",
   },
-  // ===== 非赞助商预设：应用内展示按显示名排序，此处文件顺序不影响展示 =====
+  // ===== Non-sponsor presets: the app display is sorted by display name, so
+  // file order here does not affect display =====
   {
     name: "Tu-zi",
     nameKey: "providerForm.presets.tuzi",
@@ -1455,8 +1509,9 @@ requires_openai_auth = true`,
     endpointCandidates: ["https://api.atlascloud.ai/v1"],
     apiFormat: "openai_chat",
     modelCatalog: modelCatalog([
-      // Coding Plan 当前收录的最新 GLM 是 5.2（2026-09-10）；按量目录的
-      // 5.3 不在套餐内。窗口来自 https://api.atlascloud.ai/v1/models。
+      // The latest GLM currently in Coding Plan is 5.2 (2026-09-10); the 5.3 in
+      // the pay-as-you-go catalog is not in the plan. Windows come from
+      // https://api.atlascloud.ai/v1/models.
       {
         model: "zai-org/glm-5.2",
         displayName: "GLM 5.2",
@@ -1465,8 +1520,10 @@ requires_openai_auth = true`,
         reasoningLevels: ["high"],
       },
     ]),
-    // 平台未确认该模型的思考开关/effort 契约；单档仅表示思考模式，
-    // 显式覆盖以免后端按 GLM 模型名注入原厂 thinking 字段。
+    // The platform has not confirmed the thinking switch / effort contract of
+    // this model; the single level only means thinking mode, overridden
+    // explicitly so the backend does not inject the original vendor's thinking
+    // field based on the GLM model name.
     codexChatReasoning: {
       supportsThinking: false,
       supportsEffort: false,
@@ -1477,8 +1534,10 @@ requires_openai_auth = true`,
     icon: "atlascloud",
   },
   {
-    // 平台文档只写了 chat/completions 与 messages；/v1/responses 经探测是
-    // 真实路由（未知路径 404、该路径 401 缺鉴权），GPT 系按原生 Responses 直连。
+    // The platform docs only mention chat/completions and messages; probing
+    // shows /v1/responses is a real route (unknown paths return 404, this path
+    // returns 401 for missing auth), so the GPT family connects directly with
+    // native Responses.
     name: "Soshow",
     websiteUrl: "https://aimarket.so-show.com",
     apiKeyUrl: "https://aimarket.so-show.com/workbench/access-key",
@@ -1530,14 +1589,20 @@ requires_openai_auth = true`,
       "deepseek-flash",
     ),
     endpointCandidates: ["https://api.deepseek.com"],
-    // DeepSeek 官方 Codex 文档（api-docs.deepseek.com → agent_integrations/codex）：
-    // 当前官方推荐 deepseek-flash（V4.1 Flash）；旧 v4-flash 别名继续由后端兼容。
-    // deepseek-flash 原生 Responses（wire_api=responses 对自家 base_url），无需路由接管转换。
-    // 后端按 deepseek.com host 直接镜像官方 models.json（freeform apply_patch +
-    // GPT-5 harness + low/high/max 思考档，需 codex >= 0.144.0），这里只保留行清单与展示名。
-    // 档位照抄官方 catalog（low/high/max 默认 high，2026-08-15 复核 flash/pro
-    // 逐字节一致）：per-row 值会覆盖官方镜像，DeepSeek 官方目录变更时须同步这里
-    // （Jason 2026-08-15 拍板：表单可见性优先于快照过时风险，"未设置"误导性更大）
+    // DeepSeek's official Codex doc (api-docs.deepseek.com →
+    // agent_integrations/codex): the current official recommendation is
+    // deepseek-flash (V4.1 Flash); the old v4-flash alias remains supported by
+    // the backend. deepseek-flash is native Responses (wire_api=responses to
+    // its own base_url), no routing takeover conversion needed. The backend
+    // mirrors the official models.json directly by the deepseek.com host
+    // (freeform apply_patch + GPT-5 harness + low/high/max thinking levels,
+    // needs codex >= 0.144.0); only the row list and display names are kept
+    // here. Levels copied from the official catalog (low/high/max, default
+    // high; rechecked 2026-08-15, flash/pro byte-identical): per-row values
+    // override the official mirror, so sync here when DeepSeek's official
+    // catalog changes (Jason decided on 2026-08-15: visibility in the form
+    // outweighs the risk of a stale snapshot, "未设置" (not set) is more
+    // misleading)
     apiFormat: "openai_responses",
     modelCatalog: modelCatalog([
       {
@@ -1547,7 +1612,8 @@ requires_openai_auth = true`,
         contextWindow: 1048576,
         reasoningLevels: ["low", "high", "max"],
       },
-      // pro 已于 2026-08 开通 Responses/Codex 集成（官方 catalog 条目与 flash 仅差 priority）
+      // pro got Responses/Codex integration in 2026-08 (its official catalog
+      // entry differs from flash only in priority)
       {
         model: "deepseek-v4-pro",
         displayName: "DeepSeek V4 Pro",
@@ -1567,32 +1633,42 @@ requires_openai_auth = true`,
     websiteUrl: "https://open.bigmodel.cn",
     apiKeyUrl: "https://www.bigmodel.cn/claude-code?ic=RRVJPB5SII",
     auth: generateThirdPartyAuth(""),
-    // 智谱三端点分立（docs.bigmodel.cn/cn/coding-plan/tool/others）：Anthropic
-    // /api/anthropic、OpenAI Chat /api/coding/paas/v4、OpenAI Responses /api/v1，
-    // 并明示「错误配置端点将导致无法使用 GLM Coding Plan 套餐额度」。Codex 直连
-    // 发的是 Responses wire，base_url 必须是 /api/v1；Chat 端点上的 /responses
-    // 是严格旧网关（拒 type=custom 工具 → #6944 的 400）
+    // Zhipu keeps three separate endpoints
+    // (docs.bigmodel.cn/cn/coding-plan/tool/others): Anthropic /api/anthropic,
+    // OpenAI Chat /api/coding/paas/v4, OpenAI Responses /api/v1, and states
+    // that "configuring the wrong endpoint will make the GLM Coding Plan quota
+    // unusable". Codex direct sends the Responses wire, so base_url must be
+    // /api/v1; /responses on the Chat endpoint is a strict old gateway (rejects
+    // type=custom tools → the 400 of #6944)
     config: generateThirdPartyConfig(
       "zhipu_glm",
       "https://open.bigmodel.cn/api/v1",
       "glm-5.3",
     ),
     endpointCandidates: ["https://open.bigmodel.cn/api/v1"],
-    // 官方 Codex 接入页（docs.bigmodel.cn/cn/coding-plan/tool/codex，2026-09-04
-    // 核对）：wire_api=responses 对自家 /api/v1，与 MiMo/MiniMax 同为原生直连
-    // → NativeResponses profile（shell_command 编辑、不发 freeform apply_patch；
-    // 官方目录虽声明 freeform，无真机验证前按保守口径，不引入 400 风险）
+    // Official Codex integration page
+    // (docs.bigmodel.cn/cn/coding-plan/tool/codex, checked 2026-09-04):
+    // wire_api=responses to its own /api/v1, native direct like MiMo/MiniMax →
+    // NativeResponses profile (editing via shell_command, no freeform
+    // apply_patch; although the official catalog declares freeform, keep the
+    // conservative definition until verified on a real device, and do not
+    // introduce a 400 risk)
     apiFormat: "openai_responses",
-    // 档位/上下文/模态照抄官方 models.json：glm-5.3 low/high/max 默认 max；
-    // glm-5-turbo 官方档位为空、默认 max——cc-switch 表达不了空档位（回落会得到
-    // 模板 none/high，none 在原生直连下没有转换层兜底、会原样发给严格网关），
-    // 按官方默认收成单档 max。两模型为纯文本、并行工具调用 true。
-    // glm-5.3-flash 例外：官方 Codex models.json 尚未收录（2026-09-26 核对），
-    // 依据是模型页 docs.bigmodel.cn/cn/guide/models/vlm/glm-5.3-flash——原生
-    // 多模态、1M 上下文、「文本参数与 GLM-5.3 保持一致」、GLM Coding Plan 已全量
-    // 开放；档位与并行工具调用据此对齐 glm-5.3。预设自带这一行，用户就不必把
-    // glm-5.3 行改名成 flash（改名会连带继承该行隐藏的 ["text"] 声明，Codex
-    // 因此拦截图片，见 #7688）。
+    // Levels/context/modalities copied from the official models.json: glm-5.3
+    // low/high/max, default max; glm-5-turbo has empty official levels and
+    // default max. cc-switch cannot express empty levels (the fallback would
+    // give the template's none/high, and under native direct none has no
+    // conversion layer to catch it and would be sent as is to a strict
+    // gateway), so it is collapsed into the single level max per the official
+    // default. Both models are text-only with parallel tool calls true.
+    // glm-5.3-flash is the exception: the official Codex models.json does not
+    // include it yet (checked 2026-09-26); the basis is the model page
+    // docs.bigmodel.cn/cn/guide/models/vlm/glm-5.3-flash: natively multimodal,
+    // 1M context, "text parameters consistent with GLM-5.3", and fully open in
+    // GLM Coding Plan; levels and parallel tool calls are matched to glm-5.3
+    // accordingly. The preset ships this row so users do not have to rename the
+    // glm-5.3 row to flash (renaming would also inherit that row's hidden
+    // ["text"] declaration, making Codex block images, see #7688).
     modelCatalog: modelCatalog([
       {
         model: "glm-5.3",
@@ -1632,10 +1708,12 @@ requires_openai_auth = true`,
     websiteUrl: "https://z.ai",
     apiKeyUrl: "https://z.ai/subscribe?ic=8JVLJQFSKB",
     auth: generateThirdPartyAuth(""),
-    // 国际站同上（docs.z.ai/devpack/tool/others + devpack/tool/codex，2026-09-04
-    // 核对）：Responses 端点 /api/v1，官方 models.json 仅列 glm-5.3。
-    // glm-5.3-flash 同国内站：依据国际站模型页 docs.z.ai/guides/vlm/glm-5.3-flash
-    // （Coding Plan 同样全量开放），models.json 尚未收录（2026-09-26 核对）
+    // International site, same as above (docs.z.ai/devpack/tool/others +
+    // devpack/tool/codex, checked 2026-09-04): Responses endpoint /api/v1, the
+    // official models.json lists only glm-5.3. glm-5.3-flash same as the China
+    // site: based on the international model page
+    // docs.z.ai/guides/vlm/glm-5.3-flash (Coding Plan also fully open), not yet
+    // in models.json (checked 2026-09-26)
     config: generateThirdPartyConfig(
       "zhipu_glm_en",
       "https://api.z.ai/api/v1",
@@ -1680,14 +1758,18 @@ requires_openai_auth = true`,
       "https://qianfan.baidubce.com/v2",
       "deepseek-v4-pro",
     ),
-    // 通用按量 Responses：cloud.baidu.com/doc/qianfan-docs/s/4mi400l1m。
-    // 与 /v2/coding、/v2/tokenplan/personal 的专属 Key/额度分开，不互作候选。
+    // General pay-as-you-go Responses:
+    // cloud.baidu.com/doc/qianfan-docs/s/4mi400l1m. Separate from the dedicated
+    // keys/quota of /v2/coding and /v2/tokenplan/personal; they are not
+    // candidates for each other.
     endpointCandidates: ["https://qianfan.baidubce.com/v2"],
     apiFormat: "openai_responses",
     modelCatalog: modelCatalog([
-      // 先收官方 Responses 支持名单中的 V4 两款，窗口按千帆部署的 1M。
-      // 纯文本，不继承 DeepSeek 原厂将旧 Flash 别名升级为视觉模型的行为。
-      // high 与生成的配置一致；不把 Chat 的 thinking 开关当成 Responses none。
+      // For now only include the two V4 models on the official Responses
+      // support list, with the 1M window of the Qianfan deployment. Text-only;
+      // does not inherit original DeepSeek's behavior of upgrading the old
+      // Flash alias to a vision model. high matches the generated config; do
+      // not treat the Chat thinking switch as Responses none.
       {
         model: "deepseek-v4-pro",
         displayName: "DeepSeek V4 Pro",
@@ -1723,10 +1805,12 @@ requires_openai_auth = true`,
     endpointCandidates: ["https://qianfan.baidubce.com/v2/coding"],
     apiFormat: "openai_chat",
     modelCatalog: modelCatalog([
-      // 两态（2026-08-15 盘点）：千帆 v2 官方 thinking:{type:enabled/disabled}
-      // 覆盖 Coding Plan 主力六模型，官方 OpenCode 接入文档在 /v2/coding 上
-      // 对 minimax-m2.5/glm-5/kimi-k2.5 照发该字段。⚠️别名固有缺陷：控制台把
-      // qianfan-code-latest 解析到 ernie-4.5-turbo 时 none 不会真关思考
+      // Two states (surveyed 2026-08-15): the official
+      // thinking:{type:enabled/disabled} of Qianfan v2 covers the six main
+      // Coding Plan models, and the official OpenCode integration doc sends
+      // this field to minimax-m2.5/glm-5/kimi-k2.5 on /v2/coding as usual. ⚠️
+      // Inherent flaw of aliases: when the console resolves qianfan-code-latest
+      // to ernie-4.5-turbo, none does not really turn thinking off
       {
         model: "qianfan-code-latest",
         displayName: "Qianfan Code Latest",
@@ -1734,8 +1818,10 @@ requires_openai_auth = true`,
         reasoningLevels: ["none", "high"],
       },
     ]),
-    // 千帆 v2 Chat API 官方顶层参数（与智谱同形态）；平台对不支持的参数
-    // "忽略不报错"（官方多处明载），别名解析到非清单模型时只失效不 400
+    // Official top-level parameter of the Qianfan v2 Chat API (same shape as
+    // Zhipu); the platform "ignores unsupported parameters without error"
+    // (stated officially in several places), so when the alias resolves to an
+    // unlisted model it just has no effect, no 400
     codexChatReasoning: {
       supportsThinking: true,
       supportsEffort: false,
@@ -1748,10 +1834,13 @@ requires_openai_auth = true`,
     iconColor: "#2932E1",
   },
   {
-    // Token Plan 个人版：2026-07-13 起替代 Coding Plan 发售（Coding Plan
-    // 停止新购、存量可用至到期，故上面的旧预设保留）。无别名机制，直接
-    // 指定真实模型 id；官方 Codex 接入指南 wire_api 省略=chat 默认，与
-    // Coding Plan 同走本地路由。API Key 是订阅页专属 Key（非通用应用 Key）
+    // Token Plan personal edition: on sale since 2026-07-13 in place of Coding
+    // Plan (new Coding Plan purchases stopped, existing ones usable until
+    // expiry, so the old preset above is kept). No alias mechanism, real model
+    // ids are specified directly; the official Codex integration guide omits
+    // wire_api = chat by default, so it goes through local routing like Coding
+    // Plan. The API Key is the subscription page's dedicated key (not a general
+    // app key)
     name: "Baidu Qianfan Token Plan",
     family: "baidu-qianfan",
     planKey: "tokenPlan",
@@ -1766,18 +1855,26 @@ requires_openai_auth = true`,
     endpointCandidates: ["https://qianfan.baidubce.com/v2/tokenplan/personal"],
     apiFormat: "openai_chat",
     modelCatalog: modelCatalog([
-      // 阵容与排序=Token Plan 个人版文档（2026-08-14 版）；ernie-5.1 官方
-      // 标注 8/20 下线不收。窗口=千帆平台模型列表页口径（2026-08-06 版，
-      // glm-5.1 与官方 OpenCode 接入页 198000 双重印证）
+      // Lineup and order = Token Plan personal edition doc (version
+      // 2026-08-14); ernie-5.1 is officially marked to go offline on 8/20 and
+      // is not included. Windows = the definition on the Qianfan platform model
+      // list page (version 2026-08-06; glm-5.1 double-confirmed with the
+      // official OpenCode integration page's 198000)
       {
-        // 千帆 Token Plan 托管的 DeepSeek V4 是纯文本部署（Coding Plan 文档明写"暂未支持图像理解能力"，附图 400），
-        // 与官方端点把 v4-flash 路由到识图的 V4.1 Flash 不同——显式声明纯文本，勿依赖全局名单（#7283 follow-up）
+        // The DeepSeek V4 hosted by Qianfan Token Plan is a text-only
+        // deployment (the Coding Plan doc explicitly says "image understanding
+        // is not supported yet", attaching an image returns 400), unlike the
+        // official endpoint which routes v4-flash to the vision-capable V4.1
+        // Flash. Declare text-only explicitly, do not rely on the global list
+        // (#7283 follow-up)
         model: "deepseek-v4-pro",
         displayName: "DeepSeek V4 Pro",
         contextWindow: 1048576,
-        // thinking + reasoning_effort 双官方清单模型：none=关思考，high/max
-        // =官方仅有的两档真实深度。不声明 default：官方对复杂 Agent 类请求
-        // 自动置 max=回落结果，显式钉 high 反而会压低平台该行为
+        // thinking + reasoning_effort, a model on both official lists: none =
+        // thinking off, high/max = the only two real depths officially. No
+        // default declared: the platform officially sets max automatically for
+        // complex Agent requests (the fallback result), and pinning high
+        // explicitly would instead suppress that platform behavior
         reasoningLevels: ["none", "high", "max"],
         inputModalities: ["text"],
       },
@@ -1789,16 +1886,19 @@ requires_openai_auth = true`,
         inputModalities: ["text"],
       },
       {
-        // 平台模型列表无独立条目、思考双清单均未收录——窗口按 v4-flash
-        // 同款填，档位无证据不造
+        // No separate entry in the platform model list and not on either
+        // thinking list: window filled the same as v4-flash, and no levels are
+        // invented without evidence
         model: "deepseek-v4-flash-0731",
         displayName: "DeepSeek V4 Flash 0731",
         contextWindow: 1048576,
         inputModalities: ["text"],
       },
       {
-        // 千帆平台标 1M（≠智谱自家 coding 端点 200K 口径，窗口是平台部署
-        // 属性）；thinking 清单（2026-05-27 版）未收录，档位不填
+        // The Qianfan platform marks 1M (≠ the 200K definition of Zhipu's own
+        // coding endpoint; the window is a property of the platform
+        // deployment); not on the thinking list (version 2026-05-27), so no
+        // levels are set
         model: "glm-5.2",
         displayName: "GLM-5.2",
         contextWindow: 1048576,
@@ -1807,23 +1907,28 @@ requires_openai_auth = true`,
         model: "glm-5.1",
         displayName: "GLM-5.1",
         contextWindow: 198000,
-        // thinking 清单内，且官方 OpenCode 接入页在 Token Plan 端点上对它
-        // 一手下发 thinking:{type:"enabled"} → 真实两态
+        // On the thinking list, and the official OpenCode integration page
+        // sends thinking:{type:"enabled"} to it first-hand on the Token Plan
+        // endpoint → real two states
         reasoningLevels: ["none", "high"],
       },
       {
-        // thinking 清单未收录，档位不填
+        // Not on the thinking list, so no levels are set
         model: "kimi-k2.6",
         displayName: "Kimi K2.6",
         contextWindow: 262144,
       },
     ]),
-    // 与 Coding Plan 的差异：这里开 supportsEffort——Coding Plan 因别名不知
-    // 解析到谁而保持 false；Token Plan catalog 全为显式模型，默认模型
-    // deepseek-v4-pro 在 reasoning_effort 官方清单内（清单仅 v4-pro/v4-flash，
-    // 档位仅 high/max）。effortValueMode:"deepseek"（max/xhigh/ultra→max、
-    // 其余→high）与千帆官方向下兼容映射（low/medium→high、xhigh→max）逐字
-    // 吻合；非清单模型收到 reasoning_effort 按平台明文"忽略不报错"，无害
+    // Difference from Coding Plan: supportsEffort is enabled here. Coding Plan
+    // stays false because the alias leaves it unknown who it resolves to; the
+    // Token Plan catalog consists entirely of explicit models, and the default
+    // model deepseek-v4-pro is on the official reasoning_effort list (the list
+    // has only v4-pro/v4-flash, with only the levels high/max).
+    // effortValueMode:"deepseek" (max/xhigh/ultra→max, others→high) matches
+    // Qianfan's official backward compatibility mapping (low/medium→high,
+    // xhigh→max) word for word; unlisted models receiving reasoning_effort
+    // "ignore it without error" per the platform's explicit statement, which is
+    // harmless
     codexChatReasoning: {
       supportsThinking: true,
       supportsEffort: true,
@@ -1850,11 +1955,15 @@ requires_openai_auth = true`,
       "qwen3.8-max",
     ),
     endpointCandidates: ["https://dashscope.aliyuncs.com/compatible-mode/v1"],
-    // DashScope 原生支持 OpenAI Responses API（/compatible-mode/v1/responses，同一 base_url），无需路由接管转换
+    // DashScope natively supports the OpenAI Responses API
+    // (/compatible-mode/v1/responses, same base_url), no routing takeover
+    // conversion needed
     apiFormat: "openai_responses",
-    // 档位与窗口照抄官方 Codex model-catalog.local.json——该元数据段落不分
-    // 套餐，按量付费与 Token Plan 用同一份（qwen3.8 系只收 low/medium/xhigh，
-    // 默认 xhigh；无 high 档，勿按常规四档补齐）
+    // Levels and windows copied from the official Codex
+    // model-catalog.local.json. That metadata section does not distinguish
+    // plans; pay-as-you-go and Token Plan use the same one (the qwen3.8 family
+    // only accepts low/medium/xhigh, default xhigh; there is no high level, do
+    // not fill it in to the usual four)
     modelCatalog: modelCatalog([
       {
         model: "qwen3.8-max",
@@ -1864,11 +1973,13 @@ requires_openai_auth = true`,
         reasoningLevels: ["low", "medium", "xhigh"],
         defaultReasoningLevel: "xhigh",
       },
-      // 官方 Responses 支持清单中的开放权重型号（2026-09-15）。模型页
-      // model-studio/qwen3-8-2-4t-a95b、qwen3-8-27b：总窗口 1000000、思考模式
-      // 最大输入 983616；2.4T 纯文本，27B 支持图片/视频。HF 模型卡：effort
-      // low/medium/xhigh（默认 xhigh），2.4T 不可关思考。
-      // 仅加入按量平台；可用模型受地域与套餐约束，不复制到 Token Plan。
+      // Open-weight models on the official Responses support list (2026-09-15).
+      // Model pages model-studio/qwen3-8-2-4t-a95b and qwen3-8-27b: total
+      // window 1000000, max input in thinking mode 983616; 2.4T is text-only,
+      // 27B supports images/video. HF model card: effort low/medium/xhigh
+      // (default xhigh), 2.4T cannot turn thinking off. Added only to the
+      // pay-as-you-go platform; available models are limited by region and
+      // plan, so not copied to Token Plan.
       {
         model: "qwen3.8-2.4t-a95b",
         displayName: "Qwen3.8 2.4T A95B",
@@ -1910,8 +2021,9 @@ requires_openai_auth = true`,
       "https://token-plan.cn-beijing.maas.aliyuncs.com/compatible-mode/v1",
     ],
     apiFormat: "openai_responses",
-    // 档位与窗口照抄官方 Codex model-catalogs.json（qwen3.8 系只收
-    // low/medium/xhigh，默认 xhigh；无 high 档，勿按常规四档补齐）
+    // Levels and windows copied from the official Codex model-catalogs.json
+    // (the qwen3.8 family only accepts low/medium/xhigh, default xhigh; there
+    // is no high level, do not fill it in to the usual four)
     modelCatalog: modelCatalog([
       {
         model: "qwen3.8-max",
@@ -1934,9 +2046,10 @@ requires_openai_auth = true`,
     icon: "qianwenai",
     iconColor: "#624AFF",
   },
-  // ===== QwenCloud（DashScope 国际站）=====
-  // 与上面国内条目是两套独立站点：域名、控制台、密钥互不通用。
-  // 按量付费与 Token Plan 走 /compatible-mode/v1 原生 Responses。
+  // ===== QwenCloud (DashScope international site) =====
+  // A separate site from the China entry above: domain, console and keys are
+  // not interchangeable. Pay-as-you-go and Token Plan use native Responses at
+  // /compatible-mode/v1.
   {
     name: "QwenCloud",
     family: "qwencloud",
@@ -1953,8 +2066,9 @@ requires_openai_auth = true`,
       "https://dashscope-intl.aliyuncs.com/compatible-mode/v1",
     ],
     apiFormat: "openai_responses",
-    // 档位与窗口照抄官方 Codex model-catalogs.json（qwen3.8 系只收
-    // low/medium/xhigh，默认 xhigh；无 high 档，勿按常规四档补齐）
+    // Levels and windows copied from the official Codex model-catalogs.json
+    // (the qwen3.8 family only accepts low/medium/xhigh, default xhigh; there
+    // is no high level, do not fill it in to the usual four)
     modelCatalog: modelCatalog([
       {
         model: "qwen3.8-max",
@@ -1978,11 +2092,13 @@ requires_openai_auth = true`,
         contextWindow: 1000000,
         inputModalities: ["text"],
       },
-      // 官方 Responses 支持清单中的开放权重型号（2026-09-15）。模型页
-      // model-studio/qwen3-8-2-4t-a95b、qwen3-8-27b：总窗口 1000000、思考模式
-      // 最大输入 983616；2.4T 纯文本，27B 支持图片/视频。HF 模型卡：effort
-      // low/medium/xhigh（默认 xhigh），2.4T 不可关思考。
-      // 仅加入按量平台；可用模型受地域与套餐约束，不复制到 Token Plan。
+      // Open-weight models on the official Responses support list (2026-09-15).
+      // Model pages model-studio/qwen3-8-2-4t-a95b and qwen3-8-27b: total
+      // window 1000000, max input in thinking mode 983616; 2.4T is text-only,
+      // 27B supports images/video. HF model card: effort low/medium/xhigh
+      // (default xhigh), 2.4T cannot turn thinking off. Added only to the
+      // pay-as-you-go platform; available models are limited by region and
+      // plan, so not copied to Token Plan.
       {
         model: "qwen3.8-2.4t-a95b",
         displayName: "Qwen3.8 2.4T A95B",
@@ -2059,8 +2175,9 @@ requires_openai_auth = true`,
       "https://token-plan.ap-southeast-1.maas.aliyuncs.com/compatible-mode/v1",
     ],
     apiFormat: "openai_responses",
-    // 档位与窗口照抄官方 Codex model-catalogs.json（qwen3.8 系只收
-    // low/medium/xhigh，默认 xhigh；无 high 档，勿按常规四档补齐）
+    // Levels and windows copied from the official Codex model-catalogs.json
+    // (the qwen3.8 family only accepts low/medium/xhigh, default xhigh; there
+    // is no high level, do not fill it in to the usual four)
     modelCatalog: modelCatalog([
       {
         model: "qwen3.8-max",
@@ -2102,36 +2219,44 @@ requires_openai_auth = true`,
       "https://tokenhub.tencentmaas.com/v1",
       "hy3",
     ),
-    // 官方备用域名 tencentmaas.cn（文档 1823/130078）；国际站 tokenhub-intl
-    // 属不同地域，API Key 不跨站通用，不作候选
+    // Official backup domain tencentmaas.cn (docs 1823/130078); the
+    // international site tokenhub-intl is a different region, and API Keys do
+    // not work across sites, so it is not a candidate
     endpointCandidates: [
       "https://tokenhub.tencentmaas.com/v1",
       "https://tokenhub.tencentmaas.cn/v1",
     ],
-    // 腾讯 TokenHub 官方 Codex 文档（cloud.tencent.com/document/product/1823/133532）：
-    // hy3 原生 Responses（wire_api=responses；官方硬性要求的
-    // disable_response_storage=true 已由 generateThirdPartyConfig 输出）。
-    // ⚠️ 须用 TokenHub API Key（创建时范围需勾选 Hy3）；Coding Plan / Token Plan
-    // 订阅 Key 只能走各自 /plan 端点，对本预设的 /v1 不通。
-    // hy3 在带 tools 的请求里会把 reasoning_effort=low 服务端自动升为 high
-    // （Codex 恒带 tools），默认 high 即真实行为。
+    // Tencent TokenHub official Codex doc
+    // (cloud.tencent.com/document/product/1823/133532): hy3 native Responses
+    // (wire_api=responses; the officially mandatory
+    // disable_response_storage=true is already output by
+    // generateThirdPartyConfig). ⚠️ A TokenHub API Key is required (Hy3 must be
+    // ticked in the scope at creation); Coding Plan / Token Plan subscription
+    // keys can only use their own /plan endpoints and do not work with this
+    // preset's /v1. In requests with tools, the hy3 server automatically raises
+    // reasoning_effort=low to high (Codex always sends tools), so a default of
+    // high is the real behavior.
     apiFormat: "openai_responses",
-    // 无官方 catalog：合成 MiMo 式（shell_command 编辑、不发 freeform apply_patch）
+    // No official catalog: synthesize a MiMo-style one (editing via
+    // shell_command, no freeform apply_patch)
     modelCatalog: modelCatalog([
       {
         model: "hy3",
         displayName: "Hy3",
         contextWindow: 256000,
-        // hy3 不在官方图片理解模型名单（1823/136956），纯文本
+        // hy3 is not on the official list of image understanding models
+        // (1823/136956), text-only
         inputModalities: ["text"],
-        // 官方档位枚举只有 low/high（1823/131208 + 开源权重 chat template
-        // 对其他 effort 值直接 raise）；带 tools 时 low 被服务端升为 high
+        // The official level enum only has low/high (1823/131208 + the
+        // open-weight chat template raises on other effort values); with tools,
+        // low is raised to high by the server
         reasoningLevels: ["low", "high"],
       },
       {
-        // 混元指南（1300/80695）：总窗口 1M、最大输入 960k、最大输出 64k，
-        // 按最大输入口径填（同千问 983616）；深度思考文档（1300/80637）：
-        // reasoning_effort 默认 high，支持 none/high。保留 Hy3 为默认模型。
+        // Hunyuan guide (1300/80695): total window 1M, max input 960k, max
+        // output 64k; filled by the max input definition (like Qwen's 983616);
+        // deep thinking doc (1300/80637): reasoning_effort defaults to high and
+        // supports none/high. Hy3 is kept as the default model.
         model: "hy4-preview",
         displayName: "Hy4 Preview",
         contextWindow: 960000,
@@ -2144,7 +2269,8 @@ requires_openai_auth = true`,
         displayName: "Hy3 Preview",
         contextWindow: 256000,
         inputModalities: ["text"],
-        // 同 hy3：官方枚举 low/high（1823/130930 交错式思考模式文档）
+        // Same as hy3: official enum low/high (1823/130930 interleaved thinking
+        // mode doc)
         reasoningLevels: ["low", "high"],
       },
     ]),
@@ -2153,13 +2279,17 @@ requires_openai_auth = true`,
     iconColor: "#0055E9",
   },
   {
-    // 腾讯云 Token Plan 个人版（1823/130060，2026-08-21 版）：通用 + Hy 两
-    // 系列共用同一端点与 API Key，catalog 合并两系列；Auto 智能路由的调用
-    // ID 是 tc-code-latest。kimi-k2.5 官方标注 2026-08-31 下线不收（真 Key
-    // 实测仍通，过期即弃）。minimax-m2.5 不在套餐文档表内、但 /plan/v3/models
-    // 收录且真 Key 实测可用，照实收录。
-    // 注意与 TokenHub 按量 API 市场（1823 线，Hunyuan 预设的 /v1 端点）是
-    // 两条产品线：订阅 Key 只能走 /plan 端点，TokenHub Key 对 /plan 不通
+    // Tencent Cloud Token Plan personal edition (1823/130060, version
+    // 2026-08-21): the General and Hy series share one endpoint and API Key,
+    // and the catalog merges both series; the call ID of Auto smart routing is
+    // tc-code-latest. kimi-k2.5 is officially marked to go offline on
+    // 2026-08-31 and is not included (still worked in a real-key test, discard
+    // once expired). minimax-m2.5 is not in the plan doc's table, but
+    // /plan/v3/models lists it and it works in a real-key test, so it is
+    // included as is. Note this is a separate product line from the TokenHub
+    // pay-as-you-go API market (line 1823, the /v1 endpoint of the Hunyuan
+    // preset): subscription keys can only use the /plan endpoint, and TokenHub
+    // keys do not work on /plan
     name: "Tencent Token Plan",
     family: "tencent",
     planKey: "tokenPlan",
@@ -2173,19 +2303,24 @@ requires_openai_auth = true`,
       "tc-code-latest",
     ),
     endpointCandidates: ["https://api.lkeap.cloud.tencent.com/plan/v3"],
-    // Token Plan 仅提供 Chat Completions；Codex 需要本地路由转换
+    // Token Plan only provides Chat Completions; Codex needs local routing
+    // conversion
     apiFormat: "openai_chat",
     modelCatalog: modelCatalog([
-      // 阵容=个人版文档（2026-08-21 版）+ /models 实测；窗口=平台型号列表页
-      // （intl 1300/78934，2026-08-28 版）口径。思考档位全部真 Key 实测
-      // （2026-08-31）：thinking 开关对 tc-code-latest/deepseek/GLM/hy3
-      // 真实生效；minimax-m2.5/m2.7 关不掉（参数被静默忽略，非报错），
-      // 只列 high 防"选 none 却照样思考"的假档
+      // Lineup = personal edition doc (version 2026-08-21) + /models tests;
+      // windows = the definition on the platform model list page (intl
+      // 1300/78934, version 2026-08-28). Thinking levels all tested with a real
+      // key (2026-08-31): the thinking switch really takes effect for
+      // tc-code-latest/deepseek/GLM/hy3; minimax-m2.5/m2.7 cannot turn it off
+      // (the parameter is silently ignored, not an error), so only high is
+      // listed, to prevent a fake level where "none is chosen but it still
+      // thinks"
       {
         model: "tc-code-latest",
         displayName: "Auto",
-        // Auto 的窗口只有官方 OpenClaw 接入页给出（1823/130062、
-        // 1300/81503）：196608；不写则后端回落 128K 默认值
+        // The window of Auto is given only by the official OpenClaw integration
+        // page (1823/130062, 1300/81503): 196608; if unset, the backend falls
+        // back to the 128K default
         contextWindow: 196608,
         reasoningLevels: ["none", "high"],
       },
@@ -2225,8 +2360,9 @@ requires_openai_auth = true`,
         contextWindow: 1048576,
         reasoningLevels: ["none", "high"],
       },
-      // Hy Token Plan 系列（与通用系列共用端点与 Key）；hy3-preview
-      // 调用自动路由至 hy3（官方公告）；纯文本（1823/136956 名单无 hy3）
+      // Hy Token Plan series (shares endpoint and key with the General series);
+      // hy3-preview calls are automatically routed to hy3 (official
+      // announcement); text-only (hy3 is not on the 1823/136956 list)
       {
         model: "hy3",
         displayName: "Hy3",
@@ -2242,10 +2378,12 @@ requires_openai_auth = true`,
         reasoningLevels: ["none", "high"],
       },
     ]),
-    // 真 Key 实测（2026-08-31）：thinking 参数在 /plan 端点真实生效
-    // （开/关均验证，thinking 文档 1300/80637 覆盖 /plan）；reasoning_effort
-    // 全模型容忍不报错（含默认 high）。effortValueMode 不声明=passthrough，
-    // 档位值域已由各模型 reasoningLevels 限定为实测安全集
+    // Tested with a real key (2026-08-31): the thinking parameter really takes
+    // effect on the /plan endpoint (both on and off verified; thinking doc
+    // 1300/80637 covers /plan); reasoning_effort is tolerated by all models
+    // without error (including the default high). effortValueMode not declared
+    // = passthrough; the level range is already limited to the tested-safe set
+    // by each model's reasoningLevels
     codexChatReasoning: {
       supportsThinking: true,
       supportsEffort: true,
@@ -2258,12 +2396,15 @@ requires_openai_auth = true`,
     iconColor: "#0052D9",
   },
   {
-    // 国际站（新加坡地域）个人版（intl 1300/81315，2026-08-20 版）：
-    // Auto 调用 ID 是 auto（≠国内个人版 tc-code-latest），阵容与国内不同
-    // （无 GLM-5/5.1/Hy3，多 GLM-5.2/MiniMax-M3）。端点用国际站文档钦定的
-    // tencentcloudmaas.com 域（DNS 实测解析新加坡节点）；国内站文档对新加坡
-    // 地域给的是 tokenhub-intl.tencentmaas.com，Key 按站独立不跨站通用，
-    // 故互不作候选
+    // International site (Singapore region) personal edition (intl 1300/81315,
+    // version 2026-08-20): the Auto call ID is auto (≠ tc-code-latest of the
+    // China personal edition), and the lineup differs from China (no
+    // GLM-5/5.1/Hy3, plus GLM-5.2/MiniMax-M3). The endpoint uses the
+    // tencentcloudmaas.com domain designated by the international docs (DNS
+    // test resolves to Singapore nodes); the China docs give
+    // tokenhub-intl.tencentmaas.com for the Singapore region, and keys are
+    // independent per site and do not work across sites, so they are not
+    // candidates for each other
     name: "Tencent Token Plan (Intl)",
     family: "tencent",
     planKey: "tokenPlan",
@@ -2279,13 +2420,16 @@ requires_openai_auth = true`,
     endpointCandidates: ["https://tokenhub-intl.tencentcloudmaas.com/plan/v3"],
     apiFormat: "openai_chat",
     modelCatalog: modelCatalog([
-      // 思考档位真 Key 实测（2026-08-31）：INTL auto 的 thinking 开关真实
-      // 生效（与国内 auto 忽略关思考不同）；minimax-m3 关思考生效
+      // Thinking levels tested with a real key (2026-08-31): the thinking
+      // switch of INTL auto really takes effect (unlike China auto, which
+      // ignores turning thinking off); turning thinking off works for
+      // minimax-m3
       {
         model: "auto",
         displayName: "Auto",
-        // Auto 的窗口只有官方 OpenClaw 接入页给出（1823/130062、
-        // 1300/81503）：196608；不写则后端回落 128K 默认值
+        // The window of Auto is given only by the official OpenClaw integration
+        // page (1823/130062, 1300/81503): 196608; if unset, the backend falls
+        // back to the 128K default
         contextWindow: 196608,
         reasoningLevels: ["none", "high"],
       },
@@ -2320,7 +2464,8 @@ requires_openai_auth = true`,
         reasoningLevels: ["none", "high"],
       },
     ]),
-    // thinking/reasoning_effort 实测同国内个人版（全模型容忍、开关生效）
+    // thinking/reasoning_effort tests same as the China personal edition
+    // (tolerated by all models, switch takes effect)
     codexChatReasoning: {
       supportsThinking: true,
       supportsEffort: true,
@@ -2333,10 +2478,12 @@ requires_openai_auth = true`,
     iconColor: "#0052D9",
   },
   {
-    // Token Plan 企业版专业套餐（1823/130659，2026-08-25 版，广州地域）：
-    // kimi-k2.5 官方标注 2026-08-31 下线不收；minimax-m2.5 型号列表已除名
-    // 但真 Key 实测仍可用（2026-08-31），照实收录。新加坡地域阵容不同且
-    // Key 不跨站，见 (Intl) 预设
+    // Token Plan enterprise professional package (1823/130659, version
+    // 2026-08-25, Guangzhou region): kimi-k2.5 is officially marked to go
+    // offline on 2026-08-31 and is not included; minimax-m2.5 has been removed
+    // from the model list but still works in a real-key test (2026-08-31), so
+    // it is included as is. The Singapore region has a different lineup and
+    // keys do not work across sites, see the (Intl) preset
     name: "Tencent Token Plan Enterprise Pro",
     family: "tencent",
     planKey: "enterprisePro",
@@ -2349,30 +2496,37 @@ requires_openai_auth = true`,
       "https://tokenhub.tencentmaas.com/plan/v3",
       "auto",
     ),
-    // 广州地域为默认端点；国内站企业套餐另可选新加坡地域（1823/130659、
-    // 131173 双地域表：tokenhub-intl.tencentmaas.com，需开通新加坡地域，
-    // 不支持跨地域调用，故仅作候选端点）
+    // The Guangzhou region is the default endpoint; the China site enterprise
+    // package can also choose the Singapore region (two-region table in
+    // 1823/130659, 131173: tokenhub-intl.tencentmaas.com, requires enabling the
+    // Singapore region, cross-region calls not supported, so only a candidate
+    // endpoint)
     endpointCandidates: [
       "https://tokenhub.tencentmaas.com/plan/v3",
       "https://tokenhub-intl.tencentmaas.com/plan/v3",
     ],
-    // 企业套餐接入表已列 /plan/v3/responses（1823/130659、131173；1300/81489、
-    // 81490），但 TokenHub /v1 协议矩阵（1300/80632）标 Kimi K2.7 Code 不支持
-    // Responses、DeepSeek V4/GLM-5.2 为服务端转 Chat 的兼容模式；目录与档位均为
-    // Chat 实测结果，逐模型真 Key 验证前保持 Chat 路由
+    // The enterprise package integration table lists /plan/v3/responses
+    // (1823/130659, 131173; 1300/81489, 81490), but the TokenHub /v1 protocol
+    // matrix (1300/80632) marks Kimi K2.7 Code as not supporting Responses, and
+    // DeepSeek V4/GLM-5.2 as a compatibility mode where the server converts to
+    // Chat; the catalog and levels are all Chat test results, so keep Chat
+    // routing until each model is verified with a real key
     apiFormat: "openai_chat",
     modelCatalog: modelCatalog([
-      // 阵容与排序=企业专业版文档广州标签页（2026-08-25 版）。思考档位
-      // 全部真 Key 实测（2026-08-31）：glm-5.3 始终思考且档位严格枚举
-      // low/high/max（medium/xhigh 直接 400，错误信息即枚举来源）；
-      // kimi-k2.7-code(-highspeed) 仅接受 thinking:enabled；
-      // minimax-m2.5/m2.7 关思考被静默忽略；国内 auto 同样忽略关思考；
-      // 其余模型 thinking 开关真实生效
+      // Lineup and order = the Guangzhou tab of the enterprise professional
+      // edition doc (version 2026-08-25). Thinking levels all tested with a
+      // real key (2026-08-31): glm-5.3 always thinks and its levels are a
+      // strict enum low/high/max (medium/xhigh return 400 directly, and the
+      // error message is the source of the enum); kimi-k2.7-code(-highspeed)
+      // only accepts thinking:enabled; turning thinking off is silently ignored
+      // by minimax-m2.5/m2.7; China auto likewise ignores turning thinking off;
+      // the thinking switch really takes effect for the other models
       {
         model: "auto",
         displayName: "Auto",
-        // Auto 的窗口只有官方 OpenClaw 接入页给出（1823/130062、
-        // 1300/81503）：196608；不写则后端回落 128K 默认值
+        // The window of Auto is given only by the official OpenClaw integration
+        // page (1823/130062, 1300/81503): 196608; if unset, the backend falls
+        // back to the 128K default
         contextWindow: 196608,
         reasoningLevels: ["high"],
       },
@@ -2381,9 +2535,12 @@ requires_openai_auth = true`,
         displayName: "GLM-5.3",
         contextWindow: 1048576,
         reasoningLevels: ["low", "high", "max"],
-        // 显式默认 high：模板默认 medium 不在严格枚举内会被丢弃，回落
-        // canonical.last()=max——最慢最耗额度，非厂商钦定默认（真 Key 实测
-        // 未发现无参默认值证据），按预算套餐取向选 high
+        // Explicit default high: the template default medium is not in the
+        // strict enum and would be dropped, falling back to
+        // canonical.last()=max, the slowest and most quota-hungry and not a
+        // vendor-designated default (real-key tests found no evidence of a
+        // default without the parameter), so high is chosen in line with a
+        // budget plan
         defaultReasoningLevel: "high",
       },
       {
@@ -2441,8 +2598,11 @@ requires_openai_auth = true`,
         reasoningLevels: ["none", "high"],
       },
       {
-        // 腾讯 Token Plan 托管的 DeepSeek V4 是纯文本部署（套餐清单 2026-09-10 版模态=文本；vision-exp 未入本预设），
-        // 与官方端点把 v4-flash 路由到识图的 V4.1 Flash 不同——显式声明纯文本，勿依赖全局名单（#7283 follow-up）
+        // The DeepSeek V4 hosted by Tencent Token Plan is a text-only
+        // deployment (modality = text in the 2026-09-10 plan list; vision-exp
+        // is not in this preset), unlike the official endpoint which routes
+        // v4-flash to the vision-capable V4.1 Flash. Declare text-only
+        // explicitly, do not rely on the global list (#7283 follow-up)
         model: "deepseek-v4-flash",
         displayName: "DeepSeek V4 Flash",
         contextWindow: 1048576,
@@ -2485,8 +2645,9 @@ requires_openai_auth = true`,
         inputModalities: ["text"],
       },
     ]),
-    // reasoning_effort 默认 high 全模型实测容忍；glm-5.3 的 medium/xhigh
-    // 会 400，档位值域已由各模型 reasoningLevels 限定为实测安全集
+    // reasoning_effort default high is tolerated by all models in tests;
+    // medium/xhigh of glm-5.3 return 400, and the level range is already
+    // limited to the tested-safe set by each model's reasoningLevels
     codexChatReasoning: {
       supportsThinking: true,
       supportsEffort: true,
@@ -2499,8 +2660,9 @@ requires_openai_auth = true`,
     iconColor: "#0052D9",
   },
   {
-    // 国际站企业版专业套餐（intl 1300/81489，2026-08-26 版，新加坡地域）：
-    // 阵容为广州地域子集（无 GLM-5/5.1/5-Turbo、Kimi-K2.6、MiniMax-M2.7）
+    // International site enterprise professional package (intl 1300/81489,
+    // version 2026-08-26, Singapore region): the lineup is a subset of the
+    // Guangzhou region's (no GLM-5/5.1/5-Turbo, Kimi-K2.6, MiniMax-M2.7)
     name: "Tencent Token Plan Enterprise Pro (Intl)",
     family: "tencent",
     planKey: "enterprisePro",
@@ -2513,28 +2675,35 @@ requires_openai_auth = true`,
       "https://tokenhub-intl.tencentcloudmaas.com/plan/v3",
       "auto",
     ),
-    // 新加坡地域为默认端点；国际站企业套餐另可选广州地域（1300/81489、
-    // 81490 双地域表：tokenhub.tencentcloudmaas.com，需开通广州地域，
-    // 不支持跨地域调用，故仅作候选端点）
+    // The Singapore region is the default endpoint; the international site
+    // enterprise package can also choose the Guangzhou region (two-region table
+    // in 1300/81489, 81490: tokenhub.tencentcloudmaas.com, requires enabling
+    // the Guangzhou region, cross-region calls not supported, so only a
+    // candidate endpoint)
     endpointCandidates: [
       "https://tokenhub-intl.tencentcloudmaas.com/plan/v3",
       "https://tokenhub.tencentcloudmaas.com/plan/v3",
     ],
-    // 企业套餐接入表已列 /plan/v3/responses（1823/130659、131173；1300/81489、
-    // 81490），但 TokenHub /v1 协议矩阵（1300/80632）标 Kimi K2.7 Code 不支持
-    // Responses、DeepSeek V4/GLM-5.2 为服务端转 Chat 的兼容模式；目录与档位均为
-    // Chat 实测结果，逐模型真 Key 验证前保持 Chat 路由
+    // The enterprise package integration table lists /plan/v3/responses
+    // (1823/130659, 131173; 1300/81489, 81490), but the TokenHub /v1 protocol
+    // matrix (1300/80632) marks Kimi K2.7 Code as not supporting Responses, and
+    // DeepSeek V4/GLM-5.2 as a compatibility mode where the server converts to
+    // Chat; the catalog and levels are all Chat test results, so keep Chat
+    // routing until each model is verified with a real key
     apiFormat: "openai_chat",
     modelCatalog: modelCatalog([
-      // 阵容与排序=国际站企业专业版文档（新加坡地域）。思考档位真 Key
-      // 实测（2026-08-31）：INTL auto 关思考真实生效（≠国内 auto 忽略）；
-      // glm-5.3 严格枚举 low/high/max；kimi-k2.7-code(-highspeed) 仅
-      // thinking:enabled；其余开关生效
+      // Lineup and order = the international site enterprise professional
+      // edition doc (Singapore region). Thinking levels tested with a real key
+      // (2026-08-31): turning thinking off really takes effect for INTL auto (≠
+      // China auto, which ignores it); glm-5.3 strict enum low/high/max;
+      // kimi-k2.7-code(-highspeed) only thinking:enabled; the switch takes
+      // effect for the others
       {
         model: "auto",
         displayName: "Auto",
-        // Auto 的窗口只有官方 OpenClaw 接入页给出（1823/130062、
-        // 1300/81503）：196608；不写则后端回落 128K 默认值
+        // The window of Auto is given only by the official OpenClaw integration
+        // page (1823/130062, 1300/81503): 196608; if unset, the backend falls
+        // back to the 128K default
         contextWindow: 196608,
         reasoningLevels: ["none", "high"],
       },
@@ -2543,9 +2712,12 @@ requires_openai_auth = true`,
         displayName: "GLM-5.3",
         contextWindow: 1048576,
         reasoningLevels: ["low", "high", "max"],
-        // 显式默认 high：模板默认 medium 不在严格枚举内会被丢弃，回落
-        // canonical.last()=max——最慢最耗额度，非厂商钦定默认（真 Key 实测
-        // 未发现无参默认值证据），按预算套餐取向选 high
+        // Explicit default high: the template default medium is not in the
+        // strict enum and would be dropped, falling back to
+        // canonical.last()=max, the slowest and most quota-hungry and not a
+        // vendor-designated default (real-key tests found no evidence of a
+        // default without the parameter), so high is chosen in line with a
+        // budget plan
         defaultReasoningLevel: "high",
       },
       {
@@ -2573,7 +2745,9 @@ requires_openai_auth = true`,
         reasoningLevels: ["high"],
       },
       {
-        // 同国内版：腾讯托管 DeepSeek V4 纯文本，显式声明勿依赖全局名单（#7283 follow-up）
+        // Same as the China version: the DeepSeek V4 hosted by Tencent is
+        // text-only; declare it explicitly, do not rely on the global list
+        // (#7283 follow-up)
         model: "deepseek-v4-flash",
         displayName: "DeepSeek V4 Flash",
         contextWindow: 1048576,
@@ -2616,7 +2790,8 @@ requires_openai_auth = true`,
         inputModalities: ["text"],
       },
     ]),
-    // reasoning_effort 默认 high 全模型实测容忍；同国内企业专业版
+    // reasoning_effort default high is tolerated by all models in tests; same
+    // as the China enterprise professional edition
     codexChatReasoning: {
       supportsThinking: true,
       supportsEffort: true,
@@ -2629,8 +2804,9 @@ requires_openai_auth = true`,
     iconColor: "#0052D9",
   },
   {
-    // Token Plan 企业版轻享套餐（1823/131173，2026-08-28 版）：仅 Auto 模型。
-    // 国内 auto 关思考被静默忽略（真 Key 实测 2026-08-31），只列 high
+    // Token Plan enterprise lite package (1823/131173, version 2026-08-28):
+    // Auto model only. Turning thinking off is silently ignored by China auto
+    // (real-key test 2026-08-31), so only high is listed
     name: "Tencent Token Plan Enterprise Lite",
     family: "tencent",
     planKey: "enterpriseLite",
@@ -2643,24 +2819,29 @@ requires_openai_auth = true`,
       "https://tokenhub.tencentmaas.com/plan/v3",
       "auto",
     ),
-    // 广州地域为默认端点；国内站企业套餐另可选新加坡地域（1823/130659、
-    // 131173 双地域表：tokenhub-intl.tencentmaas.com，需开通新加坡地域，
-    // 不支持跨地域调用，故仅作候选端点）
+    // The Guangzhou region is the default endpoint; the China site enterprise
+    // package can also choose the Singapore region (two-region table in
+    // 1823/130659, 131173: tokenhub-intl.tencentmaas.com, requires enabling the
+    // Singapore region, cross-region calls not supported, so only a candidate
+    // endpoint)
     endpointCandidates: [
       "https://tokenhub.tencentmaas.com/plan/v3",
       "https://tokenhub-intl.tencentmaas.com/plan/v3",
     ],
-    // 企业套餐接入表已列 /plan/v3/responses（1823/130659、131173；1300/81489、
-    // 81490），但 TokenHub /v1 协议矩阵（1300/80632）标 Kimi K2.7 Code 不支持
-    // Responses、DeepSeek V4/GLM-5.2 为服务端转 Chat 的兼容模式；目录与档位均为
-    // Chat 实测结果，逐模型真 Key 验证前保持 Chat 路由
+    // The enterprise package integration table lists /plan/v3/responses
+    // (1823/130659, 131173; 1300/81489, 81490), but the TokenHub /v1 protocol
+    // matrix (1300/80632) marks Kimi K2.7 Code as not supporting Responses, and
+    // DeepSeek V4/GLM-5.2 as a compatibility mode where the server converts to
+    // Chat; the catalog and levels are all Chat test results, so keep Chat
+    // routing until each model is verified with a real key
     apiFormat: "openai_chat",
     modelCatalog: modelCatalog([
       {
         model: "auto",
         displayName: "Auto",
-        // Auto 的窗口只有官方 OpenClaw 接入页给出（1823/130062、
-        // 1300/81503）：196608；不写则后端回落 128K 默认值
+        // The window of Auto is given only by the official OpenClaw integration
+        // page (1823/130062, 1300/81503): 196608; if unset, the backend falls
+        // back to the 128K default
         contextWindow: 196608,
         reasoningLevels: ["high"],
       },
@@ -2677,8 +2858,9 @@ requires_openai_auth = true`,
     iconColor: "#0052D9",
   },
   {
-    // 国际站企业版轻享套餐（intl 1300/81490）：新加坡地域（资源调度范围
-    // Global），仅 Auto 模型。INTL auto 关思考真实生效（真 Key 实测）
+    // International site enterprise lite package (intl 1300/81490): Singapore
+    // region (resource scheduling scope Global), Auto model only. Turning
+    // thinking off really takes effect for INTL auto (real-key test)
     name: "Tencent Token Plan Enterprise Lite (Intl)",
     family: "tencent",
     planKey: "enterpriseLite",
@@ -2691,24 +2873,29 @@ requires_openai_auth = true`,
       "https://tokenhub-intl.tencentcloudmaas.com/plan/v3",
       "auto",
     ),
-    // 新加坡地域为默认端点；国际站企业套餐另可选广州地域（1300/81489、
-    // 81490 双地域表：tokenhub.tencentcloudmaas.com，需开通广州地域，
-    // 不支持跨地域调用，故仅作候选端点）
+    // The Singapore region is the default endpoint; the international site
+    // enterprise package can also choose the Guangzhou region (two-region table
+    // in 1300/81489, 81490: tokenhub.tencentcloudmaas.com, requires enabling
+    // the Guangzhou region, cross-region calls not supported, so only a
+    // candidate endpoint)
     endpointCandidates: [
       "https://tokenhub-intl.tencentcloudmaas.com/plan/v3",
       "https://tokenhub.tencentcloudmaas.com/plan/v3",
     ],
-    // 企业套餐接入表已列 /plan/v3/responses（1823/130659、131173；1300/81489、
-    // 81490），但 TokenHub /v1 协议矩阵（1300/80632）标 Kimi K2.7 Code 不支持
-    // Responses、DeepSeek V4/GLM-5.2 为服务端转 Chat 的兼容模式；目录与档位均为
-    // Chat 实测结果，逐模型真 Key 验证前保持 Chat 路由
+    // The enterprise package integration table lists /plan/v3/responses
+    // (1823/130659, 131173; 1300/81489, 81490), but the TokenHub /v1 protocol
+    // matrix (1300/80632) marks Kimi K2.7 Code as not supporting Responses, and
+    // DeepSeek V4/GLM-5.2 as a compatibility mode where the server converts to
+    // Chat; the catalog and levels are all Chat test results, so keep Chat
+    // routing until each model is verified with a real key
     apiFormat: "openai_chat",
     modelCatalog: modelCatalog([
       {
         model: "auto",
         displayName: "Auto",
-        // Auto 的窗口只有官方 OpenClaw 接入页给出（1823/130062、
-        // 1300/81503）：196608；不写则后端回落 128K 默认值
+        // The window of Auto is given only by the official OpenClaw integration
+        // page (1823/130062, 1300/81503): 196608; if unset, the backend falls
+        // back to the 128K default
         contextWindow: 196608,
         reasoningLevels: ["none", "high"],
       },
@@ -2737,9 +2924,11 @@ requires_openai_auth = true`,
       "https://api.stepfun.com/v1",
       "step-3.7-flash",
     ),
-    // 常规 API Responses 官方仅列 step-3.7-flash（2026-09-15）：
-    // platform.stepfun.com/docs/zh/api-reference/responses/responses-create。
-    // Step Plan 的 /step_plan/v1 仍单列 Chat，不与按量接口混用。
+    // The regular API Responses officially lists only step-3.7-flash
+    // (2026-09-15):
+    // platform.stepfun.com/docs/zh/api-reference/responses/responses-create.
+    // Step Plan's /step_plan/v1 is still listed separately as Chat and is not
+    // mixed with the pay-as-you-go API.
     endpointCandidates: ["https://api.stepfun.com/v1"],
     apiFormat: "openai_responses",
     modelCatalog: modelCatalog([
@@ -2769,7 +2958,8 @@ requires_openai_auth = true`,
       "https://api.stepfun.ai/v1",
       "step-3.7-flash",
     ),
-    // 国际站使用独立域名/Key；与 Step Plan 国际预设分别计费。
+    // The international site uses a separate domain/key; billed separately from
+    // the Step Plan international preset.
     endpointCandidates: ["https://api.stepfun.ai/v1"],
     apiFormat: "openai_responses",
     modelCatalog: modelCatalog([
@@ -2802,11 +2992,14 @@ requires_openai_auth = true`,
     endpointCandidates: ["https://api.stepfun.com/step_plan/v1"],
     apiFormat: "openai_chat",
     modelCatalog: modelCatalog([
-      // 档位照抄官方两站模型页与 reasoning 指南（2026-08-15 盘点）：
-      // 3.7-flash 三档默认 medium、2603 两档；无后缀 3.5-flash 官方未暴露
-      // effort，不填。全系无关思考形态，none 一律不列。effort 下发由后端
-      // 按模型推断（2603=low_high 收敛、3.7=passthrough），预设不加
-      // codexChatReasoning——显式声明是 provider 级会丢 per-model 门控
+      // Levels copied from the model pages and reasoning guides of both
+      // official sites (surveyed 2026-08-15): 3.7-flash has three levels,
+      // default medium; 2603 has two; the official docs do not expose effort
+      // for the unsuffixed 3.5-flash, so it is not set. The whole family has no
+      // thinking-off form, so none is never listed. Effort sending is inferred
+      // by the backend per model (2603=low_high convergence, 3.7=passthrough);
+      // the preset adds no codexChatReasoning, because an explicit declaration
+      // is provider-level and would lose per-model gating
       {
         model: "step-3.7-flash",
         displayName: "Step 3.7 Flash",
@@ -2845,11 +3038,14 @@ requires_openai_auth = true`,
     endpointCandidates: ["https://api.stepfun.ai/step_plan/v1"],
     apiFormat: "openai_chat",
     modelCatalog: modelCatalog([
-      // 档位照抄官方两站模型页与 reasoning 指南（2026-08-15 盘点）：
-      // 3.7-flash 三档默认 medium、2603 两档；无后缀 3.5-flash 官方未暴露
-      // effort，不填。全系无关思考形态，none 一律不列。effort 下发由后端
-      // 按模型推断（2603=low_high 收敛、3.7=passthrough），预设不加
-      // codexChatReasoning——显式声明是 provider 级会丢 per-model 门控
+      // Levels copied from the model pages and reasoning guides of both
+      // official sites (surveyed 2026-08-15): 3.7-flash has three levels,
+      // default medium; 2603 has two; the official docs do not expose effort
+      // for the unsuffixed 3.5-flash, so it is not set. The whole family has no
+      // thinking-off form, so none is never listed. Effort sending is inferred
+      // by the backend per model (2603=low_high convergence, 3.7=passthrough);
+      // the preset adds no codexChatReasoning, because an explicit declaration
+      // is provider-level and would lose per-model gating
       {
         model: "step-3.7-flash",
         displayName: "Step 3.7 Flash",
@@ -2886,19 +3082,24 @@ requires_openai_auth = true`,
     apiFormat: "openai_chat",
     modelCatalog: modelCatalog([
       {
-        // 2026-08-15 盘点：GLM-5.1 裸 id 不在 ModelScope 免费 API-Inference
-        // 43 条服务清单（只有需自托管阿里云密钥的 :DashScope 变体），换 GLM-5.2
-        //（在清单内、免费"魔搭社区"路由）。档位不填：ModelScope 是否把思考
-        // 字段透传给上游未证实
+        // Surveyed 2026-08-15: the bare id GLM-5.1 is not among the 43 services
+        // of ModelScope's free API-Inference list (only the :DashScope variant
+        // that needs a self-hosted Alibaba Cloud key), so switched to GLM-5.2
+        // (on the list, free "ModelScope community" routing). No levels set: it
+        // is unconfirmed whether ModelScope passes thinking fields through to
+        // upstream
         model: "ZhipuAI/GLM-5.2",
         displayName: "ZhipuAI / GLM-5.2",
         contextWindow: 200000,
       },
     ]),
-    // 平台方言修正（2026-08-15 盘点）：thinking:{type} 是智谱自家端点形态，
-    // ModelScope 平台文档零出现；平台真实开关=顶层 enable_thinking 布尔
-    //（官方模型页 extra_body 范例+百炼 GLM 一手文档双证）。整块必须保留——
-    // 删掉会落到后端 glm 模型名推断、错误方言原地复活
+    // Platform dialect correction (surveyed 2026-08-15): thinking:{type} is the
+    // shape of Zhipu's own endpoint and never appears in the ModelScope
+    // platform docs; the platform's real switch is the top-level
+    // enable_thinking boolean (double-confirmed by the extra_body example on
+    // the official model page and the first-hand Bailian GLM docs). The whole
+    // block must be kept: deleting it falls to the backend's inference from the
+    // glm model name, and the wrong dialect comes back
     codexChatReasoning: {
       supportsThinking: true,
       supportsEffort: false,
@@ -2925,11 +3126,15 @@ requires_openai_auth = true`,
     endpointCandidates: [
       "https://wanqing.streamlakeapi.com/api/gateway/v1/endpoints",
     ],
-    // 万擎「Responses API 协议」与 Chat 共用按量 base（/api/gateway/v1/endpoints），
-    // 原生 Responses，无需路由接管转换。模型 ID 照抄官方 KwaiKAT 接入指南的
-    // kat-coder-pro-v2.5（公共推理点，免建 ep-）；订阅 Coding Plan 改用 /api/gateway/coding/v1
+    // The Wanqing "Responses API protocol" shares the pay-as-you-go base with
+    // Chat (/api/gateway/v1/endpoints), native Responses, no routing takeover
+    // conversion needed. The model ID is copied from the official KwaiKAT
+    // integration guide's kat-coder-pro-v2.5 (public inference point, no need
+    // to create ep-); subscribed Coding Plan uses /api/gateway/coding/v1
+    // instead
     apiFormat: "openai_responses",
-    // 官方只写支持 reasoning.effort、未列档位：同 LongCat 只给 high，不提供 none 假开关
+    // The official docs only say reasoning.effort is supported without listing
+    // levels: like LongCat, give only high, and offer no fake none switch
     modelCatalog: modelCatalog([
       {
         model: "kat-coder-pro-v2.5",
@@ -2957,7 +3162,8 @@ requires_openai_auth = true`,
     endpointCandidates: [
       "https://vanchin.streamlake.ai/api/gateway/v1/endpoints",
     ],
-    // 国际站接入形态同国内版
+    // The international site's integration shape is the same as the China
+    // version
     apiFormat: "openai_responses",
     modelCatalog: modelCatalog([
       {
@@ -2982,18 +3188,23 @@ requires_openai_auth = true`,
       "LongCat-2.0",
     ),
     endpointCandidates: ["https://api.longcat.chat/openai/v1"],
-    // 美团 LongCat 官方 Codex 文档用 wire_api=responses 对自家 base_url，原生 Responses，无需路由接管转换
+    // Meituan LongCat's official Codex doc uses wire_api=responses to its own
+    // base_url, native Responses, no routing takeover conversion needed
     apiFormat: "openai_responses",
-    // 无官方 catalog：合成 MiMo 式（shell_command 编辑、不发 freeform apply_patch）。
-    // 注：LongCat 的 /responses 工具类型契约文档化程度最低，建议真机冒烟一次
+    // No official catalog: synthesize a MiMo-style one (editing via
+    // shell_command, no freeform apply_patch). Note: the tool type contract of
+    // LongCat's /responses is the least documented; a smoke test on a real
+    // device is recommended
     modelCatalog: modelCatalog([
       {
         model: "LongCat-2.0",
         displayName: "LongCat 2.0",
         contextWindow: 1048576,
-        // LongCat 无档位可调：全站唯一 effort 证据=官方 Codex 示例的 high；
-        // 关思考走另一字段 thinking:{type:disabled}（effort 拼写无文档），
-        // models API 的 supported_parameters 也不含 reasoning，故不提供 none 假开关
+        // LongCat has no levels to tune: the only effort evidence on the whole
+        // site is high in the official Codex example; turning thinking off uses
+        // another field thinking:{type:disabled} (no doc for the effort
+        // spelling), and the supported_parameters of the models API does not
+        // include reasoning either, so no fake none switch is offered
         reasoningLevels: ["high"],
       },
     ]),
@@ -3014,13 +3225,18 @@ requires_openai_auth = true`,
       "MiniMax-M3",
     ),
     endpointCandidates: ["https://api.minimax.cn/v1"],
-    // MiniMax 官方 API 参考已列 /v1/responses 为正式端点（CN/intl 双区，POST /v1/responses），原生 Responses，无需路由接管转换
+    // The official MiniMax API reference lists /v1/responses as a formal
+    // endpoint (both CN/intl, POST /v1/responses), native Responses, no routing
+    // takeover conversion needed
     apiFormat: "openai_responses",
-    // 官方 Codex catalog（platform.minimax.cn/docs/token-plan/codex）：
-    // shell_command 编辑、并行工具、文本+图像，不声明 freeform apply_patch。
-    // 档位照抄官方 catalog：none/high（M3 的 effort 是思考开关，minimal/low/medium
-    // 端点接受但与 high 行为完全等价，不给假差异档）。与模板默认一致故 Codex 侧
-    // 零行为变化，显式声明只为表单可见（"未设置"误导性更大，Jason 2026-08-15 拍板）
+    // Official Codex catalog (platform.minimax.cn/docs/token-plan/codex):
+    // editing via shell_command, parallel tools, text + image, no freeform
+    // apply_patch declared. Levels copied from the official catalog: none/high
+    // (M3's effort is a thinking switch; the endpoint accepts
+    // minimal/low/medium but they behave exactly like high, so no fake distinct
+    // levels). Same as the template default, so zero behavior change on the
+    // Codex side; declared explicitly only to be visible in the form ("未设置"
+    // (not set) is more misleading, Jason decided on 2026-08-15)
     modelCatalog: modelCatalog([
       {
         model: "MiniMax-M3",
@@ -3054,13 +3270,18 @@ requires_openai_auth = true`,
       "MiniMax-M3",
     ),
     endpointCandidates: ["https://api.minimax.io/v1"],
-    // MiniMax 官方 API 参考已列 /v1/responses 为正式端点（CN/intl 双区，POST /v1/responses），原生 Responses，无需路由接管转换
+    // The official MiniMax API reference lists /v1/responses as a formal
+    // endpoint (both CN/intl, POST /v1/responses), native Responses, no routing
+    // takeover conversion needed
     apiFormat: "openai_responses",
-    // 官方 Codex catalog（platform.minimax.io/docs/token-plan/codex）：
-    // shell_command 编辑、并行工具、文本+图像，不声明 freeform apply_patch。
-    // 档位照抄官方 catalog：none/high（M3 的 effort 是思考开关，minimal/low/medium
-    // 端点接受但与 high 行为完全等价，不给假差异档）。与模板默认一致故 Codex 侧
-    // 零行为变化，显式声明只为表单可见（"未设置"误导性更大，Jason 2026-08-15 拍板）
+    // Official Codex catalog (platform.minimax.io/docs/token-plan/codex):
+    // editing via shell_command, parallel tools, text + image, no freeform
+    // apply_patch declared. Levels copied from the official catalog: none/high
+    // (M3's effort is a thinking switch; the endpoint accepts
+    // minimal/low/medium but they behave exactly like high, so no fake distinct
+    // levels). Same as the template default, so zero behavior change on the
+    // Codex side; declared explicitly only to be visible in the form ("未设置"
+    // (not set) is more misleading, Jason decided on 2026-08-15)
     modelCatalog: modelCatalog([
       {
         model: "MiniMax-M3",
@@ -3091,13 +3312,16 @@ requires_openai_auth = true`,
       "https://maas-coding-api.cn-huabei-1.xf-yun.com/v1",
       "astron-code-latest",
     ),
-    // 讯飞官方 Codex 配置：www.xfyun.cn/doc/spark/CodingPlan.html。
-    // Responses 用 /v1；Chat 的 /v2 以及常规 maas-api 服务均不能混用。
+    // iFlytek official Codex config: www.xfyun.cn/doc/spark/CodingPlan.html.
+    // Responses uses /v1; neither Chat's /v2 nor the regular maas-api service
+    // can be mixed in.
     endpointCandidates: ["https://maas-coding-api.cn-huabei-1.xf-yun.com/v1"],
     apiFormat: "openai_responses",
     modelCatalog: modelCatalog([
       {
-        // 别名在控制台切换底层模型；窗口/模态沿用官方保守接入示例。
+        // The alias switches the underlying model in the console;
+        // window/modalities follow the conservative official integration
+        // example.
         model: "astron-code-latest",
         displayName: "Astron Code Latest",
         contextWindow: 92160,
@@ -3144,11 +3368,14 @@ requires_openai_auth = true`,
       "mimo-v2.6-pro",
     ),
     endpointCandidates: ["https://api.xiaomimimo.com/v1"],
-    // 小米 MiMo 官方 Codex 文档已声明原生支持 Responses API（wire_api=responses 对自家 base_url），无需路由接管转换
+    // Xiaomi MiMo's official Codex doc declares native support for the
+    // Responses API (wire_api=responses to its own base_url), no routing
+    // takeover conversion needed
     apiFormat: "openai_responses",
-    // 官方目录 2026-09-23 起改为四档（none/low/medium/high）、默认 low。
-    // https://mimo.mi.com/docs/tokenplan/integration/codex-configuration
-    // 仅同步模型元数据，沿用现有工具传输配置。
+    // Since 2026-09-23 the official catalog has four levels
+    // (none/low/medium/high), default low.
+    // https://mimo.mi.com/docs/tokenplan/integration/codex-configuration Only
+    // the model metadata is synced; the existing tool transport config is kept.
     modelCatalog: modelCatalog([
       {
         model: "mimo-v2.6-pro",
@@ -3218,11 +3445,14 @@ requires_openai_auth = true`,
       "mimo-v2.6-pro",
     ),
     endpointCandidates: ["https://token-plan-cn.xiaomimimo.com/v1"],
-    // 小米 MiMo 官方 Codex 文档已声明原生支持 Responses API（wire_api=responses 对自家 base_url），无需路由接管转换
+    // Xiaomi MiMo's official Codex doc declares native support for the
+    // Responses API (wire_api=responses to its own base_url), no routing
+    // takeover conversion needed
     apiFormat: "openai_responses",
-    // 官方目录 2026-09-23 起改为四档（none/low/medium/high）、默认 low。
-    // https://mimo.mi.com/docs/tokenplan/integration/codex-configuration
-    // 仅同步模型元数据，沿用现有工具传输配置。
+    // Since 2026-09-23 the official catalog has four levels
+    // (none/low/medium/high), default low.
+    // https://mimo.mi.com/docs/tokenplan/integration/codex-configuration Only
+    // the model metadata is synced; the existing tool transport config is kept.
     modelCatalog: modelCatalog([
       {
         model: "mimo-v2.6-pro",
@@ -3280,14 +3510,17 @@ requires_openai_auth = true`,
       "zai-org/GLM-5.3",
     ),
     endpointCandidates: ["https://inference.baseten.co/v1"],
-    // 只有 /v1/chat/completions 与 beta 的 /v1/messages，文档与 OpenAPI 都没有
-    // /v1/responses（docs.baseten.co/development/model-apis/overview，
-    // 2026-10-14 核对），走本地路由转 Chat
+    // Only /v1/chat/completions and the beta /v1/messages exist; neither the
+    // docs nor the OpenAPI have /v1/responses
+    // (docs.baseten.co/development/model-apis/overview, checked 2026-10-14), so
+    // go through local routing converted to Chat
     apiFormat: "openai_chat",
     modelCatalog: modelCatalog([
-      // 档位来源：https://docs.baseten.co/inference/model-apis/reasoning
-      //（2026-10-14）。GLM-5.3 系列平台声明 none/low/high/max，但注明 none 按
-      // low 处理（假关），故不列 none；首行 = 默认模型，须与 config 的 model 一致
+      // Source of levels:
+      // https://docs.baseten.co/inference/model-apis/reasoning (2026-10-14).
+      // For the GLM-5.3 family the platform declares none/low/high/max, but
+      // notes that none is treated as low (fake off), so none is not listed;
+      // first row = default model, must match the model in config
       {
         model: "zai-org/GLM-5.3",
         displayName: "GLM-5.3",
@@ -3296,7 +3529,8 @@ requires_openai_auth = true`,
         reasoningLevels: ["low", "high", "max"],
         defaultReasoningLevel: "high",
       },
-      // Kimi K3：API 不传 effort 时默认 max；显式 high，与 config.toml 一致
+      // Kimi K3: the API defaults to max when effort is not sent; explicit
+      // high, consistent with config.toml
       {
         model: "moonshotai/Kimi-K3",
         displayName: "Kimi K3",
@@ -3313,7 +3547,8 @@ requires_openai_auth = true`,
         reasoningLevels: ["low", "high", "max"],
         defaultReasoningLevel: "high",
       },
-      // V4.1 Flash 不支持 low（传了按默认档处理）
+      // V4.1 Flash does not support low (sending it is handled as the default
+      // level)
       {
         model: "deepseek-ai/DeepSeek-V4.1-Flash",
         displayName: "DeepSeek V4.1 Flash",
@@ -3323,9 +3558,10 @@ requires_openai_auth = true`,
         defaultReasoningLevel: "high",
       },
     ]),
-    // 思考开关是嵌套的 chat_template_args.enable_thinking，与顶层
-    // enable_thinking 对不上，不声明开关；effort 按 OpenAPI 枚举
-    //（none|minimal|low|medium|high|xhigh|max）原样透传
+    // The thinking switch is the nested chat_template_args.enable_thinking,
+    // which does not match the top-level enable_thinking, so no switch is
+    // declared; effort is passed through unchanged per the OpenAPI enum
+    // (none|minimal|low|medium|high|xhigh|max)
     codexChatReasoning: {
       supportsThinking: false,
       supportsEffort: true,
@@ -3349,8 +3585,9 @@ requires_openai_auth = true`,
     endpointCandidates: ["https://api.novita.ai/openai/v1"],
     apiFormat: "openai_chat",
     modelCatalog: modelCatalog([
-      // 官方可用目录（2026-09-10）：https://api.novita.ai/openai/v1/models
-      // GLM-5.3 为 text-only、1M；平台未逐模型确认 enable_thinking/effort。
+      // Official available catalog (2026-09-10):
+      // https://api.novita.ai/openai/v1/models GLM-5.3 is text-only, 1M; the
+      // platform has not confirmed enable_thinking/effort model by model.
       {
         model: "zai-org/glm-5.3",
         displayName: "GLM-5.3",
@@ -3359,7 +3596,8 @@ requires_openai_auth = true`,
         reasoningLevels: ["high"],
       },
     ]),
-    // 不沿用旧模型的开关推断；保留显式覆盖，阻止按模型名注入原厂参数。
+    // Do not carry over the switch inference of old models; keep an explicit
+    // override to block injection of original vendor parameters by model name.
     codexChatReasoning: {
       supportsThinking: false,
       supportsEffort: false,
@@ -3378,9 +3616,10 @@ requires_openai_auth = true`,
     auth: generateThirdPartyAuth(""),
     config: generateThirdPartyConfig("xai", "https://api.x.ai/v1", "grok-4.5"),
     endpointCandidates: ["https://api.x.ai/v1"],
-    // xAI 官方以 /v1/responses 为一等端点（docs.x.ai api-reference）：Codex 硬依赖的
-    // store:false / include=["reasoning.encrypted_content"] / reasoning effort 均支持，
-    // 原生 Responses，无需路由接管转换
+    // xAI officially treats /v1/responses as a first-class endpoint (docs.x.ai
+    // api-reference): store:false / include=["reasoning.encrypted_content"] /
+    // reasoning effort, which Codex hard-depends on, are all supported, native
+    // Responses, no routing takeover conversion needed
     apiFormat: "openai_responses",
     modelCatalog: modelCatalog([
       // https://docs.x.ai/developers/models/grok-4.7 (2026-09-23)
@@ -3398,12 +3637,14 @@ requires_openai_auth = true`,
         contextWindow: 500000,
         supportsParallelToolCalls: true,
         inputModalities: ["text", "image"],
-        // 实测（2026-08-30，native /v1/responses 逐档探测）：grok-4.5 接受
-        // low/medium/high/xhigh，拒绝 max（HTTP 400 "Invalid reasoning
-        // effort"）；"Reasoning cannot be disabled" 故无 none 档。Codex 不按
-        // catalog clamp 越界档位（Desktop UI 选出的 max 会原样发出），此列表
-        // 必须与上游实收集合一致，勿凭文档增删。
-        // ⚠️ docs.x.ai/developers/grok-4-5 页面实际渲染的是 grok-4.6 内容勿引
+        // Tested (2026-08-30, native /v1/responses probed level by level):
+        // grok-4.5 accepts low/medium/high/xhigh and rejects max (HTTP 400
+        // "Invalid reasoning effort"); "Reasoning cannot be disabled", hence no
+        // none level. Codex does not clamp out-of-range levels by catalog (max
+        // picked in the Desktop UI is sent as is), so this list must match the
+        // set the upstream actually accepts; do not add or remove based on
+        // docs. ⚠️ The docs.x.ai/developers/grok-4-5 page actually renders
+        // grok-4.6 content, do not cite it
         reasoningLevels: ["low", "medium", "high", "xhigh"],
       },
     ]),
@@ -3415,10 +3656,12 @@ requires_openai_auth = true`,
     name: "xAI (Grok) OAuth",
     websiteUrl: "https://x.ai/grok",
     auth: generateThirdPartyAuth(""),
-    // 托管 OAuth：真实 token 由本地代理按请求注入，CodexAdapter 硬定向
-    // api.x.ai；这里的 base_url / 空 auth 只是配置快照，转发时不生效。
-    // requires_openai_auth 必须是 false：keyless + true 会被后端安全闸
-    // 拒绝切换（后端写入层对存量卡也会强制归一为 false）。
+    // Managed OAuth: the real token is injected per request by the local proxy,
+    // and CodexAdapter hard-directs to api.x.ai; the base_url / empty auth here
+    // are only a config snapshot and have no effect at forwarding time.
+    // requires_openai_auth must be false: keyless + true would be refused by
+    // the backend safety gate on switching (the backend write layer also forces
+    // existing cards to false).
     config: generateThirdPartyConfig("xai", "https://api.x.ai/v1", "grok-4.5", {
       requiresOpenAiAuth: false,
     }),
@@ -3432,12 +3675,14 @@ requires_openai_auth = true`,
         contextWindow: 500000,
         supportsParallelToolCalls: true,
         inputModalities: ["text", "image"],
-        // 实测（2026-08-30，native /v1/responses 逐档探测）：grok-4.5 接受
-        // low/medium/high/xhigh，拒绝 max（HTTP 400 "Invalid reasoning
-        // effort"）；"Reasoning cannot be disabled" 故无 none 档。Codex 不按
-        // catalog clamp 越界档位（Desktop UI 选出的 max 会原样发出），此列表
-        // 必须与上游实收集合一致，勿凭文档增删。
-        // ⚠️ docs.x.ai/developers/grok-4-5 页面实际渲染的是 grok-4.6 内容勿引
+        // Tested (2026-08-30, native /v1/responses probed level by level):
+        // grok-4.5 accepts low/medium/high/xhigh and rejects max (HTTP 400
+        // "Invalid reasoning effort"); "Reasoning cannot be disabled", hence no
+        // none level. Codex does not clamp out-of-range levels by catalog (max
+        // picked in the Desktop UI is sent as is), so this list must match the
+        // set the upstream actually accepts; do not add or remove based on
+        // docs. ⚠️ The docs.x.ai/developers/grok-4-5 page actually renders
+        // grok-4.6 content, do not cite it
         reasoningLevels: ["low", "medium", "high", "xhigh"],
       },
     ]),
@@ -3467,9 +3712,11 @@ requires_openai_auth = true`,
         defaultReasoningLevel: "high",
       },
     ]),
-    // NIM K3 始终思考，只接受 reasoning_effort: low/high/max，无 thinking：
-    // https://docs.api.nvidia.com/nim/re/reference/moonshotai-kimi-k3-infer
-    // API 未传 effort 时默认 max；此预设显式 high，与 config.toml 保持一致。
+    // NIM K3 always thinks and only accepts reasoning_effort: low/high/max, no
+    // thinking:
+    // https://docs.api.nvidia.com/nim/re/reference/moonshotai-kimi-k3-infer The
+    // API defaults to max when effort is not sent; this preset sets high
+    // explicitly, consistent with config.toml.
     codexChatReasoning: {
       supportsThinking: false,
       supportsEffort: true,
@@ -3487,24 +3734,30 @@ requires_openai_auth = true`,
     websiteUrl: "https://ollama.com",
     apiKeyUrl: "https://ollama.com/settings/keys",
     auth: generateThirdPartyAuth(""),
-    // 官方 OpenAI 兼容文档（docs.ollama.com/api/openai-compatibility，
-    // 2026-10-14 核对）：云端 base 为 https://ollama.com/v1，/v1/responses
-    // 只支持无状态（不认 previous_response_id，disable_response_storage 下
-    // Codex 每轮发完整 input，不受影响）
+    // Official OpenAI compatibility doc
+    // (docs.ollama.com/api/openai-compatibility, checked 2026-10-14): the cloud
+    // base is https://ollama.com/v1, and /v1/responses only supports stateless
+    // use (does not recognize previous_response_id; under
+    // disable_response_storage Codex sends the full input each turn, so
+    // unaffected)
     config: generateThirdPartyConfig(
       "ollama_cloud",
       "https://ollama.com/v1",
       "glm-5.3",
     ),
     endpointCandidates: ["https://ollama.com/v1"],
-    // 云端不支持 custom/freeform 工具回放与内置 web search：NativeResponses
-    // 档案不发 freeform apply_patch，改用 shell_command 改文件
+    // The cloud does not support custom/freeform tool replay or built-in web
+    // search: the NativeResponses profile sends no freeform apply_patch and
+    // edits files with shell_command instead
     apiFormat: "openai_responses",
-    // 档位取平台自己声明的 https://ollama.com/api/show thinking.values
-    //（2026-10-14）；平台声明的关闭值是 false 而非 none，Codex 的 none 能否
-    // 映射过去未证实，故不列 none。每档都含 high，后端保留模板默认 high，与
-    // config 的 model_reasoning_effort = "high" 一致，无需 defaultReasoningLevel。
-    // minimax-m3 平台未声明档位，不收。首行 = 默认模型，须与 config 的 model 一致
+    // Levels taken from the platform's own declared https://ollama.com/api/show
+    // thinking.values (2026-10-14); the off value the platform declares is
+    // false rather than none, and whether Codex's none maps to it is
+    // unconfirmed, so none is not listed. Every level set contains high, the
+    // backend keeps the template default high, consistent with
+    // model_reasoning_effort = "high" in config, so no defaultReasoningLevel is
+    // needed. The platform declares no levels for minimax-m3, so it is not
+    // included. First row = default model, must match the model in config
     modelCatalog: modelCatalog([
       {
         model: "glm-5.3",
@@ -3528,7 +3781,8 @@ requires_openai_auth = true`,
         reasoningLevels: ["low", "high", "max"],
       },
       {
-        // 不带日期的 deepseek-v4-pro 是会漂移的别名，不在 /v1/models 列表里
+        // The undated deepseek-v4-pro is a drifting alias and is not in the
+        // /v1/models list
         model: "deepseek-v4-pro:0813",
         displayName: "DeepSeek V4 Pro",
         contextWindow: 1048576,
@@ -3551,23 +3805,27 @@ requires_openai_auth = true`,
     websiteUrl: "https://dev.meta.ai",
     apiKeyUrl: "https://dev.meta.ai",
     auth: generateThirdPartyAuth(""),
-    // 官方 Codex 接入文档（dev.meta.ai/docs/coding-agents.md，2026-10-14 核对）：
-    // wire_api = "responses"，base 带 /v1，Bearer，默认 effort high
+    // Official Codex integration doc (dev.meta.ai/docs/coding-agents.md,
+    // checked 2026-10-14): wire_api = "responses", base with /v1, Bearer,
+    // default effort high
     config: generateThirdPartyConfig(
       "meta",
       "https://api.meta.ai/v1",
       "muse-wonder-1.0",
     ),
     endpointCandidates: ["https://api.meta.ai/v1"],
-    // Responses 接受 custom 工具（dev.meta.ai/docs/tool-calling.md，Chat 才
-    // 400），这里不是拒收问题；NativeResponses 档案靠 shell_command 改文件，
-    // 不开 verbosity（文档注明未实现）
+    // Responses accepts custom tools (dev.meta.ai/docs/tool-calling.md, only
+    // Chat returns 400), so rejection is not the issue here; the
+    // NativeResponses profile edits files with shell_command and does not
+    // enable verbosity (the docs note it is not implemented)
     apiFormat: "openai_responses",
-    // 档位来源：dev.meta.ai/docs/models.md 与 reasoning.md（2026-10-14）。两款
-    // 都常开思考，none 返回 400 故不列；minimal 到 max 全支持（max 只限非
-    // contributor 版本）。每档都含 high，后端保留模板默认 high，与 config 的
-    // model_reasoning_effort = "high" 一致，无需 defaultReasoningLevel。
-    // 首行 = 默认模型，须与 config 的 model 一致
+    // Source of levels: dev.meta.ai/docs/models.md and reasoning.md
+    // (2026-10-14). Both models always think, none returns 400 so it is not
+    // listed; minimal through max are all supported (max only for
+    // non-contributor versions). Every level set contains high, the backend
+    // keeps the template default high, consistent with model_reasoning_effort =
+    // "high" in config, so no defaultReasoningLevel is needed. First row =
+    // default model, must match the model in config
     modelCatalog: modelCatalog([
       {
         model: "muse-wonder-1.0",
@@ -3594,25 +3852,33 @@ requires_openai_auth = true`,
     websiteUrl: "https://deepinfra.com",
     apiKeyUrl: "https://deepinfra.com/dash/api_keys",
     auth: generateThirdPartyAuth(""),
-    // 官方 Responses 文档（docs.deepinfra.com/api-reference/responses/
-    // openai-responses.md，2026-10-14 核对）路径为 POST /v1/responses，Bearer
-    // 鉴权；/v1/openai/responses 也存在（无 Key 401）但文档未写，按文档用 /v1
+    // The path in the official Responses doc
+    // (docs.deepinfra.com/api-reference/responses/openai-responses.md, checked
+    // 2026-10-14) is POST /v1/responses with Bearer auth; /v1/openai/responses
+    // also exists (401 without a key) but is not in the docs, so /v1 is used
+    // per the docs
     config: generateThirdPartyConfig(
       "deepinfra",
       "https://api.deepinfra.com/v1",
       "deepseek-ai/DeepSeek-V4-Flash-0731",
     ),
     endpointCandidates: ["https://api.deepinfra.com/v1"],
-    // 文档列了 function / web_search / namespace 工具，没写 custom 工具：
-    // NativeResponses 档案不发 freeform apply_patch，改用 shell_command 改文件。
-    // 文档未列支持 Responses 的模型清单，逐模型可用性未经真 Key 实测
+    // The docs list function / web_search / namespace tools but not custom
+    // tools: the NativeResponses profile sends no freeform apply_patch and
+    // edits files with shell_command instead. The docs do not list which models
+    // support Responses, and per-model availability has not been tested with a
+    // real key
     apiFormat: "openai_responses",
-    // 平台没有逐模型档位声明（docs.deepinfra.com/chat/reasoning.md 只给通用
-    // 枚举），退回厂商官方档位：DeepSeek 同 DeepSeek 直连预设，Kimi K3、
-    // GLM-5.3 同各自官方预设，均为 low/high/max。GLM-5.2 档位口径不一，暂不
-    // 填。每档都含 high，与 config 的 model_reasoning_effort = "high" 一致，
-    // 无需 defaultReasoningLevel。窗口取 https://api.deepinfra.com/models/<id>
-    // 同日元数据。首行 = 默认模型，须与 config 的 model 一致
+    // The platform has no per-model level declaration
+    // (docs.deepinfra.com/chat/reasoning.md only gives a generic enum), so fall
+    // back to the vendors' official levels: DeepSeek as in the DeepSeek direct
+    // preset, Kimi K3 and GLM-5.3 as in their own official presets, all
+    // low/high/max. GLM-5.2 level definitions are inconsistent, so not set for
+    // now. Every level set contains high, consistent with
+    // model_reasoning_effort = "high" in config, so no defaultReasoningLevel is
+    // needed. Windows taken from the same day's metadata at
+    // https://api.deepinfra.com/models/<id>. First row = default model, must
+    // match the model in config
     modelCatalog: modelCatalog([
       {
         model: "deepseek-ai/DeepSeek-V4-Flash-0731",
@@ -3657,26 +3923,31 @@ requires_openai_auth = true`,
     apiKeyUrl:
       "https://vercel.com/d?to=%2F%5Bteam%5D%2F%7E%2Fai-gateway%2Fapi-keys",
     auth: generateThirdPartyAuth(""),
-    // 官方 Codex 接入文档（vercel.com/docs/ai-gateway/coding-agents/openai-codex，
-    // 2026-10-14 核对）：base 为 /codex/v1、wire_api 只能是 responses，默认模型
-    // openai/gpt-6-astra。/codex/v1/models 按 Codex ModelsResponse 返回，其余
-    // 路径落回标准 /v1
+    // Official Codex integration doc
+    // (vercel.com/docs/ai-gateway/coding-agents/openai-codex, checked
+    // 2026-10-14): base is /codex/v1, wire_api can only be responses, default
+    // model openai/gpt-6-astra. /codex/v1/models returns in the Codex
+    // ModelsResponse shape, other paths fall back to the standard /v1
     config: generateThirdPartyConfig(
       "vercel",
       "https://ai-gateway.vercel.sh/codex/v1",
       "openai/gpt-6-astra",
     ),
     endpointCandidates: ["https://ai-gateway.vercel.sh/codex/v1"],
-    // 平台目录对全部模型声明 apply_patch_tool_type = freeform（含 Claude），
-    // 但未经真 Key 实测非 OpenAI 模型经 Responses 收 custom 工具
+    // The platform catalog declares apply_patch_tool_type = freeform for all
+    // models (including Claude), but receiving custom tools through Responses
+    // by non-OpenAI models has not been tested with a real key
     apiFormat: "openai_responses",
-    // 窗口、模态、并行工具与档位取 GET https://ai-gateway.vercel.sh/codex/v1/models
-    // 同日公开快照：GPT-6 系 272000（/v1/models 写 1050000，但 Codex 面给
-    // 272000，且 272K 以上计费翻倍），Claude 5.5 系 1000000。档位按 Codex 面的
-    // supported_reasoning_levels，GPT-6 Astra / 6.1 Sol 另声明的 ultra（自动
-    // 分派任务）不放。每档都含 high，与 config 的 model_reasoning_effort =
-    // "high" 一致，无需 defaultReasoningLevel。首行 = 默认模型，须与 config 的
-    // model 一致
+    // Windows, modalities, parallel tools and levels are taken from the same
+    // day's public snapshot of GET
+    // https://ai-gateway.vercel.sh/codex/v1/models: GPT-6 family 272000
+    // (/v1/models says 1050000, but the Codex surface gives 272000, and billing
+    // doubles above 272K), Claude 5.5 family 1000000. Levels follow
+    // supported_reasoning_levels of the Codex surface; ultra (automatic task
+    // dispatch), additionally declared by GPT-6 Astra / 6.1 Sol, is left out.
+    // Every level set contains high, consistent with model_reasoning_effort =
+    // "high" in config, so no defaultReasoningLevel is needed. First row =
+    // default model, must match the model in config
     modelCatalog: modelCatalog([
       {
         model: "openai/gpt-6-astra",
@@ -3727,27 +3998,33 @@ requires_openai_auth = true`,
     websiteUrl: "https://nebius.com/token-factory",
     apiKeyUrl: "https://tokenfactory.nebius.com/project/api-keys",
     auth: generateThirdPartyAuth(""),
-    // 官方 base 为 https://api.tokenfactory.nebius.com/v1（docs.tokenfactory.
-    // nebius.com/switch.md，2026-10-14 核对），OpenAPI（api.tokenfactory.
-    // nebius.com/openapi.json）有 POST /v1/responses，Bearer 鉴权，无 Key 401
+    // The official base is https://api.tokenfactory.nebius.com/v1
+    // (docs.tokenfactory.nebius.com/switch.md, checked 2026-10-14); the OpenAPI
+    // (api.tokenfactory.nebius.com/openapi.json) has POST /v1/responses with
+    // Bearer auth, 401 without a key
     config: generateThirdPartyConfig(
       "nebius",
       "https://api.tokenfactory.nebius.com/v1",
       "zai-org/GLM-5.3",
     ),
     endpointCandidates: ["https://api.tokenfactory.nebius.com/v1"],
-    // Responses schema 收 custom / namespace / apply_patch 工具与
-    // reasoning.encrypted_content，但照搬自 OpenAI SDK，真实模型是否处理未经
-    // 真 Key 实测；NativeResponses 档案不发 freeform apply_patch，改用
-    // shell_command 改文件
+    // The Responses schema accepts custom / namespace / apply_patch tools and
+    // reasoning.encrypted_content, but it is copied from the OpenAI SDK, and
+    // whether real models handle them has not been tested with a real key; the
+    // NativeResponses profile sends no freeform apply_patch and edits files
+    // with shell_command instead
     apiFormat: "openai_responses",
-    // 模型、窗口与模态取官方公开目录 tokenfactory.nebius.com/api/public/
-    // models_info 同日快照，只收 use_cases 含 responses_api 的固定版本 ID。
-    // 平台不按模型声明档位，Responses 的 reasoning.effort 枚举又没有 max，
-    // 厂商官方 low/high/max 照抄会被拒，故每档只钉 high（与 config 的
-    // model_reasoning_effort = "high" 一致），真 Key 实测出枚举后再扩。
-    // Kimi K2.7 Code 目录 type 为 text2text、use_cases 却含 image，保守按纯文本。
-    // 首行 = 默认模型，须与 config 的 model 一致
+    // Models, windows and modalities are taken from the same day's snapshot of
+    // the official public catalog
+    // tokenfactory.nebius.com/api/public/models_info, including only
+    // fixed-version IDs whose use_cases contain responses_api. The platform
+    // declares no levels per model, and the Responses reasoning.effort enum has
+    // no max, so copying the vendors' official low/high/max would be rejected;
+    // therefore each level set pins only high (consistent with
+    // model_reasoning_effort = "high" in config), to be expanded after real-key
+    // tests reveal the enum. The catalog type of Kimi K2.7 Code is text2text
+    // while use_cases include image; conservatively treated as text-only. First
+    // row = default model, must match the model in config
     modelCatalog: modelCatalog([
       {
         model: "zai-org/GLM-5.3",
@@ -3792,23 +4069,27 @@ requires_openai_auth = true`,
     websiteUrl: "https://groq.com",
     apiKeyUrl: "https://console.groq.com/keys",
     auth: generateThirdPartyAuth(""),
-    // OpenAI 兼容 base 为 https://api.groq.com/openai/v1（console.groq.com/
-    // docs/openai，2026-10-14 核对），Bearer 鉴权
+    // The OpenAI-compatible base is https://api.groq.com/openai/v1
+    // (console.groq.com/docs/openai, checked 2026-10-14), with Bearer auth
     config: generateThirdPartyConfig(
       "groq",
       "https://api.groq.com/openai/v1",
       "openai/gpt-oss-120b",
     ),
     endpointCandidates: ["https://api.groq.com/openai/v1"],
-    // Responses 为 beta，且明写不支持 store / include / prompt_cache_key /
-    // previous_response_id 等参数（console.groq.com/docs/responses-api，
-    // 2026-10-14），Codex 每轮都带前两者，未经真 Key 实测前走 Chat 路由
+    // Responses is beta and explicitly does not support parameters such as
+    // store / include / prompt_cache_key / previous_response_id
+    // (console.groq.com/docs/responses-api, 2026-10-14); Codex sends the first
+    // two on every turn, so go through Chat routing until tested with a real
+    // key
     apiFormat: "openai_chat",
-    // 只收自助可用的 Production 模型 gpt-oss 两款（console.groq.com/docs/
-    // models 同日），窗口 131072、纯文本。档位取平台声明的 reasoning_effort
-    // 枚举 low/medium/high（console.groq.com/docs/reasoning）；每档都含 high，
-    // 后端保留模板默认 high，与 config 的 model_reasoning_effort = "high" 一致，
-    // 无需 defaultReasoningLevel。首行 = 默认模型，须与 config 的 model 一致
+    // Only the two self-serve Production gpt-oss models are included
+    // (console.groq.com/docs/models, same day), window 131072, text-only.
+    // Levels taken from the reasoning_effort enum low/medium/high declared by
+    // the platform (console.groq.com/docs/reasoning); every level set contains
+    // high, the backend keeps the template default high, consistent with
+    // model_reasoning_effort = "high" in config, so no defaultReasoningLevel is
+    // needed. First row = default model, must match the model in config
     modelCatalog: modelCatalog([
       {
         model: "openai/gpt-oss-120b",
@@ -3825,9 +4106,9 @@ requires_openai_auth = true`,
         reasoningLevels: ["low", "medium", "high"],
       },
     ]),
-    // gpt-oss 始终思考，只接受 reasoning_effort: low/medium/high，无思考开关；
-    // 不支持 reasoning_format，推理内容放在 message.reasoning
-    //（console.groq.com/docs/reasoning）
+    // gpt-oss always thinks and only accepts reasoning_effort: low/medium/high,
+    // with no thinking switch; reasoning_format is not supported, and reasoning
+    // content is in message.reasoning (console.groq.com/docs/reasoning)
     codexChatReasoning: {
       supportsThinking: false,
       supportsEffort: true,
@@ -3843,28 +4124,34 @@ requires_openai_auth = true`,
     websiteUrl: "https://sambanova.ai",
     apiKeyUrl: "https://cloud.sambanova.ai/apis",
     auth: generateThirdPartyAuth(""),
-    // 官方 Codex 接入文档（docs.sambanova.ai/docs/en/integrations/codex，
-    // 2026-10-14 核对）：base_url = https://api.sambanova.ai/v1、
-    // wire_api = "responses" 直连，Bearer 鉴权
+    // Official Codex integration doc
+    // (docs.sambanova.ai/docs/en/integrations/codex, checked 2026-10-14):
+    // base_url = https://api.sambanova.ai/v1, wire_api = "responses" direct,
+    // Bearer auth
     config: generateThirdPartyConfig(
       "sambanova",
       "https://api.sambanova.ai/v1",
       "MiniMax-M3",
     ),
     endpointCandidates: ["https://api.sambanova.ai/v1"],
-    // Responses 只接受 type: "function" 工具，其余类型被服务端静默滤掉（OpenAPI
-    // /responses 的 tools 描述）：NativeResponses 档案不发 freeform apply_patch、
-    // 改用 shell_command 改文件，不受影响；但 web_search 与 namespace 形态的
-    // MCP 工具会被悄悄丢掉。previous_response_id / store 被忽略，Codex 每轮发
-    // 完整历史无碍。支持 Responses 的模型见 docs.sambanova.ai/docs/en/features/
-    // responses；DeepSeek 系列不走 Responses（404），不进目录
+    // Responses only accepts type: "function" tools, and other types are
+    // silently filtered out by the server (tools description of /responses in
+    // the OpenAPI): the NativeResponses profile sends no freeform apply_patch
+    // and edits files with shell_command instead, so it is unaffected; but
+    // web_search and namespace-shaped MCP tools are quietly dropped.
+    // previous_response_id / store are ignored, and Codex sending the full
+    // history each turn is fine. For models that support Responses see
+    // docs.sambanova.ai/docs/en/features/responses; the DeepSeek family does
+    // not go through Responses (404) and is not in the catalog
     apiFormat: "openai_responses",
-    // 档位取 OpenAPI 对 Responses 声明的 reasoning_effort 枚举 low/medium/high
-    //（无 none/minimal）：gpt-oss-120b 三档全列；MiniMax-M3 的 effort 只是思考
-    // 开关、非 none 值行为一致，而枚举里没有 none，只列 high。每档都含 high，
-    // 与 config 的 model_reasoning_effort = "high" 一致，无需
-    // defaultReasoningLevel。窗口取公开 /v1/models 同日值，两款均只收文字。
-    // 首行 = 默认模型，须与 config 的 model 一致
+    // Levels taken from the reasoning_effort enum low/medium/high the OpenAPI
+    // declares for Responses (no none/minimal): gpt-oss-120b lists all three;
+    // MiniMax-M3's effort is just a thinking switch where all non-none values
+    // behave the same, and since the enum has no none, only high is listed.
+    // Every level set contains high, consistent with model_reasoning_effort =
+    // "high" in config, so no defaultReasoningLevel is needed. Windows taken
+    // from the same day's values of the public /v1/models; both models accept
+    // text only. First row = default model, must match the model in config
     modelCatalog: modelCatalog([
       {
         model: "MiniMax-M3",
@@ -3888,31 +4175,38 @@ requires_openai_auth = true`,
     websiteUrl: "https://www.digitalocean.com/products/ai-platform",
     apiKeyUrl: "https://cloud.digitalocean.com/model-studio/manage-keys",
     auth: generateThirdPartyAuth(""),
-    // 官方 Coding Agents 文档的 Codex 段（docs.digitalocean.com/products/
-    // inference/how-to/use-with-coding-agents，2026-10-14 核对）：
-    // base_url = https://inference.do-ai.run/v1、wire_api = "responses"，
-    // env_key 发 Bearer
+    // Codex section of the official Coding Agents docs
+    // (docs.digitalocean.com/products/inference/how-to/use-with-coding-agents,
+    // checked 2026-10-14): base_url = https://inference.do-ai.run/v1, wire_api
+    // = "responses", env_key is sent as Bearer
     config: generateThirdPartyConfig(
       "digitalocean",
       "https://inference.do-ai.run/v1",
       "openai-gpt-6-1-sol",
     ),
     endpointCandidates: ["https://inference.do-ai.run/v1"],
-    // 平台 ID 带 openai- 等前缀，对不上官方条目，落到中性模板：不发 freeform
-    // apply_patch、改用 shell_command 改文件。平台的 Apply Patch 只透传给
-    // OpenAI 模型，web_search 由平台托管、全部模型可用（docs.digitalocean.com/
-    // products/inference/how-to/use-server-side-tools 同日）
+    // Platform IDs carry prefixes such as openai-, do not match the official
+    // entries and fall to the neutral template: no freeform apply_patch, files
+    // are changed with shell_command instead. The platform's Apply Patch is
+    // only passed through to OpenAI models, while web_search is hosted by the
+    // platform and available to all models
+    // (docs.digitalocean.com/products/inference/how-to/use-server-side-tools,
+    // same day)
     apiFormat: "openai_responses",
-    // 只收平台模型表（docs.digitalocean.com/products/inference/details/models
-    // 同日）写明支持 Responses 的模型：GPT-5.6 三款与 Kimi K3 只支持 Chat，
-    // GPT-5.3-Codex 未写端点，不收。档位：GPT-6.1 Sol 平台写 low 到 max（OpenAI
-    // 官方列 low/medium/high/xhigh/max，无 none/minimal）；GLM-5.3 平台声明
-    // low/high/max；DeepSeek V4 Pro 0813 平台未写，退回 DeepSeek 官方
-    // low/high/max。每档都含 high，与 config 的 model_reasoning_effort = "high"
-    // 一致，无需 defaultReasoningLevel。窗口取平台模型表；GPT-6.1 Sol 超 272K
-    // 按长上下文价计费（docs.digitalocean.com/products/inference/details/
-    // pricing）。Tier 1 / Tier 2 账号只能用 gpt-oss，GPT-6.1 Sol 须 Tier 3+。
-    // 首行 = 默认模型，须与 config 的 model 一致
+    // Only include models that the platform model table
+    // (docs.digitalocean.com/products/inference/details/models, same day)
+    // states support Responses: the three GPT-5.6 variants and Kimi K3 support
+    // only Chat, and GPT-5.3-Codex lists no endpoint, so they are excluded.
+    // Effort levels: the platform lists low to max for GPT-6.1 Sol (OpenAI
+    // officially lists low/medium/high/xhigh/max, no none/minimal); the
+    // platform declares low/high/max for GLM-5.3; the platform lists none for
+    // DeepSeek V4 Pro 0813, so fall back to DeepSeek's official low/high/max.
+    // Every set includes high, consistent with model_reasoning_effort = "high"
+    // in config, so no defaultReasoningLevel is needed. Windows come from the
+    // platform model table; GPT-6.1 Sol beyond 272K is billed at long-context
+    // prices (docs.digitalocean.com/products/inference/details/pricing). Tier 1
+    // / Tier 2 accounts can only use gpt-oss; GPT-6.1 Sol requires Tier 3+. The
+    // first row = default model, which must match model in config
     modelCatalog: modelCatalog([
       {
         model: "openai-gpt-6-1-sol",
@@ -3950,19 +4244,24 @@ requires_openai_auth = true`,
       "zai-org/GLM-5.3:baseten",
     ),
     endpointCandidates: ["https://router.huggingface.co/v1"],
-    // 官方 Codex 接入文档写的是 wire_api = "responses"（huggingface.co/docs/
-    // inference-providers/integrations/codex，2026-10-14 核对），但 router 的
-    // Responses 是架在 Chat 上的翻译层（github.com/huggingface/responses.js
-    // src/schemas.ts 同日）：工具只认 function / mcp，Codex 发的 namespace、
-    // tool_search、custom（freeform apply_patch）、web_search 都会 400；
-    // reasoning.effort 只认 low/medium/high；流式 usage 的 cached_tokens 写死 0。
-    // 故走本地路由转 Chat，namespace 由转换层展开，缓存用量也能拿到
+    // The official Codex integration doc writes wire_api = "responses"
+    // (huggingface.co/docs/inference-providers/integrations/codex, checked
+    // 2026-10-14), but the router's Responses is a translation layer on top of
+    // Chat (github.com/huggingface/responses.js src/schemas.ts, same day):
+    // tools accept only function / mcp, so the namespace, tool_search, custom
+    // (freeform apply_patch) and web_search that Codex sends all get 400;
+    // reasoning.effort accepts only low/medium/high; cached_tokens in streaming
+    // usage is hardcoded to 0. So go through local routing converted to Chat,
+    // where namespaces are expanded by the conversion layer and cache usage is
+    // also obtained
     apiFormat: "openai_chat",
     modelCatalog: modelCatalog([
-      // 上游钉 :baseten（同 Claude Code 预设）；窗口与输入模态取公开
-      // router.huggingface.co/v1/models 对 Baseten 的声明（2026-10-14 快照）。
-      // 平台不按模型声明思考开关与 effort 档位，只列单档 high。首行 = 默认模型，
-      // 须与 config 的 model 一致
+      // Upstream pinned to :baseten (same as the Claude Code preset); window
+      // and input modalities come from the Baseten declarations of the public
+      // router.huggingface.co/v1/models (snapshot of 2026-10-14). The platform
+      // does not declare thinking switches or effort levels per model, so only
+      // the single level high is listed. The first row = default model, which
+      // must match model in config
       {
         model: "zai-org/GLM-5.3:baseten",
         displayName: "GLM-5.3 (Baseten)",
@@ -3992,7 +4291,8 @@ requires_openai_auth = true`,
         reasoningLevels: ["high"],
       },
     ]),
-    // 平台不按模型声明思考开关与 effort 语义：照 Novita，不下发推理控制参数
+    // The platform does not declare thinking switches or effort semantics per
+    // model: follow Novita and send no reasoning control parameters
     codexChatReasoning: {
       supportsThinking: false,
       supportsEffort: false,
@@ -4008,32 +4308,40 @@ requires_openai_auth = true`,
     websiteUrl: "https://fireworks.ai",
     apiKeyUrl: "https://app.fireworks.ai/settings/users/api-keys",
     auth: generateThirdPartyAuth(""),
-    // 官方各客户端接入文档的 Codex 段（docs.fireworks.ai/nexus/harnesses，
-    // 2026-10-14 核对）：base_url = https://api.fireworks.ai/inference/v1、
-    // wire_api = "responses"，Bearer 鉴权；Responses 文档
-    //（docs.fireworks.ai/guides/response-api 同日）建议模型写全名，否则 404
+    // Codex section of the official integration docs for various clients
+    // (docs.fireworks.ai/nexus/harnesses, checked 2026-10-14): base_url =
+    // https://api.fireworks.ai/inference/v1, wire_api = "responses", Bearer
+    // auth; the Responses doc (docs.fireworks.ai/guides/response-api, same day)
+    // advises writing the full model name, otherwise 404
     config: generateThirdPartyConfig(
       "fireworks",
       "https://api.fireworks.ai/inference/v1",
       "accounts/fireworks/models/glm-5p3",
     ),
     endpointCandidates: ["https://api.fireworks.ai/inference/v1"],
-    // 模型 ID 对不上官方条目，落到中性模板：不发 freeform apply_patch、改用
-    // shell_command 改文件（Responses 工具类型只列 function / mcp / sse /
-    // python）。Responses 文档写明会把 Codex 的 namespace 工具展平成
-    // <namespace>__<tool>，MCP 工具可用
+    // Model IDs do not match the official entries and fall to the neutral
+    // template: no freeform apply_patch, files are changed with shell_command
+    // instead (the Responses tool types list only function / mcp / sse /
+    // python). The Responses doc states that Codex's namespace tools are
+    // flattened into <namespace>__<tool>, so MCP tools work
     apiFormat: "openai_responses",
-    // 官方原话 "Do not use MiniMax models in Codex"（harnesses 同上），不收
-    // MiniMax M3。档位取 Chat API 参考的逐模型说明（docs.fireworks.ai/
-    // api-reference/post-chatcompletions 同日）：Kimi K3 为 low/high/max、
-    // none 关思考；DeepSeek V4.1 Flash 为 low/max 直通、medium/high/xhigh 按
-    // high、none 关思考。GLM 5.3 / 5.3 Flash 参考里没写（只写到 GLM 5.2），
-    // 取 Pi 内置目录（@earendil-works/pi-ai@1.2.0 providers/data/fireworks.json）
-    // 与 z.ai 官方的 low/high/max、不能关。Responses 的 reasoning.effort 是否同
-    // 映射、Kimi K3 的 none 是否真关（Pi 目录标 off 不支持）未经真 Key 实测。
-    // 每档都含 high，与 config 的 model_reasoning_effort = "high" 一致，无需
-    // defaultReasoningLevel。窗口与输入模态取各模型页与定价页（同日）。
-    // 首行 = 默认模型，须与 config 的 model 一致
+    // The vendor's words are "Do not use MiniMax models in Codex" (harnesses,
+    // same as above), so MiniMax M3 is excluded. Effort levels come from the
+    // per-model notes of the Chat API reference
+    // (docs.fireworks.ai/api-reference/post-chatcompletions, same day): Kimi K3
+    // is low/high/max, none turns thinking off; DeepSeek V4.1 Flash passes
+    // low/max through, treats medium/high/xhigh as high, and none turns
+    // thinking off. GLM 5.3 / 5.3 Flash are not in the reference (it only goes
+    // up to GLM 5.2), so take low/high/max, cannot be turned off, from Pi's
+    // built-in catalog (@earendil-works/pi-ai@1.2.0
+    // providers/data/fireworks.json) and z.ai's official docs. Whether
+    // Responses' reasoning.effort maps the same way, and whether none really
+    // turns thinking off for Kimi K3 (Pi's catalog marks off as unsupported),
+    // has not been tested with a real Key. Every set includes high, consistent
+    // with model_reasoning_effort = "high" in config, so no
+    // defaultReasoningLevel is needed. Window and input modalities come from
+    // each model page and the pricing page (same day). The first row = default
+    // model, which must match model in config
     modelCatalog: modelCatalog([
       {
         model: "accounts/fireworks/models/glm-5p3",
@@ -4071,25 +4379,32 @@ requires_openai_auth = true`,
     websiteUrl: "https://mistral.ai",
     apiKeyUrl: "https://console.mistral.ai/api-keys",
     auth: generateThirdPartyAuth(""),
-    // 官方 OpenAPI（docs.mistral.ai/openapi.yaml，2026-10-14 核对）只列
-    // /v1/chat/completions，Bearer 鉴权；官方给 Codex 的只有 MCP 接法，没有模型
-    // 接入文档
+    // The official OpenAPI (docs.mistral.ai/openapi.yaml, checked 2026-10-14)
+    // lists only /v1/chat/completions, with Bearer auth; the only thing Mistral
+    // gives for Codex is the MCP approach, with no model integration doc
     config: generateThirdPartyConfig(
       "mistral",
       "https://api.mistral.ai/v1",
       "mistral-medium-3-5",
     ),
     endpointCandidates: ["https://api.mistral.ai/v1"],
-    // /v1/responses 无 Key 实测 401（网关配了路由），但 OpenAPI、llms-full.txt
-    // 与 changelog 均未提，未经真 Key 实测前不直连，走 Chat 路由（custom 工具
-    // 由转换层转成 function）。Chat 请求 schema 不收额外字段，转换层加的
-    // stream_options 与透传的 user / logit_bias / seed 会不会被拒，未经真 Key 实测
+    // /v1/responses returns 401 when tested without a Key (the gateway has a
+    // route configured), but OpenAPI, llms-full.txt and the changelog do not
+    // mention it, so do not connect directly until tested with a real Key; go
+    // through Chat routing (custom tools are converted to function by the
+    // conversion layer). The Chat request schema accepts no extra fields, and
+    // whether the stream_options added by the conversion layer and the
+    // passed-through user / logit_bias / seed would be rejected has not been
+    // tested with a real Key
     apiFormat: "openai_chat",
-    // 模型取官方模型表（docs.mistral.ai/models.md 同日）的固定版本 ID，均为 GA，
-    // 窗口官方写 256k、收文本与图片。两款都支持 reasoning_effort（官方只写
-    // none / high），但开推理后流式 content 是 thinking/text 分块数组，转换层
-    // 暂不解析，第一版不声明 codexChatReasoning、不下发推理参数，也不填档位。
-    // 首行 = 默认模型，须与 config 的 model 一致
+    // Models use the fixed version IDs from the official model table
+    // (docs.mistral.ai/models.md, same day), all GA, with the window officially
+    // stated as 256k, accepting text and images. Both support reasoning_effort
+    // (officially only none / high), but with reasoning on, the streaming
+    // content is an array of thinking/text chunks that the conversion layer
+    // does not parse yet, so the first version declares no codexChatReasoning,
+    // sends no reasoning parameters and fills in no effort levels. The first
+    // row = default model, which must match model in config
     modelCatalog: modelCatalog([
       {
         model: "mistral-medium-3-5",
@@ -4106,8 +4421,9 @@ requires_openai_auth = true`,
     ]),
     category: "cn_official",
     icon: "mistral",
-    // 先隐藏：上面的转换层风险（stream_options / 额外字段可能 422、推理分块
-    // 数组）真 Key 冒烟通过前不在列表里展示
+    // Hidden for now: the conversion layer risks above (stream_options / extra
+    // fields may get 422, reasoning chunk arrays) are not shown in the list
+    // until a real-Key smoke test passes
     hidden: true,
   },
   {
@@ -4115,21 +4431,28 @@ requires_openai_auth = true`,
     websiteUrl: "https://developers.cloudflare.com/ai-gateway/",
     apiKeyUrl: "https://dash.cloudflare.com/profile/api-tokens",
     auth: generateThirdPartyAuth(""),
-    // 官方 Codex 接入页（developers.cloudflare.com/ai-gateway/integrations/
-    // coding-agents/openai-codex，2026-10-14 核对）：base_url 为 …/v1/<账户 ID>/
-    // <网关 ID>/openai、wire_api = "responses"，网关 token 走 Bearer；Codex 不展开
-    // base_url 里的环境变量，账户 ID 只能写字面占位符（同 Azure OpenAI），网关 ID
-    // 填自动创建的 default，忘了改会 401。该页明说 Anthropic、Google 等非 OpenAI
-    // 模型走不了这个配置，只放 GPT
+    // Official Codex integration page
+    // (developers.cloudflare.com/ai-gateway/integrations/coding-agents/openai-codex,
+    // checked 2026-10-14): base_url is …/v1/<account ID>/<gateway ID>/openai,
+    // wire_api = "responses", the gateway token goes as Bearer; Codex does not
+    // expand environment variables in base_url, so the account ID can only be
+    // written as a literal placeholder (same as Azure OpenAI), and the gateway
+    // ID is filled with the automatically created default. Forgetting to change
+    // it gets 401. That page explicitly says non-OpenAI models such as
+    // Anthropic and Google cannot use this configuration, so only GPT is
+    // included
     config: generateThirdPartyConfig(
       "cloudflare_ai_gateway",
       "https://gateway.ai.cloudflare.com/v1/YOUR_ACCOUNT_ID/default/openai",
       "gpt-6.1-sol",
     ),
-    // 透传端点后面就是 OpenAI 自己的 /v1/responses，custom 工具（apply_patch）
-    // 原生支持；后端给 GPT 行镜像官方目录条目（档位、窗口随官方），同 OpenRouter
-    // 不写 modelCatalog。gpt-6.1-sol 须 Codex ≥ 0.153.0。不用 REST 统一 API 的
-    // /ai/v1/responses：那一层是否原样转发 custom 工具未证实
+    // Behind the pass-through endpoint is OpenAI's own /v1/responses, so custom
+    // tools (apply_patch) are supported natively; the backend mirrors official
+    // catalog entries for GPT rows (effort levels and window follow the
+    // official ones), and as with OpenRouter no modelCatalog is written.
+    // gpt-6.1-sol requires Codex ≥ 0.153.0. The REST unified API's
+    // /ai/v1/responses is not used: whether that layer forwards custom tools as
+    // is has not been confirmed
     apiFormat: "openai_responses",
     category: "cloud_provider",
     icon: "cloudflare",
@@ -4149,10 +4472,13 @@ requires_openai_auth = true`,
     ),
     endpointCandidates: ["https://opencode.ai/zen/go/v1"],
     apiFormat: "openai_chat",
-    // OpenCode Zen 网关：统一接受顶层 reasoning_effort（其自家客户端同款参数），
-    // 但合法档位逐模型（见各条目 reasoningLevels，镜像 models.dev；opencode
-    // 客户端同样严格按模型声明发值）——代理转换层按表钳制，未声明 effort 的
-    // 模型不发该字段。不发厂商原生 thinking 字段。
+    // OpenCode Zen gateway: uniformly accepts a top-level reasoning_effort (the
+    // same parameter its own client uses), but the legal levels are per model
+    // (see reasoningLevels of each entry, mirroring models.dev; the opencode
+    // client likewise strictly sends values per model declaration). The proxy's
+    // conversion layer clamps by the table and does not send the field for
+    // models that declare no effort. Vendor-native thinking fields are not
+    // sent.
     codexChatReasoning: {
       supportsThinking: true,
       supportsEffort: true,
@@ -4162,8 +4488,9 @@ requires_openai_auth = true`,
       outputFormat: "reasoning_content",
     },
     modelCatalog: modelCatalog([
-      // https://opencode.ai/docs/go/ 确认以下新模型均走 Chat；窗口/模态/档位
-      // 同步其官方依赖 https://models.dev/api.json（2026-09-10）。
+      // https://opencode.ai/docs/go/ confirms that the following new models all
+      // go through Chat; window/modalities/effort levels are synced from its
+      // official dependency https://models.dev/api.json (2026-09-10).
       {
         model: "glm-5.3",
         displayName: "GLM 5.3",
@@ -4210,10 +4537,12 @@ requires_openai_auth = true`,
     iconColor: "#211E1E",
   },
   {
-    // Zen 按量网关：GPT 模型原生走 /v1/responses，直连不需要路由；
-    // 免费模型只能在 OpenCode 里用（外部调用 403 FreeTierError），默认不用。
-    // 默认不用全仓通用的 gpt-5.6-sol：Zen 上游对它返回 403「Model access is
-    // disabled」（2026-10-06 真 Key 实测），gpt-6-sol 经 Codex 跑通工具调用。
+    // Zen pay-as-you-go gateway: GPT models natively use /v1/responses, so
+    // direct connection needs no routing; free models can only be used inside
+    // OpenCode (external calls get 403 FreeTierError), so they are not used by
+    // default. The repo-wide common gpt-5.6-sol is not the default: the Zen
+    // upstream returns 403 "Model access is disabled" for it (tested with a
+    // real Key 2026-10-06), and gpt-6-sol completed tool calls through Codex.
     name: "OpenCode Zen",
     family: "opencode",
     planKey: "payg",
@@ -4376,7 +4705,8 @@ base_url = "https://cc-api.pipellm.ai/v1"`,
     websiteUrl: "https://aicodewith.ai",
     apiKeyUrl: "https://aicodewith.ai/login?tab=register",
     auth: generateThirdPartyAuth(""),
-    // 端点经站长确认为 /v1；官方博客写的 /chatgpt/v1 是文档笔误
+    // The site owner confirmed the endpoint is /v1; the /chatgpt/v1 written in
+    // the official blog is a documentation typo
     config: generateThirdPartyConfig(
       "aicodewith",
       "https://api.aicodewith.ai/v1",
@@ -4427,38 +4757,52 @@ base_url = "https://cc-api.pipellm.ai/v1"`,
     websiteUrl: "https://moark.com",
     apiKeyUrl: "https://moark.com/dashboard/tokens",
     auth: generateThirdPartyAuth(""),
-    // 官方文档（CC Switch 快速配置）：Codex 走 /v1 的 Responses 原生协议
+    // Official docs (CC Switch quick configuration): Codex uses the native
+    // Responses protocol on /v1
     config: generateThirdPartyConfig(
       "moark",
       "https://moark.com/v1",
       "deepseek-v4-flash-0731",
     ),
     endpointCandidates: ["https://moark.com/v1"],
-    // 显式写出协议，让预设自身信息完整、不必依赖表单推导：表单在预设缺少
-    // apiFormat 时会用 codexApiFormatFromWireApi(extractCodexWireApi(...)) 从上面
-    // 的 wire_api = "responses" 推出 openai_responses 再写进供应商 meta（推导失败
-    // 也兜底成它），所以经表单新增的配置本来就拿到 NativeResponses 目录档案。
-    // 真正会落成 ProxyChat 的是缺少格式信息的存量记录：moark.com 不在 codex.rs 的
-    // CODEX_NATIVE_RESPONSES_HOSTS 兜底名单里，而 ProxyChat 会克隆 Codex 的
-    // gpt-5.5 模板（GPT-5 harness + 自由格式 apply_patch）——该档案的前提是
-    // "代理接管并改写 custom→function"，这条路径没有代理，聚合平台也未必兑现
-    // 官方目录 GRANT 的能力（codex_config.rs 对聚合平台给出的安全方向是中性模板）。
-    // 实测 MoArk 接受 type=="custom" 工具，所以这不是拒收问题。
+    // State the protocol explicitly so the preset's own information is complete
+    // and doesn't depend on form inference: when a preset lacks apiFormat, the
+    // form derives openai_responses from the wire_api = "responses" above with
+    // codexApiFormatFromWireApi(extractCodexWireApi(...)) and writes it into
+    // the provider meta (falling back to it if derivation fails too), so
+    // configurations added through the form already get the NativeResponses
+    // catalog profile. What would really end up as ProxyChat are existing
+    // records lacking the format information: moark.com is not in the
+    // CODEX_NATIVE_RESPONSES_HOSTS fallback list in codex.rs, and ProxyChat
+    // clones Codex's gpt-5.5 template (GPT-5 harness + freeform apply_patch).
+    // That profile presupposes "the proxy takes over and rewrites
+    // custom→function"; this path has no proxy, and an aggregation platform may
+    // not honor the capabilities GRANTed by the official catalog either (the
+    // safe direction codex_config.rs gives for aggregation platforms is the
+    // neutral template). Testing shows MoArk accepts type=="custom" tools, so
+    // this is not a rejection problem.
     apiFormat: "openai_responses",
-    // 档位口径按 codexReasoningLevelPresets.test.ts：优先取**平台自己声明的**
-    // 枚举（非法 reasoning_effort 触发 400 时厂商返回的明文），平台不声明则退回
-    // 模型厂商官方档位，两者皆无则不写。2026-10-08 用真实 key 对
-    // https://moark.com/v1/responses 实测（非法值各采样 3 次）：
-    // - DeepSeek-V4-Pro / GLM-5.3 的枚举稳定；Kimi-K2.7-Code 3 次里 2 次对非法
-    //   值返回 200，以厂商明文那次为准；
-    // - deepseek-v4-flash-0731 与 qwen3-coder-plus 对非法值也返回 200（平台不
-    //   自证）→ flash 退回 DeepSeek 官方目录的 low/high/max；qwen3-coder-plus
-    //   实测 effort 完全不生效（none 与 ultra 的 reasoning_tokens 同为 0）→ 单档
-    //   none，理由见该条目注释。
-    // 四个支持思考的模型每档都含 high，后端保留模板默认 high，与上面 config 的
-    // model_reasoning_effort = "high" 一致，故无需 defaultReasoningLevel；
-    // qwen3-coder-plus 只有单档 none，默认随之回落 none。
-    // 首行 = 默认模型，须与 config 的 model 一致。
+    // Effort level definition follows codexReasoningLevelPresets.test.ts:
+    // prefer the enum **declared by the platform itself** (the plaintext the
+    // vendor returns when an illegal reasoning_effort triggers 400); if the
+    // platform declares none, fall back to the model vendor's official levels;
+    // if neither, write nothing. Tested on 2026-10-08 with a real key against
+    // https://moark.com/v1/responses (3 samples each of illegal values):
+    // - The enums of DeepSeek-V4-Pro / GLM-5.3 are stable; Kimi-K2.7-Code
+    //   returned 200 for illegal values 2 out of 3 times, so the time the
+    //   vendor gave plaintext is authoritative;
+    // - deepseek-v4-flash-0731 and qwen3-coder-plus also return 200 for illegal
+    //   values (the platform does not prove itself) → flash falls back to the
+    //   low/high/max of DeepSeek's official catalog; testing shows
+    //   qwen3-coder-plus ignores effort completely (reasoning_tokens is 0 for
+    //   both none and ultra) → single level none, see that entry's comment for
+    //   the reason.
+    // All four models that support thinking include high in every set, and the
+    // backend keeps the template default high, consistent with
+    // model_reasoning_effort = "high" in the config above, so no
+    // defaultReasoningLevel is needed; qwen3-coder-plus has only the single
+    // level none, and the default falls back to none accordingly. The first row
+    // = default model, which must match model in config.
     modelCatalog: modelCatalog([
       {
         model: "deepseek-v4-flash-0731",
@@ -4472,7 +4816,7 @@ base_url = "https://cc-api.pipellm.ai/v1"`,
         displayName: "DeepSeek V4 Pro",
         contextWindow: 1000000,
         inputModalities: ["text"],
-        // MoArk 400 明文：'low', 'medium', 'high', 'xhigh', 'max'
+        // MoArk 400 plaintext: 'low', 'medium', 'high', 'xhigh', 'max'
         reasoningLevels: ["low", "medium", "high", "xhigh", "max"],
       },
       {
@@ -4480,7 +4824,7 @@ base_url = "https://cc-api.pipellm.ai/v1"`,
         displayName: "GLM-5.3",
         contextWindow: 1048576,
         inputModalities: ["text"],
-        // MoArk 400 明文：none or low or medium or high or xhigh or max
+        // MoArk 400 plaintext: none or low or medium or high or xhigh or max
         reasoningLevels: ["none", "low", "medium", "high", "xhigh", "max"],
       },
       {
@@ -4488,7 +4832,8 @@ base_url = "https://cc-api.pipellm.ai/v1"`,
         displayName: "Kimi K2.7 Code",
         contextWindow: 262144,
         inputModalities: ["text", "image"],
-        // MoArk 400 明文：'none', 'minimal', 'low', 'medium', 'high', 'xhigh'
+        // MoArk 400 plaintext: 'none', 'minimal', 'low', 'medium', 'high',
+        // 'xhigh'
         reasoningLevels: ["none", "minimal", "low", "medium", "high", "xhigh"],
       },
       {
@@ -4496,12 +4841,16 @@ base_url = "https://cc-api.pipellm.ai/v1"`,
         displayName: "Qwen3 Coder Plus",
         contextWindow: 1000000,
         inputModalities: ["text"],
-        // 实测 effort 完全不生效（none 与 ultra 的 reasoning_tokens 同为 0）。
-        // 不能留空：留空等于沿用原生模板的 none/high 两档、默认 high，Codex 仍会
-        // 给出一个不改变任何行为的"关闭/开启思考"选择器。声明单档 none 让
-        // apply_codex_reasoning_level_override 生成单档、默认回落 none；Codex 在
-        // 只有一个普通档位时直接应用、不显示选择界面。（空数组同样走保留模板的
-        // 早退分支，解决不了。）
+        // Testing shows effort has no effect at all (reasoning_tokens is 0 for
+        // both none and ultra). It cannot be left empty: leaving it empty means
+        // inheriting the native template's two levels none/high with default
+        // high, so Codex would still offer a "turn thinking off/on" selector
+        // that changes no behavior. Declaring the single level none makes
+        // apply_codex_reasoning_level_override generate one level with the
+        // default falling back to none; when Codex has only one ordinary level
+        // it applies it directly without showing a selection UI. (An empty
+        // array also takes the early-return branch that keeps the template, so
+        // it doesn't solve it.)
         reasoningLevels: ["none"],
       },
     ]),
