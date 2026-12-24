@@ -142,7 +142,7 @@ export function MatrixCell({
               // center)
               "flex h-4 w-4 items-center justify-center rounded-[4px] border-[1.5px] transition-colors duration-150",
               state === "on" &&
-                "border-action bg-action text-action-fg group-hover/cell:border-action-hover group-hover/cell:bg-action-hover",
+                "border-control-on bg-control-on text-control-on-fg group-hover/cell:brightness-110",
               state === "off" &&
                 "border-border-strong bg-surface group-hover/cell:border-fg-3",
               state === "fail" &&

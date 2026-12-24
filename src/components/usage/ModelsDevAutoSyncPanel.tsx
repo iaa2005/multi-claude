@@ -349,7 +349,7 @@ function AutoSyncDialog({ state, onClose, onSaved }: AutoSyncDialogProps) {
                           <span
                             className={`flex h-4 w-4 shrink-0 items-center justify-center rounded border ${
                               selected
-                                ? "border-action bg-action text-action-fg"
+                                ? "border-control-on bg-control-on text-control-on-fg"
                                 : "border-border-strong"
                             }`}
                           >

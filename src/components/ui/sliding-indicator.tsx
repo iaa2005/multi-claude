@@ -98,7 +98,7 @@ export function SegmentThumb({
     <span
       aria-hidden="true"
       className={cn(
-        "pointer-events-none absolute bg-surface shadow-v7-sm",
+        "pointer-events-none absolute bg-raised shadow-v7-sm",
         animate && THUMB_MOTION,
         className,
       )}

@@ -66,6 +66,11 @@ module.exports = {
         },
         overlay: "var(--overlay)",
         "control-off": "var(--control-off)",
+        "control-on": {
+          DEFAULT: "var(--control-on)",
+          fg: "var(--control-on-fg)",
+        },
+        raised: "var(--bg-raised)",
         direct: {
           DEFAULT: "var(--direct-fill)",
           text: "var(--direct-text)",
@@ -171,11 +176,11 @@ module.exports = {
         sm: "0.375rem",
         md: "0.5rem",
         lg: "0.75rem",
-        xl: "0.875rem",
+        xl: "0.75rem",
         // v7: buttons, small controls, sidebar rows / cards, segmented controls, inputs, popovers, notices / dialogs, drawers
-        control: "6px",
-        panel: "10px",
-        dialog: "14px",
+        control: "8px",
+        panel: "12px",
+        dialog: "16px",
       },
       fontSize: {
         // v7 font roles (AUTHORING.md, colours and fonts)
@@ -185,7 +190,7 @@ module.exports = {
         strong: ["14px", { lineHeight: "20px", fontWeight: "500" }],
         section: ["15px", { lineHeight: "22px", fontWeight: "600" }],
         title: ["16px", { lineHeight: "24px", fontWeight: "600" }],
-        page: ["18px", { lineHeight: "26px", fontWeight: "600" }],
+        page: ["20px", { lineHeight: "28px", fontWeight: "600" }],
         metric: ["24px", { lineHeight: "32px", fontWeight: "600" }],
       },
       fontFamily: {

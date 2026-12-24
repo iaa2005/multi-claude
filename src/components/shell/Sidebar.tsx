@@ -117,7 +117,7 @@ function SidebarTopBar({
         onClick={onToggle}
         aria-label={label}
         style={NO_DRAG}
-        className="flex h-7 w-7 items-center justify-center rounded-control text-fg-2 transition-[background-color,color,scale] hover:bg-subtle hover:text-fg-1 active:scale-[0.96]"
+        className="flex h-7 w-7 items-center justify-center rounded-control text-fg-2 transition-[background-color,color,scale] hover:bg-subtle hover:text-fg-1 active:scale-[0.98]"
       >
         <Icon className="h-4 w-4" strokeWidth={1.5} />
       </button>
@@ -411,7 +411,7 @@ function AppNavItem({
 
   if (collapsed) {
     const marker = status.alert
-      ? { className: "bg-danger text-action-fg", icon: AlertGlyph }
+      ? { className: "bg-danger text-white", icon: AlertGlyph }
       : status.mode === "stack"
         ? { className: "bg-stack-solid text-stack-on", icon: Layers }
         : status.mode === "route" || status.mapping
@@ -455,7 +455,7 @@ function AppNavItem({
       onClick={onSelect}
       aria-current={selected ? "page" : undefined}
       className={cn(
-        "mx-2 flex h-7 w-[272px] shrink-0 items-center gap-2 rounded-control px-2 text-start transition-colors hover:bg-subtle",
+        "mx-2 flex h-[30px] w-[272px] shrink-0 items-center gap-2 rounded-control px-2 text-start transition-colors hover:bg-subtle",
         selected && "bg-selected font-medium hover:bg-selected",
       )}
     >
@@ -555,7 +555,7 @@ function NavItem({
       {collapsed && alert && (
         <span
           className={cn(
-            "absolute -end-[7px] -top-1.5 flex h-3.5 w-3.5 items-center justify-center rounded-full border-2 bg-danger text-action-fg",
+            "absolute -end-[7px] -top-1.5 flex h-3.5 w-3.5 items-center justify-center rounded-full border-2 bg-danger text-white",
             ring,
           )}
         >
@@ -602,7 +602,7 @@ function NavItem({
         onClick={onClick}
         aria-current={selected ? "page" : undefined}
         className={cn(
-          "flex h-7 shrink-0 items-center gap-2 rounded-control px-2 text-start transition-colors hover:bg-subtle",
+          "flex h-[30px] shrink-0 items-center gap-2 rounded-control px-2 text-start transition-colors hover:bg-subtle",
           compact ? "min-w-0 flex-1" : "mx-2 w-[272px]",
           selected && "bg-selected font-medium hover:bg-selected",
         )}
@@ -673,7 +673,7 @@ function SettingsDirectory({
         <button
           type="button"
           onClick={onExitSettings}
-          className="mx-2 flex h-7 w-[272px] shrink-0 items-center gap-2 rounded-control px-2 text-start text-fg-2 transition-colors hover:bg-subtle hover:text-fg-1"
+          className="mx-2 flex h-[30px] w-[272px] shrink-0 items-center gap-2 rounded-control px-2 text-start text-fg-2 transition-colors hover:bg-subtle hover:text-fg-1"
         >
           <ArrowLeft className="h-4 w-4" strokeWidth={1.5} aria-hidden="true" />
           {t("nav.back")}

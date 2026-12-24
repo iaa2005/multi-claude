@@ -13,7 +13,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **New look modelled on Claude Desktop**: neutral greys, black (white in dark mode) primary buttons, blue switches, focus rings and links, larger corner radii, a header without a divider and softer current-provider cards, in both light and dark mode.
 - README and the Claude Science notes describe MultiClaude instead of CC Switch.
+
+### Fixed
+
+- On narrow windows the Usage page buttons no longer cover the page title.
+- Black provider logos (OpenAI, GitHub, xAI) are visible in dark mode when choosing a provider.
 
 ## [4.0.11] - 2026-10-13
 

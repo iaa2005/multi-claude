@@ -6,213 +6,220 @@
   /* HSL tokens for the shadcn components (they accept opacity such as /50), matching tokens.css in the v7 design */
   :root {
     --background: 0 0% 100%;
-    --foreground: 240 5.9% 10%;
+    --foreground: 0 0% 4%;
     --card: 0 0% 100%;
-    --card-foreground: 240 5.9% 10%;
+    --card-foreground: 0 0% 4%;
     --popover: 0 0% 100%;
-    --popover-foreground: 240 5.9% 10%;
+    --popover-foreground: 0 0% 4%;
 
-    /* v7: the primary action colour equals --action-bg (black and white) and is no longer blue */
-    --primary: 240 5.9% 10%;
+    /* The primary action colour equals --action-bg (black and white) */
+    --primary: 0 0% 4%;
     --primary-foreground: 0 0% 100%;
 
-    --secondary: 240 10.3% 94.3%;
-    --secondary-foreground: 240 5.9% 10%;
+    --secondary: 0 0% 95%;
+    --secondary-foreground: 0 0% 4%;
 
-    --muted: 240 10.3% 94.3%;
-    --muted-foreground: 240 4.3% 41.4%;
-    --accent: 240 10.3% 94.3%;
-    --accent-foreground: 240 5.9% 10%;
+    --muted: 0 0% 95%;
+    --muted-foreground: 0 0% 40%;
+    --accent: 0 0% 95%;
+    --accent-foreground: 0 0% 4%;
 
     --destructive: 0 84.2% 60.2%;
     --destructive-foreground: 0 0% 98%;
 
-    --border: 240 10.2% 90.4%;
-    --input: 240 10.2% 90.4%;
-    /* Focus ring = theme colour #F97316 (docs/design-system.html) */
-    --ring: 24.6 95% 53.1%;
+    --border: 0 0% 90%;
+    --input: 0 0% 90%;
+    /* Focus ring = Claude blue #257de0 (docs/design-system.html) */
+    --ring: 212 75% 51%;
 
     --radius: 0.5rem;
   }
 
   .dark {
-    --background: 240 3.4% 11.4%;
-    /* Same text colour as --text-1 below (#e4e4e7): pure white body text across a full screen is glaring */
-    --foreground: 240 5.9% 90%;
-    --card: 240 5.2% 19%;
-    --card-foreground: 240 5.9% 90%;
-    --popover: 240 5.2% 19%;
-    --popover-foreground: 240 5.9% 90%;
+    --background: 0 0% 10%;
+    /* Same text colour as --text-1 below (#efefef): pure white body text across a full screen is glaring */
+    --foreground: 0 0% 94%;
+    --card: 0 0% 12%;
+    --card-foreground: 0 0% 94%;
+    --popover: 0 0% 14%;
+    --popover-foreground: 0 0% 94%;
 
-    --primary: 240 4.8% 95.9%;
-    --primary-foreground: 240 5.9% 10%;
+    --primary: 0 0% 94%;
+    --primary-foreground: 0 0% 10%;
 
-    --secondary: 240 5% 15.7%;
-    --secondary-foreground: 240 5.9% 90%;
+    --secondary: 0 0% 17%;
+    --secondary-foreground: 0 0% 94%;
 
-    --muted: 240 5% 15.7%;
-    --muted-foreground: 240 5.4% 68.6%;
-    --accent: 240 5% 15.7%;
-    --accent-foreground: 240 5.9% 90%;
+    --muted: 0 0% 17%;
+    --muted-foreground: 0 0% 64%;
+    --accent: 0 0% 17%;
+    --accent-foreground: 0 0% 94%;
 
     --destructive: 0 62.8% 30.6%;
     --destructive-foreground: 0 0% 98%;
 
-    --border: 240 5.3% 25.7%;
-    --input: 240 5.3% 25.7%;
-    /* In dark mode the focus colour is less saturated and darker (about #d8783a): a bright orange outline is glaring on a dark background */
-    --ring: 24 66% 54%;
+    --border: 0 0% 21%;
+    --input: 0 0% 21%;
+    --ring: 212 75% 51%;
   }
 
   /* v7 design tokens (docs/research/2026-09-30-ui-design-v7/project/tokens.css).
      --border / --ring reuse the HSL versions above; the rest keep the names from the design.
-     --action-* is the action colour of solid buttons, switches that are on, and checkboxes; the theme colour #F97316 overrides only this group and --ring.
-     --action-text: orange used as text (links) takes a darker shade to keep enough contrast. */
+     Palette follows Claude Desktop: neutral greys, black solid buttons, blue for focus, links and switches.
+     --action-* is the solid button; --action-text / --action-soft are the blue used for links and light backgrounds. */
   :root {
     --bg-app: #ffffff;
-    --bg-sidebar: #f5f5f7;
-    --bg-subtle: #efeff2;
-    --bg-selected: #e4e4ea;
+    --bg-sidebar: #fafafa;
+    --bg-subtle: #f3f3f3;
+    --bg-selected: #e9e9e9;
     --bg-card: #ffffff;
-    --border-strong: #cfcfd6;
-    --text-1: #18181b;
-    --text-2: #52525b;
-    --text-3: #65656e;
-    --action-bg: #f97316;
+    --border-strong: #d1d1d1;
+    --text-1: #0b0b0b;
+    --text-2: #515151;
+    --text-3: #656565;
+    --action-bg: #0b0b0b;
     --action-fg: #ffffff;
-    --action-hover: #ea620a;
-    --action-text: #c2410c;
-    --action-soft: #fff1e6;
-    --inverse-bg: #18181b;
+    --action-hover: #2c2c2c;
+    --action-text: #1757ac;
+    --action-soft: #eaf2fc;
+    --inverse-bg: #0b0b0b;
     --inverse-fg: #ffffff;
-    --inverse-hover: #2e2e33;
-    --overlay: rgba(9, 9, 11, 0.36);
-    --control-off: #888890;
+    --inverse-hover: #2c2c2c;
+    --overlay: rgba(11, 11, 11, 0.4);
+    --control-off: #878787;
+    /* Switches and checkboxes that are on: Claude's blue, separate from the black solid buttons */
+    --control-on: #257de0;
+    --control-on-fg: #ffffff;
+    /* The raised thumb of a segmented control: must be lighter than --bg-subtle in both modes */
+    --bg-raised: #ffffff;
 
     /* Mode colours: Direct blue, Routing teal, Aggregation purple. --*-border is the border of the current card and equals that mode's fill */
-    --direct-fill: #0a84ff;
-    --direct-text: #0063c7;
-    --direct-soft: #eaf3ff;
-    --direct-solid: #0066cc;
+    --direct-fill: #257de0;
+    --direct-text: #1757ac;
+    --direct-soft: #eaf2fc;
+    --direct-solid: #2370cd;
     --direct-on: #ffffff;
     --direct-border: var(--direct-fill);
 
-    --route-fill: #0d9488;
-    --route-text: #06726b;
-    --route-soft: #e7f6f4;
-    --route-solid: #0f766e;
+    --route-fill: #019c7f;
+    --route-text: #006458;
+    --route-soft: #e5f5f2;
+    --route-solid: #007a66;
     --route-on: #ffffff;
     --route-border: var(--route-fill);
 
-    --stack-fill: #7c3aed;
-    --stack-text: #6d28d9;
-    --stack-soft: #f2ecfe;
-    --stack-solid: #6d28d9;
+    --stack-fill: #785ee8;
+    --stack-text: #5437b8;
+    --stack-soft: #f1effd;
+    --stack-solid: #6a4ce2;
     --stack-on: #ffffff;
     --stack-border: var(--stack-fill);
 
-    --success: #16a34a;
-    --success-text: #007634;
-    --success-soft: #e8f7ee;
-    --warning: #d97706;
-    --warning-text: #a64a00;
-    --warning-soft: #fef3c7;
-    --danger: #dc2626;
-    --danger-text: #b91c1c;
-    --danger-soft: #fee2e2;
-    --chart-1: #0891b2;
+    --success: #10a122;
+    --success-text: #006c10;
+    --success-soft: #e7f6e9;
+    --warning: #ae7303;
+    --warning-text: #794c02;
+    --warning-soft: #fff6e2;
+    --danger: #c83839;
+    --danger-text: #a42528;
+    --danger-soft: #fbe7e7;
+    --chart-1: #257de0;
     /* Heatmap levels 1-4: the first three use chart-1 to stay saturated, the darkest uses #0e7490, one shade deeper in the same hue.
        chart-1 has medium lightness, so varying only its strength leaves the darkest level too light and the whole chart pale */
     --heat-1: color-mix(in srgb, var(--chart-1) 32%, transparent);
     --heat-2: color-mix(in srgb, var(--chart-1) 62%, transparent);
     --heat-3: var(--chart-1);
-    --heat-4: #0e7490;
-    --chart-2: #db2777;
-    --chart-grid: #ececf0;
+    --heat-4: #0e3d7e;
+    --chart-2: #d97757;
+    --chart-grid: #ececec;
 
     /* Agent theme colours on the session reading page: used only for the prompt bar and the assistant glyph,
        while body text stays neutral (decision D4). As text, contrast against --bg-app / --bg-subtle is >= 4.5:1 */
     --agent-claude: #c2613f;
-    --agent-codex: #3f3f46;
-    --agent-gemini: #3367d6;
-    --agent-opencode: #0f766e;
-    --agent-pi: #7c3aed;
+    --agent-codex: #383838;
+    --agent-gemini: #2370cd;
+    --agent-opencode: #006458;
+    --agent-pi: #5437b8;
     --agent-generic: var(--text-2);
     --diff-add-bg: var(--success-soft);
     --diff-del-bg: var(--danger-soft);
 
-    --shadow-sm: 0 1px 2px rgba(16, 24, 40, 0.06);
+    --shadow-sm: 0 1px 2px rgba(11, 11, 11, 0.06);
     --shadow-md:
-      0 4px 12px rgba(16, 24, 40, 0.08), 0 1px 3px rgba(16, 24, 40, 0.06);
+      0 2px 4px rgba(11, 11, 11, 0.04), 0 6px 16px rgba(11, 11, 11, 0.08);
     --shadow-lg:
-      0 20px 40px rgba(16, 24, 40, 0.16), 0 4px 12px rgba(16, 24, 40, 0.08);
+      0 4px 8px rgba(11, 11, 11, 0.06), 0 16px 40px rgba(11, 11, 11, 0.14);
   }
 
   .dark {
-    --bg-app: #1c1c1e;
-    --bg-sidebar: #161618;
-    --bg-subtle: #26262a;
-    --bg-selected: #313136;
-    --bg-card: #2e2e33;
-    --border-strong: #4a4a52;
+    --bg-app: #191919;
+    --bg-sidebar: #1f1f1f;
+    --bg-subtle: #2c2c2c;
+    --bg-selected: #363636;
+    --bg-card: #1f1f1f;
+    --border-strong: #474747;
     /* All three text levels are darker than pure white and further apart in lightness: when too bright they all approach white, which is glaring and flattens the hierarchy.
        Secondary and tertiary text have >= 4.5:1 against the card and selected backgrounds (--bg-card / --bg-selected) */
-    --text-1: #e4e4e7;
-    --text-2: #ababb3;
-    --text-3: #9a9aa2;
-    /* Dark mode: solid blocks are one shade darker (large areas don't glare) with white text; text and focus outlines use the brighter #fb923c */
-    --action-bg: #ea580c;
-    --action-fg: #ffffff;
-    --action-hover: #f06d1f;
-    --action-text: #fb923c;
-    /* In dark mode the light orange background is a translucent layer over the card or sidebar colour: an opaque dark orange looks dull and brownish */
-    --action-soft: rgba(249, 115, 21, 0.12);
-    --inverse-bg: #f4f4f5;
-    --inverse-fg: #18181b;
-    --inverse-hover: #e4e4e7;
-    --overlay: rgba(0, 0, 0, 0.55);
-    --control-off: #6f6f77;
+    --text-1: #efefef;
+    --text-2: #c2c2c2;
+    --text-3: #a4a4a4;
+    /* Dark mode: solid buttons invert to light with dark text */
+    --action-bg: #efefef;
+    --action-fg: #191919;
+    --action-hover: #d1d1d1;
+    --action-text: #84b9f3;
+    /* Light backgrounds are translucent layers over the card or sidebar colour */
+    --action-soft: rgba(37, 125, 224, 0.16);
+    --inverse-bg: #efefef;
+    --inverse-fg: #191919;
+    --inverse-hover: #d1d1d1;
+    --overlay: rgba(0, 0, 0, 0.6);
+    --control-off: #6b6b6b;
+    --control-on: #257de0;
+    --control-on-fg: #ffffff;
+    --bg-raised: #474747;
 
-    /* Dark mode lowers the lightness and saturation of the mode colours: the original bright blue / teal / purple glare on a dark background.
-       Light backgrounds are translucent layers, and the current card's border uses a translucent fill */
-    --direct-fill: #4a8fd9;
-    --direct-text: #8fb8e6;
-    --direct-soft: rgba(74, 143, 217, 0.12);
-    --direct-solid: #2f6db3;
+    /* Mode colours keep their fill in dark mode; text is lighter, light backgrounds are translucent,
+       and the current card's border uses a translucent fill */
+    --direct-fill: #257de0;
+    --direct-text: #84b9f3;
+    --direct-soft: rgba(37, 125, 224, 0.16);
+    --direct-solid: #2370cd;
     --direct-on: #ffffff;
     --direct-border: color-mix(in srgb, var(--direct-fill) 50%, transparent);
 
-    --route-fill: #2a9d8f;
-    --route-text: #7cc4ba;
-    --route-soft: rgba(42, 157, 143, 0.12);
-    --route-solid: #1f7d72;
+    --route-fill: #019c7f;
+    --route-text: #53d3b7;
+    --route-soft: rgba(1, 156, 127, 0.16);
+    --route-solid: #007a66;
     --route-on: #ffffff;
     --route-border: color-mix(in srgb, var(--route-fill) 50%, transparent);
 
-    --stack-fill: #8b74d6;
-    --stack-text: #b5a6e3;
-    --stack-soft: rgba(139, 116, 214, 0.12);
-    --stack-solid: #6a52bf;
+    --stack-fill: #785ee8;
+    --stack-text: #b8abf7;
+    --stack-soft: rgba(120, 94, 232, 0.18);
+    --stack-solid: #6a4ce2;
     --stack-on: #ffffff;
     --stack-border: color-mix(in srgb, var(--stack-fill) 50%, transparent);
 
-    --success: #4ade80;
-    --success-text: #4ade80;
-    --success-soft: #0f2b1a;
-    --warning: #fbbf24;
-    --warning-text: #fcd34d;
-    --warning-soft: #33260a;
-    --danger: #f87171;
-    --danger-text: #fca5a5;
-    --danger-soft: #3a1414;
-    --chart-1: #38bdf8;
+    --success: #53c556;
+    --success-text: #72d071;
+    --success-soft: rgba(16, 161, 34, 0.16);
+    --warning: #fbb315;
+    --warning-text: #fbb315;
+    --warning-soft: rgba(251, 179, 21, 0.12);
+    --danger: #dc3c3d;
+    --danger-text: #f49090;
+    --danger-soft: rgba(220, 60, 61, 0.18);
+    --chart-1: #6aabf1;
     /* On a dark background brighter means more, and chart-1 itself is the brightest level */
     --heat-1: color-mix(in srgb, var(--chart-1) 30%, transparent);
     --heat-2: color-mix(in srgb, var(--chart-1) 50%, transparent);
     --heat-3: color-mix(in srgb, var(--chart-1) 75%, transparent);
     --heat-4: var(--chart-1);
-    --chart-2: #f472b6;
-    --chart-grid: #2c2c31;
+    --chart-2: #d97757;
+    --chart-grid: #2c2c2c;
 
     --agent-claude: #e08a6a;
     --agent-codex: #d4d4d8;
@@ -223,10 +230,9 @@
     --diff-add-bg: var(--success-soft);
     --diff-del-bg: var(--danger-soft);
 
-    --shadow-sm:
-      0 0 0 1px rgba(255, 255, 255, 0.08), 0 1px 2px rgba(0, 0, 0, 0.4);
-    --shadow-md: 0 4px 12px rgba(0, 0, 0, 0.45), 0 1px 3px rgba(0, 0, 0, 0.4);
-    --shadow-lg: 0 20px 40px rgba(0, 0, 0, 0.5), 0 4px 12px rgba(0, 0, 0, 0.4);
+    --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.4);
+    --shadow-md: 0 2px 6px rgba(0, 0, 0, 0.2), 0 8px 24px rgba(0, 0, 0, 0.32);
+    --shadow-lg: 0 4px 12px rgba(0, 0, 0, 0.3), 0 20px 48px rgba(0, 0, 0, 0.45);
   }
 }
 
@@ -261,7 +267,7 @@
     content: "";
     width: 10px;
     height: 10px;
-    background-color: var(--action-fg);
+    background-color: var(--control-on-fg);
     transform: scale(0);
     transition: transform 120ms ease-out;
     -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='4' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M20 6 9 17l-5-5'/%3E%3C/svg%3E")
@@ -277,15 +283,15 @@
   }
   .ui-checkbox:checked,
   .ui-checkbox:indeterminate {
-    background-color: var(--action-bg);
-    border-color: var(--action-bg);
+    background-color: var(--control-on);
+    border-color: var(--control-on);
   }
   .ui-checkbox:checked::before,
   .ui-checkbox:indeterminate::before {
     transform: scale(1);
   }
   .ui-radio:checked {
-    border: 5px solid var(--action-bg);
+    border: 5px solid var(--control-on);
   }
   .ui-checkbox:hover:not(:disabled):not(:checked):not(:indeterminate),
   .ui-radio:hover:not(:disabled):not(:checked) {
@@ -311,56 +317,12 @@
 }
 
 .glass {
-  background: rgba(255, 255, 255, 0.7);
-  backdrop-filter: blur(10px);
-  -webkit-backdrop-filter: blur(10px);
-  border: 1px solid rgba(0, 0, 0, 0.1);
+  background: var(--bg-card);
+  border: 1px solid hsl(var(--border));
 }
 
-.dark .glass {
-  background: rgba(255, 255, 255, 0.05);
-  border: 1px solid rgba(255, 255, 255, 0.1);
-}
-
-.glass-card {
-  background: rgba(255, 255, 255, 0.8);
-  backdrop-filter: blur(20px);
-  -webkit-backdrop-filter: blur(20px);
-  border: 1px solid rgba(0, 0, 0, 0.1);
-}
-
-.dark .glass-card {
-  background: linear-gradient(
-    145deg,
-    rgba(255, 255, 255, 0.05) 0%,
-    rgba(255, 255, 255, 0.01) 100%
-  );
-  border: 1px solid rgba(255, 255, 255, 0.05);
-  box-shadow: 0 8px 32px 0 rgba(0, 0, 0, 0.37);
-}
-
-.glass-card-active {
-  background: rgba(59, 130, 246, 0.08);
-  border: 1px solid rgba(59, 130, 246, 0.4);
-}
-
-.dark .glass-card-active {
-  background: rgba(59, 130, 246, 0.12);
-  border: 1px solid rgba(59, 130, 246, 0.3);
-}
-
-.glass-header {
-  background: hsl(var(--background));
-  backdrop-filter: none;
-  -webkit-backdrop-filter: none;
-  border: none;
-  border-top: 2px solid hsl(var(--border));
-}
-
-.dark .glass-header {
-  background: hsl(var(--background));
-  border: none;
-  border-top: 2px solid hsl(var(--border));
+::selection {
+  background: color-mix(in srgb, var(--control-on) 28%, transparent);
 }
 
 [data-tauri-drag-region] {

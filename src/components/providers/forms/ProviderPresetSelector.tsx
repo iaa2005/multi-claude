@@ -225,8 +225,8 @@ function PresetIconBox({ preset }: { preset?: AnyPreset }) {
         icon={preset.icon}
         name={preset.name}
         color={preset.iconColor}
-        className="bg-surface"
-        iconClassName="shrink-0 text-fg-1"
+        className="bg-white text-neutral-900"
+        iconClassName="shrink-0"
       />
     );
   }
@@ -754,8 +754,8 @@ function PresetPicker({
                     <ProviderIconBox
                       icon={preset.icon}
                       name={preset.name}
-                      className="bg-surface"
-                      iconClassName="shrink-0 text-fg-1"
+                      className="bg-white text-neutral-900"
+                      iconClassName="shrink-0"
                     />
                   }
                   name={preset.name}
@@ -899,7 +899,7 @@ function PresetRow({
       aria-label={name}
       aria-description={detail}
       className={cn(
-        "flex h-[52px] min-w-0 items-center gap-3 rounded-panel border bg-surface px-3 text-start transition-colors hover:bg-subtle",
+        "flex h-[52px] min-w-0 items-center gap-2.5 rounded-panel border bg-surface px-2 text-start transition-colors hover:bg-subtle",
         selected ? "border-border-strong" : "border-border",
       )}
     >
@@ -911,16 +911,31 @@ function PresetRow({
         >
           {name}
         </span>
-        {detail && (
+        {/* The badge sits on the detail line: next to the name it squeezed the name out in longer languages.
+            A detail that does not fit wraps out of the fixed height and is hidden */}
+        {needsRoute ? (
           <span
-            className="block truncate text-caption text-fg-2"
+            className="flex h-[18px] min-w-0 flex-wrap items-center gap-x-1.5 overflow-hidden"
             title={detail}
           >
-            {detail}
+            <NeedsRouteBadge />
+            {detail && (
+              <span className="whitespace-nowrap text-caption text-fg-2">
+                {detail}
+              </span>
+            )}
           </span>
+        ) : (
+          detail && (
+            <span
+              className="block truncate text-caption text-fg-2"
+              title={detail}
+            >
+              {detail}
+            </span>
+          )
         )}
       </span>
-      {needsRoute && <NeedsRouteBadge />}
     </button>
   );
 }

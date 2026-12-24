@@ -1579,7 +1579,7 @@ function App() {
     <WindowControlsContext.Provider
       value={useAppWindowControls ? <WindowControls /> : null}
     >
-      <div className="flex h-screen overflow-hidden bg-app text-fg-1 selection:bg-action/25">
+      <div className="flex h-screen overflow-hidden bg-app text-fg-1">
         <Sidebar
           activeApp={activeApp}
           view={currentView}

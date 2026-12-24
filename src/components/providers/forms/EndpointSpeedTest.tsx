@@ -591,7 +591,7 @@ const EndpointSpeedTest: React.FC<EndpointSpeedTestProps> = ({
                     {/* Selection indicator */}
                     <div
                       className={`h-1.5 w-1.5 flex-shrink-0 rounded-full transition ${
-                        isSelected ? "bg-action" : "bg-subtle"
+                        isSelected ? "bg-control-on" : "bg-subtle"
                       }`}
                     />
 

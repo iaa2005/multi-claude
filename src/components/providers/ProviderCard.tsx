@@ -63,10 +63,10 @@ interface ProviderCardProps {
 
 /** The current one: mode color border + faint background; "已添加" (Added) of coexisting ones is neutral. */
 const TONE_CLASS: Record<CardTone, string> = {
-  direct: "border-direct-border bg-direct-soft",
-  route: "border-route-border bg-route-soft",
-  stack: "border-stack-border bg-stack-soft",
-  neutral: "border-border-strong bg-subtle",
+  direct: "border-transparent bg-direct-soft",
+  route: "border-transparent bg-route-soft",
+  stack: "border-transparent bg-stack-soft",
+  neutral: "border-transparent bg-subtle",
 };
 
 const CHIP_CLASS: Record<CardChip["tone"], string> = {

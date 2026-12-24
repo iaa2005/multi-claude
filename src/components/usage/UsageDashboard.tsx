@@ -201,6 +201,10 @@ export function UsageDashboard({
   // Lay out as a wide window when it cannot be measured (test environment)
   const width = measuredWidth || 1000;
   const compact = width < 720;
+  // Labels of the secondary header buttons collapse to icons before they would
+  // cover the page title (longest in Russian)
+  const hideSourcesLabel = width < 860;
+  const hideSyncLabel = width < 780;
   const showSyncText = width >= 780;
 
   useEffect(() => {
@@ -421,7 +425,7 @@ export function UsageDashboard({
           type="button"
           variant="neutral"
           size="regular"
-          className="shrink-0 gap-1.5 ps-2.5"
+          className={cn("shrink-0 gap-1.5 ps-2.5", hideSyncLabel && "pe-2.5")}
           disabled={syncingSession}
           onClick={() => void runManualSessionSync()}
         >
@@ -430,7 +434,9 @@ export function UsageDashboard({
           ) : (
             <RefreshCw className="h-3.5 w-3.5" />
           )}
-          {t("usage.sessionSync.syncNow")}
+          <span className={cn(hideSyncLabel && "sr-only")}>
+            {t("usage.sessionSync.syncNow")}
+          </span>
         </Button>
       </HoverTip>
       <DropdownMenu>
@@ -470,10 +476,13 @@ export function UsageDashboard({
         size="regular"
         className="shrink-0 gap-1.5 ps-2.5 text-fg-2"
         aria-haspopup="dialog"
+        title={hideSourcesLabel ? t("usage.dataSources") : undefined}
         onClick={() => setSourcesOpen(true)}
       >
         <Database className="h-3.5 w-3.5" />
-        {t("usage.dataSources")}
+        <span className={cn(hideSourcesLabel && "sr-only")}>
+          {t("usage.dataSources")}
+        </span>
       </Button>
     </>
   );
