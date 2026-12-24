@@ -11,11 +11,8 @@ rem is the update payload: its .sig is all latest.json needs.
 rem
 rem Output: src-tauri\target\release\bundle\nsis\ (installer + .sig) and
 rem src-tauri\target\release\ (portable exe).
-call "C:\Program Files\Microsoft Visual Studio\18\Community\VC\Auxiliary\Build\vcvars64.bat" >nul 2>&1
-if errorlevel 1 (
-  echo [build] vcvars64.bat failed to load 1>&2
-  exit /b 1
-)
+call "%~dp0msvc-env.cmd"
+if errorlevel 1 exit /b 1
 cd /d "%~dp0.."
 call pnpm tauri build --config "{\"bundle\":{\"createUpdaterArtifacts\":false}}" %*
 if errorlevel 1 exit /b 1
