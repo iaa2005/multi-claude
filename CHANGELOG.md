@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [4.0.17] - 2026-12-24
+
 ### Added
 
 - **Any context window per model**: the 1M checkbox in the Claude Desktop, Claude Science and Claude Code aggregation forms is now a field that takes `256K`, `4M` or an exact token count, and the Claude Code form has a provider-wide window. In aggregation Claude Code gets the smallest window in the list, because it has a single setting for all models. `/v1/models` reports the entered window as `max_input_tokens`.
